@@ -351,6 +351,12 @@ class CollectorScopeTests(unittest.TestCase):
                 "excluded_tenant_mismatch_subscription_count"
             ],
         )
+        self.assertEqual(
+            0,
+            self.collector.snapshot["metadata"]["scope"][
+                "arm_visible_subscription_count"
+            ],
+        )
 
     def test_explicit_arm_payload_without_tenant_is_retained(self) -> None:
         self.collector.explicit_subscription_scope = True
@@ -381,6 +387,60 @@ class CollectorScopeTests(unittest.TestCase):
         self.assertEqual(1, len(confirmed))
         self.assertEqual("tenant", confirmed[0]["tenantId"])
         self.assertIn("tenantId omitted", confirmed[0]["visibilitySource"])
+        self.assertEqual(
+            1,
+            self.collector.snapshot["metadata"]["scope"][
+                "arm_visible_subscription_count"
+            ],
+        )
+
+    def test_explicit_arm_count_excludes_unreadable_cli_fallback(self) -> None:
+        self.collector.explicit_subscription_scope = True
+        self.collector.snapshot = {
+            "metadata": {"scope": {}},
+            "sources": [],
+            "coverage_gaps": [],
+        }
+        selected = [
+            self.collector._normalize_subscription(
+                {
+                    "id": subscription_id,
+                    "name": name,
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            )
+            for subscription_id, name in (
+                ("11111111-1111-1111-1111-111111111111", "Confirmed"),
+                ("22222222-2222-2222-2222-222222222222", "Fallback"),
+            )
+        ]
+        responses = iter(
+            [
+                {
+                    "subscriptionId": "11111111-1111-1111-1111-111111111111",
+                    "displayName": "ARM without tenant",
+                    "state": "Enabled",
+                },
+                None,
+            ]
+        )
+        self.collector._arm_url = lambda *args, **kwargs: "https://management.azure.com/subscriptions"
+        self.collector._get = lambda *args, **kwargs: next(responses)
+
+        confirmed = self.collector._confirm_subscriptions(selected)
+
+        self.assertEqual(2, len(confirmed))
+        self.assertEqual(
+            1,
+            self.collector.snapshot["metadata"]["scope"][
+                "arm_visible_subscription_count"
+            ],
+        )
+        self.assertEqual(
+            "Azure CLI (ARM confirmation unreadable)",
+            confirmed[1]["visibilitySource"],
+        )
 
     def test_explicit_scope_skips_management_group_enumeration(self) -> None:
         self.collector.explicit_subscription_scope = True

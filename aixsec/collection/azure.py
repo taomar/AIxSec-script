@@ -502,6 +502,7 @@ class LiveAzureCollector:
     ) -> list[dict[str, Any]]:
         if self.explicit_subscription_scope:
             confirmed: list[dict[str, Any]] = []
+            arm_confirmed_count = 0
             for subscription in subscriptions:
                 subscription_id = str(subscription["subscriptionId"])
                 payload = self._get(
@@ -521,6 +522,7 @@ class LiveAzureCollector:
                         continue
                     if str(normalized.get("state", "")).lower() == "enabled":
                         confirmed.append(normalized)
+                        arm_confirmed_count += 1
                     else:
                         self._gap(
                             "Subscription Selection",
@@ -532,10 +534,9 @@ class LiveAzureCollector:
                     retained = dict(subscription)
                     retained["visibilitySource"] = "Azure CLI (ARM confirmation unreadable)"
                     confirmed.append(retained)
-            self.snapshot["metadata"]["scope"]["arm_visible_subscription_count"] = sum(
-                item.get("visibilitySource") == "Azure Resource Manager"
-                for item in confirmed
-            )
+            self.snapshot["metadata"]["scope"][
+                "arm_visible_subscription_count"
+            ] = arm_confirmed_count
             return confirmed
 
         result = self._paged(
