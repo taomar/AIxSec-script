@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from importlib.resources import files
+from typing import Any
+
+
+def render_html(payload: dict[str, Any]) -> str:
+    raw_json = json.dumps(
+        payload,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    safe_json = (
+        raw_json.decode("utf-8")
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+    package_files = files(__package__)
+    template = package_files.joinpath("template.html").read_text(encoding="utf-8")
+    application = package_files.joinpath("app.js").read_text(encoding="utf-8")
+    return (
+        template.replace("__SOURCE_HASH__", hashlib.sha256(raw_json).hexdigest())
+        .replace("__REPORT_DATA__", safe_json)
+        .replace("__APP_JS__", application.replace("</script", "<\\/script"))
+    )

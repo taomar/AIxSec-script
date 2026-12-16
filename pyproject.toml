@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aixsec"
+version = "0.3.0"
+description = "Read-only Azure AI security posture assessment for Azure Cloud Shell"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "AIxSec contributors" }]
+dependencies = []
+
+[project.scripts]
+aixsec = "aixsec.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["aixsec*"]
+
+[tool.setuptools.package-data]
+"aixsec.reporting" = ["app.js", "template.html"]

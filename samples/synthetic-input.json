@@ -1,0 +1,1917 @@
+{
+  "metadata": {
+    "scanner_version": "0.2.0",
+    "generated_at": "2026-12-16T18:45:00Z",
+    "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "cloud": "AzureCloud",
+    "synthetic": true,
+    "live_scan": false,
+    "lookback_days": 30,
+    "active_subscription_preserved": true,
+    "scan_state": "PARTIAL",
+    "scope": {
+      "mode": "all-accessible-enabled",
+      "requested_selectors": [],
+      "cli_visible_subscription_count": 2,
+      "cli_enabled_subscription_count": 2,
+      "arm_visible_subscription_count": 2,
+      "assessed_subscription_count": 2,
+      "excluded_disabled_subscription_count": 0
+    }
+  },
+  "subscriptions": [
+    {
+      "subscriptionId": "11111111-1111-1111-1111-111111111111",
+      "displayName": "SYNTHETIC-AI-Production",
+      "state": "Enabled",
+      "tenantId": "00000000-0000-0000-0000-000000000001",
+      "isDefault": true,
+      "displayLabel": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "visibilitySource": "Azure Resource Manager",
+      "managementGroupAncestorsChain": [
+        {
+          "name": "synthetic-ai",
+          "displayName": "SYNTHETIC AI"
+        }
+      ]
+    },
+    {
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "displayName": "SYNTHETIC-AI-Research",
+      "state": "Enabled",
+      "tenantId": "00000000-0000-0000-0000-000000000001",
+      "isDefault": false,
+      "displayLabel": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "visibilitySource": "Azure Resource Manager",
+      "managementGroupAncestorsChain": [
+        {
+          "name": "synthetic-ai",
+          "displayName": "SYNTHETIC AI"
+        }
+      ]
+    }
+  ],
+  "management_groups": [
+    {
+      "id": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+      "name": "synthetic-ai",
+      "type": "Microsoft.Management/managementGroups",
+      "properties": {
+        "displayName": "SYNTHETIC AI"
+      }
+    }
+  ],
+  "subscription_containers": [
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+      "name": "11111111-1111-1111-1111-111111111111",
+      "type": "microsoft.resources/subscriptions",
+      "subscriptionId": "11111111-1111-1111-1111-111111111111",
+      "properties": {
+        "displayName": "SYNTHETIC-AI-Production",
+        "managementGroupAncestorsChain": [
+          {
+            "name": "synthetic-ai",
+            "displayName": "SYNTHETIC AI"
+          }
+        ]
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+      "name": "22222222-2222-2222-2222-222222222222",
+      "type": "microsoft.resources/subscriptions",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "properties": {
+        "displayName": "SYNTHETIC-AI-Research",
+        "managementGroupAncestorsChain": [
+          {
+            "name": "synthetic-ai",
+            "displayName": "SYNTHETIC AI"
+          }
+        ]
+      }
+    }
+  ],
+  "resource_groups": [
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod",
+      "name": "rg-ai-prod",
+      "type": "microsoft.resources/subscriptions/resourcegroups",
+      "subscriptionId": "11111111-1111-1111-1111-111111111111",
+      "location": "eastus"
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research",
+      "name": "rg-ai-research",
+      "type": "microsoft.resources/subscriptions/resourcegroups",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "location": "westus3"
+    }
+  ],
+  "resources": [
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+      "name": "aoai-public",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "kind": "OpenAI",
+      "location": "eastus",
+      "subscriptionId": "11111111-1111-1111-1111-111111111111",
+      "resourceGroup": "rg-ai-prod",
+      "sku": {
+        "name": "S0"
+      },
+      "properties": {
+        "publicNetworkAccess": "Enabled",
+        "disableLocalAuth": false,
+        "networkAcls": {
+          "defaultAction": "Allow",
+          "ipRules": []
+        }
+      },
+      "identity": null,
+      "tags": {
+        "environment": "synthetic"
+      }
+    },
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+      "name": "foundry-private",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "kind": "AIServices",
+      "location": "eastus2",
+      "subscriptionId": "11111111-1111-1111-1111-111111111111",
+      "resourceGroup": "rg-ai-prod",
+      "sku": {
+        "name": "S0"
+      },
+      "properties": {
+        "publicNetworkAccess": "Disabled",
+        "disableLocalAuth": true,
+        "networkAcls": {
+          "defaultAction": "Deny"
+        },
+        "restrictOutboundNetworkAccess": true,
+        "encryption": {
+          "keySource": "Microsoft.KeyVault",
+          "keyVaultProperties": {
+            "keyVaultUri": "https://synthetic-vault.example/"
+          }
+        }
+      },
+      "identity": {
+        "type": "SystemAssigned",
+        "principalId": "30000000-0000-0000-0000-000000000001"
+      },
+      "tags": {
+        "environment": "synthetic"
+      }
+    },
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
+      "name": "assistant-project",
+      "type": "Microsoft.CognitiveServices/accounts/projects",
+      "kind": "AIServices",
+      "location": "eastus2",
+      "subscriptionId": "11111111-1111-1111-1111-111111111111",
+      "resourceGroup": "rg-ai-prod",
+      "properties": {
+        "displayName": "SYNTHETIC Assistant Project"
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+      "name": "search-with-private-endpoint",
+      "type": "Microsoft.Search/searchServices",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-ai-research",
+      "sku": {
+        "name": "standard"
+      },
+      "properties": {
+        "publicNetworkAccess": "Enabled",
+        "disableLocalAuth": false,
+        "networkRuleSet": {
+          "ipRules": []
+        },
+        "encryptionWithCmk": {
+          "enforcement": "Unspecified"
+        }
+      },
+      "identity": {
+        "type": "SystemAssigned"
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
+      "name": "ml-private",
+      "type": "Microsoft.MachineLearningServices/workspaces",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-ai-research",
+      "properties": {
+        "publicNetworkAccess": "Disabled",
+        "allowPublicAccessWhenBehindVnet": false,
+        "storageAccount": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Storage/storageAccounts/syntheticmlstorage",
+        "keyVault": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.KeyVault/vaults/synthetic-ml-vault",
+        "containerRegistry": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.ContainerRegistry/registries/syntheticmlacr",
+        "managedNetwork": {
+          "isolationMode": "AllowInternetOutbound"
+        }
+      },
+      "identity": {
+        "type": "SystemAssigned"
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Compute/virtualMachines/gpu-lab",
+      "name": "gpu-lab",
+      "type": "Microsoft.Compute/virtualMachines",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-ai-research",
+      "properties": {
+        "hardwareProfile": {
+          "vmSize": "Standard_NC24ads_A100_v4"
+        }
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.ContainerService/managedClusters/aks-platform",
+      "name": "aks-platform",
+      "type": "Microsoft.ContainerService/managedClusters",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-ai-research",
+      "properties": {
+        "privateFQDN": "synthetic.private.example"
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Network/privateEndpoints/search-pe",
+      "name": "search-pe",
+      "type": "Microsoft.Network/privateEndpoints",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-ai-research",
+      "properties": {
+        "privateLinkServiceConnections": [
+          {
+            "properties": {
+              "privateLinkServiceId": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+              "privateLinkServiceConnectionState": {
+                "status": "Approved"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "name": "security",
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "location": "eastus",
+      "subscriptionId": "11111111-1111-1111-1111-111111111111",
+      "resourceGroup": "rg-monitor",
+      "sku": {
+        "name": "PerGB2018"
+      },
+      "properties": {
+        "customerId": "c0000000-0000-0000-0000-000000000001",
+        "retentionInDays": 30,
+        "publicNetworkAccessForIngestion": "Enabled",
+        "publicNetworkAccessForQuery": "Enabled"
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.KeyVault/vaults/synthetic-ml-vault",
+      "name": "synthetic-ml-vault",
+      "type": "Microsoft.KeyVault/vaults",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-ai-research",
+      "properties": {
+        "enableRbacAuthorization": false,
+        "enablePurgeProtection": false,
+        "enableSoftDelete": true,
+        "publicNetworkAccess": "Enabled",
+        "networkAcls": {
+          "defaultAction": "Allow",
+          "bypass": "AzureServices"
+        },
+        "accessPolicies": [
+          {
+            "tenantId": "00000000-0000-0000-0000-000000000001",
+            "objectId": "50000000-0000-0000-0000-000000000003",
+            "permissions": {
+              "keys": [
+                "get",
+                "list",
+                "unwrapKey"
+              ],
+              "secrets": [
+                "get",
+                "list"
+              ],
+              "certificates": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Storage/storageAccounts/syntheticmlstorage",
+      "name": "syntheticmlstorage",
+      "type": "Microsoft.Storage/storageAccounts",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-ai-research",
+      "properties": {
+        "publicNetworkAccess": "Disabled",
+        "allowSharedKeyAccess": false
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.ContainerRegistry/registries/syntheticmlacr",
+      "name": "syntheticmlacr",
+      "type": "Microsoft.ContainerRegistry/registries",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-ai-research",
+      "properties": {
+        "publicNetworkAccess": "Disabled",
+        "adminUserEnabled": false
+      }
+    }
+  ],
+  "role_definitions": {
+    "/providers/microsoft.authorization/roledefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635": {
+      "id": "/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635",
+      "type": "Microsoft.Authorization/roleDefinitions",
+      "properties": {
+        "roleName": "Owner",
+        "roleType": "BuiltInRole",
+        "permissions": [
+          {
+            "actions": [
+              "*"
+            ],
+            "notActions": [],
+            "dataActions": [],
+            "notDataActions": []
+          }
+        ]
+      }
+    },
+    "/providers/microsoft.authorization/roledefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c": {
+      "id": "/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c",
+      "type": "Microsoft.Authorization/roleDefinitions",
+      "properties": {
+        "roleName": "Contributor",
+        "roleType": "BuiltInRole",
+        "permissions": [
+          {
+            "actions": [
+              "*"
+            ],
+            "notActions": [
+              "Microsoft.Authorization/*/Delete",
+              "Microsoft.Authorization/*/Write"
+            ],
+            "dataActions": [],
+            "notDataActions": []
+          }
+        ]
+      }
+    },
+    "/providers/microsoft.authorization/roledefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa": {
+      "id": "/providers/Microsoft.Authorization/roleDefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "type": "Microsoft.Authorization/roleDefinitions",
+      "properties": {
+        "roleName": "SYNTHETIC AI Data Operator",
+        "roleType": "CustomRole",
+        "permissions": [
+          {
+            "actions": [
+              "Microsoft.CognitiveServices/accounts/read"
+            ],
+            "notActions": [],
+            "dataActions": [
+              "Microsoft.CognitiveServices/accounts/OpenAI/deployments/chat/completions/action",
+              "Microsoft.Search/searchServices/indexes/documents/read"
+            ],
+            "notDataActions": []
+          }
+        ]
+      }
+    }
+  },
+  "role_assignments": [
+    {
+      "id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000001",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "name": "40000000-0000-0000-0000-000000000001",
+      "properties": {
+        "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635",
+        "principalId": "50000000-0000-0000-0000-000000000001",
+        "principalType": "User",
+        "scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai"
+      },
+      "observedAtScopes": [
+        "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+        "/subscriptions/11111111-1111-1111-1111-111111111111",
+        "/subscriptions/22222222-2222-2222-2222-222222222222",
+        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod",
+        "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
+      ]
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000002",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "name": "40000000-0000-0000-0000-000000000002",
+      "properties": {
+        "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c",
+        "principalId": "50000000-0000-0000-0000-000000000002",
+        "principalType": "Group",
+        "scope": "/subscriptions/22222222-2222-2222-2222-222222222222"
+      },
+      "observedAtScopes": [
+        "/subscriptions/22222222-2222-2222-2222-222222222222",
+        "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
+      ]
+    },
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000003",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "name": "40000000-0000-0000-0000-000000000003",
+      "properties": {
+        "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "principalId": "50000000-0000-0000-0000-000000000003",
+        "principalType": "ServicePrincipal",
+        "scope": "/subscriptions/11111111-1111-1111-1111-111111111111"
+      },
+      "observedAtScopes": [
+        "/subscriptions/11111111-1111-1111-1111-111111111111",
+        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod"
+      ]
+    }
+  ],
+  "pim": {
+    "eligibility_instances": [
+      {
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleEligibilityScheduleInstances/60000000-0000-0000-0000-000000000001",
+        "properties": {
+          "principalId": "50000000-0000-0000-0000-000000000002",
+          "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c",
+          "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+          "startDateTime": "2026-12-01T00:00:00Z",
+          "endDateTime": "2027-03-01T00:00:00Z"
+        }
+      }
+    ],
+    "assignment_instances": [],
+    "policy_assignments": [
+      {
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleManagementPolicyAssignments/synthetic-contributor",
+        "properties": {
+          "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+          "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c",
+          "effectiveRules": [
+            {
+              "id": "Approval_EndUser_Assignment",
+              "ruleType": "RoleManagementPolicyApprovalRule",
+              "setting": {
+                "isApprovalRequired": true
+              }
+            },
+            {
+              "id": "Expiration_EndUser_Assignment",
+              "ruleType": "RoleManagementPolicyExpirationRule",
+              "isExpirationRequired": true,
+              "maximumDuration": "PT8H"
+            },
+            {
+              "id": "Enablement_EndUser_Assignment",
+              "ruleType": "RoleManagementPolicyEnablementRule",
+              "enabledRules": [
+                "MultiFactorAuthentication",
+                "Justification"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "policy": {
+    "assignments": [
+      {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/deny-unrestricted-ai",
+        "name": "deny-unrestricted-ai",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Deny unrestricted Azure AI public access",
+          "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/037eea7a-bd0a-46c5-9a66-03aea78705d3",
+          "enforcementMode": "Default",
+          "parameters": {
+            "effect": {
+              "value": "Deny"
+            }
+          }
+        },
+        "observedAtScopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ]
+      },
+      {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/deny-public-search",
+        "name": "deny-public-search",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Deny public Azure AI Search",
+          "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3",
+          "enforcementMode": "Default",
+          "parameters": {
+            "effect": {
+              "value": "Deny"
+            }
+          }
+        },
+        "observedAtScopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ]
+      },
+      {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
+        "name": "disable-ai-local-auth",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Azure AI Services resources should have key access disabled",
+          "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/71ef260a-8f18-47b7-abcb-62d0673d94dc",
+          "enforcementMode": "DoNotEnforce",
+          "parameters": {
+            "effect": {
+              "value": "Audit"
+            }
+          }
+        },
+        "observedAtScopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ]
+      },
+      {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/model-eligibility-no-op",
+        "name": "model-eligibility-no-op",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Model eligibility Deny with both restrictions false",
+          "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/8791d062-ba96-4c34-b604-8538f7e30ca0",
+          "enforcementMode": "Default",
+          "parameters": {
+            "effect": {
+              "value": "Deny"
+            },
+            "onlyAllowDirectFromAzure": {
+              "value": false
+            },
+            "denyPreviewModels": {
+              "value": false
+            }
+          }
+        },
+        "observedAtScopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ]
+      },
+      {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/approved-models",
+        "name": "approved-models",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Restrict Foundry model publishers",
+          "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/aafe3651-cb78-4f68-9f81-e7e41509110f",
+          "enforcementMode": "Default",
+          "parameters": {
+            "effect": {
+              "value": "Deny"
+            },
+            "allowedPublishers": {
+              "value": [
+                "Microsoft"
+              ]
+            },
+            "allowedAssetIds": {
+              "value": []
+            }
+          }
+        },
+        "observedAtScopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ]
+      },
+      {
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Authorization/policyAssignments/research-public-deny",
+        "name": "research-public-deny",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Resource-group-only OpenAI public deny",
+          "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research",
+          "policyDefinitionId": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/policyDefinitions/70000000-0000-0000-0000-000000000002",
+          "enforcementMode": "Default",
+          "parameters": {}
+        },
+        "observedAtScopes": [
+          "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
+        ]
+      },
+      {
+        "id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/restrict-ai-gpu",
+        "name": "restrict-ai-gpu",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Unsupported mixed AI and GPU guardrail",
+          "scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+          "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/70000000-0000-0000-0000-000000000001",
+          "enforcementMode": "DoNotEnforce",
+          "parameters": {
+            "effect": {
+              "value": "Deny"
+            }
+          }
+        },
+        "observedAtScopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "/subscriptions/22222222-2222-2222-2222-222222222222"
+        ]
+      }
+    ],
+    "exemptions": [
+      {
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Authorization/policyExemptions/research-waiver",
+        "name": "research-waiver",
+        "type": "Microsoft.Authorization/policyExemptions",
+        "properties": {
+          "displayName": "SYNTHETIC Research waiver",
+          "policyAssignmentId": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Authorization/policyAssignments/research-public-deny",
+          "exemptionCategory": "Waiver",
+          "expiresOn": "2027-01-15T00:00:00Z"
+        },
+        "observedAtScopes": [
+          "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
+        ]
+      }
+    ],
+    "definitions": {
+      "/providers/microsoft.authorization/policydefinitions/037eea7a-bd0a-46c5-9a66-03aea78705d3": {
+        "id": "/providers/Microsoft.Authorization/policyDefinitions/037eea7a-bd0a-46c5-9a66-03aea78705d3",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "Azure AI Services resources should restrict network access",
+          "policyType": "BuiltIn",
+          "version": "3.3.0",
+          "parameters": {
+            "effect": {
+              "type": "String",
+              "defaultValue": "Audit"
+            }
+          },
+          "policyRule": {
+            "if": {
+              "field": "type",
+              "equals": "Microsoft.CognitiveServices/accounts"
+            },
+            "then": {
+              "effect": "[parameters('effect')]"
+            }
+          }
+        }
+      },
+      "/providers/microsoft.authorization/policydefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3": {
+        "id": "/providers/Microsoft.Authorization/policyDefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "Azure AI Search services should disable public network access",
+          "policyType": "BuiltIn",
+          "version": "1.0.1",
+          "parameters": {
+            "effect": {
+              "type": "String",
+              "defaultValue": "Audit"
+            }
+          },
+          "policyRule": {
+            "if": {
+              "field": "type",
+              "equals": "Microsoft.Search/searchServices"
+            },
+            "then": {
+              "effect": "[parameters('effect')]"
+            }
+          }
+        }
+      },
+      "/providers/microsoft.authorization/policydefinitions/71ef260a-8f18-47b7-abcb-62d0673d94dc": {
+        "id": "/providers/Microsoft.Authorization/policyDefinitions/71ef260a-8f18-47b7-abcb-62d0673d94dc",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "Azure AI Services resources should have key access disabled",
+          "policyType": "BuiltIn",
+          "version": "1.1.0",
+          "parameters": {
+            "effect": {
+              "type": "String",
+              "defaultValue": "Audit"
+            }
+          },
+          "policyRule": {
+            "if": {
+              "field": "type",
+              "equals": "Microsoft.CognitiveServices/accounts"
+            },
+            "then": {
+              "effect": "[parameters('effect')]"
+            }
+          }
+        }
+      },
+      "/providers/microsoft.authorization/policydefinitions/8791d062-ba96-4c34-b604-8538f7e30ca0": {
+        "id": "/providers/Microsoft.Authorization/policyDefinitions/8791d062-ba96-4c34-b604-8538f7e30ca0",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "Foundry model eligibility",
+          "policyType": "BuiltIn",
+          "version": "1.0.1",
+          "parameters": {
+            "effect": {
+              "type": "String",
+              "defaultValue": "Deny"
+            },
+            "onlyAllowDirectFromAzure": {
+              "type": "Boolean",
+              "defaultValue": false
+            },
+            "denyPreviewModels": {
+              "type": "Boolean",
+              "defaultValue": false
+            }
+          },
+          "policyRule": {
+            "if": {
+              "field": "type",
+              "equals": "Microsoft.CognitiveServices/accounts/deployments"
+            },
+            "then": {
+              "effect": "[parameters('effect')]"
+            }
+          }
+        }
+      },
+      "/providers/microsoft.authorization/policydefinitions/aafe3651-cb78-4f68-9f81-e7e41509110f": {
+        "id": "/providers/Microsoft.Authorization/policyDefinitions/aafe3651-cb78-4f68-9f81-e7e41509110f",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "Foundry approved model publishers and assets",
+          "policyType": "BuiltIn",
+          "version": "1.0.2",
+          "parameters": {
+            "effect": {
+              "type": "String",
+              "defaultValue": "Deny"
+            },
+            "allowedPublishers": {
+              "type": "Array",
+              "defaultValue": []
+            },
+            "allowedAssetIds": {
+              "type": "Array",
+              "defaultValue": []
+            }
+          },
+          "policyRule": {
+            "if": {
+              "field": "type",
+              "equals": "Microsoft.CognitiveServices/accounts/deployments"
+            },
+            "then": {
+              "effect": "[parameters('effect')]"
+            }
+          }
+        }
+      },
+      "/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000001": {
+        "id": "/providers/Microsoft.Authorization/policyDefinitions/70000000-0000-0000-0000-000000000001",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "SYNTHETIC Restrict Azure AI and GPU resource types",
+          "parameters": {
+            "effect": {
+              "type": "String",
+              "defaultValue": "Audit"
+            }
+          },
+          "policyRule": {
+            "if": {
+              "anyOf": [
+                {
+                  "field": "type",
+                  "equals": "Microsoft.CognitiveServices/accounts"
+                },
+                {
+                  "field": "Microsoft.Compute/virtualMachines/sku.name",
+                  "like": "Standard_N*"
+                }
+              ]
+            },
+            "then": {
+              "effect": "[parameters('effect')]"
+            }
+          }
+        }
+      },
+      "/subscriptions/22222222-2222-2222-2222-222222222222/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000002": {
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/policyDefinitions/70000000-0000-0000-0000-000000000002",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "SYNTHETIC Deny public OpenAI at selected scope",
+          "policyType": "Custom",
+          "policyRule": {
+            "if": {
+              "allOf": [
+                {
+                  "field": "type",
+                  "equals": "Microsoft.CognitiveServices/accounts"
+                },
+                {
+                  "field": "kind",
+                  "equals": "OpenAI"
+                },
+                {
+                  "field": "Microsoft.CognitiveServices/accounts/publicNetworkAccess",
+                  "equals": "Enabled"
+                }
+              ]
+            },
+            "then": {
+              "effect": "Deny"
+            }
+          }
+        }
+      }
+    },
+    "states": [
+      {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.PolicyInsights/policyStates/latest/resource-one",
+        "subscriptionId": "11111111-1111-1111-1111-111111111111",
+        "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Search/searchServices/search-public",
+        "policyAssignmentId": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/deny-public-search",
+        "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3",
+        "policySetDefinitionId": "",
+        "policyDefinitionReferenceId": "",
+        "complianceState": "NonCompliant",
+        "timestamp": "2026-12-16T18:45:00Z"
+      }
+    ]
+  },
+  "cost": {
+    "budgets": {
+      "11111111-1111-1111-1111-111111111111": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Consumption/budgets/ai-monthly",
+          "name": "ai-monthly",
+          "properties": {
+            "amount": 50000,
+            "timeGrain": "Monthly",
+            "currentSpend": {
+              "amount": 42000,
+              "unit": "USD"
+            },
+            "timePeriod": {
+              "startDate": "2026-01-01T00:00:00Z",
+              "endDate": "2027-01-01T00:00:00Z"
+            },
+            "notifications": {
+              "Actual_80_Percent": {
+                "enabled": true,
+                "operator": "GreaterThanOrEqualTo",
+                "threshold": 80,
+                "thresholdType": "Actual",
+                "contactEmails": [
+                  "synthetic-ai-ops@example.invalid"
+                ],
+                "contactGroups": [
+                  "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/actionGroups/ai-ops"
+                ],
+                "contactRoles": []
+              },
+              "Forecast_100_Percent": {
+                "enabled": true,
+                "operator": "GreaterThanOrEqualTo",
+                "threshold": 100,
+                "thresholdType": "Forecasted",
+                "contactEmails": [
+                  "synthetic-ai-security@example.invalid"
+                ],
+                "contactGroups": [],
+                "contactRoles": [
+                  "Owner"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered",
+          "name": "expired-filtered",
+          "properties": {
+            "amount": 10000,
+            "timeGrain": "Monthly",
+            "currentSpend": {
+              "amount": 8000,
+              "unit": "USD"
+            },
+            "timePeriod": {
+              "startDate": "2025-01-01T00:00:00Z",
+              "endDate": "2025-12-31T23:59:59Z"
+            },
+            "filter": {
+              "tags": {
+                "name": "environment",
+                "operator": "In",
+                "values": [
+                  "synthetic"
+                ]
+              }
+            },
+            "notifications": {
+              "Actual_90_Percent": {
+                "enabled": false,
+                "operator": "GreaterThanOrEqualTo",
+                "threshold": 90,
+                "thresholdType": "Actual",
+                "contactEmails": [],
+                "contactGroups": [],
+                "contactRoles": []
+              }
+            }
+          }
+        }
+      ],
+      "22222222-2222-2222-2222-222222222222": []
+    },
+    "scheduled_actions": {
+      "11111111-1111-1111-1111-111111111111": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CostManagement/scheduledActions/daily-anomaly",
+          "name": "daily-anomaly",
+          "kind": "InsightAlert",
+          "properties": {
+            "status": "Enabled",
+            "schedule": {
+              "frequency": "Daily"
+            },
+            "notification": {
+              "to": [
+                "synthetic-ai-security@example.invalid"
+              ],
+              "subject": "Synthetic AI cost anomaly"
+            }
+          }
+        }
+      ],
+      "22222222-2222-2222-2222-222222222222": []
+    },
+    "alerts": {
+      "11111111-1111-1111-1111-111111111111": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CostManagement/alerts/budget-ai-monthly",
+          "name": "budget-ai-monthly",
+          "properties": {
+            "alertType": "Budget",
+            "status": "Active",
+            "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+            "costEntityId": "/subscriptions/11111111-1111-1111-1111-111111111111",
+            "creationTime": "2026-12-15T12:00:00Z",
+            "definition": {
+              "type": "Budget",
+              "budgetName": "ai-monthly",
+              "threshold": 80
+            }
+          }
+        }
+      ],
+      "22222222-2222-2222-2222-222222222222": null
+    }
+  },
+  "monitor": {
+    "diagnostic_settings": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Insights/diagnosticSettings/activity-export",
+          "properties": {
+            "workspaceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+            "logs": [
+              {
+                "categoryGroup": "allLogs",
+                "enabled": true
+              }
+            ]
+          }
+        }
+      ],
+      "/subscriptions/22222222-2222-2222-2222-222222222222": [
+        {
+          "id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Insights/diagnosticSettings/central-siem",
+          "properties": {
+            "workspaceId": "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-central/providers/Microsoft.OperationalInsights/workspaces/inaccessible-central",
+            "logs": [
+              {
+                "categoryGroup": "audit",
+                "enabled": true
+              }
+            ]
+          }
+        }
+      ],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public": [],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/providers/Microsoft.Insights/diagnosticSettings/security",
+          "properties": {
+            "workspaceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+            "logs": [
+              {
+                "category": "Audit",
+                "enabled": true
+              },
+              {
+                "category": "AzureOpenAIRequestUsage",
+                "enabled": true
+              }
+            ]
+          }
+        }
+      ],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project": null,
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint": [
+        {
+          "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint/providers/Microsoft.Insights/diagnosticSettings/security",
+          "properties": {
+            "workspaceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+            "logs": [
+              {
+                "category": "OperationLogs",
+                "enabled": true
+              }
+            ]
+          }
+        }
+      ],
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private": [
+        {
+          "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private/providers/Microsoft.Insights/diagnosticSettings/security",
+          "properties": {
+            "storageAccountId": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-monitor/providers/Microsoft.Storage/storageAccounts/syntheticarchive",
+            "logs": [
+              {
+                "categoryGroup": "audit",
+                "enabled": true
+              }
+            ]
+          }
+        }
+      ],
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.KeyVault/vaults/synthetic-ml-vault": []
+    },
+    "diagnostic_categories": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111": [
+        {
+          "name": "Administrative",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "Security",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        }
+      ],
+      "/subscriptions/22222222-2222-2222-2222-222222222222": [
+        {
+          "name": "Administrative",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "Security",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        }
+      ],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public": [
+        {
+          "name": "Audit",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "AzureOpenAIRequestUsage",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "RequestResponse",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "allLogs"
+            ]
+          }
+        }
+      ],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private": [
+        {
+          "name": "Audit",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "AzureOpenAIRequestUsage",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "ManagedNetwork",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "allLogs"
+            ]
+          }
+        }
+      ],
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint": [
+        {
+          "name": "OperationLogs",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        }
+      ],
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private": [
+        {
+          "name": "AmlComputeClusterEvent",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        }
+      ],
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.KeyVault/vaults/synthetic-ml-vault": [
+        {
+          "name": "AuditEvent",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        }
+      ]
+    },
+    "activity_log_alerts": {
+      "11111111-1111-1111-1111-111111111111": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/activityLogAlerts/role-change",
+          "properties": {
+            "enabled": true,
+            "condition": {
+              "allOf": [
+                {
+                  "field": "operationName",
+                  "equals": "Microsoft.Authorization/roleAssignments/write"
+                }
+              ]
+            },
+            "actions": {
+              "actionGroups": [
+                {
+                  "actionGroupId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/actionGroups/ai-ops"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "22222222-2222-2222-2222-222222222222": []
+    },
+    "scheduled_query_rules": {
+      "11111111-1111-1111-1111-111111111111": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/scheduledQueryRules/abnormal-ai-consumption",
+          "properties": {
+            "enabled": true,
+            "displayName": "SYNTHETIC abnormal AI consumption"
+          }
+        }
+      ],
+      "22222222-2222-2222-2222-222222222222": []
+    },
+    "action_groups": {
+      "11111111-1111-1111-1111-111111111111": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/actionGroups/ai-ops",
+          "properties": {
+            "enabled": true,
+            "emailReceivers": [
+              {
+                "name": "Synthetic AI Ops",
+                "emailAddress": "synthetic-ai-ops@example.invalid",
+                "status": "Enabled",
+                "useCommonAlertSchema": true
+              }
+            ]
+          }
+        }
+      ],
+      "22222222-2222-2222-2222-222222222222": []
+    },
+    "activity_events": {
+      "11111111-1111-1111-1111-111111111111": [
+        {
+          "eventTimestamp": "2026-12-15T10:00:00Z",
+          "operationName": {
+            "value": "Microsoft.Authorization/roleAssignments/write",
+            "localizedValue": "Create role assignment"
+          },
+          "status": {
+            "value": "Succeeded",
+            "localizedValue": "Succeeded"
+          },
+          "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000003",
+          "correlationId": "80000000-0000-0000-0000-000000000001"
+        },
+        {
+          "eventTimestamp": "2026-12-15T11:00:00Z",
+          "operationName": {
+            "value": "Microsoft.CognitiveServices/accounts/deployments/write",
+            "localizedValue": "Create model deployment"
+          },
+          "status": {
+            "value": "Succeeded",
+            "localizedValue": "Succeeded"
+          },
+          "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public/deployments/gpt4o-prod",
+          "correlationId": "80000000-0000-0000-0000-000000000002"
+        },
+        {
+          "eventDataId": "80000000-0000-0000-0000-000000000003",
+          "eventTimestamp": "2026-12-15T12:00:00Z",
+          "operationName": {
+            "value": "Microsoft.CognitiveServices/accounts/write",
+            "localizedValue": "Create AI account"
+          },
+          "status": {
+            "value": "Failed",
+            "localizedValue": "Failed"
+          },
+          "subStatus": {
+            "value": "RequestDisallowedByPolicy",
+            "localizedValue": "Request disallowed by policy"
+          },
+          "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/blocked-public-account",
+          "correlationId": "80000000-0000-0000-0000-000000000003",
+          "authorization": {
+            "action": "Microsoft.CognitiveServices/accounts/write"
+          }
+        },
+        {
+          "eventDataId": "80000000-0000-0000-0000-000000000004",
+          "eventTimestamp": "2026-12-15T12:15:00Z",
+          "operationName": {
+            "value": "Microsoft.CognitiveServices/accounts/write",
+            "localizedValue": "Update AI account"
+          },
+          "status": {
+            "value": "Failed",
+            "localizedValue": "Failed"
+          },
+          "subStatus": {
+            "value": "Conflict",
+            "localizedValue": "Conflict"
+          },
+          "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+          "correlationId": "80000000-0000-0000-0000-000000000004",
+          "authorization": {
+            "action": "Microsoft.CognitiveServices/accounts/write"
+          }
+        },
+        {
+          "eventDataId": "80000000-0000-0000-0000-000000000005",
+          "eventTimestamp": "2026-12-15T12:30:00Z",
+          "operationName": {
+            "value": "Microsoft.Resources/checkPolicyCompliance/read",
+            "localizedValue": "Check policy compliance"
+          },
+          "status": {
+            "value": "Failed",
+            "localizedValue": "Failed"
+          },
+          "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "correlationId": "80000000-0000-0000-0000-000000000005",
+          "authorization": {
+            "action": "Microsoft.Resources/checkPolicyCompliance/read"
+          }
+        }
+      ],
+      "22222222-2222-2222-2222-222222222222": []
+    }
+  },
+  "defender": {
+    "assessments": {
+      "11111111-1111-1111-1111-111111111111": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Security/assessments/90000000-0000-0000-0000-000000000001",
+          "properties": {
+            "displayName": "SYNTHETIC Azure OpenAI account should disable public network access",
+            "status": {
+              "code": "Unhealthy",
+              "cause": "Exposed"
+            },
+            "resourceDetails": {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+              "source": "Azure"
+            }
+          }
+        }
+      ],
+      "22222222-2222-2222-2222-222222222222": null
+    },
+    "pricings": {
+      "11111111-1111-1111-1111-111111111111": [
+        {
+          "name": "CloudPosture",
+          "properties": {
+            "pricingTier": "Standard",
+            "extensions": [
+              {
+                "name": "AgentlessVmScanning",
+                "isEnabled": "True"
+              }
+            ]
+          }
+        },
+        {
+          "name": "AI",
+          "properties": {
+            "pricingTier": "Free",
+            "subPlan": "P1",
+            "extensions": []
+          }
+        }
+      ],
+      "22222222-2222-2222-2222-222222222222": null
+    },
+    "resource_pricings": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public": [
+        {
+          "name": "AI",
+          "properties": {
+            "pricingTier": "Free",
+            "inherited": "False",
+            "enforce": "False"
+          }
+        }
+      ],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private": [
+        {
+          "name": "AI",
+          "properties": {
+            "pricingTier": "Standard",
+            "inherited": "True",
+            "enforce": "True"
+          }
+        }
+      ]
+    }
+  },
+  "sentinel": {
+    "workspaces": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "name": "security",
+        "type": "Microsoft.OperationalInsights/workspaces",
+        "location": "eastus",
+        "properties": {
+          "customerId": "c0000000-0000-0000-0000-000000000001",
+          "retentionInDays": 30
+        }
+      }
+    },
+    "routes": [
+      {
+        "source_id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+        "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Insights/diagnosticSettings/activity-export"
+      },
+      {
+        "source_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+        "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/providers/Microsoft.Insights/diagnosticSettings/security"
+      },
+      {
+        "source_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+        "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint/providers/Microsoft.Insights/diagnosticSettings/security"
+      },
+      {
+        "source_id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+        "workspace_id": "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-central/providers/Microsoft.OperationalInsights/workspaces/inaccessible-central",
+        "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Insights/diagnosticSettings/central-siem"
+      }
+    ],
+    "onboarding": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/onboardingStates/default",
+          "name": "default",
+          "properties": {
+            "customerManagedKey": false
+          }
+        }
+      ]
+    },
+    "data_connectors": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/dataConnectors/azure-activity",
+          "name": "azure-activity",
+          "kind": "AzureActivity",
+          "properties": {}
+        },
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/dataConnectors/entra",
+          "name": "entra",
+          "kind": "AzureActiveDirectory",
+          "properties": {
+            "dataTypes": {
+              "alerts": {
+                "state": "Enabled"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "alert_rules": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/healthy-role-rule",
+          "name": "healthy-role-rule",
+          "kind": "Scheduled",
+          "properties": {
+            "displayName": "SYNTHETIC Privileged role changes",
+            "enabled": true,
+            "queryFrequency": "PT5M",
+            "queryPeriod": "PT10M",
+            "suppressionEnabled": false,
+            "incidentConfiguration": {
+              "createIncident": true
+            }
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/lookback-gap-rule",
+          "name": "lookback-gap-rule",
+          "kind": "Scheduled",
+          "properties": {
+            "displayName": "SYNTHETIC AI deployment changes with a lookback gap",
+            "enabled": true,
+            "queryFrequency": "PT5M",
+            "queryPeriod": "PT3M",
+            "suppressionEnabled": true,
+            "suppressionDuration": "PT1H",
+            "incidentConfiguration": {
+              "createIncident": true
+            }
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/disabled-cost-rule",
+          "name": "disabled-cost-rule",
+          "kind": "Scheduled",
+          "properties": {
+            "displayName": "SYNTHETIC Abnormal AI cost",
+            "enabled": false,
+            "queryFrequency": "PT15M",
+            "queryPeriod": "PT20M",
+            "suppressionEnabled": false,
+            "incidentConfiguration": {
+              "createIncident": true
+            }
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/nrt-failed-rule",
+          "name": "nrt-failed-rule",
+          "kind": "NRT",
+          "properties": {
+            "displayName": "SYNTHETIC NRT risky identity",
+            "enabled": true,
+            "incidentConfiguration": {
+              "createIncident": true
+            }
+          }
+        }
+      ]
+    },
+    "tables": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "name": "AzureDiagnostics",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30
+          }
+        },
+        {
+          "name": "AzureActivity",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 90
+          }
+        },
+        {
+          "name": "SigninLogs",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30
+          }
+        },
+        {
+          "name": "AuditLogs",
+          "properties": {
+            "plan": "Basic",
+            "retentionInDays": 7
+          }
+        },
+        {
+          "name": "SentinelHealth",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30
+          }
+        },
+        {
+          "name": "SecurityAlert",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 90
+          }
+        }
+      ]
+    },
+    "ingestion": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "SourceTable": "AzureDiagnostics",
+          "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+          "EventCategory": "Audit",
+          "EventCount": 120,
+          "LastEvent": "2026-12-16T18:35:00Z",
+          "LastArrival": "2026-12-16T18:37:00Z"
+        },
+        {
+          "SourceTable": "AzureActivity",
+          "SourceResourceId": "",
+          "EventCategory": "Administrative",
+          "EventCount": 85,
+          "LastEvent": "2026-12-16T18:39:00Z",
+          "LastArrival": "2026-12-16T18:40:00Z"
+        },
+        {
+          "SourceTable": "SigninLogs",
+          "SourceResourceId": "",
+          "EventCategory": "",
+          "EventCount": 40,
+          "LastEvent": "2026-12-16T18:38:00Z",
+          "LastArrival": "2026-12-16T18:41:00Z"
+        }
+      ]
+    },
+    "health": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "ResourceType": "Analytics Rule",
+          "ResourceKind": "Scheduled",
+          "ResourceName": "healthy-role-rule",
+          "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/healthy-role-rule",
+          "Operation": "Scheduled query execution",
+          "EventCount": 288,
+          "FailureCount": 0,
+          "LastEvent": "2026-12-16T18:40:00Z",
+          "LastFailure": null
+        },
+        {
+          "ResourceType": "Analytics Rule",
+          "ResourceKind": "NRT",
+          "ResourceName": "nrt-failed-rule",
+          "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/nrt-failed-rule",
+          "Operation": "NRT query execution",
+          "EventCount": 20,
+          "FailureCount": 2,
+          "LastEvent": "2026-12-16T18:40:00Z",
+          "LastFailure": "2026-12-16T18:30:00Z"
+        },
+        {
+          "ResourceType": "Data Connector",
+          "ResourceKind": "AzureActivity",
+          "ResourceName": "azure-activity",
+          "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/dataConnectors/azure-activity",
+          "Operation": "Data fetch",
+          "EventCount": 24,
+          "FailureCount": 0,
+          "LastEvent": "2026-12-16T18:30:00Z",
+          "LastFailure": null
+        }
+      ]
+    }
+  },
+  "ai_details": {
+    "deployments": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public/deployments/gpt4o-prod",
+          "name": "gpt4o-prod",
+          "type": "Microsoft.CognitiveServices/accounts/deployments",
+          "sku": {
+            "name": "GlobalStandard",
+            "capacity": 20
+          },
+          "properties": {
+            "model": {
+              "format": "OpenAI",
+              "name": "gpt-4o",
+              "version": "2024-11-20"
+            },
+            "raiPolicyName": "WeakPolicy",
+            "provisioningState": "Succeeded"
+          }
+        }
+      ],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private": []
+    },
+    "rai_policies": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public/raiPolicies/WeakPolicy",
+          "name": "WeakPolicy",
+          "properties": {
+            "basePolicyName": "Microsoft.Default",
+            "contentFilters": [
+              {
+                "name": "hate",
+                "source": "Prompt",
+                "enabled": true,
+                "blocking": false,
+                "severityThreshold": "High"
+              },
+              {
+                "name": "jailbreak",
+                "source": "Prompt",
+                "enabled": false,
+                "blocking": false
+              }
+            ]
+          }
+        }
+      ],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private": []
+    }
+  },
+  "graph": {
+    "conditional_access": [
+      {
+        "id": "a0000000-0000-0000-0000-000000000001",
+        "displayName": "SYNTHETIC Require MFA for privileged users except emergency account",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [
+              "50000000-0000-0000-0000-000000000001"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ]
+          }
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ]
+        }
+      }
+    ],
+    "risky_users": [
+      {
+        "id": "50000000-0000-0000-0000-000000000001",
+        "userDisplayName": "SYNTHETIC Emergency Owner",
+        "userPrincipalName": "synthetic-emergency@example.invalid",
+        "riskLevel": "high",
+        "riskState": "atRisk",
+        "riskDetail": "adminConfirmedUserCompromised"
+      }
+    ],
+    "objects": {
+      "50000000-0000-0000-0000-000000000001": {
+        "id": "50000000-0000-0000-0000-000000000001",
+        "displayName": "SYNTHETIC Emergency Owner",
+        "userPrincipalName": "synthetic-emergency@example.invalid"
+      }
+    },
+    "sign_ins": [
+      {
+        "id": "b0000000-0000-0000-0000-000000000001",
+        "createdDateTime": "2026-12-15T08:30:00Z",
+        "userId": "50000000-0000-0000-0000-000000000001",
+        "userPrincipalName": "synthetic-emergency@example.invalid",
+        "appDisplayName": "Azure Portal",
+        "conditionalAccessStatus": "notApplied",
+        "riskLevelDuringSignIn": "high",
+        "riskState": "atRisk",
+        "status": {
+          "errorCode": 0
+        },
+        "appliedConditionalAccessPolicies": []
+      },
+      {
+        "id": "b0000000-0000-0000-0000-000000000002",
+        "createdDateTime": "2026-12-15T09:00:00Z",
+        "userId": "50000000-0000-0000-0000-000000000001",
+        "userPrincipalName": "synthetic-emergency@example.invalid",
+        "appDisplayName": "Azure Portal",
+        "conditionalAccessStatus": "failure",
+        "riskLevelDuringSignIn": "high",
+        "riskState": "atRisk",
+        "status": {
+          "errorCode": 53003
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "displayName": "SYNTHETIC Require compliant device",
+            "enforcedGrantControls": [
+              "CompliantDevice"
+            ],
+            "result": "failure"
+          }
+        ]
+      }
+    ],
+    "registrations": [
+      {
+        "id": "50000000-0000-0000-0000-000000000001",
+        "userDisplayName": "SYNTHETIC Emergency Owner",
+        "isMfaRegistered": true,
+        "isMfaCapable": true,
+        "methodsRegistered": [
+          "microsoftAuthenticatorPush"
+        ]
+      }
+    ]
+  },
+  "sources": [
+    {
+      "component": "AI Resource Inventory",
+      "scope": "11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 8,
+      "page_count": 2,
+      "error": null
+    },
+    {
+      "component": "RBAC Assignments",
+      "scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+      "method": "GET",
+      "url": "https://management.azure.com/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&%24filter=atScope%28%29",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 3,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Defender for Cloud Assessments",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+      "method": "GET",
+      "url": "https://management.azure.com/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Security/assessments?api-version=2020-01-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": false,
+      "item_count": 0,
+      "page_count": 1,
+      "error": "Synthetic HTTP 403: Defender assessment read permission unavailable"
+    },
+    {
+      "component": "Graph Group Membership",
+      "scope": "50000000-0000-0000-0000-000000000002",
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/groups/50000000-0000-0000-0000-000000000002/transitiveMembers",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": false,
+      "item_count": 0,
+      "page_count": 1,
+      "error": "Synthetic Directory.Read.All permission unavailable"
+    }
+  ],
+  "coverage_gaps": [
+    {
+      "component": "Defender for Cloud Assessments",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+      "reason": "Synthetic HTTP 403: Defender assessment read permission unavailable",
+      "error_code": "AuthorizationFailed",
+      "http_status": 403,
+      "status": "UNKNOWN",
+      "collected_at": "2026-12-16T18:45:00Z"
+    },
+    {
+      "component": "Graph Group Membership",
+      "scope": "50000000-0000-0000-0000-000000000002",
+      "reason": "Synthetic Directory.Read.All permission unavailable; nested group members and their effective privileged access cannot be resolved.",
+      "error_code": "Authorization_RequestDenied",
+      "http_status": 403,
+      "status": "UNKNOWN",
+      "collected_at": "2026-12-16T18:45:00Z"
+    },
+    {
+      "component": "Azure Policy States",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+      "reason": "Synthetic page 2 authorization failure after earlier policy-state rows were retained.",
+      "error_code": "AuthorizationFailed",
+      "http_status": 403,
+      "status": "UNKNOWN",
+      "collected_at": "2026-12-16T18:45:00Z"
+    }
+  ]
+}

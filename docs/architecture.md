@@ -1,0 +1,78 @@
+# Architecture
+
+## System boundary
+
+AIxSec is a read-only management-plane and aggregate-telemetry scanner. It accepts the current Azure CLI identity, discovers the active cloud and tenant, collects permitted metadata, evaluates explicit controls, and writes local reports.
+
+It does not own Azure remediation, identity governance, SIEM operations, incident response, model deployment, application testing, or content inspection.
+
+## Components
+
+| Component | Responsibility |
+|---|---|
+| `aixsec.collection.safety` | Allowlist Azure CLI commands, HTTP methods/paths, trusted hosts, pagination hosts, and aggregate KQL |
+| `aixsec.collection.transport` | Azure CLI token acquisition, cloud endpoints, timeouts, Retry-After-aware retries, ARM/Graph paging, Resource Graph skip tokens, Log Analytics aggregate query decoding |
+| `aixsec.collection.azure` | Subscription/resource/RBAC/PIM/Policy/cost/Monitor/Defender/AI/Sentinel/Graph collection with per-scope errors and source manifests |
+| `aixsec.assessment.evaluate` | Evidence-labeled control states, cross-control correlation, explicit automation boundaries, and advice-only recommendations |
+| `aixsec.assessment.models` | Evidence, finding, coverage, and report contracts |
+| `aixsec.reporting` | Interactive offline HTML plus JSON, CSV, and ZIP output |
+| `aixsec.cli` | Minimal-input Cloud Shell UX and offline fixture/demo mode |
+
+## Data flow
+
+```text
+Azure CLI context
+  -> cloud/tenant/subscription discovery
+  -> read-only ARM / Microsoft Graph / Log Analytics calls
+  -> raw snapshot + source manifest + coverage gaps
+  -> deterministic evaluators
+  -> OBSERVED / INFERRED findings
+  -> local HTML / JSON / CSV / ZIP
+```
+
+## Invariants
+
+1. No Azure configuration mutation is allowed.
+2. The active Azure CLI subscription and tenant are not changed.
+3. No secret/key values, prompts, documents, model responses, or telemetry payloads are collected.
+4. Missing permission, license, table, retention, health telemetry, provider, or pagination evidence cannot become `PASS`.
+5. Every finding has labeled evidence.
+6. A private endpoint does not imply isolation while public access remains enabled.
+7. MFA registration does not imply MFA enforcement.
+8. Defender plan registration does not imply protection or healthy detections.
+9. A configured diagnostic route does not imply ingestion; shared-workspace data from another source is not credited.
+10. A healthy Sentinel rule does not imply useful detection if relevant source data is absent.
+11. Saved Sentinel KQL is excluded; only aggregate built-in queries run.
+12. Linked resources are associations, not proof of exclusive ownership or use.
+
+## Failure and partial-result behavior
+
+Each source records method, sanitized URL, scope, time, item/page count, and completeness. HTTP errors become coverage gaps. Pagination loops, Resource Graph truncation without a skip token, inaccessible central workspaces, absent `SentinelHealth`, and Log Analytics query failures mark the scan partial.
+
+The report remains useful when some collectors fail, but absent findings must not be interpreted as safe until every relevant gap is reviewed.
+
+Successful earlier pages are retained when a later page is denied, throttled, malformed, repeated, or unsafe. The source and coverage manifests mark the collection partial; first-page failures remain distinct errors.
+
+Explicit subscription selection is enforced inside the collector. It skips tenant-wide management-group reads, blocks external workspace queries, and continues every accessible selected scope independently. Default discovery compares Azure CLI and ARM visibility; no visible subscriptions produces a coverage-only report rather than a false empty-tenant success.
+
+## Architectural decisions
+
+### Standard library plus Azure CLI credentials
+
+This avoids mandatory package installation in Cloud Shell and keeps authentication within the user's existing Azure CLI session.
+
+### Direct HTTPS instead of `az rest`
+
+Direct `urllib` requests expose HTTP status and `Retry-After`, allow strict host validation, and support deterministic paging while tokens remain in memory.
+
+### Snapshot/evaluator separation
+
+Collectors preserve observed evidence and errors. Evaluators are deterministic and work identically against live snapshots and synthetic fixtures, enabling offline regression coverage.
+
+### Aggregate-only Log Analytics
+
+Queries return counts and last event/arrival timestamps by table/source/category. They never return event bodies, identities from event content, prompts, model output, or saved rule KQL.
+
+### Decision dashboard
+
+The report serializes canonical subscription labels, per-budget and per-principal decision records, control/subscription summaries, a coverage matrix, and CAF Landing Zone evidence alignment. Operators can act without treating passing observations as a score or expanding raw evidence by default.

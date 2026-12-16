@@ -1,0 +1,159 @@
+import unittest
+
+from aixsec.assessment.access import build_access_events
+
+
+SUBSCRIPTION_ID = "11111111-1111-1111-1111-111111111111"
+
+
+def _activity(status, *, sub_status=None, operation="Contoso/widgets/write"):
+    item = {
+        "eventDataId": f"event-{status}-{sub_status}",
+        "eventTimestamp": "2026-12-16T00:00:00Z",
+        "operationName": {"value": operation, "localizedValue": "Localized operation"},
+        "status": {"value": status, "localizedValue": "Denied"},
+        "resourceId": f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/rg-one",
+        "correlationId": "correlation-one",
+        "authorization": {"action": operation},
+    }
+    if sub_status is not None:
+        item["subStatus"] = {
+            "value": sub_status,
+            "localizedValue": "Localized denial text",
+        }
+    return item
+
+
+class AccessEvidenceTests(unittest.TestCase):
+    def test_coverage_failures_are_classified_without_blanket_permission_advice(self):
+        snapshot = {
+            "coverage_gaps": [
+                {
+                    "component": "Graph sign-ins",
+                    "scope": "/tenants/current",
+                    "error_code": "GRAPH_SKIPPED",
+                    "reason": "Skipped by operator",
+                },
+                {
+                    "component": "Azure Policy Assignments",
+                    "scope": f"/subscriptions/{SUBSCRIPTION_ID}",
+                    "error_code": "Forbidden",
+                    "http_status": 403,
+                    "reason": "Forbidden",
+                },
+                {
+                    "component": "Azure Activity Log",
+                    "scope": f"/subscriptions/{SUBSCRIPTION_ID}",
+                    "error_code": "AuthorizationFailed",
+                    "http_status": 403,
+                    "reason": "page 2 failed after rows were retained",
+                },
+                {
+                    "component": "Azure Resource Graph",
+                    "scope": f"/subscriptions/{SUBSCRIPTION_ID}",
+                    "error_code": "TooManyRequests",
+                    "http_status": 429,
+                    "reason": "Retry later",
+                },
+            ]
+        }
+        events = build_access_events(snapshot)
+        by_code = {item["error_code"]: item for item in events}
+        self.assertEqual("OUT_OF_SCOPE", by_code["GRAPH_SKIPPED"]["category"])
+        self.assertIn("No permission change", by_code["GRAPH_SKIPPED"]["safe_next_step"])
+        self.assertEqual("FORBIDDEN_AMBIGUOUS", by_code["Forbidden"]["category"])
+        self.assertFalse(by_code["Forbidden"]["explicit_denial"])
+        self.assertEqual(
+            "PARTIAL_READ",
+            by_code["AuthorizationFailed"]["category"],
+        )
+        self.assertEqual("THROTTLED", by_code["TooManyRequests"]["category"])
+        self.assertIn("Retry", by_code["TooManyRequests"]["safe_next_step"])
+
+    def test_only_structured_activity_denials_count(self):
+        snapshot = {
+            "monitor": {
+                "activity_events": {
+                    SUBSCRIPTION_ID: [
+                        _activity("Failed"),
+                        _activity("Failed", sub_status="Conflict"),
+                        _activity("Failed", sub_status="Internal Server Error"),
+                        _activity("Forbidden"),
+                        _activity("Denied"),
+                        _activity("Failed", sub_status="AuthorizationFailed"),
+                        _activity("Failed", sub_status="RequestDisallowedByPolicy"),
+                        _activity(
+                            "Failed",
+                            operation="Microsoft.Resources/checkPolicyCompliance/read",
+                        ),
+                        _activity("Succeeded"),
+                    ]
+                }
+            }
+        }
+        events = build_access_events(snapshot)
+        explicit = [item for item in events if item["explicit_denial"]]
+        categories = [item["category"] for item in events]
+        self.assertEqual(3, len(explicit))
+        self.assertIn("OBSERVED_AUTHORIZATION_DENIAL", categories)
+        self.assertIn("POLICY_DENIAL_OBSERVED", categories)
+        self.assertIn("POLICY_EVALUATION_FAILURE", categories)
+        self.assertIn("OPERATION_FAILURE_AMBIGUOUS", categories)
+        self.assertIn("OPERATION_TRANSIENT", categories)
+        self.assertIn("FORBIDDEN_AMBIGUOUS", categories)
+        self.assertEqual(8, len(events))
+
+    def test_invariant_value_wins_over_localized_text(self):
+        snapshot = {
+            "monitor": {
+                "activity_events": {
+                    SUBSCRIPTION_ID: [
+                        {
+                            **_activity("Succeeded"),
+                            "status": {
+                                "value": "Succeeded",
+                                "localizedValue": "Denied",
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        self.assertEqual([], build_access_events(snapshot))
+
+    def test_conditional_access_requires_53003_and_enforced_failure(self):
+        base = {
+            "id": "sign-in-one",
+            "createdDateTime": "2026-12-16T00:00:00Z",
+            "userId": "user-one",
+            "userPrincipalName": "user@example.invalid",
+            "appDisplayName": "Synthetic app",
+            "status": {"errorCode": 53003},
+        }
+        snapshot = {
+            "graph": {
+                "sign_ins": [
+                    {**base, "conditionalAccessStatus": "failure"},
+                    {
+                        **base,
+                        "id": "report-only",
+                        "conditionalAccessStatus": "reportOnlyFailure",
+                    },
+                    {
+                        **base,
+                        "id": "other-code",
+                        "conditionalAccessStatus": "failure",
+                        "status": {"errorCode": 50126},
+                    },
+                ]
+            }
+        }
+        events = build_access_events(snapshot)
+        self.assertEqual(1, len(events))
+        self.assertEqual("CONDITIONAL_ACCESS_DENIED", events[0]["category"])
+        self.assertIsNone(events[0]["correlation_id"])
+        self.assertTrue(events[0]["explicit_denial"])
+
+
+if __name__ == "__main__":
+    unittest.main()

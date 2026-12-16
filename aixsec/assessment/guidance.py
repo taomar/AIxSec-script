@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+
+def least_privilege_read(component: str) -> str:
+    lowered = component.lower()
+    if "graph" in lowered:
+        return "The specific Microsoft Graph read scope documented for the requested check."
+    if "log analytics" in lowered or "sentinel" in lowered:
+        return "Log Analytics Reader and Microsoft.SecurityInsights read at the named workspace."
+    if "pim" in lowered or "rbac" in lowered or "role" in lowered:
+        return "Microsoft.Authorization role/PIM read operations at the named scope."
+    if "policy" in lowered:
+        return "Azure Policy assignment, definition, exemption, and state read operations."
+    if "cost" in lowered or "budget" in lowered:
+        return "Cost Management budget, alert, or scheduled-action read at the named scope."
+    if "defender" in lowered:
+        return "Microsoft.Security pricing and assessment read operations."
+    if "diagnostic" in lowered or "monitor" in lowered or "activity" in lowered:
+        return "Azure Monitor diagnostic, alert, action-group, or Activity Log read operations."
+    if "management group" in lowered:
+        return "Management-group read only when tenant-wide scope is intentionally requested."
+    if "inventory" in lowered or "resource" in lowered:
+        return "Azure Resource Graph and resource read access for the named subscription."
+    return "The provider-specific read operation at the named scope."
+
+
+def access_guidance(component: str, category: str) -> dict[str, str]:
+    lowered = component.lower()
+    if category == "OUT_OF_SCOPE":
+        return {
+            "portal_path": "Review the scan scope and the named relationship in the report.",
+            "safe_next_step": "No permission change is implied. Expand scope only when explicitly intended.",
+        }
+    if category in {"THROTTLED", "TRANSIENT"}:
+        return {
+            "portal_path": "Azure service health / Activity log for the named provider and scope.",
+            "safe_next_step": "Retry the same read later with Retry-After; do not broaden permissions.",
+        }
+    if category == "AUTHENTICATION_REQUIRED":
+        return {
+            "portal_path": "Azure CLI active account or the configured Microsoft identity session.",
+            "safe_next_step": "Refresh the intended login, verify tenant/subscription, and rerun without choosing another identity.",
+        }
+    if "graph" in lowered or "conditional" in lowered:
+        return {
+            "portal_path": "Microsoft Entra admin center > Monitoring & health / Protection",
+            "safe_next_step": "Verify the documented Graph scope and supported delegated role; do not grant tenant-wide admin by default.",
+        }
+    if "pim" in lowered or "rbac" in lowered or "role" in lowered:
+        return {
+            "portal_path": "Azure portal > named scope > Access control (IAM); Microsoft Entra ID > PIM",
+            "safe_next_step": "Confirm the minimum role-assignment/PIM read operation at the exact scope.",
+        }
+    if "policy" in lowered:
+        return {
+            "portal_path": "Azure portal > Policy > Assignments / Compliance; Azure Monitor > Activity log",
+            "safe_next_step": "Inspect the exact assignment, definition/member, effect, exemption, and policy state.",
+        }
+    if "sentinel" in lowered or "log analytics" in lowered or "diagnostic" in lowered:
+        return {
+            "portal_path": "Azure portal > named workspace/resource > Access control / Diagnostic settings / Logs",
+            "safe_next_step": "Verify workspace/resource read access and source-specific routing without enabling sensitive payload logging.",
+        }
+    return {
+        "portal_path": "Azure portal > named subscription/resource > Access control and Activity log",
+        "safe_next_step": "Verify the provider's least-privilege read operation at the exact scope.",
+    }
