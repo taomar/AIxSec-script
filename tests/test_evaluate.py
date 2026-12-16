@@ -1,8 +1,20 @@
+import copy
 import unittest
 from pathlib import Path
 
+from aixsec.assessment.evaluate import (
+    _attach_inventory_findings,
+    _build_inventory,
+)
+from aixsec.assessment.models import _report_summary
 from aixsec.evaluate import evaluate_snapshot
-from aixsec.models import ControlStatus, EvidenceKind
+from aixsec.models import (
+    ControlStatus,
+    Evidence,
+    EvidenceKind,
+    Finding,
+    Severity,
+)
 from aixsec.scanner import load_fixture
 
 
@@ -41,6 +53,474 @@ class EvaluateTests(unittest.TestCase):
         ]
         self.assertEqual(1, len(matches))
         self.assertEqual(ControlStatus.FAIL, matches[0].status)
+
+    def test_apim_gateway_ingress_and_relationships_stay_separate(self) -> None:
+        payload = self.report.to_dict()
+        public_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/"
+            "service/ai-public-gateway"
+        )
+        private_id = (
+            "/subscriptions/22222222-2222-2222-2222-222222222222/"
+            "resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/"
+            "service/private-gateway"
+        )
+        internal_id = (
+            "/subscriptions/22222222-2222-2222-2222-222222222222/"
+            "resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/"
+            "service/internal-gateway"
+        )
+        public_resource = next(
+            item
+            for item in payload["inventory"]
+            if item["id"] == public_id
+        )
+        private_resource = next(
+            item
+            for item in payload["inventory"]
+            if item["id"] == private_id
+        )
+        internal_resource = next(
+            item
+            for item in payload["inventory"]
+            if item["id"] == internal_id
+        )
+        self.assertEqual("API Management", public_resource["resource_family"])
+        self.assertEqual(
+            "DIRECT_AI_BACKEND_OBSERVED",
+            public_resource["ai_gateway_relationship"]["relationship_state"],
+        )
+        self.assertEqual(
+            "PUBLIC_ENDPOINT_CONFIGURED",
+            public_resource["apim_network"]["effective_gateway_posture"],
+        )
+        self.assertEqual(
+            "PRIVATE_ENDPOINT_ONLY_INGRESS",
+            private_resource["apim_network"]["effective_gateway_posture"],
+        )
+        self.assertEqual(
+            1,
+            private_resource["apim_network"][
+                "nested_approved_gateway_connection_count"
+            ],
+        )
+        self.assertEqual(
+            1,
+            private_resource["apim_network"][
+                "effective_approved_private_endpoint_count"
+            ],
+        )
+        self.assertEqual(
+            1,
+            private_resource["apim_network"][
+                "approved_private_endpoint_resource_count"
+            ],
+        )
+        self.assertEqual(
+            "INTERNAL_VNET_PUBLIC_SETTING_UNRESOLVED",
+            internal_resource["apim_network"]["effective_gateway_posture"],
+        )
+        public_ingress = next(
+            item
+            for item in payload["findings"]
+            if item["finding_id"].startswith("apim-ingress-")
+            and item["resource_id"] == public_id
+        )
+        private_ingress = next(
+            item
+            for item in payload["findings"]
+            if item["finding_id"].startswith("apim-ingress-")
+            and item["resource_id"] == private_id
+        )
+        internal_ingress = next(
+            item
+            for item in payload["findings"]
+            if item["finding_id"].startswith("apim-ingress-")
+            and item["resource_id"] == internal_id
+        )
+        relationship = next(
+            item
+            for item in payload["findings"]
+            if item["finding_id"].startswith("apim-ai-relationship-")
+            and item["resource_id"] == public_id
+        )
+        internal_relationship = next(
+            item
+            for item in payload["findings"]
+            if item["finding_id"].startswith("apim-ai-relationship-")
+            and item["resource_id"] == internal_id
+        )
+        self.assertEqual("REVIEW", public_ingress["status"])
+        self.assertEqual("HIGH", public_ingress["severity"])
+        self.assertEqual("PASS", private_ingress["status"])
+        self.assertEqual("REVIEW", internal_ingress["status"])
+        self.assertEqual("UNKNOWN", internal_relationship["status"])
+        evidence = relationship["evidence"][0]["data"]
+        self.assertEqual(
+            "Disabled",
+            evidence["matched_backend_network_posture"][0][
+                "public_network_access"
+            ],
+        )
+        self.assertNotIn("serviceUrl", str(evidence))
+        inventory_coverage = next(
+            item
+            for item in payload["coverage_matrix"]
+            if item["subscription_id"]
+            == "22222222-2222-2222-2222-222222222222"
+            and item["control"] == "Inventory"
+        )
+        self.assertEqual("PARTIAL", inventory_coverage["state"])
+
+    def test_disabled_apim_with_pending_private_path_is_review(self) -> None:
+        snapshot = load_fixture(FIXTURE)
+        resource = next(
+            item
+            for item in snapshot["resources"]
+            if item.get("name") == "private-gateway"
+        )
+        resource["properties"]["virtualNetworkType"] = "None"
+        resource["properties"]["privateEndpointConnections"][0]["properties"][
+            "privateLinkServiceConnectionState"
+        ]["status"] = "Pending"
+        private_endpoint = next(
+            item
+            for item in snapshot["resources"]
+            if item.get("name") == "apim-gateway-pe"
+        )
+        private_endpoint["properties"]["privateLinkServiceConnections"][0][
+            "properties"
+        ]["privateLinkServiceConnectionState"]["status"] = "Pending"
+        payload = evaluate_snapshot(snapshot).to_dict()
+        inventory = next(
+            item
+            for item in payload["inventory"]
+            if item.get("name") == "private-gateway"
+        )
+        finding = next(
+            item
+            for item in payload["findings"]
+            if item["finding_id"].startswith("apim-ingress-")
+            and item["resource_id"] == inventory["id"]
+        )
+        self.assertEqual(
+            "PUBLIC_DISABLED_PRIVATE_PATH_UNVERIFIED",
+            inventory["apim_network"]["effective_gateway_posture"],
+        )
+        self.assertEqual(
+            2,
+            inventory["apim_network"]["gateway_connection_state_counts"][
+                "pending"
+            ],
+        )
+        self.assertEqual(
+            1,
+            inventory["apim_network"][
+                "nested_gateway_connection_state_counts"
+            ]["pending"],
+        )
+        self.assertEqual(
+            1,
+            inventory["apim_network"][
+                "private_endpoint_resource_state_counts"
+            ]["pending"],
+        )
+        self.assertEqual(
+            1,
+            inventory["apim_network"][
+                "effective_gateway_connection_state_counts"
+            ]["pending"],
+        )
+        self.assertEqual("REVIEW", finding["status"])
+
+        private_endpoint["properties"]["privateLinkServiceConnections"][0][
+            "properties"
+        ]["privateLinkServiceConnectionState"]["status"] = "Approved"
+        contradictory_payload = evaluate_snapshot(snapshot).to_dict()
+        contradictory_inventory = next(
+            item
+            for item in contradictory_payload["inventory"]
+            if item.get("name") == "private-gateway"
+        )
+        self.assertEqual(
+            1,
+            contradictory_inventory["apim_network"][
+                "gateway_connection_conflict_count"
+            ],
+        )
+        self.assertEqual(
+            0,
+            contradictory_inventory["apim_network"][
+                "effective_approved_private_endpoint_count"
+            ],
+        )
+        self.assertEqual(
+            "PUBLIC_DISABLED_PRIVATE_PATH_UNVERIFIED",
+            contradictory_inventory["apim_network"][
+                "effective_gateway_posture"
+            ],
+        )
+
+        resource["properties"]["privateEndpointConnections"][0]["properties"][
+            "privateLinkServiceConnectionState"
+        ]["status"] = "Approved"
+        resource["properties"]["virtualNetworkType"] = "Internal"
+        conflicting_payload = evaluate_snapshot(snapshot).to_dict()
+        conflicting_inventory = next(
+            item
+            for item in conflicting_payload["inventory"]
+            if item.get("name") == "private-gateway"
+        )
+        conflicting_finding = next(
+            item
+            for item in conflicting_payload["findings"]
+            if item["finding_id"].startswith("apim-ingress-")
+            and item["resource_id"] == conflicting_inventory["id"]
+        )
+        self.assertEqual(
+            "CONFLICTING_CLASSIC_VNET_AND_PRIVATE_ENDPOINT",
+            conflicting_inventory["apim_network"][
+                "effective_gateway_posture"
+            ],
+        )
+        self.assertEqual("REVIEW", conflicting_finding["status"])
+
+        resource["properties"]["virtualNetworkType"] = "None"
+        resource["sku"] = {}
+        unknown_tier_payload = evaluate_snapshot(snapshot).to_dict()
+        unknown_tier_inventory = next(
+            item
+            for item in unknown_tier_payload["inventory"]
+            if item.get("name") == "private-gateway"
+        )
+        unknown_tier_finding = next(
+            item
+            for item in unknown_tier_payload["findings"]
+            if item["finding_id"].startswith("apim-ingress-")
+            and item["resource_id"] == unknown_tier_inventory["id"]
+        )
+        self.assertEqual(
+            "PRIVATE_ENDPOINT_TIER_UNVERIFIED",
+            unknown_tier_inventory["apim_network"][
+                "effective_gateway_posture"
+            ],
+        )
+        self.assertEqual("UNKNOWN", unknown_tier_finding["status"])
+
+        resource["sku"] = {"name": "Premium"}
+        resource["properties"].pop("virtualNetworkType", None)
+        missing_mode_payload = evaluate_snapshot(snapshot).to_dict()
+        missing_mode_inventory = next(
+            item
+            for item in missing_mode_payload["inventory"]
+            if item.get("name") == "private-gateway"
+        )
+        missing_mode_finding = next(
+            item
+            for item in missing_mode_payload["findings"]
+            if item["finding_id"].startswith("apim-ingress-")
+            and item["resource_id"] == missing_mode_inventory["id"]
+        )
+        self.assertEqual(
+            "PRIVATE_ENDPOINT_MODE_UNVERIFIED",
+            missing_mode_inventory["apim_network"][
+                "effective_gateway_posture"
+            ],
+        )
+        self.assertEqual("UNKNOWN", missing_mode_finding["status"])
+
+        resource["sku"] = {"name": "Standard"}
+        resource["properties"]["virtualNetworkType"] = "Internal"
+        unsupported_mode_payload = evaluate_snapshot(snapshot).to_dict()
+        unsupported_mode_inventory = next(
+            item
+            for item in unsupported_mode_payload["inventory"]
+            if item.get("name") == "private-gateway"
+        )
+        unsupported_mode_finding = next(
+            item
+            for item in unsupported_mode_payload["findings"]
+            if item["finding_id"].startswith("apim-ingress-")
+            and item["resource_id"] == unsupported_mode_inventory["id"]
+        )
+        self.assertEqual(
+            "PRIVATE_ENDPOINT_MODE_UNVERIFIED",
+            unsupported_mode_inventory["apim_network"][
+                "effective_gateway_posture"
+            ],
+        )
+        self.assertEqual("UNKNOWN", unsupported_mode_finding["status"])
+
+        resource["sku"] = {"name": "StandardV2"}
+        resource["properties"]["virtualNetworkType"] = "External"
+        v2_payload = evaluate_snapshot(snapshot).to_dict()
+        v2_inventory = next(
+            item
+            for item in v2_payload["inventory"]
+            if item.get("name") == "private-gateway"
+        )
+        v2_finding = next(
+            item
+            for item in v2_payload["findings"]
+            if item["finding_id"].startswith("apim-ingress-")
+            and item["resource_id"] == v2_inventory["id"]
+        )
+        self.assertEqual(
+            "PRIVATE_ENDPOINT_WITH_V2_OUTBOUND_INTEGRATION",
+            v2_inventory["apim_network"]["effective_gateway_posture"],
+        )
+        self.assertTrue(
+            v2_inventory["apim_network"][
+                "v2_outbound_integration_supported"
+            ]
+        )
+        self.assertEqual("PASS", v2_finding["status"])
+
+    def test_direct_apim_state_requires_retained_inventory_match(self) -> None:
+        snapshot = load_fixture(FIXTURE)
+        relationship = next(
+            value
+            for key, value in snapshot["apim"]["relationships"].items()
+            if key.endswith("/ai-public-gateway")
+        )
+        relationship["matched_resource_ids"] = [
+            "/subscriptions/111/resourceGroups/missing/providers/"
+            "Microsoft.CognitiveServices/accounts/not-in-inventory"
+        ]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        inventory = next(
+            item
+            for item in payload["inventory"]
+            if item.get("name") == "ai-public-gateway"
+        )
+        finding = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "AI gateway relationship"
+            and item["resource_id"] == inventory["id"]
+        )
+        self.assertEqual(
+            "UNRESOLVED_MATCHED_RESOURCE_MISSING",
+            inventory["ai_gateway_relationship"]["relationship_state"],
+        )
+        self.assertEqual([], inventory["ai_gateway_relationship"]["matched_resource_ids"])
+        self.assertEqual("REVIEW", finding["status"])
+
+    def test_inventory_keys_and_related_findings_are_exact(self) -> None:
+        first_id = (
+            "/subscriptions/111/resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/shared-name"
+        )
+        second_id = (
+            "/subscriptions/222/resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/shared-name"
+        )
+        snapshot = {
+            "resources": [
+                {
+                    "id": first_id,
+                    "name": "shared-name",
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "kind": "OpenAI",
+                    "subscriptionId": "111",
+                    "resourceGroup": "rg",
+                },
+                {
+                    "id": first_id.upper(),
+                    "name": "shared-name",
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "kind": "OpenAI",
+                    "subscriptionId": "111",
+                    "resourceGroup": "rg",
+                },
+                {
+                    "id": second_id,
+                    "name": "shared-name",
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "kind": "OpenAI",
+                    "subscriptionId": "222",
+                    "resourceGroup": "rg",
+                },
+            ],
+            "dependencies": [],
+            "sentinel": {},
+            "apim": {},
+            "role_assignments": [],
+        }
+        inventory = _build_inventory(snapshot)
+        self.assertEqual(2, len(inventory))
+        evidence = Evidence(
+            kind=EvidenceKind.OBSERVED,
+            summary="Synthetic",
+            source="Test",
+            collected_at="2026-12-17T00:00:00Z",
+        )
+        findings = [
+            Finding(
+                finding_id="scope-fallback",
+                control="Synthetic",
+                title="Nested resource finding",
+                status=ControlStatus.REVIEW,
+                severity=Severity.MEDIUM,
+                scope=first_id,
+                resource_id=f"{first_id}/deployments/model",
+                recommendation="Review.",
+                evidence=[evidence],
+            ),
+            Finding(
+                finding_id="exact-second",
+                control="Synthetic",
+                title="Second resource finding",
+                status=ControlStatus.FAIL,
+                severity=Severity.HIGH,
+                scope=second_id.upper(),
+                recommendation="Review.",
+                evidence=[copy.deepcopy(evidence)],
+            ),
+            Finding(
+                finding_id="broad-subscription",
+                control="Synthetic",
+                title="Broad scope",
+                status=ControlStatus.UNKNOWN,
+                severity=Severity.HIGH,
+                scope="/subscriptions/111",
+                recommendation="Review.",
+                evidence=[copy.deepcopy(evidence)],
+            ),
+        ]
+        _attach_inventory_findings(inventory, findings)
+        related = {
+            item["subscription_id"]: item["related_finding_ids"]
+            for item in inventory
+        }
+        self.assertEqual(["scope-fallback"], related["111"])
+        self.assertEqual(["exact-second"], related["222"])
+
+    def test_resource_group_summary_normalizes_arm_path_casing(self) -> None:
+        summary = _report_summary(
+            [],
+            [
+                {
+                    "subscription_id": "ABC",
+                    "resource_group": "Rg-AI",
+                },
+                {
+                    "subscription_id": "abc",
+                    "resource_group": "rg-ai",
+                },
+                {
+                    "subscription_id": "DEF",
+                    "resource_group": "RG-AI",
+                },
+            ],
+            [],
+            [],
+            [],
+            [],
+            [],
+        )
+        self.assertEqual(2, summary["resource_group_count"])
 
     def test_missing_budget_is_failure_not_pass(self) -> None:
         matches = [

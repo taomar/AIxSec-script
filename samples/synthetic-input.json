@@ -122,6 +122,7 @@
         "name": "S0"
       },
       "properties": {
+        "endpoint": "https://aoai-public.openai.azure.com/",
         "publicNetworkAccess": "Enabled",
         "disableLocalAuth": false,
         "networkAcls": {
@@ -146,6 +147,7 @@
         "name": "S0"
       },
       "properties": {
+        "endpoint": "https://foundry-private.services.ai.azure.com/",
         "publicNetworkAccess": "Disabled",
         "disableLocalAuth": true,
         "networkAcls": {
@@ -225,6 +227,83 @@
       }
     },
     {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "name": "ai-public-gateway",
+      "type": "Microsoft.ApiManagement/service",
+      "location": "eastus2",
+      "subscriptionId": "11111111-1111-1111-1111-111111111111",
+      "resourceGroup": "rg-gateway",
+      "sku": {
+        "name": "Developer",
+        "capacity": 1
+      },
+      "properties": {
+        "publicNetworkAccess": "Enabled",
+        "virtualNetworkType": "None",
+        "privateEndpointConnections": []
+      },
+      "identity": {
+        "type": "SystemAssigned",
+        "principalId": "30000000-0000-0000-0000-000000000010"
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+      "name": "private-gateway",
+      "type": "Microsoft.ApiManagement/service",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-gateway",
+      "sku": {
+        "name": "Premium",
+        "capacity": 1
+      },
+      "properties": {
+        "publicNetworkAccess": "Disabled",
+        "virtualNetworkType": "None",
+        "privateEndpointConnections": [
+          {
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway/privateEndpointConnections/gateway-pe",
+            "properties": {
+              "privateEndpoint": {
+                "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.Network/privateEndpoints/apim-gateway-pe"
+              },
+              "groupIds": [
+                "Gateway"
+              ],
+              "privateLinkServiceConnectionState": {
+                "status": "Approved"
+              }
+            }
+          }
+        ]
+      },
+      "identity": {
+        "type": "SystemAssigned",
+        "principalId": "30000000-0000-0000-0000-000000000011"
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "name": "internal-gateway",
+      "type": "Microsoft.ApiManagement/service",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-gateway",
+      "sku": {
+        "name": "Premium",
+        "capacity": 1
+      },
+      "properties": {
+        "virtualNetworkType": "Internal",
+        "privateEndpointConnections": []
+      },
+      "identity": {
+        "type": "SystemAssigned",
+        "principalId": "30000000-0000-0000-0000-000000000012"
+      }
+    },
+    {
       "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Compute/virtualMachines/gpu-lab",
       "name": "gpu-lab",
       "type": "Microsoft.Compute/virtualMachines",
@@ -260,6 +339,29 @@
           {
             "properties": {
               "privateLinkServiceId": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+              "privateLinkServiceConnectionState": {
+                "status": "Approved"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.Network/privateEndpoints/apim-gateway-pe",
+      "name": "apim-gateway-pe",
+      "type": "Microsoft.Network/privateEndpoints",
+      "location": "westus3",
+      "subscriptionId": "22222222-2222-2222-2222-222222222222",
+      "resourceGroup": "rg-gateway",
+      "properties": {
+        "privateLinkServiceConnections": [
+          {
+            "properties": {
+              "privateLinkServiceId": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+              "groupIds": [
+                "Gateway"
+              ],
               "privateLinkServiceConnectionState": {
                 "status": "Approved"
               }
@@ -1743,6 +1845,36 @@
       "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private": []
     }
   },
+  "apim": {
+    "relationships": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-gateway/providers/microsoft.apimanagement/service/ai-public-gateway": {
+        "relationship_state": "DIRECT_AI_BACKEND_OBSERVED",
+        "matched_resource_ids": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private"
+        ],
+        "api_count_examined": 2,
+        "service_url_host_count": 1,
+        "complete": true,
+        "evidence_source": "Microsoft.ApiManagement/service/apis"
+      },
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourcegroups/rg-gateway/providers/microsoft.apimanagement/service/private-gateway": {
+        "relationship_state": "UNRESOLVED",
+        "matched_resource_ids": [],
+        "api_count_examined": 1,
+        "service_url_host_count": 0,
+        "complete": true,
+        "evidence_source": "Microsoft.ApiManagement/service/apis"
+      },
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourcegroups/rg-gateway/providers/microsoft.apimanagement/service/internal-gateway": {
+        "relationship_state": "PARTIAL_UNRESOLVED",
+        "matched_resource_ids": [],
+        "api_count_examined": 1,
+        "service_url_host_count": 0,
+        "complete": false,
+        "evidence_source": "Microsoft.ApiManagement/service/apis"
+      }
+    }
+  },
   "graph": {
     "conditional_access": [
       {
@@ -1847,9 +1979,42 @@
       "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
       "collected_at": "2026-12-16T18:45:00Z",
       "complete": true,
-      "item_count": 8,
+      "item_count": 12,
       "page_count": 2,
       "error": null
+    },
+    {
+      "component": "API Management API Relationships",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "method": "GET",
+      "url": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway/apis",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "API Management API Relationships",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+      "method": "GET",
+      "url": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway/apis",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "API Management API Relationships",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "method": "GET",
+      "url": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway/apis",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": false,
+      "item_count": 1,
+      "page_count": 2,
+      "error": "API Management API relationship read did not complete; raw provider response was not retained."
     },
     {
       "component": "RBAC Assignments",
@@ -1900,6 +2065,15 @@
       "scope": "50000000-0000-0000-0000-000000000002",
       "reason": "Synthetic Directory.Read.All permission unavailable; nested group members and their effective privileged access cannot be resolved.",
       "error_code": "Authorization_RequestDenied",
+      "http_status": 403,
+      "status": "UNKNOWN",
+      "collected_at": "2026-12-16T18:45:00Z"
+    },
+    {
+      "component": "API Management API Relationships",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "reason": "API Management API relationship read did not complete; raw provider response was not retained.",
+      "error_code": "AuthorizationFailed",
       "http_status": 403,
       "status": "UNKNOWN",
       "collected_at": "2026-12-16T18:45:00Z"

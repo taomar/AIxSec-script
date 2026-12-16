@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 import zipfile
@@ -74,6 +75,15 @@ class ReportingTests(unittest.TestCase):
             self.assertIn("Select all matches", html)
             self.assertIn("Policies / guardrails", html)
             self.assertIn("Blocked / unreadable", html)
+            self.assertIn("Resources in scope", html)
+            self.assertIn('id="inventory-family"', html)
+            self.assertIn('id="inventory-group-by"', html)
+            self.assertIn('data-export-inventory="json"', html)
+            self.assertIn("No direct findings — not a pass", html)
+            self.assertIn(
+                ".map((item) => inventoryResourceGroupKey(item))",
+                html,
+            )
             self.assertIn("policy-select-all", html)
             self.assertIn("blocked-select-all", html)
             self.assertIn('kind === "policy"', html)
@@ -81,6 +91,41 @@ class ReportingTests(unittest.TestCase):
             self.assertIn('state.blockedScope === "shared"', html)
             self.assertIn("function pageData", html)
             self.assertIn("@media(max-width:760px)", html)
+            payload = json.loads(paths["json"].read_text(encoding="utf-8"))
+            self.assertTrue(payload["resource_summary"])
+            self.assertTrue(
+                any(
+                    item.get("resource_family") == "API Management"
+                    for item in payload["inventory"]
+                )
+            )
+            linked_finding_ids = {
+                finding_id
+                for item in payload["inventory"]
+                for finding_id in item.get("related_finding_ids", [])
+            }
+            self.assertEqual(38, len(linked_finding_ids))
+            self.assertEqual(
+                57,
+                len(payload["findings"]) - len(linked_finding_ids),
+            )
+            gateway_priority = next(
+                item
+                for item in payload["priorities"]
+                if item["control"] == "AI gateway ingress"
+            )
+            self.assertEqual(1, len(gateway_priority["finding_ids"]))
+            serialized = json.dumps(payload)
+            self.assertNotIn('"serviceUrl"', serialized)
+            self.assertNotIn(
+                "foundry-private.services.ai.azure.com",
+                serialized,
+            )
+            inventory_header = paths["inventory_csv"].read_text(
+                encoding="utf-8"
+            ).splitlines()[0]
+            self.assertIn("resource_family", inventory_header)
+            self.assertIn("related_finding_count", inventory_header)
 
     def test_html_escapes_script_termination(self) -> None:
         snapshot = load_fixture(FIXTURE)

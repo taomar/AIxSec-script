@@ -43,5 +43,38 @@ if (-not $selected) {
 $pythonArguments = @($selected.Prefix) +
     @((Join-Path (Join-Path $scriptDirectory "aixsec") "__main__.py")) +
     $aixsecArguments
-& $selected.Path @pythonArguments
-exit $LASTEXITCODE
+$previousPowerShellMarker = $env:AIXSEC_WINDOWS_POWERSHELL
+try {
+    $unattendedPowerShell = (
+        [Environment]::CommandLine -match "(?i)(^|\s)-NonInteractive(\s|$)" -or
+        $env:CI -match "^(?i:true|1)$" -or
+        $env:TF_BUILD -match "^(?i:true|1)$" -or
+        $env:GITHUB_ACTIONS -match "^(?i:true|1)$" -or
+        $env:AIXSEC_UNATTENDED -eq "1" -or
+        [Console]::IsInputRedirected -or
+        [Console]::IsOutputRedirected
+    )
+    if (
+        (
+            $PSVersionTable.PSEdition -eq "Desktop" -or
+            $env:OS -eq "Windows_NT"
+        ) -and
+        -not $unattendedPowerShell
+    ) {
+        $env:AIXSEC_WINDOWS_POWERSHELL = "1"
+    }
+    else {
+        Remove-Item Env:AIXSEC_WINDOWS_POWERSHELL -ErrorAction SilentlyContinue
+    }
+    & $selected.Path @pythonArguments
+    $aixsecExitCode = $LASTEXITCODE
+}
+finally {
+    if ($null -eq $previousPowerShellMarker) {
+        Remove-Item Env:AIXSEC_WINDOWS_POWERSHELL -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:AIXSEC_WINDOWS_POWERSHELL = $previousPowerShellMarker
+    }
+}
+exit $aixsecExitCode

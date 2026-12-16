@@ -35,7 +35,11 @@ def _large_payload(
             "classification_claim": "OBSERVED",
             "subscription_id": subscriptions[index % subscription_count]["subscriptionId"],
             "subscription_name": subscriptions[index % subscription_count]["displayName"],
-            "resource_group": f"rg-{index % 80}",
+            "resource_group": (
+                f"RG-{index % 80}"
+                if (index // 80) % 2
+                else f"rg-{index % 80}"
+            ),
             "boundary": None,
         }
         for index in range(resource_count)
@@ -160,6 +164,9 @@ class ScaleRendererTests(unittest.TestCase):
         self.assertIn("data-scope-id", html)
         self.assertIn("data-page-jump", html)
         self.assertIn("findingSubscriptionIds", html)
+        self.assertIn("normalizeArmId", html)
+        self.assertIn("inventoryGroupLabel", html)
+        self.assertIn("directResourceFindings.index", html)
         self.assertIn('"policy_decisions"', html)
         self.assertIn('"access_events"', html)
         self.assertNotIn("<script src=", html)

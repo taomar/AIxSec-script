@@ -11,6 +11,8 @@ def least_privilege_read(component: str) -> str:
         return "Microsoft.Authorization role/PIM read operations at the named scope."
     if "policy" in lowered:
         return "Azure Policy assignment, definition, exemption, and state read operations."
+    if "api management api relationship" in lowered:
+        return "Microsoft.ApiManagement/service/apis/read at the named API Management instance."
     if "cost" in lowered or "budget" in lowered:
         return "Cost Management budget, alert, or scheduled-action read at the named scope."
     if "defender" in lowered:
@@ -55,6 +57,11 @@ def access_guidance(component: str, category: str) -> dict[str, str]:
         return {
             "portal_path": "Azure portal > Policy > Assignments / Compliance; Azure Monitor > Activity log",
             "safe_next_step": "Inspect the exact assignment, definition/member, effect, exemption, and policy state.",
+        }
+    if "api management api relationship" in lowered:
+        return {
+            "portal_path": "Azure portal > named API Management service > APIs; service > Network",
+            "safe_next_step": "Grant only Microsoft.ApiManagement/service/apis/read at the named instance, rerun, and verify gateway ingress separately from backend privacy.",
         }
     if "sentinel" in lowered or "log analytics" in lowered or "diagnostic" in lowered:
         return {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,10 +42,13 @@ Launch examples from the repository root
   Bash / Cloud Shell Bash: ./run.sh --demo --output "./demo output"
   Cloud Shell PowerShell:  ./run.ps1 --help
   Windows PowerShell:      .\\run.ps1 --demo --output ".\\demo output"
+  Windows opt-out:         .\\run.ps1 --no-open
   Python directly:         python3 -m aixsec --help
 
 The launchers validate a working Python before starting AIxSec. They never install
-software, sign in, change execution policy, switch tenant/subscription, or broaden scope.""",
+software, sign in, change execution policy, switch tenant/subscription, or broaden scope.
+Interactive Windows PowerShell opens the completed local HTML in the default browser;
+Cloud Shell, redirected/CI/noninteractive runs, failures, and --no-open never auto-open.""",
     )
     parser.add_argument(
         "--subscription",
@@ -107,6 +111,14 @@ software, sign in, change execution policy, switch tenant/subscription, or broad
         "--no-zip",
         action="store_true",
         help="Do not create the ZIP bundle; HTML, JSON, and CSV files are still written.",
+    )
+    parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help=(
+            "Do not automatically open index.html after a successful interactive "
+            "Windows PowerShell run."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
@@ -181,6 +193,16 @@ def main(argv: list[str] | None = None) -> int:
     print("AIxSec report generated:", flush=True)
     for label, path in paths.items():
         print(f"  {label}: {path.resolve()}", flush=True)
+    if _should_auto_open_report(args.no_open):
+        try:
+            _open_report(paths["html"])
+            print("Opened the offline HTML report in the default browser.", flush=True)
+        except OSError as exc:
+            print(
+                f"AIxSec report was generated, but the browser could not be opened: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
     return 0
 
 
@@ -196,3 +218,45 @@ def _split_subscriptions(values: list[str]) -> list[str]:
 
 def _repository_root() -> Path:
     return Path(__file__).resolve().parent.parent
+
+
+def _should_auto_open_report(
+    no_open: bool,
+    *,
+    platform: str | None = None,
+    environment: dict[str, str] | None = None,
+    stdin: object | None = None,
+    stdout: object | None = None,
+) -> bool:
+    if no_open:
+        return False
+    current_platform = platform if platform is not None else sys.platform
+    current_environment = (
+        environment if environment is not None else os.environ
+    )
+    current_stdin = stdin if stdin is not None else sys.stdin
+    current_stdout = stdout if stdout is not None else sys.stdout
+    unattended = any(
+        str(current_environment.get(name, "")).lower()
+        in {"1", "true", "yes"}
+        for name in (
+            "AIXSEC_UNATTENDED",
+            "CI",
+            "TF_BUILD",
+            "GITHUB_ACTIONS",
+        )
+    )
+    return (
+        current_platform == "win32"
+        and not unattended
+        and current_environment.get("AIXSEC_WINDOWS_POWERSHELL") == "1"
+        and bool(getattr(current_stdin, "isatty", lambda: False)())
+        and bool(getattr(current_stdout, "isatty", lambda: False)())
+    )
+
+
+def _open_report(path: Path) -> None:
+    opener = getattr(os, "startfile", None)
+    if opener is None:
+        raise OSError("the local Windows shell opener is unavailable")
+    opener(str(path.resolve()))

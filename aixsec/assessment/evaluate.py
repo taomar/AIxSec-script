@@ -7,7 +7,7 @@ from fnmatch import fnmatchcase
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
-from ..collection.azure import AI_PRIMARY_TYPES
+from ..collection.azure import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES
 from .access import build_access_events
 from .guidance import least_privilege_read
 from .models import (
@@ -114,6 +114,13 @@ REFERENCES = [
     },
 ]
 
+APIM_NETWORK_REFERENCE = (
+    "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+)
+APIM_API_REFERENCE = (
+    "https://learn.microsoft.com/rest/api/apimanagement/api/list-by-service"
+)
+
 
 def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
     metadata = dict(snapshot.get("metadata", {}))
@@ -132,6 +139,7 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
     findings.extend(_evaluate_policy_decisions(snapshot, policy_decisions))
     findings.extend(_evaluate_cost(snapshot, budget_assessments))
     findings.extend(_evaluate_network_auth_and_models(snapshot))
+    findings.extend(_evaluate_apim_gateways(snapshot))
     findings.extend(_evaluate_monitoring(snapshot))
     findings.extend(_evaluate_sentinel(snapshot))
     findings.extend(_evaluate_defender(snapshot))
@@ -139,6 +147,7 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
     findings.extend(_evaluate_correlated_risks(snapshot))
     findings.extend(_manual_security_checklists(snapshot))
     findings.sort(key=_finding_sort_key)
+    _attach_inventory_findings(inventory, findings)
 
     coverage_gaps = [_coverage_gap(item) for item in snapshot.get("coverage_gaps", [])]
     sources = [_source_record(item) for item in snapshot.get("sources", [])]
@@ -221,11 +230,14 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     resources = snapshot.get("resources", []) or []
     dependencies = snapshot.get("dependencies", []) or []
     primary_ids = {
-        str(item.get("id", "")).lower()
+        _normalized_resource_id(item.get("id"))
         for item in resources
         if str(item.get("type", "")).lower() in AI_PRIMARY_TYPES
     }
     private_links = _private_link_map(resources)
+    apim_relationships = (
+        snapshot.get("apim", {}).get("relationships", {}) or {}
+    )
     inventory: list[dict[str, Any]] = []
 
     for resource in resources:
@@ -233,8 +245,29 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         classification: str | None = None
         usage_claim = EvidenceKind.OBSERVED.value
         boundary = None
+        apim_relationship = None
+        apim_network = None
+        identity_ai_resource_ids: list[str] = []
         if resource_type in AI_PRIMARY_TYPES:
             classification = "Azure AI service"
+        elif resource_type in AI_GATEWAY_TYPES:
+            classification = "API Management gateway"
+            boundary = (
+                "API Management is in the AI line of sight, but an AI gateway role is "
+                "confirmed only by retained direct endpoint evidence. Missing or indirect "
+                "routing remains unresolved."
+            )
+            normalized_id = _normalized_resource_id(resource.get("id"))
+            apim_relationship = _validated_apim_relationship(
+                apim_relationships.get(normalized_id),
+                primary_ids,
+            )
+            apim_network = _apim_network_evidence(resource, resources)
+            identity_ai_resource_ids = _apim_identity_links(
+                snapshot,
+                resource,
+                primary_ids,
+            )
         elif resource_type in {
             "microsoft.compute/virtualmachines",
             "microsoft.compute/virtualmachinescalesets",
@@ -248,8 +281,12 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             boundary = "Management-plane metadata cannot establish whether AKS hosts AI inference."
         elif resource_type == "microsoft.network/privateendpoints":
             linked_targets = [
-                target for target in private_links.get(str(resource.get("id", "")).lower(), [])
-                if target.lower() in primary_ids
+                target
+                for target in private_links.get(
+                    _normalized_resource_id(resource.get("id")),
+                    [],
+                )
+                if _normalized_resource_id(target) in primary_ids
             ]
             if linked_targets:
                 classification = "Private endpoint linked to an AI resource"
@@ -266,12 +303,16 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 "location": resource.get("location"),
                 "subscription_id": resource.get("subscriptionId"),
                 "resource_group": resource.get("resourceGroup"),
+                "resource_family": _resource_family(resource),
                 "classification": classification,
                 "classification_claim": usage_claim,
                 "boundary": boundary,
                 "sku": resource.get("sku"),
                 "identity": resource.get("identity"),
                 "linked_resources": _linked_resources(resource),
+                "apim_network": apim_network,
+                "ai_gateway_relationship": apim_relationship,
+                "identity_ai_resource_ids": identity_ai_resource_ids,
             }
         )
     linked_dependency_ids = {
@@ -298,6 +339,7 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 "location": dependency.get("location"),
                 "subscription_id": dependency.get("subscriptionId"),
                 "resource_group": dependency.get("resourceGroup"),
+                "resource_family": _resource_family(dependency),
                 "classification": "Linked AI security or monitoring dependency",
                 "classification_claim": EvidenceKind.OBSERVED.value,
                 "boundary": (
@@ -307,9 +349,376 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 "sku": dependency.get("sku"),
                 "identity": dependency.get("identity"),
                 "linked_resources": [],
+                "apim_network": None,
+                "ai_gateway_relationship": None,
+                "identity_ai_resource_ids": [],
             }
         )
-    return sorted(inventory, key=lambda item: (str(item["subscription_id"]), str(item["id"])))
+    deduplicated: dict[str, dict[str, Any]] = {}
+    for item in inventory:
+        key = _normalized_resource_id(item.get("id"))
+        if not key:
+            continue
+        existing = deduplicated.get(key)
+        if existing is None:
+            deduplicated[key] = item
+            continue
+        relationships = {
+            (
+                str(entry.get("relationship", "")).lower(),
+                _normalized_resource_id(entry.get("resource_id")),
+            ): entry
+            for entry in (
+                (existing.get("linked_resources") or [])
+                + (item.get("linked_resources") or [])
+            )
+        }
+        existing["linked_resources"] = list(relationships.values())
+    return sorted(
+        deduplicated.values(),
+        key=lambda item: (
+            str(item["subscription_id"]),
+            str(item["id"]).lower(),
+        ),
+    )
+
+
+def _resource_family(resource: dict[str, Any]) -> str:
+    resource_type = str(resource.get("type", "")).lower()
+    kind = str(resource.get("kind", "")).lower()
+    if resource_type == "microsoft.cognitiveservices/accounts/projects":
+        return "Foundry projects"
+    if resource_type == "microsoft.cognitiveservices/accounts":
+        if kind == "openai":
+            return "Azure OpenAI"
+        if kind == "aiservices":
+            return "Microsoft Foundry / AI Services"
+        return "Azure AI Services accounts"
+    if resource_type == "microsoft.search/searchservices":
+        return "Azure AI Search"
+    if resource_type.startswith("microsoft.machinelearningservices/"):
+        return "Azure Machine Learning"
+    if resource_type == "microsoft.apimanagement/service":
+        return "API Management"
+    if resource_type in {
+        "microsoft.compute/virtualmachines",
+        "microsoft.compute/virtualmachinescalesets",
+    }:
+        return "GPU-capable compute"
+    if resource_type == "microsoft.containerservice/managedclusters":
+        return "AKS discovery boundary"
+    if resource_type == "microsoft.network/privateendpoints":
+        return "Private endpoints"
+    if resource_type in {
+        "microsoft.keyvault/vaults",
+        "microsoft.storage/storageaccounts",
+        "microsoft.containerregistry/registries",
+        "microsoft.operationalinsights/workspaces",
+    }:
+        return "Related infrastructure"
+    return "Other in-scope resources"
+
+
+def _normalized_resource_id(value: Any) -> str:
+    return str(value or "").strip().rstrip("/").lower()
+
+
+def _apim_identity_links(
+    snapshot: dict[str, Any],
+    resource: dict[str, Any],
+    primary_ids: set[str],
+) -> list[str]:
+    identity = resource.get("identity", {}) or {}
+    principal_ids = {
+        str(identity.get("principalId", "")).lower()
+        if identity.get("principalId")
+        else ""
+    }
+    for details in (identity.get("userAssignedIdentities", {}) or {}).values():
+        if isinstance(details, dict) and details.get("principalId"):
+            principal_ids.add(str(details["principalId"]).lower())
+    principal_ids.discard("")
+    if not principal_ids:
+        return []
+    linked: set[str] = set()
+    for assignment in snapshot.get("role_assignments", []) or []:
+        properties = assignment.get("properties", {}) or {}
+        if str(properties.get("principalId", "")).lower() not in principal_ids:
+            continue
+        scope = str(properties.get("scope") or "")
+        normalized_scope = _normalized_resource_id(scope)
+        if normalized_scope in primary_ids:
+            linked.add(scope)
+    return sorted(linked, key=str.lower)
+
+
+def _validated_apim_relationship(
+    relationship: dict[str, Any] | None,
+    primary_ids: set[str],
+) -> dict[str, Any]:
+    result = dict(
+        relationship
+        or {
+            "relationship_state": "UNRESOLVED",
+            "matched_resource_ids": [],
+            "api_count_examined": 0,
+            "service_url_host_count": 0,
+            "complete": False,
+            "evidence_source": "Unavailable in this report",
+        }
+    )
+    matched_resource_ids = [
+        resource_id
+        for resource_id in result.get("matched_resource_ids", []) or []
+        if _normalized_resource_id(resource_id) in primary_ids
+    ]
+    result["matched_resource_ids"] = matched_resource_ids
+    if (
+        str(result.get("relationship_state", "")).startswith(
+            "DIRECT_AI_BACKEND"
+        )
+        and not matched_resource_ids
+    ):
+        result["relationship_state"] = (
+            "UNRESOLVED_MATCHED_RESOURCE_MISSING"
+        )
+    return result
+
+
+def _apim_network_evidence(
+    resource: dict[str, Any],
+    resources: list[dict[str, Any]],
+) -> dict[str, Any]:
+    resource_id = _normalized_resource_id(resource.get("id"))
+    properties = resource.get("properties", {}) or {}
+    connection_states: dict[str, int] = {}
+    nested_states: dict[str, int] = {}
+    resource_states: dict[str, int] = {}
+    effective_connections: dict[str, set[str]] = {}
+    nested_approved = 0
+    for index, connection in enumerate(
+        properties.get("privateEndpointConnections", []) or []
+    ):
+        state = _apim_gateway_connection_state(connection)
+        if state:
+            connection_states[state] = connection_states.get(state, 0) + 1
+            nested_states[state] = nested_states.get(state, 0) + 1
+            connection_properties = connection.get("properties", {}) or {}
+            private_endpoint_id = _normalized_resource_id(
+                (connection_properties.get("privateEndpoint", {}) or {}).get(
+                    "id"
+                )
+            )
+            observation_key = (
+                private_endpoint_id
+                or _normalized_resource_id(connection.get("id"))
+                or f"nested:{index}"
+            )
+            effective_connections.setdefault(observation_key, set()).add(
+                state
+            )
+        if state == "approved":
+            nested_approved += 1
+    resource_approved = 0
+    for candidate in resources:
+        if str(candidate.get("type", "")).lower() != (
+            "microsoft.network/privateendpoints"
+        ):
+            continue
+        candidate_properties = candidate.get("properties", {}) or {}
+        connections = (
+            candidate_properties.get("privateLinkServiceConnections", [])
+            or candidate_properties.get(
+                "manualPrivateLinkServiceConnections",
+                [],
+            )
+            or []
+        )
+        matching_states = [
+            _apim_gateway_connection_state(connection)
+            for connection in connections
+            if _normalized_resource_id(
+                (connection.get("properties", {}) or {}).get(
+                    "privateLinkServiceId"
+                )
+            )
+            == resource_id
+        ]
+        for state in matching_states:
+            if state:
+                connection_states[state] = (
+                    connection_states.get(state, 0) + 1
+                )
+                resource_states[state] = resource_states.get(state, 0) + 1
+                observation_key = (
+                    _normalized_resource_id(candidate.get("id"))
+                    or f"resource:{len(effective_connections)}"
+                )
+                effective_connections.setdefault(
+                    observation_key,
+                    set(),
+                ).add(state)
+        if "approved" in matching_states:
+            resource_approved += 1
+    public_network_access = properties.get("publicNetworkAccess")
+    virtual_network_type = properties.get("virtualNetworkType")
+    sku_name = (resource.get("sku") or {}).get("name")
+    tier = str(sku_name or "").replace("_", "").replace(" ", "").lower()
+    normalized_vnet_type = (
+        str(virtual_network_type).strip().lower()
+        if virtual_network_type not in (None, "")
+        else None
+    )
+    normalized_public_access = (
+        str(public_network_access).strip().lower()
+        if public_network_access not in (None, "")
+        else None
+    )
+    internal_supported = (
+        normalized_vnet_type == "internal"
+        and tier in {"developer", "premium", "premiumv2"}
+    )
+    supported_private_endpoint_tier = tier in {
+        "developer",
+        "basic",
+        "standard",
+        "standardv2",
+        "premium",
+        "premiumv2",
+    }
+    effective_state_counts: dict[str, int] = {}
+    for states in effective_connections.values():
+        effective_state = (
+            next(iter(states)) if len(states) == 1 else "conflicting"
+        )
+        effective_state_counts[effective_state] = (
+            effective_state_counts.get(effective_state, 0) + 1
+        )
+    effective_approved_count = effective_state_counts.get("approved", 0)
+    approved_private = effective_approved_count > 0
+    classic_injection_conflict = (
+        approved_private
+        and tier in {"developer", "premium"}
+        and normalized_vnet_type in {"internal", "external"}
+    )
+    v2_outbound_integration_supported = (
+        approved_private
+        and tier in {"standardv2", "premiumv2"}
+        and normalized_vnet_type == "external"
+    )
+    if classic_injection_conflict:
+        effective_posture = (
+            "CONFLICTING_CLASSIC_VNET_AND_PRIVATE_ENDPOINT"
+        )
+    elif approved_private and normalized_public_access == "enabled":
+        effective_posture = "PRIVATE_ENDPOINT_WITH_PUBLIC_INGRESS_ENABLED"
+    elif approved_private and normalized_public_access != "disabled":
+        effective_posture = "PRIVATE_ENDPOINT_PUBLIC_SETTING_UNRESOLVED"
+    elif approved_private:
+        if not supported_private_endpoint_tier:
+            effective_posture = "PRIVATE_ENDPOINT_TIER_UNVERIFIED"
+        elif normalized_vnet_type == "none":
+            effective_posture = "PRIVATE_ENDPOINT_ONLY_INGRESS"
+        elif v2_outbound_integration_supported:
+            effective_posture = (
+                "PRIVATE_ENDPOINT_WITH_V2_OUTBOUND_INTEGRATION"
+            )
+        else:
+            effective_posture = "PRIVATE_ENDPOINT_MODE_UNVERIFIED"
+    elif normalized_public_access == "disabled":
+        if internal_supported:
+            effective_posture = "INTERNAL_VNET_INGRESS"
+        else:
+            effective_posture = "PUBLIC_DISABLED_PRIVATE_PATH_UNVERIFIED"
+    elif (
+        internal_supported
+        and normalized_public_access == "enabled"
+    ):
+        effective_posture = "INTERNAL_VNET_WITH_PUBLIC_SETTING_ENABLED"
+    elif internal_supported:
+        effective_posture = "INTERNAL_VNET_PUBLIC_SETTING_UNRESOLVED"
+    elif normalized_vnet_type == "external":
+        effective_posture = "EXTERNAL_VNET_INTERNET_FACING"
+    elif normalized_public_access == "enabled":
+        effective_posture = "PUBLIC_ENDPOINT_CONFIGURED"
+    else:
+        effective_posture = "INGRESS_UNRESOLVED"
+    return {
+        "public_network_access": public_network_access,
+        "virtual_network_type": virtual_network_type,
+        "sku_name": sku_name,
+        "approved_private_endpoint_observed": approved_private,
+        "nested_approved_gateway_connection_count": nested_approved,
+        "approved_private_endpoint_resource_count": resource_approved,
+        "gateway_connection_state_counts": connection_states,
+        "nested_gateway_connection_state_counts": nested_states,
+        "private_endpoint_resource_state_counts": resource_states,
+        "effective_gateway_connection_state_counts": (
+            effective_state_counts
+        ),
+        "effective_approved_private_endpoint_count": (
+            effective_approved_count
+        ),
+        "gateway_connection_conflict_count": effective_state_counts.get(
+            "conflicting",
+            0,
+        ),
+        "private_endpoint_tier_supported": (
+            supported_private_endpoint_tier
+        ),
+        "internal_vnet_tier_supported": internal_supported,
+        "classic_injection_private_endpoint_conflict": (
+            classic_injection_conflict
+        ),
+        "v2_outbound_integration_supported": (
+            v2_outbound_integration_supported
+        ),
+        "effective_gateway_posture": effective_posture,
+    }
+
+
+def _apim_gateway_connection_state(
+    connection: dict[str, Any],
+) -> str | None:
+    properties = connection.get("properties", {}) or {}
+    state = (
+        properties.get("privateLinkServiceConnectionState", {}) or {}
+    ).get("status")
+    group_ids = properties.get("groupIds") or connection.get("groupIds") or []
+    if not any(str(group).lower() == "gateway" for group in group_ids):
+        return None
+    return str(state or "unverified").lower()
+
+
+def _attach_inventory_findings(
+    inventory: list[dict[str, Any]],
+    findings: list[Finding],
+) -> None:
+    findings_by_exact_resource: dict[str, dict[str, Finding]] = {}
+    for finding in findings:
+        for value in (finding.resource_id, finding.scope):
+            key = _normalized_resource_id(value)
+            if not key:
+                continue
+            findings_by_exact_resource.setdefault(key, {})[
+                finding.finding_id
+            ] = finding
+    for resource in inventory:
+        related = list(
+            findings_by_exact_resource.get(
+                _normalized_resource_id(resource.get("id")),
+                {},
+            ).values()
+        )
+        related.sort(key=_finding_sort_key)
+        resource["related_finding_ids"] = [
+            finding.finding_id for finding in related
+        ]
+        resource["related_finding_count"] = len(related)
+        resource["related_status_counts"] = {
+            status.value: sum(finding.status == status for finding in related)
+            for status in ControlStatus
+        }
 
 
 def _evaluate_scan_coverage(snapshot: dict[str, Any]) -> list[Finding]:
@@ -1574,6 +1983,276 @@ def _evaluate_network_auth_and_models(snapshot: dict[str, Any]) -> list[Finding]
                     account_policies,
                 )
             )
+    return findings
+
+
+def _evaluate_apim_gateways(snapshot: dict[str, Any]) -> list[Finding]:
+    resources = snapshot.get("resources", []) or []
+    apim_resources = [
+        resource
+        for resource in resources
+        if str(resource.get("type", "")).lower()
+        == "microsoft.apimanagement/service"
+    ]
+    relationships = (
+        snapshot.get("apim", {}).get("relationships", {}) or {}
+    )
+    primary_by_id = {
+        _normalized_resource_id(resource.get("id")): resource
+        for resource in resources
+        if str(resource.get("type", "")).lower() in AI_PRIMARY_TYPES
+    }
+    primary_ids = set(primary_by_id)
+    findings: list[Finding] = []
+    for resource in apim_resources:
+        resource_id = str(resource.get("id", ""))
+        network = _apim_network_evidence(resource, resources)
+        effective_posture = str(
+            network.get("effective_gateway_posture")
+            or "INGRESS_UNRESOLVED"
+        )
+        if effective_posture in {
+            "PRIVATE_ENDPOINT_ONLY_INGRESS",
+            "PRIVATE_ENDPOINT_WITH_V2_OUTBOUND_INTEGRATION",
+        }:
+            ingress_status = ControlStatus.PASS
+            ingress_severity = Severity.INFO
+            ingress_conclusion = (
+                "Public ingress is explicitly disabled with an approved Gateway "
+                "private endpoint on a supported tier. The observed v2 External mode "
+                "is treated as supported outbound VNet integration, not classic "
+                "internet-facing injection."
+                if effective_posture
+                == "PRIVATE_ENDPOINT_WITH_V2_OUTBOUND_INTEGRATION"
+                else (
+                    "Public ingress is explicitly disabled with an approved Gateway "
+                    "private endpoint on a supported tier. Availability, DNS, and "
+                    "routing are not verified."
+                )
+            )
+        elif effective_posture == "INTERNAL_VNET_INGRESS":
+            ingress_status = ControlStatus.REVIEW
+            ingress_severity = Severity.MEDIUM
+            ingress_conclusion = (
+                "Supported internal virtual-network injection and disabled public access "
+                "are observed without an approved Gateway private endpoint. Verify the "
+                "effective classic injection path rather than treating the disablement "
+                "setting alone as private-endpoint proof."
+            )
+        elif effective_posture in {
+            "PRIVATE_ENDPOINT_TIER_UNVERIFIED",
+            "PRIVATE_ENDPOINT_MODE_UNVERIFIED",
+            "PRIVATE_ENDPOINT_PUBLIC_SETTING_UNRESOLVED",
+        }:
+            ingress_status = ControlStatus.UNKNOWN
+            ingress_severity = Severity.HIGH
+            ingress_conclusion = (
+                "Approved Gateway private-endpoint evidence exists, but the public "
+                "setting, tier, or virtual-network mode is missing or unsupported for "
+                "a private-only ingress conclusion."
+            )
+        elif (
+            effective_posture
+            == "CONFLICTING_CLASSIC_VNET_AND_PRIVATE_ENDPOINT"
+        ):
+            ingress_status = ControlStatus.REVIEW
+            ingress_severity = Severity.HIGH
+            ingress_conclusion = (
+                "Classic Developer/Premium Internal/External injection and an approved "
+                "Gateway private endpoint are both reported, an unsupported combination. "
+                "Treat the configuration as conflicting until the effective deployment "
+                "is verified."
+            )
+        elif effective_posture == "PUBLIC_DISABLED_PRIVATE_PATH_UNVERIFIED":
+            ingress_status = ControlStatus.REVIEW
+            ingress_severity = Severity.MEDIUM
+            ingress_conclusion = (
+                "Public network access is disabled, but an approved Gateway private "
+                "endpoint or supported internal injection path was not established from "
+                "the retained evidence. Pending or unverified connections are not approved."
+            )
+        elif effective_posture == "INTERNAL_VNET_WITH_PUBLIC_SETTING_ENABLED":
+            ingress_status = ControlStatus.REVIEW
+            ingress_severity = Severity.MEDIUM
+            ingress_conclusion = (
+                "Supported internal virtual-network injection is observed while the "
+                "public-network setting is enabled. The effective ingress path requires "
+                "verification; public IP metadata alone is not public reachability proof."
+            )
+        elif effective_posture == "INTERNAL_VNET_PUBLIC_SETTING_UNRESOLVED":
+            ingress_status = ControlStatus.REVIEW
+            ingress_severity = Severity.MEDIUM
+            ingress_conclusion = (
+                "Supported internal virtual-network injection is observed, but "
+                "publicNetworkAccess is absent or unresolved and is not relabeled as enabled."
+            )
+        elif effective_posture in {
+            "EXTERNAL_VNET_INTERNET_FACING",
+            "PUBLIC_ENDPOINT_CONFIGURED",
+            "PRIVATE_ENDPOINT_WITH_PUBLIC_INGRESS_ENABLED",
+        }:
+            ingress_status = ControlStatus.REVIEW
+            ingress_severity = Severity.HIGH
+            ingress_conclusion = (
+                "The gateway is configured for public or external ingress. This is not "
+                "proof of unauthenticated reachability; review WAF, authentication, "
+                "authorization, IP restrictions, and the intended client path."
+            )
+        else:
+            ingress_status = ControlStatus.UNKNOWN
+            ingress_severity = Severity.HIGH
+            ingress_conclusion = (
+                "API Management ingress configuration is incomplete or unreadable."
+            )
+        findings.append(
+            Finding(
+                finding_id=_id("apim-ingress", resource_id),
+                control="AI gateway ingress",
+                title=f"API Management ingress: {resource.get('name')}",
+                status=ingress_status,
+                severity=ingress_severity,
+                scope=resource_id,
+                subscription_id=resource.get("subscriptionId"),
+                resource_id=resource_id,
+                recommendation=(
+                    "Verify the intended client path. Establish and validate a supported "
+                    "inbound private path before disabling public access. When public entry "
+                    "is intentional, verify WAF and access controls. Outbound VNet integration, "
+                    "public IP metadata, and a private AI backend do not determine gateway ingress."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "API Management service networking properties were inspected.",
+                        "Azure Resource Graph Microsoft.ApiManagement/service",
+                        network,
+                    ),
+                    _inf(
+                        snapshot,
+                        ingress_conclusion,
+                        "Microsoft API Management networking semantics",
+                    ),
+                ],
+                references=[APIM_NETWORK_REFERENCE],
+                tags=["apim", "ai-gateway", "network", "ingress"],
+            )
+        )
+
+        relationship = _validated_apim_relationship(
+            relationships.get(_normalized_resource_id(resource_id)),
+            primary_ids,
+        )
+        matched_ids = [
+            resource_id_value
+            for resource_id_value in relationship.get(
+                "matched_resource_ids",
+                [],
+            )
+            if _normalized_resource_id(resource_id_value) in primary_by_id
+        ]
+        identity_links = _apim_identity_links(
+            snapshot,
+            resource,
+            primary_ids,
+        )
+        relationship_state = str(
+            relationship.get("relationship_state") or "UNRESOLVED"
+        )
+        if relationship_state.startswith("DIRECT_AI_BACKEND"):
+            relation_status = ControlStatus.REVIEW
+            relation_severity = Severity.LOW
+            relation_conclusion = (
+                "At least one APIM API serviceUrl host exactly matches trusted endpoint "
+                "metadata for an inventoried AI resource. This confirms a direct "
+                "management-plane relationship, not policy effectiveness or traffic."
+            )
+        elif relationship_state in {"UNREADABLE", "PARTIAL_UNRESOLVED"}:
+            relation_status = ControlStatus.UNKNOWN
+            relation_severity = Severity.MEDIUM
+            relation_conclusion = (
+                "The APIM API relationship read was unavailable or partial, so an AI "
+                "gateway role cannot be established or excluded."
+            )
+        elif identity_links:
+            relation_status = ControlStatus.REVIEW
+            relation_severity = Severity.LOW
+            relation_conclusion = (
+                "The APIM managed identity has an exact role-assignment scope on an AI "
+                "resource. This supports a possible relationship but does not prove "
+                "backend routing or use."
+            )
+        else:
+            relation_status = ControlStatus.REVIEW
+            relation_severity = Severity.LOW
+            relation_conclusion = (
+                "No exact direct endpoint match was retained. Indirect routing, policy "
+                "rewrites, pools, or unreadable APIs mean this is unresolved rather than "
+                "evidence that APIM is not an AI gateway."
+            )
+        backend_posture = [
+            {
+                "resource_id": matched_id,
+                "public_network_access": (
+                    (
+                        primary_by_id[
+                            _normalized_resource_id(matched_id)
+                        ].get("properties", {})
+                        or {}
+                    ).get("publicNetworkAccess")
+                ),
+            }
+            for matched_id in matched_ids
+        ]
+        findings.append(
+            Finding(
+                finding_id=_id("apim-ai-relationship", resource_id),
+                control="AI gateway relationship",
+                title=f"API Management AI relationship: {resource.get('name')}",
+                status=relation_status,
+                severity=relation_severity,
+                scope=resource_id,
+                subscription_id=resource.get("subscriptionId"),
+                resource_id=resource_id,
+                recommendation=(
+                    "Review the retained relationship evidence and the APIM API/backend "
+                    "configuration in the portal. Confirm authentication, authorization, "
+                    "rate/token limits, content safety, observability, and backend network "
+                    "privacy without exporting policy bodies, credentials, or request data."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "Only sanitized relationship counts and exact matched AI resource IDs were retained.",
+                        str(
+                            relationship.get("evidence_source")
+                            or "API Management relationship evidence"
+                        ),
+                        {
+                            "relationship_state": relationship_state,
+                            "matched_resource_ids": matched_ids,
+                            "api_count_examined": relationship.get(
+                                "api_count_examined",
+                                0,
+                            ),
+                            "service_url_host_count": relationship.get(
+                                "service_url_host_count",
+                                0,
+                            ),
+                            "complete": relationship.get("complete"),
+                            "identity_ai_resource_ids": identity_links,
+                            "matched_backend_network_posture": backend_posture,
+                        },
+                    ),
+                    _inf(
+                        snapshot,
+                        relation_conclusion,
+                        "AIxSec APIM relationship boundary",
+                    ),
+                ],
+                references=[APIM_API_REFERENCE, APIM_NETWORK_REFERENCE],
+                tags=["apim", "ai-gateway", "relationship"],
+            )
+        )
     return findings
 
 
@@ -3182,6 +3861,7 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             "Resource Group Inventory",
             "Dependency Inventory",
             "Subscription Container Inventory",
+            "API Management API Relationships",
         ),
         "RBAC and PIM": ("RBAC", "PIM"),
         "Azure Policy": ("Azure Policy",),

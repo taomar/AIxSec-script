@@ -216,6 +216,7 @@ class ScanReport:
             access_events,
             policy_decisions,
         )
+        resource_summary = _resource_summary(inventory, findings)
         return {
             "schema_version": "2.0",
             "metadata": self.metadata,
@@ -229,6 +230,7 @@ class ScanReport:
                 coverage_gaps,
             ),
             "control_summary": _control_summary(findings),
+            "resource_summary": resource_summary,
             "inventory": inventory,
             "findings": findings,
             "budget_assessments": budgets,
@@ -310,6 +312,20 @@ def _report_summary(
     return {
         "subscription_count": len(subscriptions),
         "inventory_count": len(inventory),
+        "resource_group_count": len(
+            {
+                (
+                    str(item.get("subscription_id") or "")
+                    .strip()
+                    .lower(),
+                    str(item.get("resource_group") or "")
+                    .strip()
+                    .lower(),
+                )
+                for item in inventory
+                if item.get("resource_group")
+            }
+        ),
         "finding_count": len(findings),
         "coverage_gap_count": len(coverage_gaps),
         "affected_asset_count": len(
@@ -337,6 +353,56 @@ def _report_summary(
         "status_counts": status_counts,
         "severity_counts": severity_counts,
     }
+
+
+def _resource_summary(
+    inventory: list[dict[str, Any]],
+    findings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    finding_map = {
+        str(item.get("finding_id")): item
+        for item in findings
+        if item.get("finding_id")
+    }
+    families: dict[str, dict[str, Any]] = {}
+    for resource in inventory:
+        family = str(
+            resource.get("resource_family")
+            or resource.get("classification")
+            or "Other in-scope resources"
+        )
+        row = families.setdefault(
+            family,
+            {
+                "resource_family": family,
+                "resource_count": 0,
+                "resources_with_findings": 0,
+                "direct_finding_count": 0,
+                "status_counts": {
+                    status.value: 0 for status in ControlStatus
+                },
+            },
+        )
+        row["resource_count"] += 1
+        related_ids = {
+            str(item)
+            for item in resource.get("related_finding_ids", []) or []
+        }
+        if related_ids:
+            row["resources_with_findings"] += 1
+        row["direct_finding_count"] += len(related_ids)
+        for finding_id in related_ids:
+            finding = finding_map.get(finding_id)
+            status = str((finding or {}).get("status") or "")
+            if status in row["status_counts"]:
+                row["status_counts"][status] += 1
+    return sorted(
+        families.values(),
+        key=lambda item: (
+            -int(item["resource_count"]),
+            str(item["resource_family"]).lower(),
+        ),
+    )
 
 
 def _subscription_summary(

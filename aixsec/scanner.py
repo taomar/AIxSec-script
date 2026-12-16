@@ -31,6 +31,7 @@ def load_fixture(path: Path) -> dict[str, Any]:
     payload.setdefault("monitor", {})
     payload.setdefault("defender", {})
     payload.setdefault("ai_details", {})
+    payload.setdefault("apim", {})
     payload.setdefault("sentinel", {})
     payload.setdefault("graph", {})
     return payload

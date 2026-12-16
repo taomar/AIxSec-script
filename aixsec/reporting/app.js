@@ -13,6 +13,7 @@
     "coverage_gaps",
     "coverage_matrix",
     "landing_zone_alignment",
+    "resource_summary",
     "sources",
   ].forEach((key) => {
     if (!Array.isArray(report[key])) report[key] = [];
@@ -27,7 +28,7 @@
     ["monitoring", "Logging paths"],
     ["access", "Access"],
     ["budgets", "Budgets"],
-    ["inventory", "Inventory"],
+    ["inventory", "Resources"],
     ["governance", "Governance & evidence"],
     ["review", "Review list"],
   ];
@@ -41,11 +42,19 @@
     scopeQuery: "",
     sort: "priority",
     relatedIds: null,
+    excludedRelatedIds: null,
     review: new Map(),
     accessQuery: "",
     accessCategory: "",
     accessStatus: "",
     inventoryQuery: "",
+    inventoryFamily: "",
+    inventoryType: "",
+    inventoryResourceGroup: "",
+    inventoryScope: "",
+    inventoryFindingState: "",
+    inventoryGroupBy: "family",
+    inventorySort: "group",
     policyQuery: "",
     policyState: "",
     policyCategory: "",
@@ -71,7 +80,10 @@
         ],
     );
   const attr = escapeHtml;
-  const reviewKey = (kind, id) => `${kind}:${id}`;
+  const normalizeArmId = (value) =>
+    String(value ?? "").trim().replace(/\/+$/, "").toLowerCase();
+  const reviewKey = (kind, id) =>
+    `${kind}:${kind === "inventory" ? normalizeArmId(id) : id}`;
   const reviewCount = () => state.review.size;
   const shortId = (value) => {
     const text = String(value ?? "");
@@ -87,6 +99,95 @@
       : null;
   const subscriptionFromResourceId = (value) =>
     String(value ?? "").match(/\/subscriptions\/([^/?]+)/i)?.[1] || null;
+
+  function inventoryFamily(item) {
+    if (item.resource_family) return item.resource_family;
+    const type = String(item.type || "").toLowerCase();
+    const kind = String(item.kind || "").toLowerCase();
+    if (type === "microsoft.cognitiveservices/accounts/projects") return "Foundry projects";
+    if (type === "microsoft.cognitiveservices/accounts") {
+      if (kind === "openai") return "Azure OpenAI";
+      if (kind === "aiservices") return "Microsoft Foundry / AI Services";
+      return "Azure AI Services accounts";
+    }
+    if (type === "microsoft.search/searchservices") return "Azure AI Search";
+    if (type.startsWith("microsoft.machinelearningservices/")) return "Azure Machine Learning";
+    if (type === "microsoft.apimanagement/service") return "API Management";
+    if (["microsoft.compute/virtualmachines", "microsoft.compute/virtualmachinescalesets"].includes(type))
+      return "GPU-capable compute";
+    if (type === "microsoft.containerservice/managedclusters") return "AKS discovery boundary";
+    if (type === "microsoft.network/privateendpoints") return "Private endpoints";
+    return item.classification || "Other in-scope resources";
+  }
+
+  function directResourceFindings(item) {
+    const resourceId = normalizeArmId(item.id);
+    if (!resourceId) return [];
+    if (!directResourceFindings.index) {
+      const byId = new Map(
+        report.findings.map((finding) => [finding.finding_id, finding]),
+      );
+      const byResource = new Map();
+      report.findings.forEach((finding) => {
+        [finding.resource_id, finding.scope].forEach((value) => {
+          const key = normalizeArmId(value);
+          if (!key) return;
+          if (!byResource.has(key)) byResource.set(key, new Map());
+          byResource.get(key).set(finding.finding_id, finding);
+        });
+      });
+      directResourceFindings.index = { byId, byResource };
+    }
+    const matches = new Map(
+      directResourceFindings.index.byResource.get(resourceId) || [],
+    );
+    (item.related_finding_ids || []).forEach((findingId) => {
+      const finding = directResourceFindings.index.byId.get(findingId);
+      if (finding) matches.set(finding.finding_id, finding);
+    });
+    return [...matches.values()];
+  }
+
+  function inventorySummaryRows() {
+    if (report.resource_summary.length) return report.resource_summary;
+    const rows = new Map();
+    report.inventory.forEach((item) => {
+      const family = inventoryFamily(item);
+      const related = directResourceFindings(item);
+      const row = rows.get(family) || {
+        resource_family: family,
+        resource_count: 0,
+        resources_with_findings: 0,
+        direct_finding_count: 0,
+        status_counts: {},
+      };
+      row.resource_count += 1;
+      if (related.length) row.resources_with_findings += 1;
+      row.direct_finding_count += related.length;
+      related.forEach((finding) => {
+        row.status_counts[finding.status] = (row.status_counts[finding.status] || 0) + 1;
+      });
+      rows.set(family, row);
+    });
+    return [...rows.values()].sort(
+      (left, right) =>
+        right.resource_count - left.resource_count ||
+        left.resource_family.localeCompare(right.resource_family),
+    );
+  }
+
+  function inventoryLinkedFindingIds() {
+    if (!inventoryLinkedFindingIds.cache) {
+      inventoryLinkedFindingIds.cache = new Set(
+        report.inventory.flatMap((item) =>
+          directResourceFindings(item).map(
+            (finding) => finding.finding_id,
+          ),
+        ),
+      );
+    }
+    return inventoryLinkedFindingIds.cache;
+  }
 
   function showToast(message) {
     const element = document.getElementById("toast");
@@ -263,7 +364,7 @@
       : "";
     const priorities = report.priorities
       .map(
-        (priority) => `<div class="priority">
+        (priority, index) => `<div class="priority">
           <div>${badge(priority.status)}<br><span class="${attr(priority.severity)}">${escapeHtml(
             priority.severity,
           )}</span></div>
@@ -271,9 +372,7 @@
             priority.finding_ids.length
           } findings · ${priority.affected_assets.length} assets/scopes</p></div>
           <div>${escapeHtml(priority.action)}</div>
-          <div><button class="btn small" data-priority-control="${attr(
-            priority.control,
-          )}" data-priority-status="${attr(priority.status)}">Investigate</button></div>
+          <div><button class="btn small" data-priority-index="${index}">Investigate</button></div>
         </div>`,
       )
       .join("");
@@ -293,6 +392,17 @@
       report.subscriptions.length === 1
         ? singleSubscription()?.displayLabel
         : `${report.subscriptions.length} assessed subscriptions`;
+    const resourceRows = inventorySummaryRows()
+      .map(
+        (item) => `<tr><td><button class="copy-id" data-inventory-family="${attr(
+          item.resource_family,
+        )}">${escapeHtml(item.resource_family)}</button></td><td><strong>${
+          item.resource_count
+        }</strong></td><td>${item.resources_with_findings}</td><td>${
+          item.direct_finding_count
+        }${item.direct_finding_count ? "" : ' <span class="micro">— not a pass</span>'}</td></tr>`,
+      )
+      .join("");
     document.getElementById("view-overview").innerHTML =
       viewHeader(
         "Investigation overview",
@@ -308,12 +418,30 @@
         ${metric("Confirmed failures", decisions.confirmed_failures, "fail")}
         ${metric("Needs review", decisions.needs_review, "review")}
         ${metric("Unknown / unreadable", decisions.unknown_due_to_coverage, "unknown")}
-        ${metric("Assets/scopes", summary.affected_asset_count)}
+        ${metric(
+          "In-scope resources",
+          summary.inventory_count ?? report.inventory.length,
+        )}
         ${metric("Principals", summary.unique_principal_count)}
         ${metric("Observed denial records*", summary.explicit_denial_count || 0)}
         ${metric("Coverage gaps", summary.coverage_gap_count)}
       </div>
       <p class="micro">* Retained explicit-denial evidence only; history and visibility can be incomplete. Open Blocked / unreadable for classifications and scope.</p>
+      <div class="panel resource-summary" style="margin-bottom:1rem"><div class="panel-head"><h2>Resources in scope</h2><span class="micro">${
+        summary.resource_group_count ?? new Set(
+          report.inventory
+            .filter((item) => item.resource_group)
+            .map((item) => inventoryResourceGroupKey(item)),
+        ).size
+      } distinct subscription/resource-group paths</span></div>
+        <div class="table-wrap" style="border:0;border-radius:0"><table><thead><tr><th>Resource family</th><th>Resources</th><th>With direct findings</th><th>Direct findings</th></tr></thead><tbody>${
+          resourceRows ||
+          '<tr><td colspan="4">No inventory evidence was retained. This is not an empty-environment conclusion.</td></tr>'
+        }</tbody></table></div>
+        <div class="panel-body micro">Counts use normalized ARM resource IDs. Same names in different subscriptions remain separate; tenant/subscription findings are not copied onto every resource. <button class="btn small" id="overview-unlinked-findings">Open ${
+          report.findings.length - inventoryLinkedFindingIds().size
+        } wider / unlinked findings</button></div>
+      </div>
       <div class="split">
         <div class="panel"><div class="panel-head"><h2>Prioritized actions</h2><span class="micro">Critical/high only, original scores</span></div>${
           priorities || '<div class="panel-body subtle">No critical/high priorities.</div>'
@@ -337,14 +465,37 @@
         <div class="table-wrap" style="border:0;border-radius:0"><table><thead><tr><th>Scope</th><th>Control</th><th>State</th><th>Evidence</th></tr></thead><tbody>${coverage}</tbody></table></div>
       </div>`;
     bindCommon(document.getElementById("view-overview"));
-    document.querySelectorAll("[data-priority-control]").forEach((button) => {
+    document.querySelectorAll("[data-priority-index]").forEach((button) => {
       button.addEventListener("click", () => {
-        state.control = button.dataset.priorityControl;
-        state.statuses = new Set([button.dataset.priorityStatus]);
+        const priority = report.priorities[Number(button.dataset.priorityIndex)];
+        state.query = "";
+        state.relatedIds = new Set(priority?.finding_ids || []);
+        state.excludedRelatedIds = null;
+        state.statuses.clear();
+        state.severities.clear();
+        state.scopes.clear();
+        state.scopeQuery = "";
+        state.sort = "priority";
+        state.control = "";
         state.findingPage = 1;
         setView("findings");
       });
     });
+    document.querySelectorAll("[data-inventory-family]").forEach((button) => {
+      button.addEventListener("click", () => {
+        state.inventoryQuery = "";
+        state.inventoryFamily = button.dataset.inventoryFamily;
+        state.inventoryType = "";
+        state.inventoryResourceGroup = "";
+        state.inventoryScope = "";
+        state.inventoryFindingState = "";
+        state.inventoryPage = 1;
+        setView("inventory");
+      });
+    });
+    document
+      .getElementById("overview-unlinked-findings")
+      ?.addEventListener("click", () => openWiderFindings());
   }
 
   function filteredFindings() {
@@ -359,7 +510,9 @@
         (!state.severities.size || state.severities.has(finding.severity)) &&
         (!state.control || finding.control === state.control) &&
         scopeMatch &&
-        (!state.relatedIds || state.relatedIds.has(finding.finding_id))
+        (!state.relatedIds || state.relatedIds.has(finding.finding_id)) &&
+        (!state.excludedRelatedIds ||
+          !state.excludedRelatedIds.has(finding.finding_id))
       );
     });
     return [...rows].sort((left, right) => {
@@ -395,6 +548,9 @@
       ...(state.control ? [`Control: ${state.control}`] : []),
       ...[...state.scopes].map((value) => `Scope: ${subscriptionLabel(value)}`),
       ...(state.relatedIds ? [`Related findings: ${state.relatedIds.size}`] : []),
+      ...(state.excludedRelatedIds
+        ? [`Wider / unlinked findings: ${report.findings.length - state.excludedRelatedIds.size}`]
+        : []),
     ];
   }
 
@@ -592,6 +748,7 @@
     state.scopeQuery = "";
     state.sort = "priority";
     state.relatedIds = null;
+    state.excludedRelatedIds = null;
     state.findingPage = 1;
     renderFindings();
   }
@@ -1468,32 +1625,238 @@
   }
 
   function filteredInventory() {
-    return report.inventory.filter(
-      (item) =>
-        !state.inventoryQuery ||
-        JSON.stringify(item).toLowerCase().includes(state.inventoryQuery.toLowerCase()),
-    );
+    const query = state.inventoryQuery.toLowerCase();
+    const rows = report.inventory.filter((item) => {
+      const relatedCount = directResourceFindings(item).length;
+      return (
+        (!query || JSON.stringify(item).toLowerCase().includes(query)) &&
+        (!state.inventoryFamily || inventoryFamily(item) === state.inventoryFamily) &&
+        (!state.inventoryType ||
+          String(item.type || "").toLowerCase() === state.inventoryType) &&
+        (!state.inventoryResourceGroup ||
+          inventoryResourceGroupKey(item) ===
+            state.inventoryResourceGroup) &&
+        (!state.inventoryScope || item.subscription_id === state.inventoryScope) &&
+        (!state.inventoryFindingState ||
+          (state.inventoryFindingState === "with"
+            ? relatedCount > 0
+            : relatedCount === 0))
+      );
+    });
+    return [...rows].sort((left, right) => {
+      const groupOrder =
+        state.inventoryGroupBy === "none"
+          ? 0
+          : inventoryGroupKey(left).localeCompare(inventoryGroupKey(right));
+      if (groupOrder) return groupOrder;
+      if (state.inventorySort === "findings")
+        return (
+          directResourceFindings(right).length -
+            directResourceFindings(left).length ||
+          String(left.name).localeCompare(String(right.name))
+        );
+      if (state.inventorySort === "name")
+        return String(left.name).localeCompare(String(right.name));
+      if (state.inventorySort === "type")
+        return (
+          String(left.type).localeCompare(String(right.type)) ||
+          String(left.name).localeCompare(String(right.name))
+        );
+      return (
+        inventoryGroupLabel(left).localeCompare(inventoryGroupLabel(right)) ||
+        String(left.name).localeCompare(String(right.name))
+      );
+    });
+  }
+
+  function inventoryGroupLabel(item) {
+    if (state.inventoryGroupBy === "subscription")
+      return `${
+        item.subscription_name || subscriptionLabel(item.subscription_id)
+      } (${item.subscription_id || "unknown"})`;
+    if (state.inventoryGroupBy === "resource-group")
+      return `${
+        item.subscription_name || subscriptionLabel(item.subscription_id)
+      } (${item.subscription_id || "unknown"}) / ${
+        item.resource_group || "No resource group"
+      }`;
+    if (state.inventoryGroupBy === "type") return item.type || "Unknown type";
+    if (state.inventoryGroupBy === "none") return "";
+    return inventoryFamily(item);
+  }
+
+  function inventoryResourceGroupKey(item) {
+    return `${String(item.subscription_id || "").toLowerCase()}|${String(
+      item.resource_group || "",
+    )
+      .trim()
+      .toLowerCase()}`;
+  }
+
+  function inventoryGroupKey(item) {
+    if (state.inventoryGroupBy === "subscription")
+      return String(item.subscription_id || "").toLowerCase();
+    if (state.inventoryGroupBy === "resource-group")
+      return inventoryResourceGroupKey(item);
+    if (state.inventoryGroupBy === "type")
+      return String(item.type || "").toLowerCase();
+    if (state.inventoryGroupBy === "none") return "";
+    return inventoryFamily(item).toLowerCase();
+  }
+
+  function inventoryFilterSummary() {
+    return [
+      ...(state.inventoryQuery ? [`Search: ${state.inventoryQuery}`] : []),
+      ...(state.inventoryFamily ? [`Family: ${state.inventoryFamily}`] : []),
+      ...(state.inventoryType ? [`Type: ${state.inventoryType}`] : []),
+      ...(state.inventoryResourceGroup ? ["Resource group filtered"] : []),
+      ...(state.inventoryScope ? [`Subscription: ${subscriptionLabel(state.inventoryScope)}`] : []),
+      ...(state.inventoryFindingState
+        ? [
+            state.inventoryFindingState === "with"
+              ? "Has direct findings"
+              : "No direct findings (not a pass)",
+          ]
+        : []),
+    ];
   }
 
   function renderInventory() {
+    const families = [...new Set(report.inventory.map(inventoryFamily))].sort();
+    const types = [
+      ...new Map(
+        report.inventory
+          .filter((item) => item.type)
+          .map((item) => [
+            String(item.type).toLowerCase(),
+            {
+              value: String(item.type).toLowerCase(),
+              label: String(item.type),
+            },
+          ]),
+      ).values(),
+    ].sort((left, right) => left.label.localeCompare(right.label));
+    const resourceGroups = [
+      ...new Map(
+        report.inventory
+          .filter((item) => item.resource_group)
+          .map((item) => [
+            inventoryResourceGroupKey(item),
+            {
+              value: inventoryResourceGroupKey(item),
+              label: `${
+                item.subscription_label ||
+                subscriptionLabel(item.subscription_id)
+              } / ${item.resource_group}`,
+            },
+          ]),
+      ).values(),
+    ].sort((left, right) => left.label.localeCompare(right.label));
     document.getElementById("view-inventory").innerHTML =
       viewHeader(
-        "Inventory",
-        "Search spans the complete inventory while rendering a bounded page.",
+        "Resources",
+        "Filter and group the complete in-scope inventory, then drill into only the findings directly tied to each exact ARM resource ID or exact resource scope.",
+        '<button class="btn" data-export-inventory="json">Filtered JSON</button><button class="btn" data-export-inventory="csv">Filtered CSV</button>',
       ) +
-      `<div class="toolbar"><div class="field"><label for="inventory-search">Search assets, type, resource group or ID</label><input id="inventory-search" value="${attr(
+      `<div class="warning"><strong>Resource boundary:</strong> zero direct findings is not a pass. Tenant, subscription, and unlinked scopes stay in Findings and are never copied onto every resource. GPU rows remain metadata-only AI boundaries; AIxSec does not collect general VM or operating-system inventory.</div>
+      <div class="toolbar inventory-toolbar"><div class="field"><label for="inventory-search">Search name, exact ID, type, group or evidence</label><input id="inventory-search" value="${attr(
         state.inventoryQuery,
-      )}"></div><button class="btn" id="inventory-reset">Reset</button></div><div id="inventory-results"></div>`;
+      )}"></div>
+        <div class="field"><label for="inventory-family">Resource family</label><select id="inventory-family"><option value="">All families</option>${families
+          .map(
+            (value) =>
+              `<option value="${attr(value)}" ${
+                state.inventoryFamily === value ? "selected" : ""
+              }>${escapeHtml(value)}</option>`,
+          )
+          .join("")}</select></div>
+        <div class="field"><label for="inventory-type">ARM type</label><select id="inventory-type"><option value="">All types</option>${types
+          .map(
+            (item) =>
+              `<option value="${attr(item.value)}" ${
+                state.inventoryType === item.value ? "selected" : ""
+              }>${escapeHtml(item.label)}</option>`,
+          )
+          .join("")}</select></div>
+        <div class="field"><label for="inventory-group">Resource group</label><select id="inventory-group"><option value="">All groups</option>${resourceGroups
+        .map(
+          (item) =>
+            `<option value="${attr(item.value)}" ${
+              state.inventoryResourceGroup === item.value ? "selected" : ""
+            }>${escapeHtml(item.label)}</option>`,
+        )
+        .join("")}</select></div>
+        <div class="field"><label for="inventory-scope">Subscription</label><select id="inventory-scope"><option value="">All subscriptions</option>${report.subscriptions
+        .map(
+          (subscription) =>
+            `<option value="${attr(subscription.subscriptionId)}" ${
+              state.inventoryScope === subscription.subscriptionId ? "selected" : ""
+            }>${escapeHtml(subscription.displayLabel)}</option>`,
+        )
+        .join("")}</select></div>
+        <div class="field"><label for="inventory-findings">Direct findings</label><select id="inventory-findings"><option value="">All resources</option><option value="with" ${
+        state.inventoryFindingState === "with" ? "selected" : ""
+        }>Has direct findings</option><option value="without" ${
+        state.inventoryFindingState === "without" ? "selected" : ""
+        }>No direct findings — not a pass</option></select></div>
+        <div class="field"><label for="inventory-group-by">Group rows by</label><select id="inventory-group-by"><option value="family" ${
+        state.inventoryGroupBy === "family" ? "selected" : ""
+        }>Resource family</option><option value="type" ${
+        state.inventoryGroupBy === "type" ? "selected" : ""
+        }>ARM type</option><option value="resource-group" ${
+        state.inventoryGroupBy === "resource-group" ? "selected" : ""
+        }>Subscription / resource group</option><option value="subscription" ${
+        state.inventoryGroupBy === "subscription" ? "selected" : ""
+        }>Subscription</option><option value="none" ${
+        state.inventoryGroupBy === "none" ? "selected" : ""
+        }>No grouping</option></select></div>
+        <div class="field"><label for="inventory-sort">Sort</label><select id="inventory-sort"><option value="group" ${
+        state.inventorySort === "group" ? "selected" : ""
+        }>Group then name</option><option value="findings" ${
+        state.inventorySort === "findings" ? "selected" : ""
+        }>Most direct findings</option><option value="name" ${
+        state.inventorySort === "name" ? "selected" : ""
+        }>Name</option><option value="type" ${
+        state.inventorySort === "type" ? "selected" : ""
+        }>ARM type</option></select></div>
+        <button class="btn" id="inventory-reset">Reset</button>
+      </div><div id="inventory-results"></div>`;
     const root = document.getElementById("view-inventory");
-    root.querySelector("#inventory-search")?.addEventListener("input", (event) => {
-      state.inventoryQuery = event.target.value;
-      state.inventoryPage = 1;
-      renderInventoryResults();
-    });
+    const bindFilter = (selector, stateKey, eventName = "change") => {
+      root.querySelector(selector)?.addEventListener(eventName, (event) => {
+        state[stateKey] = event.target.value;
+        state.inventoryPage = 1;
+        renderInventoryResults();
+      });
+    };
+    bindFilter("#inventory-search", "inventoryQuery", "input");
+    bindFilter("#inventory-family", "inventoryFamily");
+    bindFilter("#inventory-type", "inventoryType");
+    bindFilter("#inventory-group", "inventoryResourceGroup");
+    bindFilter("#inventory-scope", "inventoryScope");
+    bindFilter("#inventory-findings", "inventoryFindingState");
+    bindFilter("#inventory-group-by", "inventoryGroupBy");
+    bindFilter("#inventory-sort", "inventorySort");
     root.querySelector("#inventory-reset")?.addEventListener("click", () => {
       state.inventoryQuery = "";
+      state.inventoryFamily = "";
+      state.inventoryType = "";
+      state.inventoryResourceGroup = "";
+      state.inventoryScope = "";
+      state.inventoryFindingState = "";
+      state.inventoryGroupBy = "family";
+      state.inventorySort = "group";
       state.inventoryPage = 1;
       renderInventory();
+    });
+    root.querySelectorAll("[data-export-inventory]").forEach((button) => {
+      button.addEventListener("click", () =>
+        exportData(
+          filteredInventory(),
+          `aixsec-resources.${button.dataset.exportInventory}`,
+          button.dataset.exportInventory,
+        ),
+      );
     });
     renderInventoryResults();
   }
@@ -1504,34 +1867,135 @@
     const all = filteredInventory();
     const page = pageData(all, state.inventoryPage);
     state.inventoryPage = page.page;
+    const groupTotals = new Map();
+    const groupLabels = new Map();
+    all.forEach((item) => {
+      const key = inventoryGroupKey(item);
+      groupTotals.set(key, (groupTotals.get(key) || 0) + 1);
+      if (!groupLabels.has(key))
+        groupLabels.set(key, inventoryGroupLabel(item));
+    });
+    let previousGroup = null;
     const rows = page.rows
-      .map(
-        (item) => `<tr><td><strong>${escapeHtml(
+      .map((item) => {
+        const group = inventoryGroupKey(item);
+        const related = directResourceFindings(item);
+        const statusCounts = related.reduce((result, finding) => {
+          result[finding.status] = (result[finding.status] || 0) + 1;
+          return result;
+        }, {});
+        const relationshipState =
+          item.ai_gateway_relationship?.relationship_state || "";
+        const ingressPosture =
+          item.apim_network?.effective_gateway_posture || "";
+        const ingressBadge =
+          related.find(
+            (finding) => finding.control === "AI gateway ingress",
+          )?.status || "";
+        const groupRow =
+          state.inventoryGroupBy !== "none" && group !== previousGroup
+            ? `<tr class="group-row"><td colspan="7"><strong>${escapeHtml(
+                groupLabels.get(group) || inventoryGroupLabel(item),
+              )}</strong><span>${groupTotals.get(group)} matched resources across all pages</span></td></tr>`
+            : "";
+        previousGroup = group;
+        return `${groupRow}<tr><td><strong>${escapeHtml(
           item.name,
         )}</strong><br><code>${escapeHtml(item.id)}</code></td>
-          <td>${escapeHtml(item.classification)}<br>${badge(
-            item.classification_claim,
-          )}</td>
+          <td><strong>${escapeHtml(inventoryFamily(item))}</strong><br>${escapeHtml(
+            item.classification,
+          )}<br>${badge(item.classification_claim)}${
+            relationshipState
+              ? `<br><span class="micro">AI relationship: ${escapeHtml(
+                  relationshipState,
+                )}</span>`
+              : ""
+          }${
+            ingressPosture
+              ? `<br>${ingressBadge ? badge(ingressBadge) : ""} <span class="micro">Ingress: ${escapeHtml(
+                  ingressPosture,
+                )}<br>Public setting: ${escapeHtml(
+                  item.apim_network?.public_network_access || "Unresolved",
+                )} · VNet: ${escapeHtml(
+                  item.apim_network?.virtual_network_type || "Unresolved",
+                )}</span>`
+              : ""
+          }</td>
           <td>${escapeHtml(item.type)}<br><span class="micro">${escapeHtml(
             item.kind || "",
           )}</span></td>
           <td>${escapeHtml(item.subscription_name || "Tenant/shared")}<br>${escapeHtml(
             item.resource_group || "",
           )}</td>
+          <td><strong>${related.length}</strong> direct${
+            related.length
+              ? `<br>${Object.entries(statusCounts)
+                  .map(([status, count]) => `${badge(status)} ${count}`)
+                  .join(" ")}`
+              : '<br><span class="micro">Not a pass</span>'
+          }</td>
           <td>${escapeHtml(item.boundary || "")}</td>
           <td><button class="btn small" data-detail-kind="inventory" data-detail-id="${attr(
             item.id,
-          )}">Details</button><button class="btn small" data-review-kind="inventory" data-review-id="${attr(
+          )}">Details</button>${
+            related.length
+              ? `<button class="btn small" data-inventory-findings="${attr(
+                  item.id,
+                )}">Open findings</button>`
+              : ""
+          }<button class="btn small" data-review-kind="inventory" data-review-id="${attr(
             item.id,
-          )}">Add to review</button></td></tr>`,
-      )
+          )}">Add to review</button></td></tr>`;
+      })
       .join("");
-    root.innerHTML = `<div class="resultbar"><span><strong>${
+    const active = inventoryFilterSummary();
+    root.innerHTML = `<div class="resultbar"><div><strong>${
       all.length
     }</strong> matched assets · showing ${all.length ? page.start + 1 : 0}-${
       page.start + page.rows.length
-    }</span>${pager("inventory", all.length, page.page, page.pages)}</div>
-      <div class="table-wrap"><table><thead><tr><th>Asset</th><th>Classification</th><th>Type</th><th>Subscription / group</th><th>Boundary</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    } · ${report.inventory.length} total</div><div class="active-filters">${
+      active.length
+        ? active.map((value) => `<span class="badge">${escapeHtml(value)}</span>`).join("")
+        : '<span class="micro">No active resource filters</span>'
+    }</div></div>
+      <div class="resultbar"><div class="result-actions"><button class="btn small" id="inventory-select-page">Select this page (${page.rows.length})</button><button class="btn small" id="inventory-select-all">Select all matches (${all.length})</button></div>${pager(
+        "inventory",
+        all.length,
+        page.page,
+        page.pages,
+      )}</div>
+      <div class="table-wrap"><table><thead><tr><th>Resource</th><th>Family / classification</th><th>ARM type</th><th>Subscription / group</th><th>Direct findings</th><th>Boundary</th><th>Actions</th></tr></thead><tbody>${
+        rows ||
+        '<tr><td colspan="7"><div class="no-results">No resources match. Clear a filter to recover the inventory; this is not an empty-environment conclusion.</div></td></tr>'
+      }</tbody></table></div>`;
+    root.querySelector("#inventory-select-page")?.addEventListener("click", () => {
+      page.rows.forEach((item) =>
+        state.review.set(reviewKey("inventory", item.id), {
+          kind: "inventory",
+          id: item.id,
+        }),
+      );
+      renderNavigation();
+      renderInventoryResults();
+      showToast(`Selected ${page.rows.length} resource records`);
+    });
+    root.querySelector("#inventory-select-all")?.addEventListener("click", () => {
+      all.forEach((item) =>
+        state.review.set(reviewKey("inventory", item.id), {
+          kind: "inventory",
+          id: item.id,
+        }),
+      );
+      renderNavigation();
+      renderInventoryResults();
+      showToast(`Selected ${all.length} matched resources`);
+    });
+    root.querySelectorAll("[data-inventory-findings]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const item = resolveItem("inventory", button.dataset.inventoryFindings);
+        if (item) openInventoryFindings(item);
+      });
+    });
     bindPager(root, "inventory", renderInventoryResults);
     bindCommon(root);
   }
@@ -1603,7 +2067,10 @@
       return report.budget_assessments.find(
         (item) => (item.budget_id || item.action_id || item.name) === id,
       );
-    if (kind === "inventory") return report.inventory.find((item) => item.id === id);
+    if (kind === "inventory")
+      return report.inventory.find(
+        (item) => normalizeArmId(item.id) === normalizeArmId(id),
+      );
     if (kind === "policy")
       return report.policy_decisions.find((item) => item.decision_id === id);
     if (kind === "access-event")
@@ -1721,6 +2188,41 @@
       )
       .map((finding) => finding.finding_id);
     state.relatedIds = new Set(ids);
+    state.excludedRelatedIds = null;
+    state.findingPage = 1;
+    closeDrawer();
+    setView("findings");
+  }
+
+  function openInventoryFindings(item) {
+    const ids = directResourceFindings(item).map(
+      (finding) => finding.finding_id,
+    );
+    state.query = "";
+    state.statuses.clear();
+    state.severities.clear();
+    state.control = "";
+    state.scopes.clear();
+    state.scopeQuery = "";
+    state.sort = "priority";
+    state.relatedIds = new Set(ids);
+    state.excludedRelatedIds = null;
+    state.findingPage = 1;
+    closeDrawer();
+    setView("findings");
+  }
+
+  function openWiderFindings() {
+    const directIds = new Set(inventoryLinkedFindingIds());
+    state.query = "";
+    state.statuses.clear();
+    state.severities.clear();
+    state.control = "";
+    state.scopes.clear();
+    state.scopeQuery = "";
+    state.sort = "priority";
+    state.relatedIds = null;
+    state.excludedRelatedIds = directIds;
     state.findingPage = 1;
     closeDrawer();
     setView("findings");
@@ -1759,6 +2261,84 @@
           ? `<p><button class="btn" id="open-related">Open all ${relatedCount} related findings</button></p>`
           : ""
       }`;
+    } else if (kind === "inventory") {
+      const related = directResourceFindings(item);
+      const relationship = item.ai_gateway_relationship || {};
+      const network = item.apim_network || {};
+      body += `<p><strong>${escapeHtml(inventoryFamily(item))}</strong> · ${escapeHtml(
+        item.classification,
+      )}</p>${scopePath(item.id)}
+        <div class="kvs">
+          <div><dt>Subscription</dt><dd>${escapeHtml(
+            item.subscription_name || "Tenant/shared",
+          )}</dd></div>
+          <div><dt>Resource group</dt><dd>${escapeHtml(
+            item.resource_group || "Not available",
+          )}</dd></div>
+          <div><dt>Direct findings</dt><dd>${related.length}${
+            related.length ? "" : " — not a pass"
+          }</dd></div>
+          ${
+            item.apim_network
+              ? `<div><dt>AI gateway relationship</dt><dd>${escapeHtml(
+                  relationship.relationship_state || "Unresolved",
+                )}</dd></div>
+          <div><dt>APIM ingress posture</dt><dd>${escapeHtml(
+            network.effective_gateway_posture || "Unresolved",
+          )}</dd></div>
+          <div><dt>Public network setting</dt><dd>${escapeHtml(
+            network.public_network_access || "Unresolved",
+          )}</dd></div>
+          <div><dt>Virtual network type / tier</dt><dd>${escapeHtml(
+            network.virtual_network_type || "Unresolved",
+          )} / ${escapeHtml(network.sku_name || "Unresolved")}</dd></div>`
+              : ""
+          }
+        </div>
+        ${
+          item.boundary
+            ? `<div class="warning">${escapeHtml(item.boundary)}</div>`
+            : ""
+        }
+        ${
+          item.apim_network
+            ? `<h3>API Management network evidence</h3><pre>${escapeHtml(
+                JSON.stringify(network, null, 2),
+              )}</pre><h3>Sanitized AI relationship evidence</h3><pre>${escapeHtml(
+                JSON.stringify(
+                  {
+                    ...relationship,
+                    identity_ai_resource_ids:
+                      item.identity_ai_resource_ids || [],
+                  },
+                  null,
+                  2,
+                ),
+              )}</pre>`
+            : ""
+        }
+        <h3>Directly related findings</h3>${
+          related.length
+            ? related
+                .map(
+                  (finding) => `<div class="evidence">${badge(
+                    finding.status,
+                  )} <span class="${attr(finding.severity)}">${escapeHtml(
+                    finding.severity,
+                  )}</span> <strong>${escapeHtml(
+                    finding.title,
+                  )}</strong><p>${escapeHtml(
+                    finding.recommendation,
+                  )}</p><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+                    finding.finding_id,
+                  )}">Finding evidence</button></div>`,
+                )
+                .join("") +
+              `<p><button class="btn" id="open-resource-findings">Open all ${related.length} direct findings</button></p>`
+            : '<div class="no-results">No finding is directly keyed to this exact resource ID or scope. Review coverage and tenant/shared findings; this is not a pass.</div>'
+        }<p><button class="btn" id="open-wider-findings">Open ${
+          report.findings.length - inventoryLinkedFindingIds().size
+        } wider and unlinked findings</button> <button class="btn" id="open-all-findings">Reset to all findings</button></p>`;
     } else {
       body += `<pre>${escapeHtml(JSON.stringify(item, null, 2))}</pre>`;
     }
@@ -1773,6 +2353,17 @@
     drawer.setAttribute("aria-hidden", "false");
     bindCommon(document.getElementById("drawer-body"));
     document.getElementById("open-related")?.addEventListener("click", () => openRelatedFindings(item));
+    document
+      .getElementById("open-resource-findings")
+      ?.addEventListener("click", () => openInventoryFindings(item));
+    document
+      .getElementById("open-wider-findings")
+      ?.addEventListener("click", () => openWiderFindings());
+    document.getElementById("open-all-findings")?.addEventListener("click", () => {
+      resetFindingFilters();
+      closeDrawer();
+      setView("findings");
+    });
     document.getElementById("drawer-close").focus();
   }
 

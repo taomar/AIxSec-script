@@ -313,6 +313,229 @@ class CollectorScopeTests(unittest.TestCase):
             ],
         )
 
+    def test_apim_relationships_retain_only_unique_sanitized_ai_matches(self) -> None:
+        unique_ai_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-account"
+        )
+        shared_ai_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/"
+            "accounts/shared-regional"
+        )
+        translator_ai_id = shared_ai_id.replace(
+            "shared-regional",
+            "translator-global",
+        )
+        project_id = f"{unique_ai_id}/projects/project-one"
+        ml_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai/providers/Microsoft.MachineLearningServices/"
+            "workspaces/ml-one"
+        )
+        direct_apim_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/"
+            "service/direct-gateway"
+        )
+        shared_apim_id = direct_apim_id.replace(
+            "direct-gateway",
+            "shared-gateway",
+        )
+        self.collector.snapshot = {
+            "resources": [
+                {
+                    "id": unique_ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://foundry-account.services.ai.azure.com/"
+                    },
+                },
+                {
+                    "id": shared_ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://eastus.api.cognitive.microsoft.com/"
+                    },
+                },
+                {
+                    "id": translator_ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": (
+                            "https://api.cognitive.microsofttranslator.com/"
+                        )
+                    },
+                },
+                {
+                    "id": project_id,
+                    "type": "Microsoft.CognitiveServices/accounts/projects",
+                    "properties": {
+                        "endpoint": (
+                            "https://foundry-account.services.ai.azure.com/"
+                            "api/projects/project-one"
+                        )
+                    },
+                },
+                {
+                    "id": ml_id,
+                    "type": "Microsoft.MachineLearningServices/workspaces",
+                    "properties": {
+                        "discoveryUrl": "https://eastus.api.azureml.ms/discovery"
+                    },
+                },
+                {
+                    "id": direct_apim_id,
+                    "type": "Microsoft.ApiManagement/service",
+                },
+                {
+                    "id": shared_apim_id,
+                    "type": "Microsoft.ApiManagement/service",
+                },
+            ],
+            "apim": {"relationships": {}},
+            "sources": [],
+            "coverage_gaps": [],
+        }
+        calls = []
+
+        def fake_paged(component, scope, url, **kwargs):
+            calls.append((component, scope, url))
+            service_url = (
+                "https://foundry-account.services.ai.azure.com/openai"
+                "?api-version=synthetic"
+                if scope == direct_apim_id
+                else "https://eastus.api.cognitive.microsoft.com/"
+            )
+            items = [
+                {
+                    "properties": {
+                        "serviceUrl": service_url,
+                        "displayName": "must-not-be-retained",
+                    }
+                }
+            ]
+            if scope == shared_apim_id:
+                items.append(
+                    {
+                        "properties": {
+                            "serviceUrl": (
+                                "https://api.cognitive.microsofttranslator.com/"
+                            )
+                        }
+                    }
+                )
+            return PagedResult(
+                items=items,
+                pages=1,
+                complete=True,
+            )
+
+        self.collector._arm_url = (
+            lambda path, parameters: f"https://management.azure.com{path}"
+        )
+        self.collector._paged = fake_paged
+
+        self.collector._collect_apim_relationships()
+
+        relationships = self.collector.snapshot["apim"]["relationships"]
+        direct = relationships[direct_apim_id.lower()]
+        shared = relationships[shared_apim_id.lower()]
+        self.assertEqual(
+            "DIRECT_AI_BACKEND_OBSERVED",
+            direct["relationship_state"],
+        )
+        self.assertEqual([unique_ai_id], direct["matched_resource_ids"])
+        self.assertEqual("UNRESOLVED", shared["relationship_state"])
+        serialized = json.dumps(relationships)
+        self.assertNotIn("api-version=synthetic", serialized)
+        self.assertNotIn("must-not-be-retained", serialized)
+        self.assertNotIn(project_id, serialized)
+        self.assertNotIn(ml_id, serialized)
+        self.assertNotIn(translator_ai_id, serialized)
+        self.assertTrue(all("/apis" in call[2] for call in calls))
+        self.assertTrue(all("/backends" not in call[2] for call in calls))
+
+    def test_apim_relationship_failures_discard_raw_provider_details(self) -> None:
+        apim_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/"
+            "service/unreadable-gateway"
+        )
+        self.collector.snapshot = {
+            "resources": [
+                {
+                    "id": apim_id,
+                    "type": "Microsoft.ApiManagement/service",
+                }
+            ],
+            "apim": {"relationships": {}},
+            "sources": [],
+            "coverage_gaps": [],
+        }
+
+        def fake_paged(component, scope, url, **kwargs):
+            self.collector.snapshot["sources"].append(
+                {
+                    "component": component,
+                    "scope": scope,
+                    "url": (
+                        "https://management.azure.com/provider/path"
+                        "?api-version=raw&secret=must-not-remain"
+                    ),
+                    "error": (
+                        "Forbidden at https://provider.example/"
+                        "?token=must-not-remain"
+                    ),
+                    "complete": False,
+                    "item_count": 0,
+                    "page_count": 1,
+                }
+            )
+            self.collector.snapshot["coverage_gaps"].append(
+                {
+                    "component": component,
+                    "scope": scope,
+                    "reason": (
+                        "Raw provider URL https://provider.example/"
+                        "?token=must-not-remain"
+                    ),
+                    "error_code": "AuthorizationFailed",
+                    "http_status": 403,
+                }
+            )
+            return None
+
+        self.collector._arm_url = (
+            lambda path, parameters: f"https://management.azure.com{path}"
+        )
+        self.collector._paged = fake_paged
+
+        self.collector._collect_apim_relationships()
+
+        relationship = self.collector.snapshot["apim"]["relationships"][
+            apim_id.lower()
+        ]
+        self.assertEqual("UNREADABLE", relationship["relationship_state"])
+        serialized = json.dumps(
+            {
+                "sources": self.collector.snapshot["sources"],
+                "gaps": self.collector.snapshot["coverage_gaps"],
+                "relationship": relationship,
+            }
+        )
+        self.assertNotIn("must-not-remain", serialized)
+        self.assertNotIn("api-version=raw", serialized)
+        self.assertEqual(
+            "AuthorizationFailed",
+            self.collector.snapshot["coverage_gaps"][0]["error_code"],
+        )
+        self.assertEqual(
+            403,
+            self.collector.snapshot["coverage_gaps"][0]["http_status"],
+        )
+
     def test_explicit_arm_tenant_conflict_is_excluded_without_cli_fallback(self) -> None:
         self.collector.explicit_subscription_scope = True
         self.collector.snapshot = {

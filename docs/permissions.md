@@ -15,6 +15,7 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Monitor | diagnostic settings/categories, activity log alerts, scheduled query rules, action groups, Activity Log read |
 | Defender | `Microsoft.Security/assessments/read`, `Microsoft.Security/pricings/read` |
 | AI configuration | Cognitive Services deployments/RAI policies, Search/ML/resource read |
+| API Management AI relationship | `Microsoft.ApiManagement/service/apis/read` at each named APIM instance; no backend, credential, policy-body, key, or request-data read |
 | Sentinel | workspaces/tables plus `Microsoft.SecurityInsights` onboarding states, data connectors, and alert rules read |
 
 Reader often covers resource configuration, but Authorization, Policy, Security, Sentinel, Cost, and management-group evidence can require additional explicit read permissions.

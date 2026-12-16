@@ -76,6 +76,8 @@ Set-Location .\AIxSec-script
 .\run.ps1
 ```
 
+On an interactive Windows desktop PowerShell console, `run.ps1` opens the completed local HTML in the default browser. Add `--no-open` to opt out. It never serves or uploads the report; Cloud Shell, CI, `-NonInteractive`, redirected runs, help, and failed scans do not auto-open it. Browser-opener failure is only a warning after a successful report.
+
 If your terminal is currently inside this `aixsec/` package folder:
 
 ```bash
@@ -172,6 +174,8 @@ Open `index.html` directly in a modern browser or download/open the ZIP. Live ou
 
 The HTML renders large result sets in bounded pages, but search, filters, sorting, review selection, and exports operate on the complete matched data.
 
+The Overview summarizes distinct normalized ARM resources by actionable family. The Resources view can filter and group by resource family, exact ARM type, subscription/resource-group path, subscription, and direct-finding state. A resource shows only findings whose `resource_id` or `scope` exactly matches that resource ID; tenant/subscription and unlinked findings remain in Findings, and zero direct findings is never presented as a pass.
+
 ## Permissions and partial evidence
 
 AIxSec does not require Owner and does not request or grant permissions.
@@ -205,6 +209,7 @@ See [`../docs/permissions.md`](../docs/permissions.md) for the read matrix.
 --skip-graph                Leave Graph controls UNKNOWN
 --output PATH               Output directory
 --no-zip                    Skip ZIP creation
+--no-open                   Do not auto-open successful Windows PowerShell HTML
 --fixture PATH              Run offline from a JSON fixture
 --demo                      Run the committed synthetic fixture
 ```

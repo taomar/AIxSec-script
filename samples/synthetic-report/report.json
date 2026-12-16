@@ -54,34 +54,35 @@
   ],
   "summary": {
     "subscription_count": 2,
-    "inventory_count": 12,
-    "finding_count": 89,
-    "coverage_gap_count": 3,
-    "affected_asset_count": 21,
+    "inventory_count": 15,
+    "resource_group_count": 5,
+    "finding_count": 95,
+    "coverage_gap_count": 4,
+    "affected_asset_count": 24,
     "unique_principal_count": 3,
-    "access_event_count": 7,
-    "explicit_denial_count": 4,
+    "access_event_count": 8,
+    "explicit_denial_count": 5,
     "policy_decision_count": 30,
     "decision_counts": {
       "confirmed_failures": 21,
-      "needs_review": 44,
-      "unknown_due_to_coverage": 5,
-      "passing_observations": 18,
+      "needs_review": 48,
+      "unknown_due_to_coverage": 6,
+      "passing_observations": 19,
       "not_applicable": 1
     },
     "status_counts": {
-      "PASS": 18,
+      "PASS": 19,
       "FAIL": 21,
-      "REVIEW": 44,
-      "UNKNOWN": 5,
+      "REVIEW": 48,
+      "UNKNOWN": 6,
       "NOT_APPLICABLE": 1
     },
     "severity_counts": {
       "CRITICAL": 7,
-      "HIGH": 25,
-      "MEDIUM": 22,
-      "LOW": 16,
-      "INFO": 19
+      "HIGH": 26,
+      "MEDIUM": 24,
+      "LOW": 18,
+      "INFO": 20
     }
   },
   "priorities": [
@@ -434,6 +435,21 @@
     {
       "status": "REVIEW",
       "severity": "HIGH",
+      "control": "AI gateway ingress",
+      "action": "Verify the intended client path. Establish and validate a supported inbound private path before disabling public access. When public entry is intentional, verify WAF and access controls. Outbound VNet integration, public IP metadata, and a private AI backend do not determine gateway ingress.",
+      "finding_ids": [
+        "apim-ingress-9434e80848eb"
+      ],
+      "affected_assets": [
+        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway"
+      ],
+      "subscription_labels": [
+        "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      ]
+    },
+    {
+      "status": "REVIEW",
+      "severity": "HIGH",
       "control": "Manual AI security assessment",
       "action": "Review model sources, packages, containers, prompt templates, evaluation datasets, extensions, MCP servers, CI/CD identities, signing, vulnerability scanning, and provenance attestations.",
       "finding_ids": [
@@ -497,13 +513,13 @@
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
-      "inventory_count": 4,
-      "finding_count": 46,
+      "inventory_count": 5,
+      "finding_count": 48,
       "coverage_gap_count": 0,
       "status_counts": {
         "PASS": 14,
         "FAIL": 11,
-        "REVIEW": 19,
+        "REVIEW": 21,
         "UNKNOWN": 1,
         "NOT_APPLICABLE": 1
       }
@@ -512,14 +528,14 @@
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
-      "inventory_count": 8,
-      "finding_count": 34,
-      "coverage_gap_count": 2,
+      "inventory_count": 10,
+      "finding_count": 38,
+      "coverage_gap_count": 3,
       "status_counts": {
-        "PASS": 4,
+        "PASS": 5,
         "FAIL": 7,
-        "REVIEW": 20,
-        "UNKNOWN": 3,
+        "REVIEW": 22,
+        "UNKNOWN": 4,
         "NOT_APPLICABLE": 0
       }
     }
@@ -533,6 +549,28 @@
         "FAIL": 0,
         "REVIEW": 1,
         "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "control": "AI gateway ingress",
+      "finding_count": 3,
+      "status_counts": {
+        "PASS": 1,
+        "FAIL": 0,
+        "REVIEW": 2,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "control": "AI gateway relationship",
+      "finding_count": 3,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 2,
+        "UNKNOWN": 1,
         "NOT_APPLICABLE": 0
       }
     },
@@ -768,6 +806,138 @@
       }
     }
   ],
+  "resource_summary": [
+    {
+      "resource_family": "Related infrastructure",
+      "resource_count": 4,
+      "resources_with_findings": 2,
+      "direct_finding_count": 7,
+      "status_counts": {
+        "PASS": 2,
+        "FAIL": 4,
+        "REVIEW": 1,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "resource_family": "API Management",
+      "resource_count": 3,
+      "resources_with_findings": 3,
+      "direct_finding_count": 6,
+      "status_counts": {
+        "PASS": 1,
+        "FAIL": 0,
+        "REVIEW": 4,
+        "UNKNOWN": 1,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "resource_family": "AKS discovery boundary",
+      "resource_count": 1,
+      "resources_with_findings": 0,
+      "direct_finding_count": 0,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "resource_family": "Azure AI Search",
+      "resource_count": 1,
+      "resources_with_findings": 1,
+      "direct_finding_count": 7,
+      "status_counts": {
+        "PASS": 1,
+        "FAIL": 4,
+        "REVIEW": 2,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "resource_family": "Azure Machine Learning",
+      "resource_count": 1,
+      "resources_with_findings": 1,
+      "direct_finding_count": 3,
+      "status_counts": {
+        "PASS": 2,
+        "FAIL": 0,
+        "REVIEW": 1,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "resource_family": "Azure OpenAI",
+      "resource_count": 1,
+      "resources_with_findings": 1,
+      "direct_finding_count": 7,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 5,
+        "REVIEW": 2,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "resource_family": "Foundry projects",
+      "resource_count": 1,
+      "resources_with_findings": 1,
+      "direct_finding_count": 1,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 1,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "resource_family": "GPU-capable compute",
+      "resource_count": 1,
+      "resources_with_findings": 0,
+      "direct_finding_count": 0,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "resource_family": "Microsoft Foundry / AI Services",
+      "resource_count": 1,
+      "resources_with_findings": 1,
+      "direct_finding_count": 7,
+      "status_counts": {
+        "PASS": 3,
+        "FAIL": 0,
+        "REVIEW": 3,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 1
+      }
+    },
+    {
+      "resource_family": "Private endpoints",
+      "resource_count": 1,
+      "resources_with_findings": 0,
+      "direct_finding_count": 0,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    }
+  ],
   "inventory": [
     {
       "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
@@ -777,6 +947,7 @@
       "location": "eastus",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_group": "rg-ai-prod",
+      "resource_family": "Azure OpenAI",
       "classification": "Azure AI service",
       "classification_claim": "OBSERVED",
       "boundary": null,
@@ -785,6 +956,26 @@
       },
       "identity": null,
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "key-access-8a47cd256461",
+        "correlated-risk-8a47cd256461",
+        "diagnostics-8a47cd256461",
+        "local-auth-8a47cd256461",
+        "network-8a47cd256461",
+        "model-08e097c16d9e",
+        "cmk-8a47cd256461"
+      ],
+      "related_finding_count": 7,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 5,
+        "REVIEW": 2,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
@@ -796,6 +987,7 @@
       "location": "eastus2",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_group": "rg-ai-prod",
+      "resource_family": "Microsoft Foundry / AI Services",
       "classification": "Azure AI service",
       "classification_claim": "OBSERVED",
       "boundary": null,
@@ -807,6 +999,26 @@
         "principalId": "30000000-0000-0000-0000-000000000001"
       },
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "diagnostics-cd085c1dfb0c",
+        "key-access-cd085c1dfb0c",
+        "cmk-cd085c1dfb0c",
+        "sentinel-route-d6faed099fd3",
+        "local-auth-cd085c1dfb0c",
+        "network-cd085c1dfb0c",
+        "models-none-cd085c1dfb0c"
+      ],
+      "related_finding_count": 7,
+      "related_status_counts": {
+        "PASS": 3,
+        "FAIL": 0,
+        "REVIEW": 3,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 1
+      },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
@@ -818,12 +1030,93 @@
       "location": "eastus2",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_group": "rg-ai-prod",
+      "resource_family": "Foundry projects",
       "classification": "Azure AI service",
       "classification_claim": "OBSERVED",
       "boundary": null,
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "diagnostics-bf66c6a0d334"
+      ],
+      "related_finding_count": 1,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 1,
+        "NOT_APPLICABLE": 0
+      },
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "name": "ai-public-gateway",
+      "type": "Microsoft.ApiManagement/service",
+      "kind": null,
+      "location": "eastus2",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_group": "rg-gateway",
+      "resource_family": "API Management",
+      "classification": "API Management gateway",
+      "classification_claim": "OBSERVED",
+      "boundary": "API Management is in the AI line of sight, but an AI gateway role is confirmed only by retained direct endpoint evidence. Missing or indirect routing remains unresolved.",
+      "sku": {
+        "name": "Developer",
+        "capacity": 1
+      },
+      "identity": {
+        "type": "SystemAssigned",
+        "principalId": "30000000-0000-0000-0000-000000000010"
+      },
+      "linked_resources": [],
+      "apim_network": {
+        "public_network_access": "Enabled",
+        "virtual_network_type": "None",
+        "sku_name": "Developer",
+        "approved_private_endpoint_observed": false,
+        "nested_approved_gateway_connection_count": 0,
+        "approved_private_endpoint_resource_count": 0,
+        "gateway_connection_state_counts": {},
+        "nested_gateway_connection_state_counts": {},
+        "private_endpoint_resource_state_counts": {},
+        "effective_gateway_connection_state_counts": {},
+        "effective_approved_private_endpoint_count": 0,
+        "gateway_connection_conflict_count": 0,
+        "private_endpoint_tier_supported": true,
+        "internal_vnet_tier_supported": false,
+        "classic_injection_private_endpoint_conflict": false,
+        "v2_outbound_integration_supported": false,
+        "effective_gateway_posture": "PUBLIC_ENDPOINT_CONFIGURED"
+      },
+      "ai_gateway_relationship": {
+        "relationship_state": "DIRECT_AI_BACKEND_OBSERVED",
+        "matched_resource_ids": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private"
+        ],
+        "api_count_examined": 2,
+        "service_url_host_count": 1,
+        "complete": true,
+        "evidence_source": "Microsoft.ApiManagement/service/apis"
+      },
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "apim-ingress-9434e80848eb",
+        "apim-ai-relationship-9434e80848eb"
+      ],
+      "related_finding_count": 2,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 2,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
@@ -835,6 +1128,7 @@
       "location": "eastus",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_group": "rg-monitor",
+      "resource_family": "Related infrastructure",
       "classification": "Linked AI security or monitoring dependency",
       "classification_claim": "OBSERVED",
       "boundary": "The resource ID is referenced by an AI resource or diagnostic route; the scanner does not infer exclusive ownership.",
@@ -843,6 +1137,25 @@
       },
       "identity": null,
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "sentinel-rule-64ed3d1f3ae9",
+        "sentinel-rule-b1c407422d02",
+        "sentinel-rule-02feb1dfdecd",
+        "workspace-retention-a5c6b7d5f46a",
+        "sentinel-rule-39aee8eab7e1",
+        "sentinel-connectors-a5c6b7d5f46a"
+      ],
+      "related_finding_count": 6,
+      "related_status_counts": {
+        "PASS": 2,
+        "FAIL": 3,
+        "REVIEW": 1,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
@@ -854,12 +1167,25 @@
       "location": "westus3",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_group": "rg-ai-research",
+      "resource_family": "GPU-capable compute",
       "classification": "GPU-capable compute",
       "classification_claim": "INFERRED",
       "boundary": "GPU metadata does not prove that the resource runs an AI workload.",
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [],
+      "related_finding_count": 0,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
@@ -871,12 +1197,25 @@
       "location": "westus3",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_group": "rg-ai-research",
+      "resource_family": "Related infrastructure",
       "classification": "Linked AI security or monitoring dependency",
       "classification_claim": "OBSERVED",
       "boundary": "The resource ID is referenced by an AI resource or diagnostic route; the scanner does not infer exclusive ownership.",
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [],
+      "related_finding_count": 0,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
@@ -888,12 +1227,25 @@
       "location": "westus3",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_group": "rg-ai-research",
+      "resource_family": "AKS discovery boundary",
       "classification": "AKS discovery boundary",
       "classification_claim": "UNKNOWN",
       "boundary": "Management-plane metadata cannot establish whether AKS hosts AI inference.",
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [],
+      "related_finding_count": 0,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
@@ -905,12 +1257,27 @@
       "location": "westus3",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_group": "rg-ai-research",
+      "resource_family": "Related infrastructure",
       "classification": "Linked AI security or monitoring dependency",
       "classification_claim": "OBSERVED",
       "boundary": "The resource ID is referenced by an AI resource or diagnostic route; the scanner does not infer exclusive ownership.",
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "vault-posture-2b5272ba7129"
+      ],
+      "related_finding_count": 1,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 1,
+        "REVIEW": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
@@ -922,6 +1289,7 @@
       "location": "westus3",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_group": "rg-ai-research",
+      "resource_family": "Azure Machine Learning",
       "classification": "Azure AI service",
       "classification_claim": "OBSERVED",
       "boundary": null,
@@ -946,6 +1314,22 @@
           "claim": "OBSERVED"
         }
       ],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "cmk-ace10ac3259b",
+        "diagnostics-ace10ac3259b",
+        "network-ace10ac3259b"
+      ],
+      "related_finding_count": 3,
+      "related_status_counts": {
+        "PASS": 2,
+        "FAIL": 0,
+        "REVIEW": 1,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
@@ -957,12 +1341,25 @@
       "location": "westus3",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_group": "rg-ai-research",
+      "resource_family": "Private endpoints",
       "classification": "Private endpoint linked to an AI resource",
       "classification_claim": "OBSERVED",
       "boundary": null,
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [],
+      "related_finding_count": 0,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
@@ -974,6 +1371,7 @@
       "location": "westus3",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_group": "rg-ai-research",
+      "resource_family": "Azure AI Search",
       "classification": "Azure AI service",
       "classification_claim": "OBSERVED",
       "boundary": null,
@@ -984,6 +1382,26 @@
         "type": "SystemAssigned"
       },
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "key-access-d70704108b9c",
+        "correlated-risk-d70704108b9c",
+        "local-auth-d70704108b9c",
+        "network-d70704108b9c",
+        "sentinel-route-a054ad20e22a",
+        "cmk-d70704108b9c",
+        "diagnostics-d70704108b9c"
+      ],
+      "related_finding_count": 7,
+      "related_status_counts": {
+        "PASS": 1,
+        "FAIL": 4,
+        "REVIEW": 2,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
@@ -995,12 +1413,161 @@
       "location": "westus3",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_group": "rg-ai-research",
+      "resource_family": "Related infrastructure",
       "classification": "Linked AI security or monitoring dependency",
       "classification_claim": "OBSERVED",
       "boundary": "The resource ID is referenced by an AI resource or diagnostic route; the scanner does not infer exclusive ownership.",
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [],
+      "related_finding_count": 0,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "name": "internal-gateway",
+      "type": "Microsoft.ApiManagement/service",
+      "kind": null,
+      "location": "westus3",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_group": "rg-gateway",
+      "resource_family": "API Management",
+      "classification": "API Management gateway",
+      "classification_claim": "OBSERVED",
+      "boundary": "API Management is in the AI line of sight, but an AI gateway role is confirmed only by retained direct endpoint evidence. Missing or indirect routing remains unresolved.",
+      "sku": {
+        "name": "Premium",
+        "capacity": 1
+      },
+      "identity": {
+        "type": "SystemAssigned",
+        "principalId": "30000000-0000-0000-0000-000000000012"
+      },
+      "linked_resources": [],
+      "apim_network": {
+        "public_network_access": null,
+        "virtual_network_type": "Internal",
+        "sku_name": "Premium",
+        "approved_private_endpoint_observed": false,
+        "nested_approved_gateway_connection_count": 0,
+        "approved_private_endpoint_resource_count": 0,
+        "gateway_connection_state_counts": {},
+        "nested_gateway_connection_state_counts": {},
+        "private_endpoint_resource_state_counts": {},
+        "effective_gateway_connection_state_counts": {},
+        "effective_approved_private_endpoint_count": 0,
+        "gateway_connection_conflict_count": 0,
+        "private_endpoint_tier_supported": true,
+        "internal_vnet_tier_supported": true,
+        "classic_injection_private_endpoint_conflict": false,
+        "v2_outbound_integration_supported": false,
+        "effective_gateway_posture": "INTERNAL_VNET_PUBLIC_SETTING_UNRESOLVED"
+      },
+      "ai_gateway_relationship": {
+        "relationship_state": "PARTIAL_UNRESOLVED",
+        "matched_resource_ids": [],
+        "api_count_examined": 1,
+        "service_url_host_count": 0,
+        "complete": false,
+        "evidence_source": "Microsoft.ApiManagement/service/apis"
+      },
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "apim-ai-relationship-e9e3009f71f9",
+        "apim-ingress-e9e3009f71f9"
+      ],
+      "related_finding_count": 2,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 1,
+        "UNKNOWN": 1,
+        "NOT_APPLICABLE": 0
+      },
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+      "name": "private-gateway",
+      "type": "Microsoft.ApiManagement/service",
+      "kind": null,
+      "location": "westus3",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_group": "rg-gateway",
+      "resource_family": "API Management",
+      "classification": "API Management gateway",
+      "classification_claim": "OBSERVED",
+      "boundary": "API Management is in the AI line of sight, but an AI gateway role is confirmed only by retained direct endpoint evidence. Missing or indirect routing remains unresolved.",
+      "sku": {
+        "name": "Premium",
+        "capacity": 1
+      },
+      "identity": {
+        "type": "SystemAssigned",
+        "principalId": "30000000-0000-0000-0000-000000000011"
+      },
+      "linked_resources": [],
+      "apim_network": {
+        "public_network_access": "Disabled",
+        "virtual_network_type": "None",
+        "sku_name": "Premium",
+        "approved_private_endpoint_observed": true,
+        "nested_approved_gateway_connection_count": 1,
+        "approved_private_endpoint_resource_count": 1,
+        "gateway_connection_state_counts": {
+          "approved": 2
+        },
+        "nested_gateway_connection_state_counts": {
+          "approved": 1
+        },
+        "private_endpoint_resource_state_counts": {
+          "approved": 1
+        },
+        "effective_gateway_connection_state_counts": {
+          "approved": 1
+        },
+        "effective_approved_private_endpoint_count": 1,
+        "gateway_connection_conflict_count": 0,
+        "private_endpoint_tier_supported": true,
+        "internal_vnet_tier_supported": false,
+        "classic_injection_private_endpoint_conflict": false,
+        "v2_outbound_integration_supported": false,
+        "effective_gateway_posture": "PRIVATE_ENDPOINT_ONLY_INGRESS"
+      },
+      "ai_gateway_relationship": {
+        "relationship_state": "UNRESOLVED",
+        "matched_resource_ids": [],
+        "api_count_examined": 1,
+        "service_url_host_count": 0,
+        "complete": true,
+        "evidence_source": "Microsoft.ApiManagement/service/apis"
+      },
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [
+        "apim-ai-relationship-5c883cb1a7fb",
+        "apim-ingress-5c883cb1a7fb"
+      ],
+      "related_finding_count": 2,
+      "related_status_counts": {
+        "PASS": 1,
+        "FAIL": 0,
+        "REVIEW": 1,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     }
@@ -2309,7 +2876,7 @@
     {
       "finding_id": "coverage-partial",
       "control": "Coverage",
-      "title": "Scan is partial because 3 coverage gap(s) were recorded",
+      "title": "Scan is partial because 4 coverage gap(s) were recorded",
       "status": "UNKNOWN",
       "severity": "HIGH",
       "scope": "/tenants/00000000-0000-0000-0000-000000000001",
@@ -2324,11 +2891,12 @@
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
             "components": [
+              "API Management API Relationships",
               "Azure Policy States",
               "Defender for Cloud Assessments",
               "Graph Group Membership"
             ],
-            "gap_count": 3
+            "gap_count": 4
           }
         }
       ],
@@ -2367,6 +2935,62 @@
       ],
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope"
+    },
+    {
+      "finding_id": "apim-ingress-9434e80848eb",
+      "control": "AI gateway ingress",
+      "title": "API Management ingress: ai-public-gateway",
+      "status": "REVIEW",
+      "severity": "HIGH",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "recommendation": "Verify the intended client path. Establish and validate a supported inbound private path before disabling public access. When public entry is intentional, verify WAF and access controls. Outbound VNet integration, public IP metadata, and a private AI backend do not determine gateway ingress.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "API Management service networking properties were inspected.",
+          "source": "Azure Resource Graph Microsoft.ApiManagement/service",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "public_network_access": "Enabled",
+            "virtual_network_type": "None",
+            "sku_name": "Developer",
+            "approved_private_endpoint_observed": false,
+            "nested_approved_gateway_connection_count": 0,
+            "approved_private_endpoint_resource_count": 0,
+            "gateway_connection_state_counts": {},
+            "nested_gateway_connection_state_counts": {},
+            "private_endpoint_resource_state_counts": {},
+            "effective_gateway_connection_state_counts": {},
+            "effective_approved_private_endpoint_count": 0,
+            "gateway_connection_conflict_count": 0,
+            "private_endpoint_tier_supported": true,
+            "internal_vnet_tier_supported": false,
+            "classic_injection_private_endpoint_conflict": false,
+            "v2_outbound_integration_supported": false,
+            "effective_gateway_posture": "PUBLIC_ENDPOINT_CONFIGURED"
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "The gateway is configured for public or external ingress. This is not proof of unauthenticated reachability; review WAF, authentication, authorization, IP restrictions, and the intended client path.",
+          "source": "Microsoft API Management networking semantics",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+      ],
+      "tags": [
+        "apim",
+        "ai-gateway",
+        "network",
+        "ingress"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
       "finding_id": "sentinel-route-a054ad20e22a",
@@ -2511,6 +3135,52 @@
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
+      "finding_id": "apim-ai-relationship-e9e3009f71f9",
+      "control": "AI gateway relationship",
+      "title": "API Management AI relationship: internal-gateway",
+      "status": "UNKNOWN",
+      "severity": "MEDIUM",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "recommendation": "Review the retained relationship evidence and the APIM API/backend configuration in the portal. Confirm authentication, authorization, rate/token limits, content safety, observability, and backend network privacy without exporting policy bodies, credentials, or request data.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Only sanitized relationship counts and exact matched AI resource IDs were retained.",
+          "source": "Microsoft.ApiManagement/service/apis",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "relationship_state": "PARTIAL_UNRESOLVED",
+            "matched_resource_ids": [],
+            "api_count_examined": 1,
+            "service_url_host_count": 0,
+            "complete": false,
+            "identity_ai_resource_ids": [],
+            "matched_backend_network_posture": []
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "The APIM API relationship read was unavailable or partial, so an AI gateway role cannot be established or excluded.",
+          "source": "AIxSec APIM relationship boundary",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/rest/api/apimanagement/api/list-by-service",
+        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+      ],
+      "tags": [
+        "apim",
+        "ai-gateway",
+        "relationship"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
       "finding_id": "manual-shadow-ai-boundary",
       "control": "Manual AI security assessment",
       "title": "AKS, app-hosted, external, and shadow AI are outside metadata-only proof",
@@ -2537,6 +3207,62 @@
       ],
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope"
+    },
+    {
+      "finding_id": "apim-ingress-e9e3009f71f9",
+      "control": "AI gateway ingress",
+      "title": "API Management ingress: internal-gateway",
+      "status": "REVIEW",
+      "severity": "MEDIUM",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "recommendation": "Verify the intended client path. Establish and validate a supported inbound private path before disabling public access. When public entry is intentional, verify WAF and access controls. Outbound VNet integration, public IP metadata, and a private AI backend do not determine gateway ingress.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "API Management service networking properties were inspected.",
+          "source": "Azure Resource Graph Microsoft.ApiManagement/service",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "public_network_access": null,
+            "virtual_network_type": "Internal",
+            "sku_name": "Premium",
+            "approved_private_endpoint_observed": false,
+            "nested_approved_gateway_connection_count": 0,
+            "approved_private_endpoint_resource_count": 0,
+            "gateway_connection_state_counts": {},
+            "nested_gateway_connection_state_counts": {},
+            "private_endpoint_resource_state_counts": {},
+            "effective_gateway_connection_state_counts": {},
+            "effective_approved_private_endpoint_count": 0,
+            "gateway_connection_conflict_count": 0,
+            "private_endpoint_tier_supported": true,
+            "internal_vnet_tier_supported": true,
+            "classic_injection_private_endpoint_conflict": false,
+            "v2_outbound_integration_supported": false,
+            "effective_gateway_posture": "INTERNAL_VNET_PUBLIC_SETTING_UNRESOLVED"
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "Supported internal virtual-network injection is observed, but publicNetworkAccess is absent or unresolved and is not relabeled as enabled.",
+          "source": "Microsoft API Management networking semantics",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+      ],
+      "tags": [
+        "apim",
+        "ai-gateway",
+        "network",
+        "ingress"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
       "finding_id": "rbac-2cf737b4ad85",
@@ -4029,6 +4755,105 @@
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
+      "finding_id": "apim-ai-relationship-9434e80848eb",
+      "control": "AI gateway relationship",
+      "title": "API Management AI relationship: ai-public-gateway",
+      "status": "REVIEW",
+      "severity": "LOW",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "recommendation": "Review the retained relationship evidence and the APIM API/backend configuration in the portal. Confirm authentication, authorization, rate/token limits, content safety, observability, and backend network privacy without exporting policy bodies, credentials, or request data.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Only sanitized relationship counts and exact matched AI resource IDs were retained.",
+          "source": "Microsoft.ApiManagement/service/apis",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "relationship_state": "DIRECT_AI_BACKEND_OBSERVED",
+            "matched_resource_ids": [
+              "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private"
+            ],
+            "api_count_examined": 2,
+            "service_url_host_count": 1,
+            "complete": true,
+            "identity_ai_resource_ids": [],
+            "matched_backend_network_posture": [
+              {
+                "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+                "public_network_access": "Disabled"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "At least one APIM API serviceUrl host exactly matches trusted endpoint metadata for an inventoried AI resource. This confirms a direct management-plane relationship, not policy effectiveness or traffic.",
+          "source": "AIxSec APIM relationship boundary",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/rest/api/apimanagement/api/list-by-service",
+        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+      ],
+      "tags": [
+        "apim",
+        "ai-gateway",
+        "relationship"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
+      "finding_id": "apim-ai-relationship-5c883cb1a7fb",
+      "control": "AI gateway relationship",
+      "title": "API Management AI relationship: private-gateway",
+      "status": "REVIEW",
+      "severity": "LOW",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+      "recommendation": "Review the retained relationship evidence and the APIM API/backend configuration in the portal. Confirm authentication, authorization, rate/token limits, content safety, observability, and backend network privacy without exporting policy bodies, credentials, or request data.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Only sanitized relationship counts and exact matched AI resource IDs were retained.",
+          "source": "Microsoft.ApiManagement/service/apis",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "relationship_state": "UNRESOLVED",
+            "matched_resource_ids": [],
+            "api_count_examined": 1,
+            "service_url_host_count": 0,
+            "complete": true,
+            "identity_ai_resource_ids": [],
+            "matched_backend_network_posture": []
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "No exact direct endpoint match was retained. Indirect routing, policy rewrites, pools, or unreadable APIs mean this is unresolved rather than evidence that APIM is not an AI gateway.",
+          "source": "AIxSec APIM relationship boundary",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/rest/api/apimanagement/api/list-by-service",
+        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+      ],
+      "tags": [
+        "apim",
+        "ai-gateway",
+        "relationship"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
       "finding_id": "cmk-8a47cd256461",
       "control": "Encryption",
       "title": "Customer-managed key baseline: aoai-public",
@@ -5031,6 +5856,70 @@
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
+      "finding_id": "apim-ingress-5c883cb1a7fb",
+      "control": "AI gateway ingress",
+      "title": "API Management ingress: private-gateway",
+      "status": "PASS",
+      "severity": "INFO",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+      "recommendation": "Verify the intended client path. Establish and validate a supported inbound private path before disabling public access. When public entry is intentional, verify WAF and access controls. Outbound VNet integration, public IP metadata, and a private AI backend do not determine gateway ingress.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "API Management service networking properties were inspected.",
+          "source": "Azure Resource Graph Microsoft.ApiManagement/service",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "public_network_access": "Disabled",
+            "virtual_network_type": "None",
+            "sku_name": "Premium",
+            "approved_private_endpoint_observed": true,
+            "nested_approved_gateway_connection_count": 1,
+            "approved_private_endpoint_resource_count": 1,
+            "gateway_connection_state_counts": {
+              "approved": 2
+            },
+            "nested_gateway_connection_state_counts": {
+              "approved": 1
+            },
+            "private_endpoint_resource_state_counts": {
+              "approved": 1
+            },
+            "effective_gateway_connection_state_counts": {
+              "approved": 1
+            },
+            "effective_approved_private_endpoint_count": 1,
+            "gateway_connection_conflict_count": 0,
+            "private_endpoint_tier_supported": true,
+            "internal_vnet_tier_supported": false,
+            "classic_injection_private_endpoint_conflict": false,
+            "v2_outbound_integration_supported": false,
+            "effective_gateway_posture": "PRIVATE_ENDPOINT_ONLY_INGRESS"
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "Public ingress is explicitly disabled with an approved Gateway private endpoint on a supported tier. Availability, DNS, and routing are not verified.",
+          "source": "Microsoft API Management networking semantics",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+      ],
+      "tags": [
+        "apim",
+        "ai-gateway",
+        "network",
+        "ingress"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
       "finding_id": "cost-anomaly-eafa5efce50c",
@@ -6490,6 +7379,29 @@
       "historical_count_complete": false,
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope"
+    },
+    {
+      "event_id": "801dd1146b54f4c8",
+      "category": "AUTHORIZATION_DENIED",
+      "evidence_kind": "OBSERVED",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "source": "API Management API Relationships",
+      "operation": "Read evidence",
+      "observed_at": "2026-12-16T18:45:00Z",
+      "actor": null,
+      "correlation_id": null,
+      "event_data_id": null,
+      "error_code": "AuthorizationFailed",
+      "reason": "The service reported a stable authorization-denial code for this read. Code: AuthorizationFailed.",
+      "unassessed": "The named scope/control can contain additional positive or negative evidence that AIxSec could not read.",
+      "portal_path": "Azure portal > named API Management service > APIs; service > Network",
+      "least_privilege_read": "Microsoft.ApiManagement/service/apis/read at the named API Management instance.",
+      "safe_next_step": "Grant only Microsoft.ApiManagement/service/apis/read at the named instance, rerun, and verify gateway ingress separately from backend privacy.",
+      "explicit_denial": true,
+      "historical_count_complete": false,
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
       "event_id": "80000000-0000-0000-0000-000000000005",
@@ -8331,7 +9243,7 @@
       "scope_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "control": "Inventory",
       "state": "ASSESSED",
-      "successful_source_count": 1,
+      "successful_source_count": 2,
       "incomplete_source_count": 0,
       "coverage_gap_count": 0,
       "reasons": [],
@@ -8434,11 +9346,13 @@
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "scope_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
       "control": "Inventory",
-      "state": "ASSESSED",
-      "successful_source_count": 1,
-      "incomplete_source_count": 0,
-      "coverage_gap_count": 0,
-      "reasons": [],
+      "state": "PARTIAL",
+      "successful_source_count": 2,
+      "incomplete_source_count": 1,
+      "coverage_gap_count": 1,
+      "reasons": [
+        "API Management API relationship read did not complete; raw provider response was not retained."
+      ],
       "least_privilege_read": "Azure Resource Graph and resource read access for the selected subscriptions.",
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
@@ -8678,6 +9592,22 @@
       "subscription_label": "Tenant or shared scope"
     },
     {
+      "component": "API Management API Relationships",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "reason": "API Management API relationship read did not complete; raw provider response was not retained.",
+      "error_code": "AuthorizationFailed",
+      "http_status": 403,
+      "status": "UNKNOWN",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "least_privilege_read": "Microsoft.ApiManagement/service/apis/read at the named API Management instance.",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
       "component": "Azure Policy States",
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
       "reason": "Synthetic page 2 authorization failure after earlier policy-state rows were retained.",
@@ -8702,7 +9632,7 @@
       "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
       "collected_at": "2026-12-16T18:45:00Z",
       "complete": true,
-      "item_count": 8,
+      "item_count": 12,
       "page_count": 2,
       "error": null,
       "subscription_id": null,
@@ -8712,6 +9642,57 @@
       ],
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope"
+    },
+    {
+      "component": "API Management API Relationships",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "method": "GET",
+      "url": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway/apis",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "subscription_ids": [
+        "11111111-1111-1111-1111-111111111111"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
+      "component": "API Management API Relationships",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+      "method": "GET",
+      "url": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway/apis",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
+      "component": "API Management API Relationships",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+      "method": "GET",
+      "url": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway/apis",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": false,
+      "item_count": 1,
+      "page_count": 2,
+      "error": "API Management API relationship read did not complete; raw provider response was not retained.",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
       "component": "RBAC Assignments",

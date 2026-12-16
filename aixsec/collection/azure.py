@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from ..assessment.models import ControlStatus, __version__, utc_now
 from ..progress import ProgressReporter
@@ -27,6 +27,7 @@ DIAGNOSTIC_API = "2021-05-01-preview"
 SENTINEL_API = "2024-03-01"
 WORKSPACE_API = "2023-09-01"
 TABLES_API = "2025-02-01"
+APIM_API = "2024-05-01"
 
 AI_PRIMARY_TYPES = {
     "microsoft.cognitiveservices/accounts",
@@ -36,6 +37,10 @@ AI_PRIMARY_TYPES = {
     "microsoft.machinelearningservices/workspaces/computes",
     "microsoft.machinelearningservices/workspaces/onlineendpoints",
     "microsoft.machinelearningservices/workspaces/batchendpoints",
+}
+
+AI_GATEWAY_TYPES = {
+    "microsoft.apimanagement/service",
 }
 
 INVENTORY_QUERY = r"""
@@ -48,6 +53,7 @@ Resources
     'microsoft.machinelearningservices/workspaces/computes',
     'microsoft.machinelearningservices/workspaces/onlineendpoints',
     'microsoft.machinelearningservices/workspaces/batchendpoints',
+    'microsoft.apimanagement/service',
     'microsoft.containerservice/managedclusters',
     'microsoft.network/privateendpoints'
   )
@@ -406,6 +412,7 @@ class LiveAzureCollector:
                 "resource_pricings": {},
             },
             "ai_details": {"deployments": {}, "rai_policies": {}},
+            "apim": {"relationships": {}},
             "sentinel": {
                 "workspaces": {},
                 "routes": [],
@@ -1274,6 +1281,146 @@ class LiveAzureCollector:
             self.snapshot["ai_details"]["rai_policies"][resource_id] = (
                 rai_policies.items if rai_policies else None
             )
+        self._collect_apim_relationships()
+
+    def _collect_apim_relationships(self) -> None:
+        services = [
+            item
+            for item in self.snapshot["resources"]
+            if str(item.get("type", "")).lower()
+            == "microsoft.apimanagement/service"
+        ]
+        if not services:
+            return
+        endpoint_resources = self._known_ai_endpoint_resources()
+        self.progress.emit(
+            f"Inspecting sanitized API backend host relationships for {len(services)} API Management service(s)"
+        )
+        for service in services:
+            resource_id = str(service.get("id", ""))
+            source_start = len(self.snapshot["sources"])
+            gap_start = len(self.snapshot["coverage_gaps"])
+            result = self._paged(
+                "API Management API Relationships",
+                resource_id,
+                self._arm_url(
+                    f"{resource_id}/apis",
+                    {"api-version": APIM_API},
+                ),
+            )
+            self._sanitize_apim_relationship_records(
+                source_start,
+                gap_start,
+                resource_id,
+            )
+            if result is None:
+                self.snapshot["apim"]["relationships"][
+                    _normalized_resource_id(resource_id)
+                ] = {
+                    "relationship_state": "UNREADABLE",
+                    "matched_resource_ids": [],
+                    "api_count_examined": 0,
+                    "service_url_host_count": 0,
+                    "complete": False,
+                    "evidence_source": "Microsoft.ApiManagement/service/apis",
+                }
+                continue
+            matched_resource_ids: set[str] = set()
+            host_count = 0
+            for api in result.items:
+                service_url = (api.get("properties", {}) or {}).get(
+                    "serviceUrl"
+                )
+                host = _safe_https_host(service_url)
+                if not host:
+                    continue
+                host_count += 1
+                matched_resource_ids.update(endpoint_resources.get(host, []))
+            if matched_resource_ids:
+                state = (
+                    "DIRECT_AI_BACKEND_OBSERVED"
+                    if result.complete
+                    else "DIRECT_AI_BACKEND_PARTIAL"
+                )
+            elif result.complete:
+                state = "UNRESOLVED"
+            else:
+                state = "PARTIAL_UNRESOLVED"
+            self.snapshot["apim"]["relationships"][
+                _normalized_resource_id(resource_id)
+            ] = {
+                "relationship_state": state,
+                "matched_resource_ids": sorted(
+                    matched_resource_ids,
+                    key=str.lower,
+                ),
+                "api_count_examined": len(result.items),
+                "service_url_host_count": host_count,
+                "complete": result.complete,
+                "evidence_source": "Microsoft.ApiManagement/service/apis",
+            }
+
+    def _sanitize_apim_relationship_records(
+        self,
+        source_start: int,
+        gap_start: int,
+        resource_id: str,
+    ) -> None:
+        for source in self.snapshot["sources"][source_start:]:
+            if source.get("component") != (
+                "API Management API Relationships"
+            ):
+                continue
+            source["url"] = f"{resource_id}/apis"
+            if source.get("error"):
+                source["error"] = (
+                    "API Management API relationship read did not complete; "
+                    "raw provider response was not retained."
+                )
+        for gap in self.snapshot["coverage_gaps"][gap_start:]:
+            if gap.get("component") != "API Management API Relationships":
+                continue
+            gap["reason"] = (
+                "API Management API relationship read did not complete; "
+                "raw provider response was not retained."
+            )
+
+    def _known_ai_endpoint_resources(self) -> dict[str, set[str]]:
+        candidates_by_host: dict[str, set[str]] = {}
+        for resource in self.snapshot.get("resources", []):
+            if not self._is_primary_ai_resource(resource):
+                continue
+            resource_type = str(resource.get("type", "")).lower()
+            if resource_type not in {
+                "microsoft.cognitiveservices/accounts",
+                "microsoft.search/searchservices",
+            }:
+                continue
+            resource_id = str(resource.get("id", ""))
+            properties = resource.get("properties", {}) or {}
+            candidates: list[Any] = [
+                properties.get("endpoint"),
+                properties.get("endpointUrl"),
+            ]
+            endpoints = properties.get("endpoints")
+            if isinstance(endpoints, dict):
+                candidates.extend(endpoints.values())
+            for candidate in candidates:
+                if isinstance(candidate, dict):
+                    candidate = candidate.get("endpoint") or candidate.get(
+                        "url"
+                    )
+                host = _safe_https_host(candidate)
+                if host and _resource_specific_ai_endpoint_host(
+                    resource_type,
+                    host,
+                ):
+                    candidates_by_host.setdefault(host, set()).add(resource_id)
+        return {
+            host: resource_ids
+            for host, resource_ids in candidates_by_host.items()
+            if len(resource_ids) == 1
+        }
 
     def _collect_graph(self) -> None:
         graph = self.client.profile.graph_endpoint
@@ -1777,6 +1924,61 @@ def _resource_group_scope(resource_id: str) -> str | None:
     if index + 1 >= len(parts):
         return None
     return "/" + "/".join(parts[: index + 2])
+
+
+def _normalized_resource_id(value: Any) -> str:
+    return str(value or "").strip().rstrip("/").lower()
+
+
+def _safe_https_host(value: Any) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    return parsed.hostname.rstrip(".").lower()
+
+
+def _resource_specific_ai_endpoint_host(
+    resource_type: str,
+    host: str,
+) -> bool:
+    lowered = host.lower().rstrip(".")
+    suffixes = (
+        (
+            ".openai.azure.com",
+            ".openai.azure.us",
+            ".openai.azure.cn",
+            ".cognitiveservices.azure.com",
+            ".cognitiveservices.azure.us",
+            ".cognitiveservices.azure.cn",
+            ".services.ai.azure.com",
+            ".services.ai.azure.us",
+            ".services.ai.azure.cn",
+        )
+        if resource_type == "microsoft.cognitiveservices/accounts"
+        else (
+            ".search.windows.net",
+            ".search.azure.us",
+            ".search.azure.cn",
+        )
+        if resource_type == "microsoft.search/searchservices"
+        else ()
+    )
+    return any(
+        lowered.endswith(suffix)
+        and len(lowered) > len(suffix)
+        and lowered[: -len(suffix)].rstrip(".")
+        for suffix in suffixes
+    )
 
 
 def _status_code(status: int | None) -> str | None:

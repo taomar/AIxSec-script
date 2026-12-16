@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aixsec.cli import main
+from aixsec.cli import _open_report, _should_auto_open_report, main
 from aixsec.collection.azure import LiveAzureCollector
 from aixsec.collection.transport import CloudProfile, PagedResult
 from aixsec.progress import ProgressReporter
@@ -144,6 +144,111 @@ class CliScopeTests(unittest.TestCase):
                 main(["--subscription", " , "])
         self.assertEqual(2, raised.exception.code)
         run_live_scan.assert_not_called()
+
+    def test_windows_powershell_auto_open_requires_marker_and_tty(self):
+        class _Tty:
+            @staticmethod
+            def isatty():
+                return True
+
+        class _NotTty:
+            @staticmethod
+            def isatty():
+                return False
+
+        self.assertTrue(
+            _should_auto_open_report(
+                False,
+                platform="win32",
+                environment={"AIXSEC_WINDOWS_POWERSHELL": "1"},
+                stdin=_Tty(),
+                stdout=_Tty(),
+            )
+        )
+        self.assertFalse(
+            _should_auto_open_report(
+                True,
+                platform="win32",
+                environment={"AIXSEC_WINDOWS_POWERSHELL": "1"},
+                stdin=_Tty(),
+                stdout=_Tty(),
+            )
+        )
+        self.assertFalse(
+            _should_auto_open_report(
+                False,
+                platform="linux",
+                environment={"AIXSEC_WINDOWS_POWERSHELL": "1"},
+                stdin=_Tty(),
+                stdout=_Tty(),
+            )
+        )
+        self.assertFalse(
+            _should_auto_open_report(
+                False,
+                platform="win32",
+                environment={"AIXSEC_WINDOWS_POWERSHELL": "1"},
+                stdin=_NotTty(),
+                stdout=_Tty(),
+            )
+        )
+        self.assertFalse(
+            _should_auto_open_report(
+                False,
+                platform="win32",
+                environment={},
+                stdin=_Tty(),
+                stdout=_Tty(),
+            )
+        )
+        self.assertFalse(
+            _should_auto_open_report(
+                False,
+                platform="win32",
+                environment={
+                    "AIXSEC_WINDOWS_POWERSHELL": "1",
+                    "CI": "true",
+                },
+                stdin=_Tty(),
+                stdout=_Tty(),
+            )
+        )
+
+    def test_report_opener_uses_resolved_local_path_with_spaces(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            report = Path(temporary) / "report output" / "index.html"
+            report.parent.mkdir()
+            report.write_text("synthetic", encoding="utf-8")
+            with patch("aixsec.cli.os.startfile", create=True) as startfile:
+                _open_report(report)
+            startfile.assert_called_once_with(str(report.resolve()))
+
+    def test_opener_failure_does_not_change_successful_scan_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            report = Path(temporary) / "index.html"
+            report.write_text("synthetic", encoding="utf-8")
+            output = io.StringIO()
+            error = io.StringIO()
+            with (
+                patch(
+                    "aixsec.cli.run_fixture_scan",
+                    return_value={"html": report},
+                ),
+                patch(
+                    "aixsec.cli._should_auto_open_report",
+                    return_value=True,
+                ),
+                patch(
+                    "aixsec.cli._open_report",
+                    side_effect=OSError("synthetic opener failure"),
+                ),
+                contextlib.redirect_stdout(output),
+                contextlib.redirect_stderr(error),
+            ):
+                result = main(["--demo"])
+        self.assertEqual(0, result)
+        self.assertIn("report generated", output.getvalue().lower())
+        self.assertIn("browser could not be opened", error.getvalue())
 
 
 if __name__ == "__main__":

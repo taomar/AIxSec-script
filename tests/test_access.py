@@ -55,6 +55,17 @@ class AccessEvidenceTests(unittest.TestCase):
                     "http_status": 429,
                     "reason": "Retry later",
                 },
+                {
+                    "component": "API Management API Relationships",
+                    "scope": (
+                        f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/"
+                        "rg-gateway/providers/Microsoft.ApiManagement/"
+                        "service/unreadable"
+                    ),
+                    "error_code": "AuthorizationFailed",
+                    "http_status": 403,
+                    "reason": "Sanitized relationship read failure",
+                },
             ]
         }
         events = build_access_events(snapshot)
@@ -63,12 +74,25 @@ class AccessEvidenceTests(unittest.TestCase):
         self.assertIn("No permission change", by_code["GRAPH_SKIPPED"]["safe_next_step"])
         self.assertEqual("FORBIDDEN_AMBIGUOUS", by_code["Forbidden"]["category"])
         self.assertFalse(by_code["Forbidden"]["explicit_denial"])
-        self.assertEqual(
-            "PARTIAL_READ",
-            by_code["AuthorizationFailed"]["category"],
+        partial = next(
+            item
+            for item in events
+            if item["source"] == "Azure Activity Log"
+            and item["error_code"] == "AuthorizationFailed"
         )
+        self.assertEqual("PARTIAL_READ", partial["category"])
         self.assertEqual("THROTTLED", by_code["TooManyRequests"]["category"])
         self.assertIn("Retry", by_code["TooManyRequests"]["safe_next_step"])
+        apim = next(
+            item
+            for item in events
+            if item["source"] == "API Management API Relationships"
+        )
+        self.assertIn(
+            "Microsoft.ApiManagement/service/apis/read",
+            apim["least_privilege_read"],
+        )
+        self.assertIn("API Management service > APIs", apim["portal_path"])
 
     def test_only_structured_activity_denials_count(self):
         snapshot = {

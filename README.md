@@ -77,6 +77,8 @@ Set-Location .\AIxSec-script
 .\run.ps1
 ```
 
+An interactive Windows desktop PowerShell run opens the completed local `index.html` in the default browser. Use `.\run.ps1 --no-open` to opt out. AIxSec never starts a server or uploads the report, and Cloud Shell, CI, redirected/noninteractive runs, help, and failures do not auto-open it. If the OS opener fails, the generated report remains successful and its path is printed.
+
 The launchers find and validate a working Python 3.9+ (`python3`, `py -3`, or `python` as applicable), resolve the repository relative to the launcher, preserve caller-relative output paths, forward arguments unchanged, and return the scanner exit code. They never install software, sign in, change profiles, switch subscriptions, or broaden scope.
 
 The shared Python entry point remains available:
@@ -95,7 +97,8 @@ The default command:
 - prints visible progress throughout collection;
 - follows every `nextLink` or Resource Graph skip token;
 - honors `Retry-After` on throttling and records partial results explicitly;
-- writes `index.html`, `report.json`, decision-focused CSV exports, and `aixsec-report-bundle.zip`.
+- writes `index.html`, `report.json`, decision-focused CSV exports, and `aixsec-report-bundle.zip`;
+- opens with a resource-centric overview: distinct normalized ARM resources, actionable service-family breakdown, exact resource/group/type/subscription filters, grouping, direct finding drill-down, and complete matched local export.
 
 **No `--subscription` flag means all accessible enabled subscriptions in the active tenant.** If the flag is present but a shell variable expands to only whitespace/commas, AIxSec stops before any Azure call instead of silently turning that malformed explicit selection into the all-subscriptions default.
 
@@ -148,13 +151,13 @@ The repository contains no live report data. Live validation artifacts are writt
 
 | Area | Automated evidence | Important boundary |
 |---|---|---|
-| AI inventory | AI Services/OpenAI/Foundry accounts and projects, AI Search, ML workspaces/endpoints/compute, GPU-capable VM/VMSS metadata, AKS discovery boundary, linked storage/vault/registry, private endpoints | GPU or AKS metadata does not prove AI usage; external/app-hosted/shadow AI needs other discovery |
+| AI inventory | AI Services/OpenAI/Foundry accounts and projects, AI Search, ML workspaces/endpoints/compute, API Management gateways in the AI line of sight, GPU-capable VM/VMSS metadata, AKS discovery boundary, linked storage/vault/registry, private endpoints | No general VM or OS inventory; GPU/AKS metadata and unresolved APIM routing do not prove AI usage |
 | RBAC | Owner, Contributor, access-admin, wildcard/custom equivalents, AI data actions, assignment inheritance and deduplication across management group/subscription/resource group/resource scopes | Group membership and names require Graph visibility; a permission does not prove use |
 | PIM | Eligible, active time-bound, permanent/standing schedules and role-management policy metadata | Missing schedule/licensing/permission evidence is `UNKNOWN`, never permanent/pass by default |
 | Identity | Conditional Access configuration, privileged sign-ins, risky users, MFA registration metadata | MFA registration is not enforcement; policy presence is not universal effective coverage |
 | Azure Policy | Effective AI/Foundry/OpenAI/Search/ML create-time guardrail decisions using exact supported built-ins or conservative custom equivalence; initiative member mappings, versions, effects, overrides, scope, selectors, exclusions, exemptions, and PolicyResources evidence stay separate | Configured policy is not a deployment test; incomplete exemptions or definitions prevent false assurance; missing Deny does not prove creation is allowed |
 | Cost | Per-budget amount/currency/current spend/utilization/time/filter, actual/forecast thresholds, action groups/receivers, Cost Management fired-alert evidence, and `InsightAlert` anomaly actions | Missing spend is not zero; configured/crossed/fired/delivered are separate; budgets are not hard spending caps |
-| Network/authentication | Public access, firewall default action, private endpoint correlation, local/key authentication, managed identity metadata, linked vault posture | A private endpoint alone does not establish isolation; managed identity presence does not prove use |
+| Network/authentication | AI service public access, firewall defaults and private endpoints; APIM publicNetworkAccess, tier, Internal/External mode, approved Gateway private-link evidence and sanitized direct AI endpoint relationships | Gateway ingress is separate from backend privacy; outbound VNet integration/private backends do not disable public ingress; public configuration is not proof of unauthenticated reachability |
 | Keys and vaults | Resource setting allows keys, roles may permit list/regenerate/read, observed management operations, Key Vault RBAC/access-policy mode, purge/soft-delete/network/diagnostics | AIxSec never calls `listKeys` or reads any secret/key value |
 | Diagnostics | Supported diagnostic categories/category groups versus enabled categories and destinations | Sensitive request/response payload logging is not recommended by default |
 | Microsoft Sentinel | Workspace/onboarding, centralized/cross-subscription routes, connectors, scheduled/NRT/other rules, frequency/lookback gaps, five-minute ingestion buffer, suppression, incident creation, table plan/retention, aggregate source-specific ingestion, `SentinelHealth` failures/last evidence | Saved rule KQL and telemetry payloads are excluded; absent health data is unverified, not healthy or broken |

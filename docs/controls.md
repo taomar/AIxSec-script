@@ -99,6 +99,14 @@ The Blocked / unreadable view separates:
 
 The safe Activity Log projection retains event/correlation IDs, invariant operation/status/substatus, authorization action, time, and resource scope. It excludes raw claims, messages, and properties. Historical counts are always marked incomplete when visibility or retention cannot establish a full event population.
 
+## API Management in the AI line of sight
+
+AIxSec inventories `Microsoft.ApiManagement/service` without expanding into backend resources or policy contents. It retains only public network settings, tier, virtual-network type, approved `Gateway` private-link evidence, sanitized counts, and exact AI resource IDs whose unique resource-specific endpoint host matches an APIM API `serviceUrl` host.
+
+The scanner never retains raw API URLs, API metadata, query strings, backend credentials, proxy settings, policy bodies, keys, or request data. Regional/shared Cognitive endpoints, Azure ML discovery URLs, Foundry project paths, multiple resources sharing one host, indirect routing, pools, and unreadable/partial API lists remain unresolved. Exact APIM managed-identity role scopes on AI resources are supporting evidence only.
+
+Ingress and backend privacy are separate. Internal injection, External injection, outbound-only VNet integration, inbound private endpoints, and `publicNetworkAccess` are reported independently. A private endpoint or private AI backend does not disable public APIM ingress. Public access enabled is configuration evidence, not proof of anonymous reachability. AIxSec recommends establishing a supported private path before disabling public access and treats pending/unverified or conflicting classic-injection/private-endpoint evidence as `REVIEW`/`UNKNOWN`.
+
 ## Budgets and cost alerts
 
 AIxSec evaluates each readable budget independently:

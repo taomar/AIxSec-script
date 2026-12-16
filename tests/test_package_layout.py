@@ -84,6 +84,7 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertIn("Read-only Azure AI security posture scanner", result.stdout)
         self.assertIn("Python 3.9 or newer", result.stdout)
         self.assertIn("winget install --id Microsoft.AzureCLI --exact", result.stdout)
+        self.assertIn("--no-open", result.stdout)
 
     def test_documented_demo_launch_writes_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -184,6 +185,7 @@ class PackageLayoutTests(unittest.TestCase):
                     [
                         powershell,
                         "-NoProfile",
+                        "-NonInteractive",
                         "-File",
                         str(ROOT / "run.ps1"),
                         "--demo",
@@ -203,9 +205,22 @@ class PackageLayoutTests(unittest.TestCase):
                     timeout=60,
                 )
                 self.assertEqual(0, result.returncode, result.stderr)
+                self.assertNotIn("Opened the offline HTML report", result.stdout)
                 self.assertTrue(
                     (caller / "powershell output" / "index.html").exists()
                 )
+
+    def test_powershell_launcher_marks_only_interactive_windows_runs(self) -> None:
+        script = (ROOT / "run.ps1").read_text(encoding="utf-8")
+        self.assertIn("AIXSEC_WINDOWS_POWERSHELL", script)
+        self.assertIn("-NonInteractive", script)
+        self.assertIn("IsInputRedirected", script)
+        self.assertIn("IsOutputRedirected", script)
+        self.assertIn("AIXSEC_UNATTENDED", script)
+        self.assertIn(
+            "Remove-Item Env:AIXSEC_WINDOWS_POWERSHELL",
+            script,
+        )
 
 
 if __name__ == "__main__":
