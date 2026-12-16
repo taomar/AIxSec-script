@@ -8,7 +8,7 @@ AIxSec is a **read-only, evidence-based Azure AI security posture scanner** desi
 
 AIxSec never changes Azure configuration, grants permissions, retrieves secret or key values, calls a model, deploys resources, or collects prompts, documents, responses, or other data-plane content.
 
-> Reports contain tenant, subscription, resource, identity, network, and security-control identifiers. Treat every live report as sensitive. Live output directories are ignored by Git.
+> Reports contain tenant, subscription, resource, identity, network, and security-control identifiers. Treat every live report as sensitive. Git ignores the default `aixsec-output*/` and `reports/` directories; a custom `--output` path is not automatically ignored.
 
 ## Prerequisites
 

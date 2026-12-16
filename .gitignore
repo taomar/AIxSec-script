@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.coverage
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+
+# Live reports contain tenant and resource identifiers and must not be committed.
+aixsec-output*/
+reports/

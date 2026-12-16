@@ -41,5 +41,3 @@ API shapes, versions, permissions, and recommendations were grounded against Mic
 - [Azure Key Vault security](https://learn.microsoft.com/azure/key-vault/general/security-features)
 - [Cloud Adoption Framework: secure an AI platform](https://learn.microsoft.com/azure/cloud-adoption-framework/ai/platform/security)
 - [Azure Landing Zone design areas](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-areas)
-
-The Microsoft Foundry MCP discovery endpoint was also attempted, but the available MCP client could not silently obtain an Azure credential in the implementation session. No live tenant operation was retried or bypassed; official Microsoft Learn contracts were used instead.

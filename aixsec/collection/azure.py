@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 from urllib.parse import quote, urlencode
 
-from ..assessment.models import ControlStatus, utc_now
+from ..assessment.models import ControlStatus, __version__, utc_now
 from ..progress import ProgressReporter
 from .safety import redact_url
 from .transport import (
@@ -344,7 +344,7 @@ class LiveAzureCollector:
         ]
         return {
             "metadata": {
-                "scanner_version": "0.2.0",
+                "scanner_version": __version__,
                 "generated_at": generated_at,
                 "tenant_id": active_tenant,
                 "cloud": cloud_name,
@@ -446,6 +446,56 @@ class LiveAzureCollector:
             "visibilitySource": item.get("visibilitySource") or "Azure CLI",
         }
 
+    def _normalize_arm_subscription(
+        self,
+        item: dict[str, Any],
+        *,
+        is_default: bool | None = None,
+    ) -> dict[str, Any] | None:
+        normalized = self._normalize_subscription(
+            {
+                **item,
+                **({"isDefault": is_default} if is_default is not None else {}),
+                "visibilitySource": "Azure Resource Manager",
+            }
+        )
+        subscription_id = str(normalized.get("subscriptionId") or "")
+        reported_tenant = str(normalized.get("tenantId") or "").strip()
+        if reported_tenant and reported_tenant.lower() != self.tenant_id.lower():
+            self._gap(
+                "Subscription Tenant Boundary",
+                (
+                    f"/subscriptions/{subscription_id}"
+                    if subscription_id
+                    else str(item.get("id") or "Unknown subscription")
+                ),
+                (
+                    f"Azure Resource Manager reported tenant {reported_tenant} for this "
+                    f"subscription, which differs from active tenant {self.tenant_id}. "
+                    "The subscription was excluded and was not restored from Azure CLI "
+                    "visibility."
+                ),
+                "SUBSCRIPTION_TENANT_MISMATCH",
+            )
+            scope_metadata = self.snapshot.get("metadata", {}).get("scope", {})
+            scope_metadata["excluded_tenant_mismatch_subscription_count"] = (
+                int(
+                    scope_metadata.get(
+                        "excluded_tenant_mismatch_subscription_count",
+                        0,
+                    )
+                    or 0
+                )
+                + 1
+            )
+            return None
+        if not reported_tenant:
+            normalized["tenantId"] = self.tenant_id
+            normalized["visibilitySource"] = (
+                "Azure Resource Manager (tenantId omitted; active tenant context)"
+            )
+        return normalized
+
     def _confirm_subscriptions(
         self,
         subscriptions: list[dict[str, Any]],
@@ -463,14 +513,12 @@ class LiveAzureCollector:
                     ),
                 )
                 if isinstance(payload, dict):
-                    normalized = self._normalize_subscription(
-                        {
-                            **payload,
-                            "tenantId": self.tenant_id,
-                            "isDefault": subscription.get("isDefault"),
-                            "visibilitySource": "Azure Resource Manager",
-                        }
+                    normalized = self._normalize_arm_subscription(
+                        payload,
+                        is_default=bool(subscription.get("isDefault")),
                     )
+                    if normalized is None:
+                        continue
                     if str(normalized.get("state", "")).lower() == "enabled":
                         confirmed.append(normalized)
                     else:
@@ -497,21 +545,24 @@ class LiveAzureCollector:
         )
         if not result:
             return subscriptions
-        visible = [
-            self._normalize_subscription(
-                {
-                    **item,
-                    "tenantId": self.tenant_id,
-                    "visibilitySource": "Azure Resource Manager",
-                }
-            )
-            for item in result.items
-        ]
+        visible: list[dict[str, Any]] = []
+        observed_arm_ids: set[str] = set()
+        for item in result.items:
+            observed = self._normalize_subscription(item)
+            observed_id = str(observed.get("subscriptionId") or "").lower()
+            if observed_id:
+                observed_arm_ids.add(observed_id)
+            normalized = self._normalize_arm_subscription(item)
+            if normalized is not None:
+                visible.append(normalized)
         enabled = [
             item for item in visible if str(item.get("state", "")).lower() == "enabled"
         ]
         self.snapshot["metadata"]["scope"]["arm_visible_subscription_count"] = len(
             visible
+        )
+        self.snapshot["metadata"]["scope"]["arm_returned_subscription_count"] = len(
+            result.items
         )
         self.snapshot["metadata"]["scope"][
             "excluded_disabled_subscription_count"
@@ -520,11 +571,6 @@ class LiveAzureCollector:
             "arm_subscription_enumeration_complete"
         ] = result.complete
         if not result.complete:
-            arm_by_id = {
-                str(item.get("subscriptionId", "")).lower(): item
-                for item in visible
-                if item.get("subscriptionId")
-            }
             reconciled = list(enabled)
             for subscription in subscriptions:
                 candidate_tenant = str(subscription.get("tenantId", ""))
@@ -536,7 +582,7 @@ class LiveAzureCollector:
                 subscription_id = str(
                     subscription.get("subscriptionId", "")
                 ).lower()
-                if not subscription_id or subscription_id in arm_by_id:
+                if not subscription_id or subscription_id in observed_arm_ids:
                     continue
                 retained = dict(subscription)
                 retained["visibilitySource"] = (

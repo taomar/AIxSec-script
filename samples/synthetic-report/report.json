@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0",
   "metadata": {
-    "scanner_version": "0.2.0",
+    "scanner_version": "0.3.0",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "cloud": "AzureCloud",

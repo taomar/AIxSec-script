@@ -168,7 +168,7 @@ The directory contains:
 | `landing-zone.csv` | CAF Landing Zone design-area evidence alignment |
 | `aixsec-report-bundle.zip` | All outputs above |
 
-Open `index.html` directly in a modern browser or download/open the ZIP. Live outputs contain sensitive tenant, identity, network, resource, and security metadata. Do not commit them.
+Open `index.html` directly in a modern browser or download/open the ZIP. Live outputs contain sensitive tenant, identity, network, resource, and security metadata. Git ignores the default `aixsec-output*/` and `reports/` directories, but a custom `--output` path is not automatically ignored; do not commit live reports.
 
 The HTML renders large result sets in bounded pages, but search, filters, sorting, review selection, and exports operate on the complete matched data.
 

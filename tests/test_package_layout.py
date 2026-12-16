@@ -35,6 +35,40 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertIn("run.sh", text)
         self.assertIn("run.ps1", text)
         self.assertIn("winget install --id Python.Python.3.13 --exact", text)
+        self.assertIn("custom `--output` path is not automatically ignored", text)
+
+    def test_default_report_paths_are_ignored_but_custom_paths_are_not(self) -> None:
+        ignored = subprocess.run(
+            [
+                "git",
+                "check-ignore",
+                "--no-index",
+                "aixsec-output-20261217/report.json",
+                "reports/live/index.html",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        self.assertEqual(0, ignored.returncode, ignored.stderr)
+        custom = subprocess.run(
+            [
+                "git",
+                "check-ignore",
+                "--no-index",
+                "custom-output/report.json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        self.assertEqual(1, custom.returncode, custom.stderr)
 
     def test_documented_help_launch_works_from_repository_root(self) -> None:
         result = subprocess.run(

@@ -1,6 +1,9 @@
 import io
+import json
 import unittest
+from pathlib import Path
 
+from aixsec import __version__
 from aixsec.collectors import LiveAzureCollector
 from aixsec.progress import ProgressReporter
 from aixsec.transport import AzureRequestError
@@ -99,6 +102,25 @@ class CollectorScopeTests(unittest.TestCase):
         )
         self.assertEqual("ARM Name", normalized["displayName"])
 
+    def test_live_snapshot_uses_package_version(self) -> None:
+        snapshot = self.collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        self.assertEqual(__version__, snapshot["metadata"]["scanner_version"])
+        fixture = json.loads(
+            (
+                Path(__file__).resolve().parents[1]
+                / "samples"
+                / "synthetic-input.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(__version__, fixture["metadata"]["scanner_version"])
+
     def test_partial_arm_subscription_list_preserves_same_tenant_cli_candidates(self) -> None:
         self.collector.explicit_subscription_scope = False
         self.collector.snapshot = {
@@ -134,6 +156,14 @@ class CollectorScopeTests(unittest.TestCase):
             self.collector._normalize_subscription(
                 {
                     "id": "44444444-4444-4444-4444-444444444444",
+                    "name": "CLI tenant conflict",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            ),
+            self.collector._normalize_subscription(
+                {
+                    "id": "55555555-5555-5555-5555-555555555555",
                     "name": "Foreign tenant",
                     "state": "Enabled",
                     "tenantId": "other-tenant",
@@ -147,11 +177,24 @@ class CollectorScopeTests(unittest.TestCase):
                     "subscriptionId": "11111111-1111-1111-1111-111111111111",
                     "displayName": "ARM retained",
                     "state": "Enabled",
+                    "tenantId": "tenant",
                 },
                 {
                     "subscriptionId": "22222222-2222-2222-2222-222222222222",
                     "displayName": "ARM disabled",
                     "state": "Disabled",
+                    "tenantId": "tenant",
+                },
+                {
+                    "subscriptionId": "44444444-4444-4444-4444-444444444444",
+                    "displayName": "ARM conflicting tenant",
+                    "state": "Enabled",
+                    "tenantId": "other-tenant",
+                },
+                {
+                    "subscriptionId": "66666666-6666-6666-6666-666666666666",
+                    "displayName": "ARM omitted tenant",
+                    "state": "Enabled",
                 },
             ],
             pages=1,
@@ -167,6 +210,7 @@ class CollectorScopeTests(unittest.TestCase):
             {
                 "11111111-1111-1111-1111-111111111111",
                 "33333333-3333-3333-3333-333333333333",
+                "66666666-6666-6666-6666-666666666666",
             },
             {item["subscriptionId"] for item in confirmed},
         )
@@ -181,6 +225,41 @@ class CollectorScopeTests(unittest.TestCase):
             self.collector.snapshot["metadata"]["scope"][
                 "arm_subscription_enumeration_complete"
             ]
+        )
+        self.assertEqual(
+            "tenant",
+            next(
+                item
+                for item in confirmed
+                if item["subscriptionId"]
+                == "66666666-6666-6666-6666-666666666666"
+            )["tenantId"],
+        )
+        self.assertEqual(
+            "SUBSCRIPTION_TENANT_MISMATCH",
+            next(
+                gap
+                for gap in self.collector.snapshot["coverage_gaps"]
+                if gap["component"] == "Subscription Tenant Boundary"
+            )["error_code"],
+        )
+        self.assertEqual(
+            1,
+            self.collector.snapshot["metadata"]["scope"][
+                "excluded_tenant_mismatch_subscription_count"
+            ],
+        )
+        self.assertEqual(
+            4,
+            self.collector.snapshot["metadata"]["scope"][
+                "arm_returned_subscription_count"
+            ],
+        )
+        self.assertEqual(
+            3,
+            self.collector.snapshot["metadata"]["scope"][
+                "arm_visible_subscription_count"
+            ],
         )
 
     def test_complete_arm_subscription_list_remains_authoritative(self) -> None:
@@ -233,6 +312,75 @@ class CollectorScopeTests(unittest.TestCase):
                 "subscription_reconciliation"
             ],
         )
+
+    def test_explicit_arm_tenant_conflict_is_excluded_without_cli_fallback(self) -> None:
+        self.collector.explicit_subscription_scope = True
+        self.collector.snapshot = {
+            "metadata": {"scope": {}},
+            "sources": [],
+            "coverage_gaps": [],
+        }
+        selected = [
+            self.collector._normalize_subscription(
+                {
+                    "id": "11111111-1111-1111-1111-111111111111",
+                    "name": "CLI candidate",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            )
+        ]
+        self.collector._arm_url = lambda *args, **kwargs: "https://management.azure.com/subscriptions/111"
+        self.collector._get = lambda *args, **kwargs: {
+            "subscriptionId": "11111111-1111-1111-1111-111111111111",
+            "displayName": "Conflicting ARM subscription",
+            "state": "Enabled",
+            "tenantId": "other-tenant",
+        }
+
+        confirmed = self.collector._confirm_subscriptions(selected)
+
+        self.assertEqual([], confirmed)
+        self.assertEqual(
+            "SUBSCRIPTION_TENANT_MISMATCH",
+            self.collector.snapshot["coverage_gaps"][0]["error_code"],
+        )
+        self.assertEqual(
+            1,
+            self.collector.snapshot["metadata"]["scope"][
+                "excluded_tenant_mismatch_subscription_count"
+            ],
+        )
+
+    def test_explicit_arm_payload_without_tenant_is_retained(self) -> None:
+        self.collector.explicit_subscription_scope = True
+        self.collector.snapshot = {
+            "metadata": {"scope": {}},
+            "sources": [],
+            "coverage_gaps": [],
+        }
+        selected = [
+            self.collector._normalize_subscription(
+                {
+                    "id": "11111111-1111-1111-1111-111111111111",
+                    "name": "CLI candidate",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            )
+        ]
+        self.collector._arm_url = lambda *args, **kwargs: "https://management.azure.com/subscriptions/111"
+        self.collector._get = lambda *args, **kwargs: {
+            "subscriptionId": "11111111-1111-1111-1111-111111111111",
+            "displayName": "ARM without tenant",
+            "state": "Enabled",
+        }
+
+        confirmed = self.collector._confirm_subscriptions(selected)
+
+        self.assertEqual(1, len(confirmed))
+        self.assertEqual("tenant", confirmed[0]["tenantId"])
+        self.assertIn("tenantId omitted", confirmed[0]["visibilitySource"])
 
     def test_explicit_scope_skips_management_group_enumeration(self) -> None:
         self.collector.explicit_subscription_scope = True
