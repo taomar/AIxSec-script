@@ -134,6 +134,7 @@ class TransportTests(unittest.TestCase):
     def test_request_retry_honors_retry_after(self) -> None:
         calls = 0
         sleeps = []
+        activity = []
 
         def opener(request, timeout):
             nonlocal calls
@@ -161,6 +162,7 @@ class TransportTests(unittest.TestCase):
             max_retries=1,
             sleep=sleeps.append,
             opener=opener,
+            activity=activity.append,
         )
         result = client.request_json(
             "GET",
@@ -169,6 +171,10 @@ class TransportTests(unittest.TestCase):
         )
         self.assertEqual({"value": []}, result)
         self.assertEqual([3.0], sleeps)
+        self.assertEqual(
+            ["HTTP 429 retry 2/2; waiting 3s"],
+            activity,
+        )
 
     def test_first_401_with_zero_retries_returns_azure_error(self) -> None:
         clears = []

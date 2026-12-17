@@ -295,7 +295,7 @@ python -m aixsec
 --lookback-days DAYS        Activity, sign-in, aggregate log, and metric lookback
 --request-timeout SECONDS   Per-request timeout
 --max-retries COUNT         Retry 429/5xx/network errors and honor Retry-After
---workers COUNT             Concurrent independent reads; default 8, serial 1
+--workers COUNT             Concurrent independent reads; default 16, serial 1
 --skip-graph                Skip optional Graph checks; leave them UNKNOWN
 --output PATH               Output directory
 --fixture PATH              Evaluate an approved local fixture without Azure
@@ -304,6 +304,15 @@ python -m aixsec
 --no-open                   Do not auto-open successful Windows HTML
 --quiet                     Suppress progress output
 ```
+
+Live progress is written only to stderr. It reports the current phase,
+completed/total reads when the total is known, successful versus partial or
+failed reads, elapsed time, and the worker budget. Long reads and retry waits
+emit periodic liveness checkpoints across discovery, management-group,
+Resource Graph, workspace/Sentinel, Graph, evaluation, and writing phases;
+AIxSec does not invent an ETA or percentage when the remaining work is unknown.
+`--workers 1` preserves serial behavior, and `--quiet` suppresses progress
+without changing stdout report paths.
 
 Start from the current active subscription:
 

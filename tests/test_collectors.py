@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import io
 import json
 import os
@@ -49,6 +51,18 @@ class _TokenCli:
 class _TtyStream(io.StringIO):
     def isatty(self):
         return True
+
+
+class _SignalStream(io.StringIO):
+    def __init__(self) -> None:
+        super().__init__()
+        self.heartbeat = threading.Event()
+
+    def write(self, value):
+        result = super().write(value)
+        if "still working" in value:
+            self.heartbeat.set()
+        return result
 
 
 class _LinkedCollector(LiveAzureCollector):
@@ -431,6 +445,195 @@ class _ConcurrentPathCollector(LiveAzureCollector):
                 self.active -= 1
 
 
+class _DelayedGovernanceCollector(LiveAzureCollector):
+    def __init__(
+        self,
+        workers: int,
+        *,
+        capacity: int | None = None,
+        delay: float = 0.01,
+    ) -> None:
+        super().__init__(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+            workers=workers,
+        )
+        self.tenant_id = "tenant"
+        self.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com",
+            )
+        )
+        self.delay = delay
+        self.limiter = (
+            threading.Semaphore(capacity)
+            if capacity is not None
+            else None
+        )
+        self.lock = threading.Lock()
+        self.active = 0
+        self.maximum_active = 0
+        self.definition_requests = []
+
+    def _enter_read(self):
+        limiter = self.limiter
+
+        class Guard:
+            def __enter__(inner_self):
+                if limiter is not None:
+                    limiter.acquire()
+                with self.lock:
+                    self.active += 1
+                    self.maximum_active = max(
+                        self.maximum_active,
+                        self.active,
+                    )
+
+            def __exit__(inner_self, exc_type, exc, traceback):
+                with self.lock:
+                    self.active -= 1
+                if limiter is not None:
+                    limiter.release()
+                return False
+
+        return Guard()
+
+    def _paged(self, component, scope, url, **kwargs):
+        with self._enter_read():
+            time.sleep(self.delay)
+            if (
+                component == "Azure Policy Exemptions"
+                and scope.endswith("resourceGroups/rg-3")
+            ):
+                return PagedResult(
+                    items=[
+                        {
+                            "id": f"{scope}/exemptions/partial",
+                            "properties": {},
+                        }
+                    ],
+                    pages=2,
+                    complete=False,
+                    error="synthetic partial",
+                    error_code="AuthorizationFailed",
+                )
+            if component.startswith("PIM roleEligibility"):
+                role_id = (
+                    "/providers/Microsoft.Authorization/"
+                    "roleDefinitions/ELIGIBLE"
+                    if scope.endswith("resourceGroups/rg-1")
+                    else
+                    "/providers/Microsoft.Authorization/"
+                    "roleDefinitions/eligible"
+                )
+                return PagedResult(
+                    items=[
+                        {
+                            "id": f"{scope}/eligibility/one",
+                            "properties": {
+                                "principalId": "eligible-user",
+                                "roleDefinitionId": role_id,
+                                "scope": scope,
+                            },
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            if component.startswith("PIM "):
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+            if component == "Azure Policy Assignments":
+                suffix = scope.rsplit("/", 1)[-1]
+                definition_suffix = (
+                    "SHARED"
+                    if suffix == "rg-0"
+                    else "shared"
+                    if suffix == "rg-1"
+                    else suffix
+                )
+                return PagedResult(
+                    items=[
+                        {
+                            "id": f"{scope}/assignments/{suffix}",
+                            "properties": {
+                                "policyDefinitionId": (
+                                    "/providers/Microsoft.Authorization/"
+                                    "policySetDefinitions/"
+                                    f"{definition_suffix}"
+                                )
+                            },
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            if component == "Azure Policy Exemptions":
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+            raise AssertionError(component)
+
+    def _get(self, component, scope, url):
+        with self._enter_read():
+            time.sleep(self.delay)
+            self.definition_requests.append((component, scope))
+            if component == "RBAC Role Definitions":
+                return {
+                    "id": scope,
+                    "properties": {
+                        "roleName": "Eligible",
+                        "permissions": [],
+                    },
+                }
+            if component == "Azure Policy Definitions":
+                if "/policySetDefinitions/" in scope:
+                    member_id = (
+                        "/providers/Microsoft.Authorization/"
+                        "policyDefinitions/SHARED-MEMBER"
+                        if scope.endswith("/SHARED")
+                        else
+                        "/providers/Microsoft.Authorization/"
+                        "policyDefinitions/shared-member"
+                    )
+                    return {
+                        "id": scope,
+                        "type": (
+                            "Microsoft.Authorization/"
+                            "policySetDefinitions"
+                        ),
+                        "properties": {
+                            "policyDefinitions": [
+                                {
+                                    "policyDefinitionId": (
+                                        member_id
+                                    )
+                                }
+                            ]
+                        },
+                    }
+                return {
+                    "id": scope,
+                    "type": (
+                        "Microsoft.Authorization/policyDefinitions"
+                    ),
+                    "properties": {},
+                }
+            raise AssertionError(component)
+
+    def _resource_graph(self, component, subscriptions, query):
+        return PagedResult(
+            items=[],
+            pages=1,
+            complete=True,
+        )
+
+
 class ConcurrencyTests(unittest.TestCase):
     def _collector(self, workers: int, stream=None) -> LiveAzureCollector:
         return LiveAzureCollector(
@@ -489,6 +692,80 @@ class ConcurrencyTests(unittest.TestCase):
                 resource_id
             ] = []
         return collector, stream, resource_id
+
+    def _run_governance_paths(
+        self,
+        workers: int,
+        *,
+        capacity: int | None = None,
+    ):
+        subscriptions = [
+            {
+                "subscriptionId": (
+                    f"00000000-0000-0000-0000-{index:012d}"
+                ),
+                "displayName": f"Synthetic {index}",
+                "state": "Enabled",
+                "tenantId": "tenant",
+            }
+            for index in range(4)
+        ]
+        collector = _DelayedGovernanceCollector(
+            workers,
+            capacity=capacity,
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=subscriptions,
+            selectors=[],
+            cli_candidates=subscriptions,
+        )
+        collector.explicit_subscription_scope = False
+        collector.snapshot["resource_groups"] = [
+            {
+                "id": (
+                    f"/subscriptions/{item['subscriptionId']}/"
+                    f"resourceGroups/rg-{index}"
+                ),
+                "subscriptionId": item["subscriptionId"],
+            }
+            for index, item in enumerate(subscriptions)
+        ]
+        collector.snapshot["resources"] = [
+            {
+                "id": (
+                    f"/subscriptions/{item['subscriptionId']}/"
+                    f"resourceGroups/rg-{index}/providers/"
+                    "Microsoft.CognitiveServices/accounts/ai"
+                ),
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "OpenAI",
+                "subscriptionId": item["subscriptionId"],
+            }
+            for index, item in enumerate(subscriptions)
+        ]
+        started = time.perf_counter()
+        collector._collect_pim()
+        collector._collect_policy()
+        elapsed = time.perf_counter() - started
+        evidence = {
+            "pim": collector.snapshot["pim"],
+            "role_definitions": collector.snapshot[
+                "role_definitions"
+            ],
+            "policy": collector.snapshot["policy"],
+            "definition_requests": sorted(
+                (
+                    component,
+                    scope.lower(),
+                )
+                for component, scope
+                in collector.definition_requests
+            ),
+        }
+        return evidence, collector.maximum_active, elapsed
 
     def _run_real_collector_paths(self, workers: int):
         subscriptions = [
@@ -555,36 +832,53 @@ class ConcurrencyTests(unittest.TestCase):
 
     def test_parallel_collection_overlaps_and_preserves_input_order(self) -> None:
         items = list(range(12))
+        serial = self._collector(1)._parallel_map(
+            "synthetic reads",
+            items,
+            lambda value: value * value,
+        )
+        collector = self._collector(4)
+        lock = threading.Lock()
+        all_started = threading.Event()
+        release = threading.Event()
+        result_holder = []
+        maximum = 0
+        active = 0
 
-        def run(workers: int):
-            collector = self._collector(workers)
-            lock = threading.Lock()
-            active = 0
-            maximum = 0
-
-            def delayed(value: int) -> int:
-                nonlocal active, maximum
+        def coordinated(value: int) -> int:
+            nonlocal active, maximum
+            with lock:
+                active += 1
+                maximum = max(maximum, active)
+                if active >= 4:
+                    all_started.set()
+            try:
+                if not release.wait(timeout=1):
+                    raise TimeoutError("synthetic release timed out")
+                return value * value
+            finally:
                 with lock:
-                    active += 1
-                    maximum = max(maximum, active)
-                try:
-                    time.sleep(0.025)
-                    return value * value
-                finally:
-                    with lock:
-                        active -= 1
+                    active -= 1
 
-            started = time.perf_counter()
-            result = collector._parallel_map("synthetic reads", items, delayed)
-            return result, maximum, time.perf_counter() - started
+        def run_parallel() -> None:
+            result_holder.extend(
+                collector._parallel_map(
+                    "synthetic reads",
+                    items,
+                    coordinated,
+                )
+            )
 
-        serial, serial_active, serial_elapsed = run(1)
-        parallel, parallel_active, parallel_elapsed = run(4)
+        thread = threading.Thread(target=run_parallel)
+        thread.start()
+        self.assertTrue(all_started.wait(timeout=1))
+        release.set()
+        thread.join(timeout=2)
+        self.assertFalse(thread.is_alive())
+        parallel = result_holder
         self.assertEqual(serial, parallel)
         self.assertEqual([item * item for item in items], parallel)
-        self.assertEqual(1, serial_active)
-        self.assertGreaterEqual(parallel_active, 2)
-        self.assertLess(parallel_elapsed, serial_elapsed * 0.75)
+        self.assertEqual(4, maximum)
 
     def test_rate_constrained_batch_remains_bounded_and_complete(self) -> None:
         collector = self._collector(16)
@@ -673,6 +967,69 @@ class ConcurrencyTests(unittest.TestCase):
             )
         )
 
+    def test_pim_policy_paths_scale_without_nested_workers(self) -> None:
+        serial, serial_peak, serial_elapsed = (
+            self._run_governance_paths(1)
+        )
+        workers_8, peak_8, elapsed_8 = self._run_governance_paths(8)
+        workers_16, peak_16, elapsed_16 = (
+            self._run_governance_paths(16)
+        )
+        self.assertEqual(serial, workers_8)
+        self.assertEqual(serial, workers_16)
+        self.assertEqual(1, serial_peak)
+        self.assertLessEqual(peak_8, 8)
+        self.assertLessEqual(peak_16, 16)
+        self.assertGreater(peak_8, 1)
+        self.assertGreater(peak_16, peak_8)
+        requests = serial["definition_requests"]
+        self.assertEqual(
+            1,
+            sum(
+                component == "RBAC Role Definitions"
+                and scope.endswith("/roledefinitions/eligible")
+                for component, scope in requests
+            ),
+        )
+        self.assertEqual(
+            1,
+            sum(
+                component == "Azure Policy Definitions"
+                and scope.endswith("/policysetdefinitions/shared")
+                for component, scope in requests
+            ),
+        )
+        self.assertEqual(
+            1,
+            sum(
+                component == "Azure Policy Definitions"
+                and scope.endswith("/policydefinitions/shared-member")
+                for component, scope in requests
+            ),
+        )
+        self.assertTrue(
+            any(
+                item.get("id", "").endswith("/exemptions/partial")
+                for item in serial["policy"]["exemptions"]
+            )
+        )
+
+        constrained_8, constrained_peak_8, constrained_elapsed_8 = (
+            self._run_governance_paths(8, capacity=8)
+        )
+        constrained_16, constrained_peak_16, constrained_elapsed_16 = (
+            self._run_governance_paths(16, capacity=8)
+        )
+        self.assertEqual(serial, constrained_8)
+        self.assertEqual(serial, constrained_16)
+        self.assertLessEqual(constrained_peak_8, 8)
+        self.assertLessEqual(constrained_peak_16, 8)
+        self.assertGreater(serial_elapsed, 0)
+        self.assertGreater(elapsed_8, 0)
+        self.assertGreater(elapsed_16, 0)
+        self.assertGreater(constrained_elapsed_8, 0)
+        self.assertGreater(constrained_elapsed_16, 0)
+
     def test_token_refresh_is_shared_across_worker_threads(self) -> None:
         cli = _TokenCli()
         provider = TokenProvider(cli)
@@ -718,6 +1075,166 @@ class ConcurrencyTests(unittest.TestCase):
         progress.finish_batch(aborted=True)
         self.assertEqual("", stream.getvalue())
 
+    def test_redirected_progress_heartbeat_reports_liveness_and_stops(
+        self,
+    ) -> None:
+        stream = _SignalStream()
+        progress = ProgressReporter(
+            stream=stream,
+            heartbeat_interval=0.01,
+        )
+        progress.start_batch("slow reads", 3, workers=2)
+        self.assertTrue(stream.heartbeat.wait(timeout=1))
+        progress.advance_batch(succeeded=True)
+        progress.finish_batch()
+        output = stream.getvalue()
+        self.assertIn("slow reads: still working", output)
+        self.assertIn("workers=2", output)
+        self.assertIn("elapsed=", output)
+        stream.heartbeat.clear()
+        self.assertFalse(stream.heartbeat.wait(timeout=0.05))
+
+    def test_phase_heartbeat_cleans_up_after_exception(self) -> None:
+        stream = _SignalStream()
+        progress = ProgressReporter(
+            stream=stream,
+            heartbeat_interval=0.01,
+        )
+        with self.assertRaises(RuntimeError):
+            with progress.phase("discovery", workers=1):
+                self.assertTrue(stream.heartbeat.wait(timeout=1))
+                raise RuntimeError("synthetic")
+        output = stream.getvalue()
+        self.assertIn("discovery: still working", output)
+        self.assertIn("discovery: aborted", output)
+        stream.heartbeat.clear()
+        self.assertFalse(stream.heartbeat.wait(timeout=0.05))
+
+    def test_nested_batch_resumes_one_parent_heartbeat(self) -> None:
+        stream = _SignalStream()
+        progress = ProgressReporter(
+            stream=stream,
+            heartbeat_interval=0.01,
+        )
+        progress.start_phase("outer collection", workers=1)
+        self.assertTrue(stream.heartbeat.wait(timeout=1))
+        stream.heartbeat.clear()
+        progress.start_batch("inner reads", 1, workers=1)
+        progress.advance_batch(succeeded=True)
+        progress.finish_batch()
+        self.assertTrue(stream.heartbeat.wait(timeout=1))
+        output = stream.getvalue()
+        self.assertIn("outer collection: still working", output)
+        progress.finish_phase()
+        stream.heartbeat.clear()
+        self.assertFalse(stream.heartbeat.wait(timeout=0.05))
+
+    def test_slow_non_batch_collection_paths_emit_heartbeats(self) -> None:
+        stream = _SignalStream()
+        progress = ProgressReporter(
+            stream=stream,
+            heartbeat_interval=0.01,
+        )
+
+        class Client:
+            profile = SimpleNamespace(
+                resource_manager="https://management.azure.com"
+            )
+
+            def query_resource_graph(
+                inner_self,
+                tenant_id,
+                subscriptions,
+                query,
+            ):
+                if not stream.heartbeat.wait(timeout=1):
+                    raise TimeoutError("ARG heartbeat missing")
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+
+        class Collector(LiveAzureCollector):
+            def _paged(inner_self, component, scope, url, **kwargs):
+                if not stream.heartbeat.wait(timeout=1):
+                    raise TimeoutError("management heartbeat missing")
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+
+            def _collect_sentinel_impl(inner_self):
+                if not stream.heartbeat.wait(timeout=1):
+                    raise TimeoutError("Sentinel heartbeat missing")
+
+            def _collect_graph_impl(inner_self):
+                if not stream.heartbeat.wait(timeout=1):
+                    raise TimeoutError("Graph heartbeat missing")
+
+            def _collect_entra_diagnostics_impl(inner_self):
+                if not stream.heartbeat.wait(timeout=1):
+                    raise TimeoutError("Entra heartbeat missing")
+
+            def _collect_apim_relationships_impl(
+                inner_self,
+                services,
+            ):
+                if not stream.heartbeat.wait(timeout=1):
+                    raise TimeoutError("APIM heartbeat missing")
+
+        collector = Collector(
+            progress=progress,
+            include_graph=True,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = Client()
+        collector.explicit_subscription_scope = False
+        collector.selected_subscription_ids = set()
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": (
+                    "/subscriptions/one/resourceGroups/rg/"
+                    "providers/Microsoft.ApiManagement/service/apim"
+                ),
+                "type": "Microsoft.ApiManagement/service",
+            }
+        ]
+
+        for operation in (
+            collector._collect_management_groups,
+            lambda: collector._resource_graph(
+                "Inventory",
+                ["subscription"],
+                "Resources",
+            ),
+            collector._collect_sentinel,
+            collector._collect_graph,
+            collector._collect_entra_diagnostics,
+            collector._collect_apim_relationships,
+        ):
+            stream.heartbeat.clear()
+            operation()
+        output = stream.getvalue()
+        for label in (
+            "Enumerating accessible management groups",
+            "Inventory Resource Graph query",
+            "Collecting workspaces and Microsoft Sentinel evidence",
+            "Collecting Microsoft Graph identity evidence",
+            "Collecting Microsoft Entra diagnostic metadata",
+            "Collecting sanitized API Management relationships",
+        ):
+            self.assertIn(f"{label}: still working", output)
+
     def test_tty_progress_preserves_counts_at_normal_and_narrow_widths(self):
         for width in (80, 30, 18):
             with self.subTest(width=width):
@@ -735,6 +1252,7 @@ class ConcurrencyTests(unittest.TestCase):
                 self.assertTrue(
                     "fail=1" in rendered or "f=1" in rendered
                 )
+                progress.finish_batch()
 
     def test_tty_progress_clears_stale_digits_and_marks_abort(self):
         stream = _TtyStream()
@@ -752,6 +1270,7 @@ class ConcurrencyTests(unittest.TestCase):
             self.assertNotIn("10/100", latest)
             progress.advance_batch(succeeded=True)
             progress.finish_batch(aborted=True)
+            progress.finish_batch(aborted=True)
         self.assertIn("aborted at 1/2", stream.getvalue())
 
         completed_stream = _TtyStream()
@@ -765,6 +1284,37 @@ class ConcurrencyTests(unittest.TestCase):
             completed.finish_batch()
         self.assertNotIn("aborted", completed_stream.getvalue())
         self.assertIn("1/1", completed_stream.getvalue())
+
+    def test_tty_phase_keeps_elapsed_visible_and_caps_wide_bar(self):
+        for width in (30, 18):
+            with self.subTest(width=width):
+                stream = _TtyStream()
+                progress = ProgressReporter(stream=stream)
+                with patch(
+                    "aixsec.progress.shutil.get_terminal_size",
+                    return_value=os.terminal_size((width, 24)),
+                ):
+                    progress.start_phase(
+                        "Collecting workspaces and Sentinel evidence",
+                        workers=1,
+                    )
+                    rendered = stream.getvalue().split("\r")[-1]
+                    self.assertIn("0s", rendered)
+                    self.assertIn("w=1", rendered)
+                    progress.finish_phase()
+
+        wide = _TtyStream()
+        progress = ProgressReporter(stream=wide)
+        with patch(
+            "aixsec.progress.shutil.get_terminal_size",
+            return_value=os.terminal_size((140, 24)),
+        ):
+            progress.start_batch("reads", 100, workers=16)
+            for _ in range(50):
+                progress.advance_batch(succeeded=True)
+            rendered = wide.getvalue().split("\r")[-1]
+            self.assertLessEqual(rendered.count("#"), 24)
+            progress.finish_batch()
 
     def test_diagnostic_progress_distinguishes_cached_and_failed_reads(self):
         denied, denied_stream, resource_id = self._cost_collector(
@@ -1224,6 +1774,84 @@ class CollectorScopeTests(unittest.TestCase):
             rule["enabledRules"],
         )
 
+    def test_pim_idless_missing_scope_preserves_legacy_dedup_key(
+        self,
+    ) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        role_id = (
+            "/providers/Microsoft.Authorization/roleDefinitions/"
+            "eligible-role"
+        )
+
+        class Collector(LiveAzureCollector):
+            def _paged(self, component, scope, url, **kwargs):
+                if "roleEligibilityScheduleInstances" in component:
+                    return PagedResult(
+                        items=[
+                            {
+                                "properties": {
+                                    "principalId": "eligible-user",
+                                    "roleDefinitionId": role_id,
+                                }
+                            }
+                        ],
+                        pages=1,
+                        complete=True,
+                    )
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+
+            def _get(self, component, scope, url):
+                return {
+                    "id": role_id,
+                    "properties": {
+                        "roleName": "Eligible role",
+                        "permissions": [],
+                    },
+                }
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com"
+            )
+        )
+        collector.explicit_subscription_scope = True
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[
+                {
+                    "subscriptionId": subscription_id,
+                    "displayName": "Synthetic",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            ],
+            selectors=[subscription_id],
+            cli_candidates=[],
+        )
+        collector.snapshot["resource_groups"] = [
+            {
+                "id": (
+                    f"/subscriptions/{subscription_id}/"
+                    "resourceGroups/rg"
+                )
+            }
+        ]
+        collector._collect_pim()
+        self.assertEqual(
+            1,
+            len(collector.snapshot["pim"]["eligibility_instances"]),
+        )
     def test_pim_policy_sanitizer_does_not_infer_scope_or_keep_notifications(
         self,
     ) -> None:
@@ -2089,6 +2717,98 @@ class CollectorScopeTests(unittest.TestCase):
                 ].values()
             )
         )
+
+    def test_linked_confirmation_heartbeat_success_failure_and_quiet(
+        self,
+    ) -> None:
+        one = "11111111-1111-1111-1111-111111111111"
+        two = "22222222-2222-2222-2222-222222222222"
+        workspace_id = (
+            f"/subscriptions/{two}/resourceGroups/rg-monitor/"
+            "providers/Microsoft.OperationalInsights/workspaces/security"
+        )
+        initial = {
+            "subscriptionId": one,
+            "displayName": "Requested",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+
+        def run(payload, *, enabled):
+            stream = _SignalStream()
+
+            class Collector(_LinkedCollector):
+                def _get(inner_self, component, scope, url):
+                    if enabled and not stream.heartbeat.wait(timeout=1):
+                        raise TimeoutError(
+                            "linked confirmation heartbeat missing"
+                        )
+                    return super()._get(component, scope, url)
+
+            collector = Collector(
+                [
+                    {
+                        "name": "linked",
+                        "source_subscription": one,
+                        "workspace_id": workspace_id,
+                    }
+                ],
+                {two: payload},
+            )
+            collector.progress = ProgressReporter(
+                stream=stream,
+                enabled=enabled,
+                heartbeat_interval=0.01,
+            )
+            included = self._linked_snapshot(
+                collector,
+                initial,
+            )
+            collector.progress.close()
+            return included, stream.getvalue()
+
+        success, success_output = run(
+            {
+                "subscriptionId": two,
+                "displayName": "Linked",
+                "state": "Enabled",
+                "tenantId": "tenant",
+            },
+            enabled=True,
+        )
+        self.assertEqual(
+            [two, one],
+            [item["subscriptionId"] for item in success],
+        )
+        self.assertIn(
+            "Confirming linked destination subscriptions: still working",
+            success_output,
+        )
+
+        failure, failure_output = run(None, enabled=True)
+        self.assertEqual(
+            [one],
+            [item["subscriptionId"] for item in failure],
+        )
+        self.assertIn(
+            "Confirming linked destination subscriptions: still working",
+            failure_output,
+        )
+
+        quiet, quiet_output = run(
+            {
+                "subscriptionId": two,
+                "displayName": "Linked",
+                "state": "Enabled",
+                "tenantId": "tenant",
+            },
+            enabled=False,
+        )
+        self.assertEqual(
+            [two, one],
+            [item["subscriptionId"] for item in quiet],
+        )
+        self.assertEqual("", quiet_output)
 
     def test_linked_scope_excludes_unreadable_foreign_disabled_and_unrelated(self):
         one = "11111111-1111-1111-1111-111111111111"

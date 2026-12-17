@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
-from .collection.azure import CollectionFatalError
+from .collection.azure import CollectionFatalError, DEFAULT_WORKERS
 from .progress import ProgressReporter
 from .scanner import run_fixture_scan, run_live_scan
 from .collection.transport import AzureCliError, AzureRequestError
@@ -105,10 +105,10 @@ Cloud Shell, redirected/CI/noninteractive runs, failures, and --no-open never au
     parser.add_argument(
         "--workers",
         type=int,
-        default=8,
+        default=DEFAULT_WORKERS,
         help=(
             "Concurrent live-collection workers for independent Azure reads "
-            "(default: 8; use 1 for serial collection)."
+            f"(default: {DEFAULT_WORKERS}; use 1 for serial collection)."
         ),
     )
     parser.add_argument(
@@ -219,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         print(f"AIxSec failed: {exc}", file=sys.stderr, flush=True)
         return 2
+    finally:
+        progress.close()
 
     print("AIxSec report generated:", flush=True)
     for label, path in paths.items():

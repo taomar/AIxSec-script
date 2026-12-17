@@ -113,7 +113,8 @@ class CliScopeTests(unittest.TestCase):
     def test_worker_count_is_positive_and_documented(self):
         help_text = build_parser().format_help()
         self.assertIn("--workers WORKERS", help_text)
-        self.assertIn("use 1 for serial collection", help_text)
+        self.assertIn("use 1 for serial", help_text)
+        self.assertIn("default: 16", help_text)
         self.assertIn("Typical live baseline: Reader", help_text)
         self.assertIn("Log Analytics Data Reader", help_text)
         self.assertIn("Microsoft Graph identity evidence is separate", help_text)
@@ -121,14 +122,22 @@ class CliScopeTests(unittest.TestCase):
             main(["--workers", "0"])
         self.assertEqual(2, raised.exception.code)
         self.assertEqual(
-            8,
+            16,
             inspect.signature(run_live_scan).parameters["workers"].default,
         )
+        self.assertEqual(
+            16,
+            inspect.signature(LiveAzureCollector).parameters[
+                "workers"
+            ].default,
+        )
+        self.assertEqual(16, build_parser().parse_args([]).workers)
 
     def test_no_selector_flows_to_collector_as_all_enabled_subscriptions(self):
+        progress_stream = io.StringIO()
         collector = _SubscriptionOnlyCollector(
             cli=_FakeCli(),
-            progress=ProgressReporter(stream=io.StringIO()),
+            progress=ProgressReporter(stream=progress_stream),
             include_graph=False,
         )
         with tempfile.TemporaryDirectory() as temporary:
@@ -160,6 +169,11 @@ class CliScopeTests(unittest.TestCase):
                 (output / "report.json").read_text(encoding="utf-8")
             )
             self.assertEqual(2, len(report["subscriptions"]))
+            self.assertIn(
+                "Confirming readable subscription scope: started "
+                "(workers=1)",
+                progress_stream.getvalue(),
+            )
 
     def test_blank_explicit_selector_aborts_before_live_scan(self):
         with patch("aixsec.cli.run_live_scan") as run_live_scan:
@@ -272,6 +286,49 @@ class CliScopeTests(unittest.TestCase):
         self.assertEqual(0, result)
         self.assertIn("report generated", output.getvalue().lower())
         self.assertIn("browser could not be opened", error.getvalue())
+
+    def test_quiet_keeps_stdout_result_and_suppresses_stderr_progress(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as temporary:
+            report = Path(temporary) / "index.html"
+            report.write_text("synthetic", encoding="utf-8")
+            output = io.StringIO()
+            error = io.StringIO()
+
+            def fake_fixture_scan(
+                fixture,
+                output_directory,
+                *,
+                create_zip,
+                progress,
+            ):
+                with progress.phase("synthetic phase", workers=1):
+                    progress.start_batch(
+                        "synthetic reads",
+                        1,
+                        workers=1,
+                    )
+                    progress.advance_batch(succeeded=False)
+                    progress.finish_batch()
+                return {"html": report}
+
+            with (
+                patch(
+                    "aixsec.cli.run_fixture_scan",
+                    side_effect=fake_fixture_scan,
+                ),
+                patch(
+                    "aixsec.cli._should_auto_open_report",
+                    return_value=False,
+                ),
+                contextlib.redirect_stdout(output),
+                contextlib.redirect_stderr(error),
+            ):
+                result = main(["--demo", "--quiet"])
+        self.assertEqual(0, result)
+        self.assertIn("AIxSec report generated:", output.getvalue())
+        self.assertEqual("", error.getvalue())
 
 
 if __name__ == "__main__":

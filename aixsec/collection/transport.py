@@ -278,6 +278,7 @@ class AzureHttpClient:
         max_retries: int = 5,
         sleep: Callable[[float], None] = time.sleep,
         opener: Callable[..., Any] = urllib.request.urlopen,
+        activity: Callable[[str], None] | None = None,
     ) -> None:
         if request_timeout <= 0:
             raise ValueError("request_timeout must be positive")
@@ -289,6 +290,7 @@ class AzureHttpClient:
         self.max_retries = max_retries
         self._sleep = sleep
         self._opener = opener
+        self._activity = activity
 
     def request_json(
         self,
@@ -338,6 +340,11 @@ class AzureHttpClient:
                 if exc.code == 401 and attempt == 0:
                     self.token_provider.clear(audience, tenant_id)
                     if attempt < self.max_retries:
+                        self._report_activity(
+                            "HTTP 401 cleared the cached token; "
+                            f"retrying request {attempt + 2}/"
+                            f"{self.max_retries + 1}"
+                        )
                         continue
                     raise AzureRequestError(
                         message,
@@ -347,9 +354,17 @@ class AzureHttpClient:
                     ) from exc
                 if exc.code == 429 or 500 <= exc.code <= 599:
                     if attempt < self.max_retries:
-                        self._sleep(
-                            retry_after if retry_after is not None else float(2**attempt)
+                        delay = (
+                            retry_after
+                            if retry_after is not None
+                            else float(2**attempt)
                         )
+                        self._report_activity(
+                            f"HTTP {exc.code} retry "
+                            f"{attempt + 2}/{self.max_retries + 1}; "
+                            f"waiting {delay:g}s"
+                        )
+                        self._sleep(delay)
                         continue
                 raise AzureRequestError(
                     message,
@@ -359,7 +374,13 @@ class AzureHttpClient:
                 ) from exc
             except urllib.error.URLError as exc:
                 if attempt < self.max_retries:
-                    self._sleep(float(2**attempt))
+                    delay = float(2**attempt)
+                    self._report_activity(
+                        "Network retry "
+                        f"{attempt + 2}/{self.max_retries + 1}; "
+                        f"waiting {delay:g}s"
+                    )
+                    self._sleep(delay)
                     continue
                 raise AzureRequestError(
                     f"Network request failed: {exc.reason}",
@@ -367,7 +388,13 @@ class AzureHttpClient:
                 ) from exc
             except TimeoutError as exc:
                 if attempt < self.max_retries:
-                    self._sleep(float(2**attempt))
+                    delay = float(2**attempt)
+                    self._report_activity(
+                        "Timeout retry "
+                        f"{attempt + 2}/{self.max_retries + 1}; "
+                        f"waiting {delay:g}s"
+                    )
+                    self._sleep(delay)
                     continue
                 raise AzureRequestError(
                     f"Request timed out after {self.request_timeout} seconds",
@@ -380,6 +407,10 @@ class AzureHttpClient:
                 ) from exc
 
         raise AssertionError("retry loop exited unexpectedly")
+
+    def _report_activity(self, message: str) -> None:
+        if self._activity is not None:
+            self._activity(message)
 
     def get_paginated(
         self,

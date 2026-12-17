@@ -219,7 +219,8 @@ See the [full permission matrix](docs/permissions.md).
 - **Normal run:** omit `--subscription` to scan all accessible enabled subscriptions in the active tenant.
 - **Selected starting scope:** repeat `--subscription ID_OR_NAME`; accessible linked workspace subscriptions can still be added.
 - **Skip Graph:** add `--skip-graph`.
-- **Serial collection:** add `--workers 1`; the default is 8.
+- **Concurrent collection:** the default is 16 workers for independent reads; use `--workers 1` for serial troubleshooting or choose another positive value for the current environment.
+- **Progress output:** stderr shows the current phase, completed/total reads, successful versus partial/failed reads, elapsed time, and active worker budget. Discovery, management-group, Resource Graph, workspace/Sentinel, Graph, retry-wait, evaluation, and writing phases emit periodic liveness checkpoints without inventing an ETA. Use `--quiet` to suppress all progress output; report paths on stdout are unchanged.
 - **No Windows auto-open:** add `--no-open`.
 - **No ZIP:** add `--no-zip`.
 

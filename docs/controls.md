@@ -352,7 +352,7 @@ These views organize evidence but do not create an additional control result:
 
 | View | Purpose |
 |---|---|
-| **Overview** | Priorities, status counts, fleet/resource summaries, and scan state. |
+| **Overview** | Flat security briefing: one proportional five-state finding distribution (not a score), compact scope/access/visibility links, a full-width critical/high action list, then resource, privilege, and coverage evidence separated by light rules rather than dashboard cards. |
 | **Resources** | Exact resource inventory, families, direct findings, and wider/unlinked findings. |
 | **Policies / guardrails** | Effective Policy decision traces. |
 | **Blocked / unreadable** | Scanner coverage gaps, historical Activity Log operations, and historical sign-in denials with separate filterable origins. `FORBIDDEN_AMBIGUOUS` alone does not identify which origin produced the record. |
@@ -362,11 +362,15 @@ These views organize evidence but do not create an additional control result:
 | **Governance & evidence** | Coverage matrix, source manifest, references, and landing-zone evidence alignment. Each area exports `area_id`, classification, included/excluded/unmapped controls, exact finding IDs, distinct counts, status counts, and interpretation from the same findings. |
 | **Review list** | Operator-selected findings/resources/policies/access events/budget assessments for local export. Counts update from one shared selection set. |
 
-Overview status/resource/principal/denial/coverage counts are keyboard-accessible
-drill-down links. They clear incompatible target filters and open the exact
-records or evidence group counted; the destination shows an Overview
-drill-down banner and retains existing Review-list selections. Historical
+Overview total/status/resource/principal/denial/coverage counts are
+keyboard-accessible drill-down links. The total and status paths clear
+incompatible finding filters before opening the exact records counted; the
+destination shows an Overview drill-down banner and retains existing
+Review-list selections. Historical
 explicit denials and explicit scanner-read denials are separate counts.
+`REVIEW` is not a confirmed incident, historical denials are recorded
+activity, and scanner-read denials identify missing visibility rather than a
+failed control.
 
 Browser downloads report **Download requested** because the offline page cannot
 prove that the browser persisted a file. Clipboard failure opens a labeled

@@ -66,7 +66,7 @@ incomplete reason when the endpoint contract allows partial retention.
 
 Explicit subscription selection is enforced inside the collector. It skips tenant-wide management-group reads, then automatically includes each readable, enabled, same-active-tenant destination subscription reached through an enabled diagnostic-log workspace route. Expansion runs to a normalized fixed point, handles cycles, and never includes unrelated, foreign-tenant, disabled, malformed, or unverified destinations. Default discovery compares Azure CLI and ARM visibility; no visible subscriptions produces a coverage-only report rather than a false empty-tenant success.
 
-Independent live reads use a bounded worker pool (8 by default, configurable with `--workers`; `1` is serial). Resource Graph remains grouped, each `nextLink`/skip-token chain remains serial, and no dataset is truncated to enable concurrency. Token refresh and progress output are single-writer/thread-safe. Results are merged in input order and source/gap manifests are normalized before reporting. Per-request timeouts, retries, and `Retry-After` behavior remain owned by the transport.
+Independent live reads use one bounded worker budget (16 by default, configurable with `--workers`; `1` is serial). PIM scope reads, missing role definitions, Azure Policy assignment/exemption reads, policy definitions, and shared initiative members use that same budget in dependency-ordered phases; they do not create nested pools. Resource Graph remains grouped, each `nextLink`/skip-token chain remains serial, and no dataset is truncated to enable concurrency. Token refresh and progress output are single-writer/thread-safe. Results are merged in input order and source/gap manifests are normalized before reporting. Per-request timeouts, retries, and `Retry-After` behavior remain owned by the transport. One nested phase/batch progress state is active at a time: batches temporarily suspend and then resume their parent phase, preventing overlapping heartbeat writers or stale labels. Progress on stderr includes elapsed time, worker use, real completion/error counts, and periodic liveness checkpoints for slow phases without an invented ETA.
 
 Foundry logging collection preserves ownership boundaries: paged ARM project discovery is merged with Resource Graph before diagnostic-route expansion; account and project diagnostics remain separate; tenant Microsoft Entra settings never broaden subscription scope; and Application Insights connections are collected only through a safe Resource Graph projection that excludes targets and credentials. Aggregate workspace queries retain only counts and timestamps with exact resource or `AADTenantId` filters.
 
@@ -96,7 +96,7 @@ Collectors preserve observed evidence and errors. Evaluators are deterministic a
 
 Queries return counts and last event/arrival timestamps by table/source/category. They never return event bodies, identities from event content, prompts, model output, or saved rule KQL.
 
-### Decision dashboard
+### Offline investigation workspace
 
 The report serializes canonical subscription labels, per-budget and per-principal decision records, control/subscription summaries, a coverage matrix, and CAF Landing Zone evidence alignment. Operators can act without treating passing observations as a score or expanding raw evidence by default.
 
@@ -105,3 +105,11 @@ resolution. Text-search serialization is cached only when a nonempty search is
 performed; paging still limits rendered records without limiting filtering,
 selection, or export. Navigation actions are bound once per rendered owner so
 review updates cannot accumulate handlers.
+
+The Overview is a flat security briefing rather than a scorecard or card
+dashboard. It visualizes the five mutually exclusive finding states as one
+proportional distribution, keeps the critical/high owner action list full
+width, and presents resource, principal, denial, privilege, and coverage
+evidence as separate exact-unit links and sections. Screen, keyboard, narrow
+viewport, and print paths consume the same report model without recomputing
+counts or changing disclosure state.

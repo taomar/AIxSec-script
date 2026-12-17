@@ -207,6 +207,8 @@
     const text = String(value ?? "");
     return text.length > 46 ? `${text.slice(0, 21)}…${text.slice(-18)}` : text;
   };
+  const countedLabel = (count, singular, plural = `${singular}s`) =>
+    `${count} ${count === 1 ? singular : plural}`;
   const subscriptionLabel = (id) =>
     distinctSubscriptions.find((item) => item.subscriptionId === id)?.displayLabel ||
     id ||
@@ -227,6 +229,23 @@
     return linked
       ? `${distinctSubscriptions.length} assessed subscriptions (${requested} requested + ${linked} linked log destinations)`
       : `${distinctSubscriptions.length} assessed subscriptions`;
+  };
+  const formatUtcTimestamp = (value) => {
+    if (
+      value === null ||
+      value === undefined ||
+      String(value).trim() === ""
+    )
+      return "Time unavailable";
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime()))
+      return String(value || "Time unavailable");
+    const pad = (part) => String(part).padStart(2, "0");
+    return `${parsed.getUTCFullYear()}-${pad(
+      parsed.getUTCMonth() + 1,
+    )}-${pad(parsed.getUTCDate())} ${pad(
+      parsed.getUTCHours(),
+    )}:${pad(parsed.getUTCMinutes())} UTC`;
   };
   const subscriptionFromResourceId = (value) =>
     String(value ?? "").match(/\/subscriptions\/([^/?]+)/i)?.[1] || null;
@@ -358,6 +377,30 @@
     )}</strong></button>`;
   }
 
+  function overviewFactLink(
+    label,
+    value,
+    detail,
+    target,
+    targetValue = "",
+    className = "",
+  ) {
+    const numericValue = Number(value) || 0;
+    const visibleLabel =
+      numericValue === 1 ? label : `${label}s`;
+    return `<button class="overview-fact ${className}" type="button" data-overview-target="${attr(
+      target,
+    )}" data-overview-value="${attr(
+      targetValue,
+    )}" data-overview-label="${attr(
+      `${numericValue} ${visibleLabel}. ${detail}`,
+    )}"><span class="overview-fact-main"><strong>${escapeHtml(
+      value,
+    )}</strong><span>${escapeHtml(
+      visibleLabel,
+    )}</span></span><small>${escapeHtml(detail)}</small></button>`;
+  }
+
   function overviewBanner(view) {
     if (
       !state.overviewContext ||
@@ -434,6 +477,7 @@
       closeDrawer({ restoreFocus: false });
     if (view === "overview") state.overviewContext = "";
     state.view = view;
+    document.body.dataset.activeView = view;
     document.querySelectorAll("[data-view-panel]").forEach((panel) => {
       panel.classList.toggle("active", panel.dataset.viewPanel === view);
     });
@@ -665,6 +709,20 @@
     ).length;
   }
 
+  function resetFindingFilterState({ clearOverviewContext = true } = {}) {
+    if (clearOverviewContext) state.overviewContext = "";
+    state.query = "";
+    state.statuses.clear();
+    state.severities.clear();
+    state.control = "";
+    state.scopes.clear();
+    state.scopeQuery = "";
+    state.sort = "priority";
+    state.relatedIds = null;
+    state.excludedRelatedIds = null;
+    state.findingPage = 1;
+  }
+
   function openOverviewTarget(target, value, label) {
     state.overviewContext = {
       view:
@@ -681,36 +739,24 @@
                   : "governance",
       label,
     };
+    if (target === "findings-all") {
+      resetFindingFilterState({ clearOverviewContext: false });
+      setView("findings");
+      return;
+    }
     if (target === "findings-status") {
-      state.query = "";
-      state.statuses.clear();
+      resetFindingFilterState({ clearOverviewContext: false });
       state.statuses.add(value);
-      state.severities.clear();
-      state.control = "";
-      state.scopes.clear();
-      state.scopeQuery = "";
-      state.sort = "priority";
-      state.relatedIds = null;
-      state.excludedRelatedIds = null;
-      state.findingPage = 1;
       setView("findings");
       return;
     }
     if (target === "findings-related") {
-      state.query = "";
-      state.statuses.clear();
-      state.severities.clear();
-      state.control = "";
-      state.scopes.clear();
-      state.scopeQuery = "";
-      state.sort = "priority";
+      resetFindingFilterState({ clearOverviewContext: false });
       state.relatedIds = new Set(
         String(value)
           .split(",")
           .filter(Boolean),
       );
-      state.excludedRelatedIds = null;
-      state.findingPage = 1;
       setView("findings");
       return;
     }
@@ -900,10 +946,52 @@
               .join("")}</ol>`
           : '<p class="subtle">No affected asset or scope path was retained for this priority.</p>'
       }
-      <p class="micro">This is the exact asset/scope breakdown used by the Overview count. It is separate from the ${
-        priority?.finding_ids?.length || 0
-      } finding record(s) linked beside it.</p>`;
+      <p class="micro">This is the exact asset/scope breakdown used by the Overview count. It is separate from the ${countedLabel(
+        priority?.finding_ids?.length || 0,
+        "finding record",
+      )} linked beside it.</p>`;
     activateDrawer(title, body);
+  }
+
+  function priorityRow(priority, index) {
+    return `<article class="priority-row">
+      <div class="priority-state">${badge(
+        priority.status,
+      )}<span class="${attr(priority.severity)}">${escapeHtml(
+        priority.severity,
+      )}</span></div>
+      <div class="priority-summary"><h3>${escapeHtml(
+        priority.control,
+      )}</h3><p class="micro"><button class="count-link" data-overview-target="findings-related" data-overview-value="${attr(
+        priority.finding_ids.join(","),
+      )}" data-overview-label="${attr(
+        `${priority.control}: ${countedLabel(
+          priority.finding_ids.length,
+          "prioritized finding",
+        )}`,
+      )}">${priority.finding_ids.length}</button> ${
+        priority.finding_ids.length === 1 ? "finding" : "findings"
+      } · <button class="count-link" data-priority-assets-index="${index}" aria-label="${attr(
+        `${priority.control}: ${countedLabel(
+          priority.affected_assets.length,
+          "asset/scope",
+          "assets/scopes",
+        )}`,
+      )}">${priority.affected_assets.length}</button> ${
+        priority.affected_assets.length === 1
+          ? "asset/scope"
+          : "assets/scopes"
+      }</p></div>
+      <p class="priority-action">${escapeHtml(
+        priority.action,
+      )}</p>
+      <div class="priority-cta"><button class="directional-link" data-priority-index="${index}" aria-label="${attr(
+        `Investigate ${priority.control}: ${countedLabel(
+          priority.finding_ids.length,
+          "finding",
+        )}`,
+      )}">Investigate <span aria-hidden="true">→</span></button></div>
+    </article>`;
   }
 
   function renderOverview() {
@@ -924,27 +1012,74 @@
     const workloadPrincipals = report.access_reviews.filter(
       (item) => item.principal_category === "workload",
     ).length;
-    const syntheticWarning = report.metadata.synthetic
-      ? '<div class="warning"><strong>Synthetic demonstration:</strong> Every identifier and finding in this report is fabricated.</div>'
-      : "";
-    const priorities = report.priorities
+    const statusDistribution = [
+      {
+        status: "FAIL",
+        label: "Failures",
+        count: Number(decisions.confirmed_failures || 0),
+      },
+      {
+        status: "REVIEW",
+        label: "Review",
+        count: Number(decisions.needs_review || 0),
+      },
+      {
+        status: "UNKNOWN",
+        label: "Unknown",
+        count: Number(decisions.unknown_due_to_coverage || 0),
+      },
+      {
+        status: "PASS",
+        label: "Pass",
+        count: Number(decisions.passing_observations || 0),
+      },
+      {
+        status: "NOT_APPLICABLE",
+        label: "Not applicable",
+        count: Number(decisions.not_applicable || 0),
+      },
+    ];
+    const distributionTotal = statusDistribution.reduce(
+      (total, item) => total + Number(item.count || 0),
+      0,
+    );
+    const distributionLabel = statusDistribution
+      .map((item) => `${item.label} ${item.count}`)
+      .join(", ");
+    const distributionBar = distributionTotal
+      ? statusDistribution
+          .filter((item) => Number(item.count) > 0)
+          .map(
+            (item) =>
+              `<span class="distribution-segment ${attr(
+                item.status,
+              )}" style="width:${(
+                (Number(item.count) / distributionTotal) *
+                100
+              ).toFixed(4)}%"></span>`,
+          )
+          .join("")
+      : '<span class="distribution-empty">No finding statuses were emitted.</span>';
+    const distributionLegend = statusDistribution
       .map(
-        (priority, index) => `<div class="priority">
-          <div>${badge(priority.status)}<br><span class="${attr(priority.severity)}">${escapeHtml(
-            priority.severity,
-          )}</span></div>
-          <div><strong>${escapeHtml(priority.control)}</strong><p class="micro"><button class="count-link" data-overview-target="findings-related" data-overview-value="${attr(
-            priority.finding_ids.join(","),
+        (item) =>
+          `<button class="distribution-link" data-overview-target="findings-status" data-overview-value="${attr(
+            item.status,
           )}" data-overview-label="${attr(
-            `${priority.control}: ${priority.finding_ids.length} prioritized findings`,
-          )}">${priority.finding_ids.length}</button> findings · <button class="count-link" data-priority-assets-index="${index}" aria-label="${attr(
-            `${priority.control}: ${priority.affected_assets.length} affected assets or scopes`,
-          )}">${priority.affected_assets.length}</button> assets/scopes</p></div>
-          <div>${escapeHtml(priority.action)}</div>
-          <div><button class="btn small" data-priority-index="${index}">Investigate</button></div>
-        </div>`,
+            `${item.label}: ${countedLabel(item.count, "finding")}`,
+          )}"><span class="status-dot ${attr(
+            item.status,
+          )}" aria-hidden="true"></span><span>${escapeHtml(
+            item.label,
+          )}</span><strong>${escapeHtml(item.count)}</strong></button>`,
       )
       .join("");
+    const syntheticWarning = report.metadata.synthetic
+      ? '<div class="synthetic-note"><strong>Synthetic demonstration.</strong> Every identifier and finding in this report is fabricated.</div>'
+      : "";
+    const priorityRows = report.priorities.map(priorityRow);
+    const priorityLead = priorityRows.slice(0, 4).join("");
+    const priorityRemaining = priorityRows.slice(4).join("");
     const coverage = report.coverage_matrix
       .map((item, index) => ({ item, index }))
       .filter(
@@ -970,19 +1105,19 @@
     const scopeSummary = scopeLabel();
     const resourceRows = inventorySummaryRows()
       .map(
-        (item) => `<tr><td><button class="copy-id" data-overview-target="inventory-family" data-overview-value="${attr(
+        (item) => `<tr><td class="resource-family"><button class="copy-id resource-family-link" data-overview-target="inventory-family" data-overview-value="${attr(
           item.resource_family,
         )}" data-overview-label="${attr(
           `${item.resource_family}: open resource family`,
-        )}">${escapeHtml(item.resource_family)}</button></td><td><button class="count-link" data-overview-target="inventory-family" data-overview-value="${attr(
+        )}">${escapeHtml(item.resource_family)}</button></td><td class="numeric-cell"><button class="count-link table-count" data-overview-target="inventory-family" data-overview-value="${attr(
           item.resource_family,
         )}" data-overview-label="${attr(
           `${item.resource_family}: ${item.resource_count} resources`,
-        )}">${item.resource_count}</button></td><td><button class="count-link" data-overview-target="inventory-family-with-findings" data-overview-value="${attr(
+        )}">${item.resource_count}</button></td><td class="numeric-cell"><button class="count-link table-count" data-overview-target="inventory-family-with-findings" data-overview-value="${attr(
           item.resource_family,
         )}" data-overview-label="${attr(
           `${item.resource_family}: ${item.resources_with_findings} resources with direct findings`,
-        )}">${item.resources_with_findings}</button></td><td><button class="count-link" data-overview-target="inventory-family-findings" data-overview-value="${attr(
+        )}">${item.resources_with_findings}</button></td><td class="numeric-cell"><button class="count-link table-count" data-overview-target="inventory-family-findings" data-overview-value="${attr(
           item.resource_family,
         )}" data-overview-label="${attr(
           `${item.resource_family}: ${item.direct_finding_count} direct findings`,
@@ -996,57 +1131,111 @@
     document.getElementById("view-overview").innerHTML =
       viewHeader(
         "Investigation overview",
-        "Start with decisions and evidence gaps. Passing observations never offset failures or unknown coverage.",
-        '<button class="btn" data-view="findings">Open findings</button>',
+        "Prioritize confirmed failures, unresolved evidence, and the next owner action.",
+        '<button class="btn primary" data-view="findings">Open findings</button>',
       ) +
-      `${syntheticWarning}<div class="warning restricted"><strong>Restricted report.</strong> ${escapeHtml(
-        scopeSummary,
-      )} · ${escapeHtml(report.metadata.generated_at)} · Scan ${escapeHtml(
-        report.metadata.scan_state,
-      )}. Exports remain local.</div>
-      <div class="metrics">
-        ${metricLink("Confirmed failures", decisions.confirmed_failures, "fail", "findings-status", "FAIL")}
-        ${metricLink("Needs review", decisions.needs_review, "review", "findings-status", "REVIEW")}
-        ${metricLink("Unknown / unreadable", decisions.unknown_due_to_coverage, "unknown", "findings-status", "UNKNOWN")}
-        ${metricLink(
-          "In-scope resources",
+      `${syntheticWarning}<div class="overview-context-bar">
+        <div class="context-primary"><span class="context-state ${attr(
+          report.metadata.scan_state,
+        )}">${escapeHtml(report.metadata.scan_state)}</span><strong>${escapeHtml(
+          scopeSummary,
+        )}</strong></div>
+        <div class="context-secondary"><time datetime="${attr(
+          report.metadata.generated_at,
+        )}">${escapeHtml(
+          formatUtcTimestamp(report.metadata.generated_at),
+        )}</time><span>Restricted · local-only</span></div>
+      </div>
+      <section class="overview-section status-briefing">
+        <div class="overview-section-heading"><div><h2>Finding distribution</h2><p><button class="overview-total-link" data-overview-target="findings-all" data-overview-label="${attr(
+          `Open all ${countedLabel(distributionTotal, "finding")}`,
+        )}">${escapeHtml(
+          countedLabel(distributionTotal, "finding"),
+        )}</button> assessed. Select a status to see its findings. This is not a score.</p></div></div>
+        <div class="finding-distribution" role="img" aria-label="${attr(
+          distributionLabel,
+        )}">${distributionBar}</div>
+        <div class="distribution-legend" aria-label="Finding status links">${distributionLegend}</div>
+        <p class="status-guidance"><strong>FAIL</strong> is confirmed evidence. <strong>REVIEW</strong> needs owner confirmation and is not a confirmed incident. <strong>UNKNOWN</strong> means evidence is incomplete.</p>
+      </section>
+      <div class="brief-facts" aria-label="Scope, access, and evidence links">
+        ${overviewFactLink(
+          "Resource",
           summary.inventory_count ?? report.inventory.length,
-          "",
+          "assessed inventory",
           "inventory-all",
         )}
-        ${metricLink("Principals", summary.unique_principal_count, "", "access-category", "")}
-        ${metricLink("Historical explicit denials", summary.historical_explicit_denial_count || 0, "fail", "blocked-explicit", "HISTORICAL")}
-        ${metricLink("Scanner read denials", summary.scanner_explicit_denial_count || 0, "unknown", "blocked-explicit", "SCANNER_COVERAGE_GAP")}
-        ${metricLink("Coverage gaps", summary.coverage_gap_count, "unknown", "coverage-gaps")}
+        ${overviewFactLink(
+          "Principal",
+          summary.unique_principal_count,
+          "access review subjects",
+          "access-category",
+          "",
+        )}
+        ${overviewFactLink(
+          "Coverage gap",
+          summary.coverage_gap_count,
+          "missing or incomplete evidence",
+          "coverage-gaps",
+          "",
+          "unknown",
+        )}
+        ${overviewFactLink(
+          "Historical denial",
+          summary.historical_explicit_denial_count || 0,
+          "recorded activity",
+          "blocked-explicit",
+          "HISTORICAL",
+          "fail",
+        )}
+        ${overviewFactLink(
+          "Scanner read denial",
+          summary.scanner_explicit_denial_count || 0,
+          "missing visibility",
+          "blocked-explicit",
+          "SCANNER_COVERAGE_GAP",
+          "unknown",
+        )}
       </div>
-      <p class="micro">Historical denials and scanner-read denials are counted separately. History and visibility can be incomplete; open each linked set for origin, classification, and scope.</p>
-      <div class="panel resource-summary panel-gap"><div class="panel-head"><h2>Resources in scope</h2><button class="count-link micro" data-overview-target="inventory-resource-groups" data-overview-label="${resourceGroupCount} distinct subscription and resource group paths">${resourceGroupCount} distinct subscription/resource-group paths</button></div>
-        <div class="table-wrap table-flush"><table><thead><tr><th>Resource family</th><th>Resources</th><th>With direct findings</th><th>Direct findings</th></tr></thead><tbody>${
+      <section class="overview-section priority-briefing">
+        <div class="overview-section-heading"><div><h2>Priority actions</h2><p>Start with critical and high-priority actions. Select Investigate for evidence and next steps.</p></div></div>
+        <div class="priority-list">${
+          priorityLead ||
+          '<div class="overview-empty subtle">No critical/high priorities.</div>'
+        }</div>
+        ${
+          priorityRemaining
+            ? `<details class="priority-more"><summary><span class="priority-more-closed">Show remaining ${countedLabel(
+                priorityRows.length - 4,
+                "priority group",
+              )}</span><span class="priority-more-open">Hide remaining ${countedLabel(
+                priorityRows.length - 4,
+                "priority group",
+              )}</span></summary><div>${priorityRemaining}</div></details>`
+            : ""
+        }
+      </section>
+      <section class="overview-section resource-summary"><div class="overview-section-heading"><h2>Resources in scope</h2><button class="count-link micro" data-overview-target="inventory-resource-groups" data-overview-label="${resourceGroupCount} distinct subscription and resource group paths">${resourceGroupCount} distinct subscription/resource-group paths</button></div>
+        <div class="table-wrap table-flush overview-table"><table><thead><tr><th>Resource family</th><th class="numeric-cell">Resources</th><th class="numeric-cell">With direct findings</th><th class="numeric-cell">Direct findings</th></tr></thead><tbody>${
           resourceRows ||
           '<tr><td colspan="4">No inventory evidence was retained. This is not an empty-environment conclusion.</td></tr>'
         }</tbody></table></div>
-        <div class="panel-body micro">Counts use normalized ARM resource IDs. Same names in different subscriptions remain separate; tenant/subscription findings are not copied onto every resource. <button class="btn small" id="overview-unlinked-findings">Open ${
+        <p class="overview-section-note">Counts use normalized ARM resource IDs. Tenant/subscription findings are not copied onto every resource. <button class="directional-link" id="overview-unlinked-findings">Open ${
           report.findings.length - inventoryLinkedFindingIds().size
-        } wider / unlinked findings</button></div>
-      </div>
-      <div class="split">
-        <div class="panel"><div class="panel-head"><h2>Prioritized actions</h2><span class="micro">Critical/high only, original scores</span></div>${
-          priorities || '<div class="panel-body subtle">No critical/high priorities.</div>'
-        }</div>
-        <div class="panel"><div class="panel-head"><h2>Privilege path</h2></div><div class="panel-body">
-          <div class="kvs">
+        } wider / unlinked findings <span aria-hidden="true">→</span></button></p>
+      </section>
+      <section class="overview-section privilege-section"><div class="overview-section-heading"><div><h2>Privilege path</h2><p>Management access evidence remains separate from finding status and permission use.</p></div><button class="directional-link" data-view="access">Review access <span aria-hidden="true">→</span></button></div>
+          <dl class="privilege-facts">
             <div><dt>Inherited critical grants</dt><dd><button class="count-link CRITICAL" data-overview-target="access-critical" data-overview-value="inherited" data-overview-label="${inheritedCritical} inherited critical RBAC findings">${inheritedCritical}</button></dd></div>
             <div><dt>Direct critical grants</dt><dd><button class="count-link CRITICAL" data-overview-target="access-critical" data-overview-value="direct" data-overview-label="${directCritical} direct subscription critical RBAC findings">${directCritical}</button></dd></div>
             <div><dt>Human principals</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="human" data-overview-label="${humanPrincipals} human principal access reviews">${humanPrincipals}</button></dd></div>
             <div><dt>Workload principals</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="workload" data-overview-label="${workloadPrincipals} workload principal access reviews">${workloadPrincipals}</button></dd></div>
-          </div>
-          <p class="micro">Inherited counts use each observed assignment source scope. Parent grants are not blindly copied into every subscription.</p>
-          <button class="btn" data-view="access">Review access</button>
-        </div></div>
-      </div>
-      <div class="panel stack-gap"><div class="panel-head"><h2>Coverage at a glance</h2><button class="btn small" data-view="governance">Open evidence</button></div>
-        <div class="table-wrap table-flush"><table><thead><tr><th>Scope</th><th>Control</th><th>State</th><th>Evidence</th></tr></thead><tbody>${coverage}</tbody></table></div>
-      </div>`;
+          </dl>
+          <p class="overview-section-note">Inherited counts use each observed assignment source scope; role potential is not proof of use.</p>
+      </section>
+      <section class="overview-section coverage-section"><div class="overview-section-heading"><div><h2>Coverage at a glance</h2><p>Complete, incomplete, and missing reads for each assessed scope.</p></div><button class="directional-link" data-view="governance">Open evidence <span aria-hidden="true">→</span></button></div>
+        <div class="table-wrap table-flush overview-table"><table><thead><tr><th>Scope</th><th>Control</th><th>State</th><th>Evidence</th></tr></thead><tbody>${coverage}</tbody></table></div>
+      </section>`;
     bindCommon(document.getElementById("view-overview"));
     document.querySelectorAll("[data-priority-index]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -1499,17 +1688,7 @@
   }
 
   function resetFindingFilters() {
-    state.overviewContext = "";
-    state.query = "";
-    state.statuses.clear();
-    state.severities.clear();
-    state.control = "";
-    state.scopes.clear();
-    state.scopeQuery = "";
-    state.sort = "priority";
-    state.relatedIds = null;
-    state.excludedRelatedIds = null;
-    state.findingPage = 1;
+    resetFindingFilterState();
     const scopeSearch = document.getElementById("scope-search");
     if (scopeSearch) scopeSearch.value = "";
     renderScopeOptions();
@@ -4124,9 +4303,9 @@
     context.innerHTML =
       "<h2>AIxSec print scope</h2><p></p><p class=\"micro\"></p>";
     context.querySelector("p").textContent = printViewSummary();
-    context.querySelector(".micro").textContent = `${
-      report.metadata.generated_at
-    } · ${scopeLabel()} · ${report.metadata.scan_state}`;
+    context.querySelector(".micro").textContent = `${formatUtcTimestamp(
+      report.metadata.generated_at,
+    )} · ${scopeLabel()} · ${report.metadata.scan_state}`;
     document
       .querySelector('[data-view-panel].active')
       ?.prepend(context);
@@ -4140,7 +4319,9 @@
     const scope = scopeLabel();
     document.getElementById(
       "scope-line",
-    ).textContent = `${report.metadata.scan_state} · ${scope} · ${report.metadata.generated_at}`;
+    ).textContent = `${report.metadata.scan_state} · ${scope} · ${formatUtcTimestamp(
+      report.metadata.generated_at,
+    )}`;
     const drawer = document.getElementById("drawer");
     drawer.setAttribute("role", "dialog");
     drawer.setAttribute("aria-labelledby", "drawer-title");

@@ -101,13 +101,66 @@ class ReportingTests(unittest.TestCase):
             self.assertIn(state, application)
         self.assertIn("data-overview-target", application)
         self.assertIn("Overview drill-down:", application)
-        self.assertIn("Historical explicit denials", application)
-        self.assertIn("Scanner read denials", application)
+        self.assertIn('"Historical denial"', application)
+        self.assertIn('"recorded activity"', application)
+        self.assertIn('"Scanner read denial"', application)
+        self.assertIn('"missing visibility"', application)
+        self.assertIn("formatUtcTimestamp", application)
+        timestamp_body = application.split(
+            "const formatUtcTimestamp",
+            1,
+        )[1].split("const subscriptionFromResourceId", 1)[0]
+        self.assertIn('return "Time unavailable"', timestamp_body)
+        prepare_print_body = application.split(
+            "function preparePrint()",
+            1,
+        )[1].split("function cleanupPrint()", 1)[0]
+        self.assertIn(
+            "formatUtcTimestamp(\n      report.metadata.generated_at,",
+            prepare_print_body,
+        )
+        self.assertIn("countedLabel", application)
+        self.assertIn("priority-more-closed", application)
+        self.assertIn("priority-more-open", application)
+        self.assertIn(
+            "`Investigate ${priority.control}: ${countedLabel(",
+            application,
+        )
+        overview_body = application.split(
+            "function renderOverview()",
+            1,
+        )[1].split("function filteredFindings", 1)[0]
+        for marker in (
+            'class="overview-context-bar"',
+            'class="overview-section status-briefing"',
+            'class="finding-distribution"',
+            'class="distribution-legend"',
+            'class="brief-facts"',
+            'class="overview-section priority-briefing"',
+            'class="overview-section resource-summary"',
+            'class="overview-section privilege-section"',
+            'class="overview-section coverage-section"',
+            'class="priority-more"',
+        ):
+            self.assertIn(marker, overview_body)
+        self.assertNotIn('class="metrics"', overview_body)
+        self.assertNotIn('class="panel', overview_body)
+        self.assertNotIn("warning restricted", overview_body)
+        self.assertNotIn("decision-workspace", overview_body)
+        self.assertIn("This is not a score", overview_body)
+        self.assertIn("REVIEW</strong> needs owner confirmation", overview_body)
+        self.assertIn('data-overview-target="findings-all"', overview_body)
+        self.assertLess(
+            overview_body.index("priority-briefing"),
+            overview_body.index("resource-summary"),
+        )
         self.assertIn("Monitoring & detections", application)
         self.assertIn("Detection decisions and retained activity", application)
         self.assertIn("Analytics rule inventory", application)
         self.assertIn("Missing values are unknown, not zero failures", application)
         self.assertIn("function openOverviewTarget", application)
+        self.assertIn("function resetFindingFilterState", application)
+        self.assertIn('target === "findings-all"', application)
         self.assertIn('target === "coverage-gaps"', application)
         self.assertIn('target === "blocked-explicit"', application)
         self.assertIn('target === "inventory-resource-groups"', application)
@@ -245,8 +298,18 @@ class ReportingTests(unittest.TestCase):
         template = (ROOT / "aixsec" / "reporting" / "template.html").read_text(
             encoding="utf-8"
         )
+        responsive_rule = template.split(
+            "@media (max-width: 1100px)",
+            1,
+        )[1].split("@media (max-width: 760px)", 1)[0]
         self.assertIn(
-            ".route-grid { grid-template-columns: minmax(0, 1fr); }",
+            ".cards,\n  .route-grid { grid-template-columns: minmax(0, 1fr); }",
+            responsive_rule,
+        )
+        self.assertNotIn("@media (max-width: 1200px)", template)
+        self.assertNotIn(".priority-row > :nth-child", template)
+        self.assertIn(
+            ".priority-row > .priority-action,",
             template,
         )
         self.assertIn(
@@ -269,6 +332,40 @@ class ReportingTests(unittest.TestCase):
         self.assertIn(".finding-check-target {", template)
         self.assertIn(".subscription-option:hover code,", template)
         self.assertIn("--focus-ring: var(--accent);", template)
+        self.assertIn(
+            ".metric-link { border: 0; background: transparent;",
+            template,
+        )
+        self.assertIn(".finding-distribution {", template)
+        self.assertIn(".brief-facts {", template)
+        self.assertIn(".overview-total-link {", template)
+        self.assertIn(".overview-fact-main {", template)
+        self.assertIn(".priority-row { display: grid;", template)
+        self.assertIn(".overview-section {", template)
+        self.assertIn(".directional-link:focus-visible,", template)
+        self.assertNotIn("gap-inline", template)
+        self.assertNotIn(".overview-lead {", template)
+        self.assertNotIn(".decision-metrics {", template)
+        self.assertNotIn(".overview-scope-summary {", template)
+        self.assertNotIn(".priority{grid-template-columns:", template)
+        self.assertIn(
+            ".priority-more:not([open]) > :not(summary) { display: block !important; }",
+            template,
+        )
+        self.assertIn(
+            ".priority-more::details-content { content-visibility: visible !important;",
+            template,
+        )
+        self.assertIn(
+            ".distribution-segment { background: #555 !important;",
+            template,
+        )
+        self.assertIn(".status-guidance strong,", template)
+        self.assertIn(".overview-section .count-link,", template)
+        self.assertIn(
+            ".resource-summary .count-link,\n  .resource-summary .copy-id { color: #111 !important; }",
+            template,
+        )
 
     def test_budget_assessment_ids_are_scoped_and_collision_safe(self) -> None:
         rows = _with_budget_assessment_ids(
@@ -442,7 +539,7 @@ class ReportingTests(unittest.TestCase):
             self.assertNotIn("<script src=", html)
             self.assertIn("Synthetic demonstration", html)
             self.assertIn("SYNTHETIC-AI-Production", html)
-            self.assertIn("Prioritized actions", html)
+            self.assertIn("Priority actions", html)
             self.assertIn("Budgets and anomaly alerts", html)
             self.assertIn("CAF Landing Zone", html)
             self.assertIn('id="reset-filters"', html)

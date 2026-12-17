@@ -44,6 +44,7 @@ TABLES_API = "2025-02-01"
 APIM_API = "2024-05-01"
 DATA_EXPORT_API = "2025-07-01"
 METRICS_API = "2023-10-01"
+DEFAULT_WORKERS = 16
 
 AI_PRIMARY_TYPES = {
     "microsoft.cognitiveservices/accounts",
@@ -137,6 +138,16 @@ Resources
 | order by id asc
 """.strip()
 
+
+def _casefold_unique(values: Iterable[str]) -> list[str]:
+    retained: dict[str, str] = {}
+    for value in sorted(
+        (str(item) for item in values if str(item)),
+        key=lambda item: (item.lower(), item),
+    ):
+        retained.setdefault(value.lower(), value)
+    return list(retained.values())
+
 RESOURCE_GROUP_QUERY = r"""
 ResourceContainers
 | where type =~ 'microsoft.resources/subscriptions/resourcegroups'
@@ -222,7 +233,7 @@ class LiveAzureCollector:
         max_retries: int = 5,
         lookback_days: int = 30,
         include_graph: bool = True,
-        workers: int = 8,
+        workers: int = DEFAULT_WORKERS,
         cli: AzCli | None = None,
     ) -> None:
         if lookback_days <= 0:
@@ -247,36 +258,40 @@ class LiveAzureCollector:
         subscription_selectors: list[str] | None = None,
         tenant_id: str | None = None,
     ) -> dict[str, Any]:
-        self.progress.emit("Reading the active Azure CLI tenant and cloud without changing context")
-        account = self.cli.run_json(["account", "show"])
-        active_tenant = account.get("tenantId")
-        if not active_tenant:
-            raise CollectionFatalError(
-                "Azure CLI has no active tenant. Run az login in Cloud Shell and retry."
-            )
-        if tenant_id and tenant_id.lower() != active_tenant.lower():
-            raise CollectionFatalError(
-                "The requested tenant is not the active Azure CLI tenant. "
-                "AIxSec never switches tenants silently; sign in to that tenant explicitly first."
-            )
-        self.tenant_id = active_tenant
-
-        profile = self.cli.active_cloud()
-        token_provider = TokenProvider(self.cli)
-        self.client = AzureHttpClient(
-            profile,
-            token_provider,
-            request_timeout=self.request_timeout,
-            max_retries=self.max_retries,
-        )
-
         selectors = subscription_selectors or []
-        self.explicit_subscription_scope = bool(selectors)
-        cli_candidates = self.cli.run_json(["account", "list", "--all"])
-        subscriptions, unresolved = self._select_subscriptions(
-            cli_candidates,
-            selectors,
-        )
+        with self.progress.phase(
+            "Discovering active tenant and subscriptions",
+            workers=1,
+        ):
+            account = self.cli.run_json(["account", "show"])
+            active_tenant = account.get("tenantId")
+            if not active_tenant:
+                raise CollectionFatalError(
+                    "Azure CLI has no active tenant. Run az login in Cloud Shell and retry."
+                )
+            if tenant_id and tenant_id.lower() != active_tenant.lower():
+                raise CollectionFatalError(
+                    "The requested tenant is not the active Azure CLI tenant. "
+                    "AIxSec never switches tenants silently; sign in to that tenant explicitly first."
+                )
+            self.tenant_id = active_tenant
+            profile = self.cli.active_cloud()
+            token_provider = TokenProvider(self.cli)
+            self.client = AzureHttpClient(
+                profile,
+                token_provider,
+                request_timeout=self.request_timeout,
+                max_retries=self.max_retries,
+                activity=self.progress.activity,
+            )
+            self.explicit_subscription_scope = bool(selectors)
+            cli_candidates = self.cli.run_json(
+                ["account", "list", "--all"]
+            )
+            subscriptions, unresolved = self._select_subscriptions(
+                cli_candidates,
+                selectors,
+            )
         collected_at = utc_now()
         self.snapshot = self._new_snapshot(
             active_tenant=active_tenant,
@@ -294,7 +309,11 @@ class LiveAzureCollector:
                 str(item["error_code"]),
             )
 
-        subscriptions = self._confirm_subscriptions(subscriptions)
+        with self.progress.phase(
+            "Confirming readable subscription scope",
+            workers=1,
+        ):
+            subscriptions = self._confirm_subscriptions(subscriptions)
         for subscription in subscriptions:
             subscription["selectionReason"] = (
                 "requested"
@@ -817,16 +836,19 @@ class LiveAzureCollector:
                 "SCOPE_RESTRICTED",
             )
             return
-        self.progress.emit("Enumerating accessible management groups")
         url = self._arm_url(
             "/providers/Microsoft.Management/managementGroups",
             {"api-version": "2020-05-01"},
         )
-        result = self._paged(
-            "Management Groups",
-            f"/tenants/{self.tenant_id}",
-            url,
-        )
+        with self.progress.phase(
+            "Enumerating accessible management groups",
+            workers=1,
+        ):
+            result = self._paged(
+                "Management Groups",
+                f"/tenants/{self.tenant_id}",
+                url,
+            )
         self.snapshot["management_groups"] = result.items if result else []
 
     def _collect_inventory(
@@ -1154,10 +1176,14 @@ class LiveAzureCollector:
         self.snapshot["ai_details"]["app_insights_links"] = links
 
     def _collect_entra_diagnostics(self) -> None:
+        with self.progress.phase(
+            "Collecting Microsoft Entra diagnostic metadata",
+            workers=1,
+        ):
+            self._collect_entra_diagnostics_impl()
+
+    def _collect_entra_diagnostics_impl(self) -> None:
         tenant_scope = f"/tenants/{self.tenant_id}"
-        self.progress.emit(
-            "Inspecting tenant Microsoft Entra diagnostic routing metadata"
-        )
         settings = self._paged(
             "Microsoft Entra Diagnostic Settings",
             tenant_scope,
@@ -1337,44 +1363,54 @@ class LiveAzureCollector:
                 group["routes"].append(route)
 
             additions: list[dict[str, Any]] = []
-            for destination_id, group in sorted(route_groups.items()):
-                if destination_id in attempted_destination_ids:
-                    prior = destination_outcomes.get(destination_id)
-                    if prior:
-                        self._record_group_linked_workspace_decision(
-                            group,
-                            prior[0],
-                            prior[1],
-                        )
-                    continue
-                attempted_destination_ids.add(destination_id)
-                subscription = self._confirm_linked_subscription(group)
-                first_workspace_id = next(
-                    iter(group["workspace_ids"]),
-                    "",
-                )
-                decision = self.snapshot[
-                    "linked_workspace_decisions"
-                ].get(
-                    _normalized_resource_id(first_workspace_id),
-                    {},
-                )
-                destination_outcomes[destination_id] = (
-                    str(decision.get("status") or "UNRESOLVED"),
-                    str(
-                        decision.get("reason")
-                        or "The linked destination decision was unavailable."
-                    ),
-                )
-                if subscription is None:
-                    continue
-                included_by_id[destination_id] = subscription
-                additions.append(subscription)
-                self.progress.emit(
-                    "Automatically including linked diagnostic destination "
-                    f"subscription {subscription['subscriptionId']} from "
-                    f"{len(group['workspace_ids'])} workspace route(s)"
-                )
+            with self.progress.phase(
+                "Confirming linked destination subscriptions",
+                workers=1,
+            ):
+                for destination_id, group in sorted(
+                    route_groups.items()
+                ):
+                    if destination_id in attempted_destination_ids:
+                        prior = destination_outcomes.get(destination_id)
+                        if prior:
+                            self._record_group_linked_workspace_decision(
+                                group,
+                                prior[0],
+                                prior[1],
+                            )
+                        continue
+                    attempted_destination_ids.add(destination_id)
+                    subscription = self._confirm_linked_subscription(
+                        group
+                    )
+                    first_workspace_id = next(
+                        iter(group["workspace_ids"]),
+                        "",
+                    )
+                    decision = self.snapshot[
+                        "linked_workspace_decisions"
+                    ].get(
+                        _normalized_resource_id(first_workspace_id),
+                        {},
+                    )
+                    destination_outcomes[destination_id] = (
+                        str(
+                            decision.get("status") or "UNRESOLVED"
+                        ),
+                        str(
+                            decision.get("reason")
+                            or "The linked destination decision was unavailable."
+                        ),
+                    )
+                    if subscription is None:
+                        continue
+                    included_by_id[destination_id] = subscription
+                    additions.append(subscription)
+                    self.progress.emit(
+                        "Automatically including linked diagnostic "
+                        f"destination subscription from "
+                        f"{len(group['workspace_ids'])} workspace route(s)"
+                    )
             if not additions:
                 break
 
@@ -1845,6 +1881,7 @@ class LiveAzureCollector:
             }
             for bucket, _ in operations
         }
+        jobs: list[tuple[str, str, str, str]] = []
         for scope in ordered_scopes:
             if (
                 self.explicit_subscription_scope
@@ -1880,43 +1917,57 @@ class LiveAzureCollector:
                     f"{scope}/providers/Microsoft.Authorization/{operation}",
                     parameters,
                 )
-                result = self._paged(f"PIM {operation}", scope, url)
-                if result:
-                    for item in result.items:
-                        retained = (
-                            _sanitize_pim_policy_assignment(item)
-                            if bucket == "policy_assignments"
-                            else item
-                        )
-                        item_id = str(
-                            retained.get("id") or ""
-                        ).lower()
-                        if not item_id:
-                            properties = retained.get(
-                                "properties", {}
-                            ) or {}
-                            item_id = "|".join(
-                                [
-                                    str(
-                                        properties.get(
-                                            "principalId"
-                                        )
-                                        or ""
-                                    ).lower(),
-                                    str(
-                                        properties.get(
-                                            "roleDefinitionId"
-                                        )
-                                        or ""
-                                    ).lower(),
-                                    str(
-                                        properties.get("scope")
-                                        or ""
-                                    ).lower(),
-                                    bucket,
-                                ]
-                            )
-                        collected[bucket][item_id] = retained
+                jobs.append((scope, bucket, operation, url))
+
+        def collect_pim_job(
+            job: tuple[str, str, str, str],
+        ) -> tuple[
+            tuple[str, str, str, str],
+            PagedResult | None,
+        ]:
+            scope, _, operation, url = job
+            return job, self._paged(
+                f"PIM {operation}",
+                scope,
+                url,
+            )
+
+        for job, result in self._parallel_map(
+            "PIM schedule and policy reads",
+            jobs,
+            collect_pim_job,
+            succeeded=lambda item: (
+                item[1] is not None and item[1].complete
+            ),
+        ):
+            scope, bucket, _, _ = job
+            if not result:
+                continue
+            for item in result.items:
+                retained = (
+                    _sanitize_pim_policy_assignment(item)
+                    if bucket == "policy_assignments"
+                    else item
+                )
+                item_id = str(retained.get("id") or "").lower()
+                if not item_id:
+                    properties = retained.get("properties", {}) or {}
+                    item_id = "|".join(
+                        [
+                            str(
+                                properties.get("principalId") or ""
+                            ).lower(),
+                            str(
+                                properties.get("roleDefinitionId")
+                                or ""
+                            ).lower(),
+                            str(
+                                properties.get("scope") or ""
+                            ).lower(),
+                            bucket,
+                        ]
+                    )
+                collected[bucket][item_id] = retained
         for bucket, _ in operations:
             self.snapshot["pim"][bucket] = sorted(
                 collected[bucket].values(),
@@ -1925,7 +1976,7 @@ class LiveAzureCollector:
                 ).lower(),
             )
 
-        definition_ids = sorted(
+        definition_ids = _casefold_unique(
             {
                 str(
                     (item.get("properties", {}) or {}).get(
@@ -1941,14 +1992,18 @@ class LiveAzureCollector:
                 if (
                     item.get("properties", {}) or {}
                 ).get("roleDefinitionId")
-            },
-            key=str.lower,
+            }
         )
-        for definition_id in definition_ids:
-            if definition_id.lower() in self.snapshot[
-                "role_definitions"
-            ]:
-                continue
+        missing_definition_ids = [
+            definition_id
+            for definition_id in definition_ids
+            if definition_id.lower()
+            not in self.snapshot["role_definitions"]
+        ]
+
+        def collect_pim_definition(
+            definition_id: str,
+        ) -> tuple[str, dict[str, Any] | None]:
             payload = self._get(
                 "RBAC Role Definitions",
                 definition_id,
@@ -1957,6 +2012,17 @@ class LiveAzureCollector:
                     {"api-version": AUTHORIZATION_API},
                 ),
             )
+            return (
+                definition_id,
+                payload if isinstance(payload, dict) else None,
+            )
+
+        for definition_id, payload in self._parallel_map(
+            "PIM role definition reads",
+            missing_definition_ids,
+            collect_pim_definition,
+            succeeded=lambda item: item[1] is not None,
+        ):
             if isinstance(payload, dict):
                 self.snapshot["role_definitions"][
                     definition_id.lower()
@@ -1969,6 +2035,7 @@ class LiveAzureCollector:
         )
         assignments: dict[str, dict[str, Any]] = {}
         exemptions: dict[str, dict[str, Any]] = {}
+        scope_jobs: list[tuple[str, str, str, str]] = []
         for scope in scopes:
             assignment_url = self._arm_url(
                 f"{scope}/providers/Microsoft.Authorization/policyAssignments",
@@ -1978,61 +2045,109 @@ class LiveAzureCollector:
                     "$expand": "LatestDefinitionVersion,EffectiveDefinitionVersion",
                 },
             )
-            assignment_result = self._paged("Azure Policy Assignments", scope, assignment_url)
-            if assignment_result:
-                for item in assignment_result.items:
-                    item_id = str(item.get("id", "")).lower()
-                    if item_id:
-                        existing = assignments.setdefault(
-                            item_id,
-                            {**item, "observedAtScopes": []},
-                        )
-                        if scope not in existing["observedAtScopes"]:
-                            existing["observedAtScopes"].append(scope)
-
             exemption_url = self._arm_url(
                 f"{scope}/providers/Microsoft.Authorization/policyExemptions",
                 {"api-version": POLICY_EXEMPTION_API},
             )
-            exemption_result = self._paged("Azure Policy Exemptions", scope, exemption_url)
-            if exemption_result:
-                for item in exemption_result.items:
-                    item_id = str(item.get("id", "")).lower()
-                    if item_id:
-                        existing = exemptions.setdefault(
-                            item_id,
-                            {**item, "observedAtScopes": []},
-                        )
-                        if scope not in existing["observedAtScopes"]:
-                            existing["observedAtScopes"].append(scope)
+            scope_jobs.extend(
+                [
+                    (
+                        scope,
+                        "assignments",
+                        "Azure Policy Assignments",
+                        assignment_url,
+                    ),
+                    (
+                        scope,
+                        "exemptions",
+                        "Azure Policy Exemptions",
+                        exemption_url,
+                    ),
+                ]
+            )
+
+        def collect_policy_scope(
+            job: tuple[str, str, str, str],
+        ) -> tuple[
+            tuple[str, str, str, str],
+            PagedResult | None,
+        ]:
+            scope, _, component, url = job
+            return job, self._paged(component, scope, url)
+
+        for job, result in self._parallel_map(
+            "Azure Policy assignment and exemption reads",
+            scope_jobs,
+            collect_policy_scope,
+            succeeded=lambda item: (
+                item[1] is not None and item[1].complete
+            ),
+        ):
+            scope, target, _, _ = job
+            if not result:
+                continue
+            destination = (
+                assignments
+                if target == "assignments"
+                else exemptions
+            )
+            for item in result.items:
+                item_id = str(item.get("id", "")).lower()
+                if not item_id:
+                    continue
+                existing = destination.setdefault(
+                    item_id,
+                    {**item, "observedAtScopes": []},
+                )
+                if scope not in existing["observedAtScopes"]:
+                    existing["observedAtScopes"].append(scope)
 
         self.snapshot["policy"]["assignments"] = list(assignments.values())
         self.snapshot["policy"]["exemptions"] = list(exemptions.values())
 
         definitions: dict[str, dict[str, Any]] = {}
-        definition_ids = {
+        definition_ids = _casefold_unique({
             str(item.get("properties", {}).get("policyDefinitionId"))
             for item in assignments.values()
             if item.get("properties", {}).get("policyDefinitionId")
-        }
-        for definition_id in sorted(definition_ids, key=str.lower):
+        })
+        def collect_policy_definition(
+            definition_id: str,
+        ) -> tuple[str, dict[str, Any] | None]:
             payload = self._get(
                 "Azure Policy Definitions",
                 definition_id,
                 self._arm_url(definition_id, {"api-version": POLICY_API}),
             )
+            return (
+                definition_id,
+                payload if isinstance(payload, dict) else None,
+            )
+
+        for definition_id, payload in self._parallel_map(
+            "Azure Policy definition reads",
+            definition_ids,
+            collect_policy_definition,
+            succeeded=lambda item: item[1] is not None,
+        ):
             if isinstance(payload, dict):
                 definitions[definition_id.lower()] = payload
-                for member_id in self._policy_set_members(payload):
-                    if member_id.lower() in definitions:
-                        continue
-                    member = self._get(
-                        "Azure Policy Definitions",
-                        member_id,
-                        self._arm_url(member_id, {"api-version": POLICY_API}),
-                    )
-                    if isinstance(member, dict):
-                        definitions[member_id.lower()] = member
+        member_ids = _casefold_unique(
+            {
+                member_id
+                for payload in definitions.values()
+                for member_id in self._policy_set_members(payload)
+                if member_id.lower() not in definitions
+            }
+        )
+        for member_id, member in self._parallel_map(
+            "Azure Policy initiative member reads",
+            member_ids,
+            collect_policy_definition,
+            succeeded=lambda item: item[1] is not None,
+        ):
+            if isinstance(member, dict):
+                definitions[member_id.lower()] = member
         self.snapshot["policy"]["definitions"] = definitions
         policy_states = self._resource_graph(
             "Azure Policy States",
@@ -2298,6 +2413,13 @@ class LiveAzureCollector:
         self.snapshot["defender"]["resource_pricings"] = {}
 
     def _collect_sentinel(self) -> None:
+        with self.progress.phase(
+            "Collecting workspaces and Microsoft Sentinel evidence",
+            workers=1,
+        ):
+            self._collect_sentinel_impl()
+
+    def _collect_sentinel_impl(self) -> None:
         self.progress.emit(
             "Discovering Log Analytics workspaces, Microsoft Sentinel onboarding, connectors, and analytics rules"
         )
@@ -2850,10 +2972,17 @@ class LiveAzureCollector:
         ]
         if not services:
             return
+        with self.progress.phase(
+            "Collecting sanitized API Management relationships",
+            workers=1,
+        ):
+            self._collect_apim_relationships_impl(services)
+
+    def _collect_apim_relationships_impl(
+        self,
+        services: list[dict[str, Any]],
+    ) -> None:
         endpoint_resources = self._known_ai_endpoint_resources()
-        self.progress.emit(
-            f"Inspecting sanitized API backend host relationships for {len(services)} API Management service(s)"
-        )
         for service in services:
             resource_id = str(service.get("id", ""))
             source_start = len(self.snapshot["sources"])
@@ -2981,6 +3110,13 @@ class LiveAzureCollector:
         }
 
     def _collect_graph(self) -> None:
+        with self.progress.phase(
+            "Collecting Microsoft Graph identity evidence",
+            workers=1,
+        ):
+            self._collect_graph_impl()
+
+    def _collect_graph_impl(self) -> None:
         graph = self.client.profile.graph_endpoint
         tenant_scope = f"/tenants/{self.tenant_id}"
         self.progress.emit(
@@ -3414,11 +3550,15 @@ class LiveAzureCollector:
             f"Microsoft.ResourceGraph/resources?api-version={RESOURCE_GRAPH_API}"
         )
         try:
-            result = self.client.query_resource_graph(
-                self.tenant_id,
-                subscriptions,
-                query,
-            )
+            with self.progress.phase(
+                f"{component} Resource Graph query",
+                workers=1,
+            ):
+                result = self.client.query_resource_graph(
+                    self.tenant_id,
+                    subscriptions,
+                    query,
+                )
         except AzureRequestError as exc:
             self._source(
                 component,
@@ -3573,7 +3713,11 @@ class LiveAzureCollector:
         if not ordered_items:
             return []
         is_success = succeeded or (lambda result: result is not None)
-        self.progress.start_batch(label, len(ordered_items))
+        self.progress.start_batch(
+            label,
+            len(ordered_items),
+            workers=min(self.workers, len(ordered_items)),
+        )
         results: list[R | None] = [None] * len(ordered_items)
         aborted = False
         try:

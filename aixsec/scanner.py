@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .assessment.evaluate import evaluate_snapshot
-from .collection.azure import LiveAzureCollector
+from .collection.azure import DEFAULT_WORKERS, LiveAzureCollector
 from .progress import ProgressReporter
 from .reporting import write_bundle
 
@@ -69,12 +69,22 @@ def run_fixture_scan(
     create_zip: bool,
     progress: ProgressReporter,
 ) -> dict[str, Path]:
-    progress.emit(f"Loading offline fixture {fixture_path}")
-    snapshot = load_fixture(fixture_path)
-    progress.emit("Evaluating fixture evidence and documented manual boundaries")
-    report = evaluate_snapshot(snapshot)
-    progress.emit("Writing self-contained HTML, JSON, CSV, and optional ZIP outputs")
-    return write_bundle(report, output_directory, create_zip=create_zip)
+    with progress.phase("Loading offline fixture", workers=1):
+        snapshot = load_fixture(fixture_path)
+    with progress.phase(
+        "Evaluating fixture evidence and manual boundaries",
+        workers=1,
+    ):
+        report = evaluate_snapshot(snapshot)
+    with progress.phase(
+        "Writing self-contained report bundle",
+        workers=1,
+    ):
+        return write_bundle(
+            report,
+            output_directory,
+            create_zip=create_zip,
+        )
 
 
 def run_live_scan(
@@ -88,7 +98,7 @@ def run_live_scan(
     include_graph: bool,
     create_zip: bool,
     progress: ProgressReporter,
-    workers: int = 8,
+    workers: int = DEFAULT_WORKERS,
 ) -> dict[str, Path]:
     collector = LiveAzureCollector(
         progress=progress,
@@ -102,7 +112,17 @@ def run_live_scan(
         subscription_selectors=subscriptions,
         tenant_id=tenant_id,
     )
-    progress.emit("Evaluating observed evidence and explicit inference boundaries")
-    report = evaluate_snapshot(snapshot)
-    progress.emit("Writing self-contained HTML, JSON, CSV, and optional ZIP outputs")
-    return write_bundle(report, output_directory, create_zip=create_zip)
+    with progress.phase(
+        "Evaluating observed evidence and inference boundaries",
+        workers=1,
+    ):
+        report = evaluate_snapshot(snapshot)
+    with progress.phase(
+        "Writing self-contained report bundle",
+        workers=1,
+    ):
+        return write_bundle(
+            report,
+            output_directory,
+            create_zip=create_zip,
+        )
