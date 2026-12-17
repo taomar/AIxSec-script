@@ -81,8 +81,11 @@ class _SubscriptionOnlyCollector(LiveAzureCollector):
     def _collect_management_groups(self):
         return None
 
-    def _collect_inventory(self, subscription_ids):
+    def _collect_inventory(self, subscription_ids, *, merge=False):
         self.observed_subscription_ids = list(subscription_ids)
+
+    def _collect_linked_route_diagnostics(self, subscription_ids):
+        return None
 
     def _collect_rbac(self):
         return None
@@ -118,6 +121,7 @@ class CliScopeTests(unittest.TestCase):
         self.assertIn("Typical live baseline: Reader", help_text)
         self.assertIn("Log Analytics Data Reader", help_text)
         self.assertIn("Microsoft Graph identity evidence is separate", help_text)
+        self.assertIn("--include-apim-policy-routing", help_text)
         with self.assertRaises(SystemExit) as raised:
             main(["--workers", "0"])
         self.assertEqual(2, raised.exception.code)
@@ -132,6 +136,24 @@ class CliScopeTests(unittest.TestCase):
             ].default,
         )
         self.assertEqual(16, build_parser().parse_args([]).workers)
+        self.assertFalse(
+            build_parser().parse_args([]).include_apim_policy_routing
+        )
+        self.assertTrue(
+            build_parser()
+            .parse_args(["--include-apim-policy-routing"])
+            .include_apim_policy_routing
+        )
+        self.assertFalse(
+            inspect.signature(run_live_scan).parameters[
+                "include_apim_policy_routing"
+            ].default
+        )
+        self.assertFalse(
+            inspect.signature(LiveAzureCollector).parameters[
+                "include_apim_policy_routing"
+            ].default
+        )
 
     def test_no_selector_flows_to_collector_as_all_enabled_subscriptions(self):
         progress_stream = io.StringIO()

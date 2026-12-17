@@ -5,7 +5,9 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-__version__ = "0.4.3"
+from ..scope import evidence_subscription_scope
+
+__version__ = "0.4.4"
 
 
 def utc_now() -> str:
@@ -266,16 +268,18 @@ def _with_scope_subscription(
     item: dict[str, Any],
     subscription_map: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    scope = str(item.get("scope", ""))
-    subscription_id = _subscription_id_from_scope(scope)
-    matched_ids = [
-        subscription
-        for subscription in subscription_map
-        if subscription.lower() in scope.lower()
-    ]
-    if subscription_id is None and len(matched_ids) == 1:
-        subscription_id = matched_ids[0]
-    return _with_subscription(
+    matched_ids, has_subscription_scope = (
+        evidence_subscription_scope(
+            item,
+            subscription_map,
+        )
+    )
+    subscription_id = (
+        matched_ids[0]
+        if len(matched_ids) == 1
+        else None
+    )
+    result = _with_subscription(
         {
             **item,
             "subscription_id": subscription_id,
@@ -283,15 +287,17 @@ def _with_scope_subscription(
         },
         subscription_map,
     )
-
-
-def _subscription_id_from_scope(scope: str) -> str | None:
-    parts = scope.strip("/").split("/")
-    lowered = [part.lower() for part in parts]
-    if "subscriptions" not in lowered:
-        return None
-    index = lowered.index("subscriptions")
-    return parts[index + 1] if index + 1 < len(parts) else None
+    if len(matched_ids) > 1:
+        result["subscription_name"] = None
+        result["subscription_label"] = (
+            f"{len(matched_ids)} subscriptions"
+        )
+    elif has_subscription_scope and not matched_ids:
+        result["subscription_name"] = None
+        result["subscription_label"] = (
+            "Outside assessed subscription scope"
+        )
+    return result
 
 
 def _report_summary(

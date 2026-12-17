@@ -182,7 +182,7 @@ Open the path printed after `html:`, or [download the committed synthetic ZIP di
 | Evidence scope | Usual starting access |
 |---|---|
 | Starting and automatically linked subscriptions | Azure `Reader`, or equivalent narrower reads |
-| Optional tenant Microsoft Entra diagnostic configuration | Tenant-scoped `microsoft.aadiam/diagnosticsettings/read` and `microsoft.aadiam/diagnosticsettingscategories/read`; separate from Microsoft Graph |
+| Optional tenant Microsoft Entra diagnostic configuration | Tenant-scoped `microsoft.aadiam/diagnosticsettings/read`; the published category contract is evaluated separately from Microsoft Graph |
 | Log Analytics query/data | `Log Analytics Data Reader`, plus approved workspace/table/export/metric metadata reads; broader `Log Analytics Reader` is optional |
 | Optional Sentinel configuration | `Microsoft Sentinel Reader`, or equivalent `Microsoft.SecurityInsights/*/read` |
 | Optional Defender evidence | `Security Reader`, or equivalent `Microsoft.Security/*/read` |
@@ -191,11 +191,32 @@ Open the path printed after `html:`, or [download the committed synthetic ZIP di
 | Optional Conditional Access | Delegated `Policy.Read.All` |
 | Optional sign-ins and authentication registration | Delegated `AuditLog.Read.All` |
 | Optional risky users | Delegated `IdentityRiskyUser.Read.All` |
-| Optional directory/group resolution | Delegated `Directory.Read.All` |
+| Targeted user display names | Delegated `User.ReadBasic.All` for other users; `User.Read` covers only the signed-in user's own profile |
+| Targeted service-principal / managed-identity display names | Delegated `Application.Read.All` |
+| Targeted group / foreign-group display names | Delegated `Group.ReadBasic.All` or another endpoint-supported group read permission |
+| Targeted device display names | Delegated `Device.Read.All` |
+| Privileged group typed transitive members | Delegated `GroupMember.ReadBasic.All` or `GroupMember.Read.All`; user display fields additionally need `User.ReadBasic.All` |
+| Conditional Access policy groups for a targeted privileged user | Delegated `User.Read.All` or `GroupMember.Read.All`; hidden memberships can additionally require `Member.Read.Hidden` |
+| Optional APIM static policy routing | APIM service/API/operation policy reads on the named service; use only with approved access to potentially sensitive policy XML |
 
 Microsoft Graph checks also depend on supported Entra roles, commonly `Reports Reader` and/or `Security Reader`, plus licensing and tenant consent. Use `--skip-graph` when Graph evidence is intentionally excluded.
 
+The riskyUsers API specifically requires Microsoft Entra ID P2 and a supported
+role such as Global Reader, Security Operator, Security Reader, or Security
+Administrator in addition to `IdentityRiskyUser.Read.All`. A supported role
+does not add a missing delegated token scope.
+
 `Owner`, `Contributor`, and Microsoft Entra `Global Administrator` are not prerequisites. Missing or denied evidence remains `UNKNOWN` or `PARTIAL`.
+
+AIxSec resolves only deduplicated object IDs already referenced by readable
+RBAC/PIM evidence. It uses exact typed `/users/{id}`, `/groups/{id}`,
+`/servicePrincipals/{id}`, or `/devices/{id}` reads with minimum selected
+fields in the active tenant; it never scans the whole directory or substitutes
+an application/client ID for the service-principal object ID.
+`Directory.Read.All` is a broader fallback, not the default requirement when
+the type-specific scopes above are available. If an optional display name is
+unreadable, Access still shows the actual ARM principal type and full object ID;
+that naming limitation does not change the assignment's security decision.
 
 For privileged identities, AIxSec reads the tenant
 `userRegistrationDetails` report once per scan, follows validated pages, and
@@ -219,6 +240,8 @@ See the [full permission matrix](docs/permissions.md).
 - **Normal run:** omit `--subscription` to scan all accessible enabled subscriptions in the active tenant.
 - **Selected starting scope:** repeat `--subscription ID_OR_NAME`; accessible linked workspace subscriptions can still be added.
 - **Skip Graph:** add `--skip-graph`.
+- **APIM route evidence:** the default scan checks API `serviceUrl` values and attempts a server-side Resource Graph projection of backend URL/resource ID/pool-member fields. Microsoft documents the APIM service resource, but not the backend child type, in the Resource Graph supported-type list, so an empty backend projection is a disclosed inventory boundary—not proof of absence. AIxSec never calls the APIM backend list REST operation because that contract can return credentials and proxy secrets.
+- **Optional APIM policy routing:** add `--include-apim-policy-routing` only when receiving policy XML is approved. AIxSec lists the policy collection at service/API/operation scope so a successful empty collection is distinct from a failed parent/provider read, extracts static `set-backend-service` candidates in memory, rejects entities and linked policy content, and discards bodies, expressions, backend names, URLs, and paths. Product/workspace policies, fragments, dynamic expressions, effective policy execution, and runtime traffic remain unresolved.
 - **Concurrent collection:** the default is 16 workers for independent reads; use `--workers 1` for serial troubleshooting or choose another positive value for the current environment.
 - **Progress output:** stderr shows the current phase, completed/total reads, successful versus partial/failed reads, elapsed time, and active worker budget. Discovery, management-group, Resource Graph, workspace/Sentinel, Graph, retry-wait, evaluation, and writing phases emit periodic liveness checkpoints without inventing an ETA. Use `--quiet` to suppress all progress output; report paths on stdout are unchanged.
 - **No Windows auto-open:** add `--no-open`.
@@ -234,6 +257,16 @@ PowerShell:
 
 ```powershell
 .\run.ps1 --subscription (az account show --query id -o tsv)
+```
+
+Approved opt-in policy route inspection:
+
+```bash
+./run.sh --include-apim-policy-routing
+```
+
+```powershell
+.\run.ps1 --include-apim-policy-routing
 ```
 
 This is a starting scope, not a promise that linked log-destination subscriptions will be excluded.
@@ -280,9 +313,16 @@ explicitly limited to the current rendered view/page and labels that scope.
 `PASS`, `FAIL`, `REVIEW`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
 
 Every finding also includes an operator disposition, responsible role, ordered
-next steps, where to work, closure evidence, and an unmet-outcome path. Manual
-AI items are explicitly standard checklists—not detected incidents or proof
-that an application exists.
+next steps, where to work, closure evidence, and an unmet-outcome path. Lists
+and Details lead with the affected resource/scope, what was checked, the
+concrete result, what was not checked and why, the first useful action, owner,
+inspection destination, and evidence that closes the item. Logging findings
+add available source/category, destination, table/time-window, query state, and
+matching counts without treating a configured route, zero matches, skipped
+query, partial read, or evidence gap as an incident. The same fields are kept
+in JSON and `findings.csv`; raw technical fields remain secondary. Manual AI
+items are explicitly standard checklists—not detected incidents or proof that
+an application exists.
 
 ## More help
 

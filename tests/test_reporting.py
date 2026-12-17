@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 from aixsec.evaluate import evaluate_snapshot
+from aixsec.assessment.models import _with_scope_subscription
 from aixsec.progress import ProgressReporter
 from aixsec.reporting import write_bundle
 from aixsec.reporting.bundle import (
@@ -21,6 +22,76 @@ FIXTURE = ROOT / "samples" / "synthetic-input.json"
 
 
 class ReportingTests(unittest.TestCase):
+    def test_scope_subscription_attribution_is_exact_and_component_aware(
+        self,
+    ) -> None:
+        first = "11111111-1111-1111-1111-111111111111"
+        second = "22222222-2222-2222-2222-222222222222"
+        subscriptions = {
+            first: {
+                "displayName": "First",
+                "displayLabel": f"First ({first})",
+            },
+            second: {
+                "displayName": "Second",
+                "displayLabel": f"Second ({second})",
+            },
+        }
+        graph_principal = _with_scope_subscription(
+            {
+                "component": "Graph Privileged Sign-ins",
+                "scope": first,
+            },
+            subscriptions,
+        )
+        self.assertEqual([], graph_principal["subscription_ids"])
+        self.assertEqual(
+            "Tenant or shared scope",
+            graph_principal["subscription_label"],
+        )
+
+        inventory_batch = _with_scope_subscription(
+            {
+                "component": "Resource Inventory",
+                "scope": f"{second.upper()},{first}",
+            },
+            subscriptions,
+        )
+        self.assertEqual(
+            [first, second],
+            inventory_batch["subscription_ids"],
+        )
+        self.assertIsNone(inventory_batch["subscription_id"])
+        self.assertEqual(
+            "2 subscriptions",
+            inventory_batch["subscription_label"],
+        )
+
+        exact_arm = _with_scope_subscription(
+            {
+                "component": "RBAC Assignments",
+                "scope": (
+                    f"/subscriptions/{first.upper()}/"
+                    "resourceGroups/rg"
+                ),
+            },
+            subscriptions,
+        )
+        self.assertEqual(first, exact_arm["subscription_id"])
+
+        external = _with_scope_subscription(
+            {
+                "component": "Linked Subscription Visibility",
+                "scope": "33333333-3333-3333-3333-333333333333",
+            },
+            subscriptions,
+        )
+        self.assertEqual([], external["subscription_ids"])
+        self.assertEqual(
+            "Outside assessed subscription scope",
+            external["subscription_label"],
+        )
+
     def test_summary_counts_distinct_subscription_ids(self) -> None:
         snapshot = load_fixture(FIXTURE)
         snapshot = copy.deepcopy(snapshot)
@@ -50,7 +121,18 @@ class ReportingTests(unittest.TestCase):
             )
         self.assertNotIn("subscriptions[0]", application)
         self.assertIn("const distinctSubscriptions", application)
-        self.assertIn('\"not measured\"', application)
+        self.assertIn("aggregate query not run", application)
+        self.assertIn("routeOutcome.display_label", application)
+        self.assertIn("route table not queried", application)
+        self.assertIn("route rows unavailable", application)
+        self.assertIn("Rule inventory:", application)
+        self.assertIn("Retained rule count:", application)
+        self.assertIn("Enabled state:", application)
+        self.assertIn("Not reported", application)
+        self.assertNotIn(
+            "successful query · no exact source/category row",
+            application,
+        )
         self.assertIn('"Azure Activity Log"', application)
         self.assertIn('"Identity logging"', application)
         self.assertIn('"Foundry application observability"', application)
@@ -96,6 +178,8 @@ class ReportingTests(unittest.TestCase):
             "NO_RESTRICTIVE_DENY_EVIDENCE",
             "NO_EVIDENCE_OPTIONAL_CONTROL",
             "UNKNOWN_PARTIAL_EVIDENCE",
+            "UNKNOWN_EFFECT_OVERRIDE",
+            "CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT",
             "SUPPORTING_EVIDENCE",
         ):
             self.assertIn(state, application)
@@ -166,12 +250,37 @@ class ReportingTests(unittest.TestCase):
         self.assertIn('target === "inventory-resource-groups"', application)
         self.assertIn('state.inventoryGroupBy = "resource-group"', application)
         self.assertIn("function openPriorityAssets", application)
+        self.assertIn("drawerBody.scrollTop = 0;", application)
         self.assertIn("data-priority-assets-index", application)
         self.assertIn(
             "This is the exact asset/scope breakdown used by the Overview count.",
             application,
         )
         self.assertIn("data-overview-label", application)
+        self.assertIn("const principalLabel =", application)
+        self.assertIn("const principalTypeLabel =", application)
+        self.assertIn("accessIdentityFilter", application)
+        self.assertIn("Full object ID shown; display name unavailable", application)
+        self.assertNotIn("Name unavailable", application)
+        self.assertNotIn("unknown-or-unreadable", application)
+        self.assertIn("What was checked", application)
+        self.assertIn("Concrete result", application)
+        self.assertIn("Not checked / why", application)
+        self.assertIn("First useful action", application)
+        self.assertIn("guidanceContextHtml", application)
+        self.assertIn("aggregate query not run", application)
+        self.assertIn(
+            "completed exact query · 0 events",
+            application,
+        )
+        self.assertIn(
+            "data.external_destination === false",
+            application,
+        )
+        self.assertIn(
+            "Number.isInteger(row.EventCount)",
+            application,
+        )
         self.assertIn("legacyBudgetAssessmentId", application)
         self.assertIn("budget.assessment_id", application)
         self.assertIn("itemIndexes[kind]?.get", application)
@@ -507,9 +616,98 @@ class ReportingTests(unittest.TestCase):
                 "guidance_next_steps",
                 findings_header.lstrip("\ufeff").split(","),
             )
+            access_header = paths["access_csv"].read_text(
+                encoding="utf-8"
+            ).splitlines()[0].lstrip("\ufeff").split(",")
+            for column in (
+                "principal_label",
+                "principal_type_label",
+                "principal_subtype",
+                "identity_source",
+                "identity_lookup_state",
+                "identity_lookup_note",
+            ):
+                self.assertIn(column, access_header)
+            for column in (
+                "guidance_what_was_checked",
+                "guidance_concrete_result",
+                "guidance_what_was_not_checked",
+                "guidance_consequence",
+                "guidance_first_action",
+                "guidance_closure_evidence",
+                "guidance_evidence_state",
+                "guidance_evidence_context",
+            ):
+                self.assertIn(
+                    column,
+                    findings_header.lstrip("\ufeff").split(","),
+                )
             payload = json.loads(
                 paths["json"].read_text(encoding="utf-8")
             )
+            with paths["findings_csv"].open(
+                encoding="utf-8-sig",
+                newline="",
+            ) as findings_file:
+                findings_rows = list(
+                    csv.DictReader(findings_file)
+                )
+            foundry_route_json = next(
+                item
+                for item in payload["findings"]
+                if item["control"] == "Sentinel ingestion"
+                and item["title"].endswith("foundry-private")
+            )
+            foundry_route_csv = next(
+                item
+                for item in findings_rows
+                if item["finding_id"]
+                == foundry_route_json["finding_id"]
+            )
+            self.assertEqual(
+                foundry_route_json["guidance"][
+                    "concrete_result"
+                ],
+                foundry_route_csv[
+                    "guidance_concrete_result"
+                ],
+            )
+            self.assertIn(
+                "Audit: 120 event(s)",
+                foundry_route_csv[
+                    "guidance_concrete_result"
+                ],
+            )
+            for finding in payload["findings"]:
+                row = next(
+                    item
+                    for item in findings_rows
+                    if item["finding_id"]
+                    == finding["finding_id"]
+                )
+                self.assertEqual(
+                    finding["recommendation"],
+                    row["recommendation"],
+                )
+                self.assertEqual(
+                    finding["guidance"]["first_action"],
+                    row["guidance_first_action"],
+                )
+                self.assertEqual(
+                    finding["recommendation"],
+                    row["guidance_first_action"],
+                )
+                self.assertEqual(
+                    finding["guidance"]["next_steps"][0],
+                    row["guidance_next_steps"].split(
+                        " | ",
+                        1,
+                    )[0],
+                )
+                self.assertEqual(
+                    finding["guidance"]["closure_evidence"],
+                    row["guidance_closure_evidence"],
+                )
             with paths["budgets_csv"].open(
                 encoding="utf-8-sig",
                 newline="",
@@ -615,6 +813,12 @@ class ReportingTests(unittest.TestCase):
             self.assertEqual(1, len(gateway_priority["finding_ids"]))
             serialized = json.dumps(payload)
             self.assertNotIn('"serviceUrl"', serialized)
+            self.assertNotIn('"backend-id"', serialized)
+            self.assertNotIn("<set-backend-service", serialized)
+            self.assertIn(
+                "--include-apim-policy-routing",
+                serialized,
+            )
             self.assertNotIn(
                 "foundry-private.services.ai.azure.com",
                 serialized,

@@ -47,6 +47,7 @@
     accessQuery: "",
     accessCategory: "",
     accessStatus: "",
+    accessIdentityFilter: "",
     inventoryQuery: "",
     inventoryFamily: "",
     inventoryType: "",
@@ -209,6 +210,54 @@
   };
   const countedLabel = (count, singular, plural = `${singular}s`) =>
     `${count} ${count === 1 ? singular : plural}`;
+  const principalDisplayName = (item) => {
+    const name = String(item?.principal_name || "").trim();
+    const id = String(item?.principal_id || "").trim();
+    return name && name.toLowerCase() !== id.toLowerCase()
+      ? name
+      : "";
+  };
+  const principalLabel = (item) =>
+    principalDisplayName(item) ||
+    String(item?.principal_label || item?.principal_id || "").trim() ||
+    "Object ID unavailable";
+  const principalTypeLabel = (item) => {
+    if (item?.principal_type_label)
+      return String(item.principal_type_label);
+    const type = String(item?.principal_type || "").trim().toLowerCase();
+    const labels = {
+      user: "User",
+      group: "Group",
+      foreigngroup: "Foreign group",
+      serviceprincipal: "Service principal",
+      managedidentity: "Managed identity",
+      device: "Device",
+      multiple: "Conflicting principal types",
+    };
+    const label = labels[type] || "Type unavailable";
+    return type === "serviceprincipal" &&
+      String(item?.principal_subtype || "").toLowerCase() ===
+        "managedidentity"
+      ? "Service principal (managed identity)"
+      : label;
+  };
+  const principalCategory = (item) => {
+    const type = String(item?.principal_type || "").trim().toLowerCase();
+    if (type === "user") return "human";
+    if (["group", "foreigngroup"].includes(type)) return "group";
+    if (["serviceprincipal", "managedidentity"].includes(type))
+      return "workload";
+    if (type === "device") return "device";
+    return item?.principal_category || "unknown";
+  };
+  const hasPrincipalDisplayName = (item) =>
+    Boolean(principalDisplayName(item));
+  const principalResolutionLabel = (item) =>
+    hasPrincipalDisplayName(item)
+      ? "Display name resolved"
+      : item?.principal_id
+        ? "Full object ID shown; display name unavailable"
+        : "Object ID unavailable";
   const subscriptionLabel = (id) =>
     distinctSubscriptions.find((item) => item.subscriptionId === id)?.displayLabel ||
     id ||
@@ -830,14 +879,16 @@
       state.accessQuery = "";
       state.accessCategory = value;
       state.accessStatus = "";
+      state.accessIdentityFilter = "";
       state.accessPage = 1;
       setView("access");
       return;
     }
     if (target === "access-unknown-names") {
-      state.accessQuery = "unknown-or-unreadable";
+      state.accessQuery = "";
       state.accessCategory = "";
       state.accessStatus = "";
+      state.accessIdentityFilter = "id-fallback";
       state.accessPage = 1;
       setView("access");
       return;
@@ -909,11 +960,13 @@
     )
       drawerOpener = activeElement;
     document.getElementById("drawer-title").textContent = title;
-    document.getElementById("drawer-body").innerHTML = body;
+    const drawerBody = document.getElementById("drawer-body");
+    drawerBody.innerHTML = body;
+    drawerBody.scrollTop = 0;
     drawer.inert = false;
     drawer.classList.add("open");
     drawer.setAttribute("aria-hidden", "false");
-    bindCommon(document.getElementById("drawer-body"));
+    bindCommon(drawerBody);
     document.getElementById("drawer-close").focus();
   }
 
@@ -1007,10 +1060,10 @@
     const inheritedCritical = inheritedCriticalCount();
     const directCritical = directCriticalCount();
     const humanPrincipals = report.access_reviews.filter(
-      (item) => item.principal_category === "human",
+      (item) => principalCategory(item) === "human",
     ).length;
     const workloadPrincipals = report.access_reviews.filter(
-      (item) => item.principal_category === "workload",
+      (item) => principalCategory(item) === "workload",
     ).length;
     const statusDistribution = [
       {
@@ -1228,8 +1281,8 @@
           <dl class="privilege-facts">
             <div><dt>Inherited critical grants</dt><dd><button class="count-link CRITICAL" data-overview-target="access-critical" data-overview-value="inherited" data-overview-label="${inheritedCritical} inherited critical RBAC findings">${inheritedCritical}</button></dd></div>
             <div><dt>Direct critical grants</dt><dd><button class="count-link CRITICAL" data-overview-target="access-critical" data-overview-value="direct" data-overview-label="${directCritical} direct subscription critical RBAC findings">${directCritical}</button></dd></div>
-            <div><dt>Human principals</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="human" data-overview-label="${humanPrincipals} human principal access reviews">${humanPrincipals}</button></dd></div>
-            <div><dt>Workload principals</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="workload" data-overview-label="${workloadPrincipals} workload principal access reviews">${workloadPrincipals}</button></dd></div>
+            <div><dt>${humanPrincipals === 1 ? "Human principal" : "Human principals"}</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="human" data-overview-label="${countedLabel(humanPrincipals, "human principal access review")}">${humanPrincipals}</button></dd></div>
+            <div><dt>${workloadPrincipals === 1 ? "Workload principal" : "Workload principals"}</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="workload" data-overview-label="${countedLabel(workloadPrincipals, "workload principal access review")}">${workloadPrincipals}</button></dd></div>
           </dl>
           <p class="overview-section-note">Inherited counts use each observed assignment source scope; role potential is not proof of use.</p>
       </section>
@@ -1579,23 +1632,73 @@
 
   function findingTaskSummary(finding) {
     const guidance = finding.guidance || {};
-    const nextStep =
-      (guidance.next_steps || [])[0] || finding.recommendation;
+    const result =
+      guidance.concrete_result ||
+      guidance.what_was_observed ||
+      finding.evidence?.[0]?.summary ||
+      finding.title;
+    const firstAction =
+      guidance.first_action ||
+      (guidance.next_steps || [])[0] ||
+      finding.recommendation;
     return `<div><strong>${escapeHtml(
       guidance.disposition || "Review finding",
     )}</strong>${
       guidance.manual_checklist
         ? ' <span class="badge REVIEW">standard checklist</span>'
         : ""
-    }<br><span class="micro">${escapeHtml(
-      guidance.responsible_role || "Named control owner",
-    )}</span></div><p><strong>Next:</strong> ${escapeHtml(
-      nextStep,
-    )}</p><span class="micro">${escapeHtml(
-      guidance.status_explanation ||
-        finding.evidence?.[0]?.summary ||
-        "Open details for evidence and closure steps.",
+    }</div><p><strong>Result:</strong> ${escapeHtml(
+      result,
+    )}</p><p><strong>First action:</strong> ${escapeHtml(
+      firstAction,
+    )}</p><span class="micro"><strong>Owner:</strong> ${escapeHtml(
+      guidance.suggested_owner ||
+        guidance.responsible_role ||
+        "Named control owner",
+    )} · <strong>Inspect:</strong> ${escapeHtml(
+      guidance.inspect_destination ||
+        guidance.where_to_go ||
+        "Named scope and evidence source",
     )}</span>`;
+  }
+
+  function findingAffectedLabel(finding) {
+    const resourceId = finding.resource_id || finding.scope;
+    const inventoryItem = itemIndexes.inventory?.get(
+      normalizeArmId(resourceId),
+    );
+    if (inventoryItem?.name) return inventoryItem.name;
+    const parts = String(finding.scope || "")
+      .split("/")
+      .filter(Boolean);
+    if (parts.length > 1 && parts[0].toLowerCase() !== "tenants")
+      return parts[parts.length - 1];
+    return finding.subscription_name || "Tenant/shared scope";
+  }
+
+  function guidanceContextHtml(context = {}) {
+    const rows = Object.entries(context)
+      .filter(([, value]) => value !== null && value !== undefined && value !== "")
+      .map(
+        ([label, value]) =>
+          `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(
+            Array.isArray(value)
+              ? value
+                  .map((item) =>
+                    typeof item === "object"
+                      ? JSON.stringify(item)
+                      : String(item),
+                  )
+                  .join(", ")
+              : typeof value === "object"
+                ? JSON.stringify(value)
+                : value,
+          )}</dd></div>`,
+      )
+      .join("");
+    return rows
+      ? `<dl class="kvs evidence-context">${rows}</dl>`
+      : "";
   }
 
   function renderFindingResults() {
@@ -1617,12 +1720,18 @@
           <div>${badge(finding.status)}<br><span class="${attr(
             finding.severity,
           )}">${escapeHtml(finding.severity)}</span></div>
-          <div><h3>${escapeHtml(finding.title)}</h3><p class="micro">${escapeHtml(
+          <div><p class="micro">${escapeHtml(
             finding.control,
-          )}</p></div>
-          <div class="scope-cell"><strong>${escapeHtml(
-            finding.subscription_name || "Tenant/shared",
-          )}</strong><p><code>${escapeHtml(finding.scope)}</code></p></div>
+          )}</p><h3>${escapeHtml(finding.title)}</h3></div>
+          <div class="scope-cell"><span class="micro">Affected resource / scope</span><strong>${escapeHtml(
+            findingAffectedLabel(finding),
+          )}</strong><p><code>${escapeHtml(
+            finding.scope,
+          )}</code></p><span class="micro"><strong>Checked:</strong> ${escapeHtml(
+            finding.guidance?.what_was_checked ||
+              finding.evidence?.[0]?.source ||
+              "Open details for the evidence source",
+          )}</span></div>
           <div class="action-cell">${findingTaskSummary(finding)}</div>
           <button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
             finding.finding_id,
@@ -1886,6 +1995,16 @@
         label: "Policy evidence incomplete",
         explanation:
           "Partial or unreadable policy evidence prevents a reliable create-time decision.",
+      },
+      UNKNOWN_EFFECT_OVERRIDE: {
+        label: "Policy effect override unresolved",
+        explanation:
+          "An effect override was malformed, unreadable, or could not be tied to this initiative member and resource location. Inspect the assignment override, policyDefinitionReferenceId, resourceLocation selector, and effective effect.",
+      },
+      CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT: {
+        label: "Effect override is scoped or conditional",
+        explanation:
+          "The configured effect applies only to selected initiative members, resource locations, or selector conditions. Inspect the affected member/location and do not treat it as a universal effect.",
       },
       SUPPORTING_EVIDENCE: {
         label: "Supporting evidence only",
@@ -2522,25 +2641,121 @@
         .filter((finding) => finding.control === "Sentinel ingestion")
         .map((finding) => {
           const data = finding.evidence?.[0]?.data || {};
+          const routeOutcome =
+            data.route_outcome &&
+            typeof data.route_outcome === "object"
+              ? data.route_outcome
+              : {};
           const workspaceId = data.workspace_id || finding.scope;
-          const rowsMeasured = Array.isArray(data.matching_rows);
-          const matched = rowsMeasured ? data.matching_rows.length : null;
-          const matchLabel = !rowsMeasured
-            ? "not measured"
-            : data.query_partial
-            ? `${matched} partial row(s)`
-            : data.diagnostic_settings_partial
-            ? `${matched} observed row(s); route partial`
-            : `${matched} exact row(s)`;
+          const queryAttempted = data.query_attempted === true;
+          const queryCompleted =
+            data.query_completed === true &&
+            String(data.query_state || "").toUpperCase() ===
+              "COMPLETED" &&
+            data.query_partial !== true;
+          const matchingRows = Array.isArray(data.matching_rows)
+            ? data.matching_rows.filter(
+                (row) =>
+                  row &&
+                  typeof row === "object" &&
+                  row.EventCount !== null &&
+                  row.EventCount !== undefined &&
+                  row.EventCount !== "" &&
+                  typeof row.EventCount === "number" &&
+                  Number.isFinite(row.EventCount) &&
+                  Number.isInteger(row.EventCount) &&
+                  row.EventCount >= 0,
+              )
+            : [];
+          const uniqueRows = [
+            ...new Map(
+              matchingRows.map((row) => [
+                JSON.stringify([
+                  row.SourceTable || "",
+                  row.SourceResourceId ||
+                    row.SourceSubscriptionId ||
+                    "",
+                  row.EventCategory || "",
+                  row.EventCount,
+                  row.LastEvent || "",
+                  row.LastArrival || "",
+                ]),
+                row,
+              ]),
+            ).values(),
+          ];
+          const eventCount = uniqueRows.reduce(
+            (total, row) => total + row.EventCount,
+            0,
+          );
+          const malformedRows =
+            Array.isArray(data.malformed_count_rows) &&
+            data.malformed_count_rows.length > 0;
+          const unqueriedTables = Array.isArray(
+            data.route_tables_not_queried,
+          )
+            ? data.route_tables_not_queried.filter(Boolean)
+            : [];
+          const rowsUnavailable =
+            data.matching_rows === null ||
+            (queryCompleted &&
+              data.matching_rows !== undefined &&
+              !Array.isArray(data.matching_rows));
+          const fallbackMatchLabel =
+            data.destination_status &&
+            data.destination_status !== "INCLUDED"
+              ? `destination unreadable · ${
+                  (data.enabled_category_groups || [])
+                    .map((value) => `${value} category group`)
+                    .join(", ") ||
+                  (data.enabled_categories || []).join(", ") ||
+                  "categories not reported"
+                }`
+              : malformedRows
+                ? "completed query · invalid event count"
+                : unqueriedTables.length
+                  ? `route table not queried · ${unqueriedTables.join(", ")}`
+                  : !queryAttempted
+                    ? "aggregate query not run"
+                    : !queryCompleted
+                      ? `aggregate query incomplete; ${uniqueRows.length} retained valid row(s)`
+                      : rowsUnavailable
+                        ? "completed query · route rows unavailable"
+                        : uniqueRows.length && eventCount > 0
+                          ? `${uniqueRows.length} matched row(s) · ${eventCount} event(s)`
+                          : uniqueRows.length
+                            ? "completed exact query · 0 events"
+                            : "completed query · no exact route row";
+          const matchLabel =
+            routeOutcome.display_label || fallbackMatchLabel;
+          const destinationBadge =
+            data.external_destination === true
+              ? badge("EXTERNAL")
+              : data.external_destination === false
+                ? badge("IN-SCOPE")
+                : badge("UNKNOWN");
+          const sourceTables = [
+            ...new Set(
+              uniqueRows
+                .map((row) => row.SourceTable)
+                .filter(Boolean),
+            ),
+          ];
           return `<tr><td>${badge(finding.status)}</td><td><strong>${escapeHtml(
             finding.title.replace(/^Diagnostic route ingestion:\s*/, ""),
           )}</strong><br><code>${escapeHtml(finding.scope)}</code></td><td><code>${escapeHtml(
             shortId(workspaceId),
-          )}</code><br>${data.external_destination ? badge("EXTERNAL") : badge("IN-SCOPE")}</td><td>${escapeHtml(
+          )}</code><br>${destinationBadge}</td><td>${escapeHtml(
             data.destination_status || "Unresolved",
           )}<br><span class="micro">${escapeHtml(
             data.destination_reason || "No destination decision was exported.",
-          )}</span></td><td>${escapeHtml(matchLabel)}<br><span class="micro">event ${escapeHtml(
+          )}</span></td><td>${escapeHtml(matchLabel)}${
+            sourceTables.length
+              ? `<br><span class="micro">table ${escapeHtml(
+                  sourceTables.join(", "),
+                )}</span>`
+              : ""
+          }<br><span class="micro">event ${escapeHtml(
             data.latest_event_timestamp || "not observed",
           )}<br>arrival ${escapeHtml(
             data.latest_arrival_timestamp || "not observed",
@@ -2574,18 +2789,46 @@
             )
             .join("<br>");
         } else if (finding.control === "Log Analytics data export") {
-          evidenceSummary = [
-            `Enabled: ${data.enabled === undefined ? "unknown" : data.enabled}`,
-            `Tables: ${(data.configured_tables || []).join(", ") || "none observed"}`,
-            `Target: ${data.destination_type || "unknown"} · ${shortId(
-              data.destination_resource_id || "not reported",
-            )}`,
-            `Recent metrics: records ${data.records_exported ?? "no data"}, bytes ${
-              data.bytes_exported ?? "no data"
-            }, failures ${data.export_failed ?? "no data"}`,
-          ]
-            .map(escapeHtml)
-            .join("<br>");
+          if (
+            Object.prototype.hasOwnProperty.call(
+              data,
+              "rules_readable",
+            )
+          ) {
+            evidenceSummary = [
+              `Rule inventory: ${
+                data.rules_readable === true
+                  ? data.collection_partial === true
+                    ? "partial"
+                    : "complete"
+                  : "unreadable"
+              }`,
+              `Retained rule count: ${
+                data.rule_count ?? "not measured"
+              }`,
+            ]
+              .map(escapeHtml)
+              .join("<br>");
+          } else {
+            evidenceSummary = [
+              `Enabled state: ${
+                data.enabled === true
+                  ? "Enabled"
+                  : data.enabled === false
+                    ? "Disabled"
+                    : "Not reported"
+              }`,
+              `Tables: ${(data.configured_tables || []).join(", ") || "none observed"}`,
+              `Target: ${data.destination_type || "unknown"} · ${shortId(
+                data.destination_resource_id || "not reported",
+              )}`,
+              `Recent metrics: records ${data.records_exported ?? "no data"}, bytes ${
+                data.bytes_exported ?? "no data"
+              }, failures ${data.export_failed ?? "no data"}`,
+            ]
+              .map(escapeHtml)
+              .join("<br>");
+          }
         } else if (finding.control === "Identity logging") {
           evidenceSummary = data.category_ingestion
             ? [
@@ -2679,15 +2922,39 @@
             .map(escapeHtml)
             .join("<br>");
         }
+        const guidance = finding.guidance || {};
         return `<article class="item-card"><div>${badge(
           finding.status,
         )} <span class="${attr(finding.severity)}">${escapeHtml(
           finding.severity,
-        )}</span></div><h3>${escapeHtml(finding.title)}</h3>${
-          evidenceSummary ? `<p class="micro">${evidenceSummary}</p>` : ""
-        }<p>${escapeHtml(finding.recommendation)}</p><p class="micro">${escapeHtml(
+        )}</span></div><p class="micro">Affected resource / scope</p><h3>${escapeHtml(
+          findingAffectedLabel(finding),
+        )}</h3><p>${escapeHtml(
+          finding.title,
+        )}</p><p><strong>Result:</strong> ${escapeHtml(
+          guidance.concrete_result ||
+            guidance.what_was_observed ||
+            finding.evidence?.[0]?.summary ||
+            finding.title,
+        )}</p><p><strong>First action:</strong> ${escapeHtml(
+          guidance.first_action ||
+            guidance.next_steps?.[0] ||
+            finding.recommendation,
+        )}</p><p class="micro"><strong>Owner:</strong> ${escapeHtml(
+          guidance.suggested_owner ||
+            guidance.responsible_role ||
+            "Monitoring owner",
+        )}<br><strong>Inspect:</strong> ${escapeHtml(
+          guidance.inspect_destination ||
+            guidance.where_to_go ||
+            "Named monitoring destination",
+        )}<br><code>${escapeHtml(
           finding.scope,
-        )}</p><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+        )}</code></p>${
+          evidenceSummary
+            ? `<details><summary>Evidence context</summary><p class="micro">${evidenceSummary}</p></details>`
+            : ""
+        }<button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
           finding.finding_id,
         )}">Details</button><button class="btn small" data-review-kind="finding" data-review-id="${attr(
           finding.finding_id,
@@ -2787,8 +3054,10 @@
     state.monitoringDetectionPage = page.page;
     const rows = page.rows
       .map((finding) => {
-        const nextStep =
-          finding.guidance?.next_steps?.[0] ||
+        const guidance = finding.guidance || {};
+        const firstAction =
+          guidance.first_action ||
+          guidance.next_steps?.[0] ||
           finding.recommendation;
         return `<article class="detection-item">
           <div>${badge(finding.status)}<br><span class="${attr(
@@ -2796,14 +3065,31 @@
           )}">${escapeHtml(finding.severity)}</span></div>
           <div><span class="micro">${escapeHtml(
             detectionType(finding),
-          )}</span><h3>${escapeHtml(finding.title)}</h3><p class="micro">${escapeHtml(
-            finding.subscription_name || "Tenant/shared",
-          )} · <code>${escapeHtml(finding.scope)}</code></p></div>
-          <div><strong>Signal / reason</strong><p>${escapeHtml(
-            detectionSignal(finding),
-          )}</p></div>
-          <div><strong>Next step</strong><p>${escapeHtml(
-            nextStep,
+          )}</span><p class="micro">Affected resource / scope</p><h3>${escapeHtml(
+            findingAffectedLabel(finding),
+          )}</h3><p>${escapeHtml(
+            finding.title,
+          )}</p><p class="micro"><code>${escapeHtml(
+            finding.scope,
+          )}</code></p></div>
+          <div><strong>Concrete result</strong><p>${escapeHtml(
+            guidance.concrete_result ||
+              detectionSignal(finding),
+          )}</p><span class="micro"><strong>Checked:</strong> ${escapeHtml(
+            guidance.what_was_checked ||
+              finding.evidence?.[0]?.source ||
+              "Retained monitoring evidence",
+          )}</span></div>
+          <div><strong>First useful action</strong><p>${escapeHtml(
+            firstAction,
+          )}</p><p class="micro"><strong>Owner:</strong> ${escapeHtml(
+            guidance.suggested_owner ||
+              guidance.responsible_role ||
+              "Monitoring owner",
+          )}<br><strong>Inspect:</strong> ${escapeHtml(
+            guidance.inspect_destination ||
+              guidance.where_to_go ||
+              "Named monitoring destination",
           )}</p><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
             finding.finding_id,
           )}">Evidence</button><button class="btn small" data-review-kind="finding" data-review-id="${attr(
@@ -2843,12 +3129,32 @@
     return report.access_reviews.filter(
       (item) =>
         matchesSearch(item, query) &&
-        (!state.accessCategory || item.principal_category === state.accessCategory) &&
-        (!state.accessStatus || item.status === state.accessStatus),
+        (!state.accessCategory ||
+          principalCategory(item) === state.accessCategory) &&
+        (!state.accessStatus || item.status === state.accessStatus) &&
+        (!state.accessIdentityFilter ||
+          (state.accessIdentityFilter === "display-name" &&
+            hasPrincipalDisplayName(item)) ||
+          (state.accessIdentityFilter === "id-fallback" &&
+            !hasPrincipalDisplayName(item) &&
+            Boolean(item.principal_id)) ||
+          (state.accessIdentityFilter === "id-unavailable" &&
+            !item.principal_id)),
     );
   }
 
   function renderAccess() {
+    const humanCount = report.access_reviews.filter(
+      (item) => principalCategory(item) === "human",
+    ).length;
+    const workloadCount = report.access_reviews.filter(
+      (item) => principalCategory(item) === "workload",
+    ).length;
+    const idFallbackCount = report.access_reviews.filter(
+      (item) =>
+        !hasPrincipalDisplayName(item) &&
+        Boolean(item.principal_id),
+    ).length;
     document.getElementById("view-access").innerHTML =
       viewHeader(
         "Access investigation",
@@ -2858,22 +3164,22 @@
         ${metricLink("Inherited critical grants", inheritedCriticalCount(), "fail", "access-critical", "inherited")}
         ${metricLink("Direct critical grants", directCriticalCount(), "fail", "access-critical", "direct")}
         ${metricLink(
-          "Human principals",
-          report.access_reviews.filter((item) => item.principal_category === "human").length,
+          humanCount === 1 ? "Human principal" : "Human principals",
+          humanCount,
           "",
           "access-category",
           "human",
         )}
         ${metricLink(
-          "Workload principals",
-          report.access_reviews.filter((item) => item.principal_category === "workload").length,
+          workloadCount === 1 ? "Workload principal" : "Workload principals",
+          workloadCount,
           "",
           "access-category",
           "workload",
         )}
         ${metricLink(
-          "Unknown names",
-          report.access_reviews.filter((item) => item.name_resolution !== "resolved").length,
+          idFallbackCount === 1 ? "Object ID fallback" : "Object ID fallbacks",
+          idFallbackCount,
           "unknown",
           "access-unknown-names",
         )}
@@ -2887,11 +3193,24 @@
           "human",
           "group",
           "workload",
+          "device",
           "unknown",
         ]
           .map(
             (value) =>
               `<option ${state.accessCategory === value ? "selected" : ""}>${value}</option>`,
+          )
+          .join("")}</select></div>
+        <div class="field"><label for="access-identity-label">Identity label</label><select id="access-identity-label"><option value="">All labels</option>${[
+          ["display-name", "Known display name"],
+          ["id-fallback", "Full object ID fallback"],
+          ["id-unavailable", "Object ID unavailable"],
+        ]
+          .map(
+            ([value, label]) =>
+              `<option value="${value}" ${
+                state.accessIdentityFilter === value ? "selected" : ""
+              }>${label}</option>`,
           )
           .join("")}</select></div>
         <div class="field"><label for="access-status">Decision</label><select id="access-status"><option value="">All states</option>${[
@@ -2923,11 +3242,19 @@
       state.accessPage = 1;
       renderAccessResults();
     });
+    root
+      .querySelector("#access-identity-label")
+      ?.addEventListener("change", (event) => {
+        state.accessIdentityFilter = event.target.value;
+        state.accessPage = 1;
+        renderAccessResults();
+      });
     root.querySelector("#access-reset")?.addEventListener("click", () => {
       state.overviewContext = "";
       state.accessQuery = "";
       state.accessCategory = "";
       state.accessStatus = "";
+      state.accessIdentityFilter = "";
       state.accessPage = 1;
       renderAccess();
     });
@@ -2943,6 +3270,9 @@
     state.accessPage = page.page;
     const rows = page.rows
       .map((item) => {
+        const displayName = principalDisplayName(item);
+        const identityLabel = principalLabel(item);
+        const typeLabel = principalTypeLabel(item);
         const grants = item.assignments
           .map(
             (assignment) => `<li><strong>${escapeHtml(
@@ -2959,16 +3289,20 @@
         return `<tr><td>${badge(item.status)}<br><span class="${attr(
           item.severity,
         )}">${escapeHtml(item.severity)}</span></td>
-          <td><strong>${escapeHtml(
-            item.principal_name || "Name unavailable",
-          )}</strong><br><code>${escapeHtml(
-            item.principal_id,
-          )}</code><br><span class="micro">${escapeHtml(
-            item.principal_category,
-          )} · ${escapeHtml(item.name_resolution)}</span></td>
-          <td>${item.assignment_count} assignments · ${item.active_assignment_count} active · ${
-            item.eligible_assignment_count
-          } eligible<details><summary>Grant paths</summary><ul>${grants}</ul></details></td>
+        <td><strong>${escapeHtml(identityLabel)}</strong>${
+          displayName && item.principal_id
+            ? `<br><code>${escapeHtml(item.principal_id)}</code>`
+            : ""
+        }<br><span class="micro">${escapeHtml(
+          typeLabel,
+        )} · ${escapeHtml(principalResolutionLabel(item))}</span></td>
+        <td>${countedLabel(item.assignment_count, "assignment")} · ${countedLabel(
+          item.active_assignment_count,
+          "active grant",
+        )} · ${countedLabel(
+          item.eligible_assignment_count,
+          "eligible grant",
+        )}<details><summary>Grant paths</summary><ul>${grants}</ul></details></td>
           <td>${
             (item.high_impact_permissions || [])
               .map((value) => `<span class="badge REVIEW">${escapeHtml(value)}</span>`)
@@ -2976,14 +3310,15 @@
           }</td>
           <td><button class="btn small" data-detail-kind="access" data-detail-id="${attr(
             item.principal_id,
-          )}">Details</button><button class="btn small" data-review-kind="access" data-review-id="${attr(
+          )}" aria-label="${attr(`Details for ${identityLabel}`)}">Details</button><button class="btn small" data-review-kind="access" data-review-id="${attr(
             item.principal_id,
           )}">Add to review</button></td></tr>`;
       })
       .join("");
-    root.innerHTML = `<div class="resultbar"><span><strong>${
-      all.length
-    }</strong> matched principals · showing ${all.length ? page.start + 1 : 0}-${
+    root.innerHTML = `<div class="resultbar"><span><strong>${countedLabel(
+      all.length,
+      "matched principal",
+    )}</strong> · showing ${all.length ? page.start + 1 : 0}-${
       page.start + page.rows.length
     }</span>${pager("access", all.length, page.page, page.pages)}</div>
       <div class="table-wrap"><table><thead><tr><th>Status</th><th>Principal</th><th>Grant paths</th><th>High-impact potential</th><th>Actions</th></tr></thead><tbody>${
@@ -3004,7 +3339,7 @@
           if (receiver.kind !== "arm-role" || !receiver.role_id) continue;
           const roleId = receiver.role_id.toLowerCase();
           for (const principal of report.access_reviews.filter((item) =>
-            ["human", "group"].includes(item.principal_category),
+            ["human", "group"].includes(principalCategory(item)),
           )) {
             const exactDirect = principal.assignments.filter(
               (assignment) =>
@@ -3067,9 +3402,8 @@
               .map(
                 (dependency) =>
                   `${escapeHtml(
-                    dependency.principal.principal_name ||
-                      shortId(dependency.principal.principal_id),
-                  )} (${escapeHtml(dependency.principal.principal_category)}): ${
+                    principalLabel(dependency.principal),
+                  )} (${escapeHtml(principalTypeLabel(dependency.principal))}): ${
                     dependency.direct ? "direct subscription grant" : ""
                   }${
                     dependency.direct && dependency.inherited ? " + " : ""
@@ -3643,7 +3977,7 @@
   function itemTitle(kind, item) {
     if (!item) return "Unknown item";
     if (kind === "finding") return item.title;
-    if (kind === "access") return item.principal_name || item.principal_id;
+    if (kind === "access") return principalLabel(item);
     if (kind === "policy") return item.title || item.scenario || item.decision_id;
     if (kind === "access-event")
       return item.operation || item.reason || item.event_id;
@@ -3827,33 +4161,63 @@
 
   function guidanceHtml(guidance = {}) {
     const steps = guidance.next_steps || [];
+    const firstAction =
+      guidance.first_action ||
+      steps[0] ||
+      "Open the retained evidence and assign an owner.";
     return `<section class="guidance-block"><h3>${escapeHtml(
       guidance.disposition || "Operator action",
-    )}</h3><p>${escapeHtml(
-      guidance.status_explanation || "",
-    )}</p><div class="kvs">
-      <div><dt>Responsible role</dt><dd>${escapeHtml(
-        guidance.responsible_role || "Named owner",
+    )}</h3><div class="guidance-facts">
+      <div><h4>What was checked</h4><p>${escapeHtml(
+        guidance.what_was_checked ||
+          "The named evidence sources at the affected scope.",
+      )}</p></div>
+      <div><h4>Concrete result</h4><p>${escapeHtml(
+        guidance.concrete_result ||
+          guidance.what_was_observed ||
+          "Open the retained evidence for the observed result.",
+      )}</p></div>
+      <div><h4>Not checked / why</h4><p>${escapeHtml(
+        guidance.what_was_not_checked ||
+          "No conclusion extends beyond the retained management metadata.",
+      )}</p></div>
+    </div>${guidanceContextHtml(
+      guidance.evidence_context || {},
+    )}<div class="kvs">
+      <div><dt>Suggested owner</dt><dd>${escapeHtml(
+        guidance.suggested_owner ||
+          guidance.responsible_role ||
+          "Named owner",
       )}</dd></div>
-      <div><dt>Where to go</dt><dd>${escapeHtml(
-        guidance.where_to_go || "Named scope and source",
+      <div><dt>Inspect</dt><dd>${escapeHtml(
+        guidance.inspect_destination ||
+          guidance.where_to_go ||
+          "Named scope and source",
       )}</dd></div>
-      <div><dt>Why it matters</dt><dd>${escapeHtml(
-        guidance.why_it_matters || "An owner decision is required.",
+      <div><dt>Consequence</dt><dd>${escapeHtml(
+        guidance.consequence ||
+          guidance.why_it_matters ||
+          "An owner decision is required.",
       )}</dd></div>
       <div><dt>Affected scope</dt><dd><code>${escapeHtml(
         guidance.affected_scope || "See item scope",
       )}</code></dd></div>
-    </div>${
+    </div><p class="guidance-first-action"><strong>First useful action:</strong> ${escapeHtml(
+      firstAction,
+    )}</p>${
       steps.length
-        ? `<h3>Next steps</h3><ol>${steps
+        ? `<h4>Full action sequence</h4><ol>${steps
             .map((step) => `<li>${escapeHtml(step)}</li>`)
             .join("")}</ol>`
         : ""
-    }<p><strong>Evidence for closure:</strong> ${escapeHtml(
-      guidance.expected_outcome || "Owner records the verified outcome.",
+    }<p><strong>Evidence that closes this item:</strong> ${escapeHtml(
+      guidance.closure_evidence ||
+        guidance.expected_outcome ||
+        "Owner records the verified outcome.",
     )}</p><p><strong>If unmet:</strong> ${escapeHtml(
       guidance.if_unmet || "Keep the item open and assign follow-up.",
+    )}</p><p class="micro">${escapeHtml(
+      guidance.status_explanation || "",
     )}</p>${
       guidance.severity_note
         ? `<div class="warning">${escapeHtml(
@@ -3887,7 +4251,9 @@
       return {
         disposition: dispositions[status] || "Owner review",
         status_explanation:
-          "Review role potential, assignment scope, PIM state, and ownership; this does not prove permission use.",
+          status === "UNKNOWN"
+            ? "Role-definition, condition, or PIM duration evidence is incomplete. A missing optional display name does not cause this UNKNOWN decision."
+            : "Review role potential, assignment scope, PIM state, and ownership; this does not prove permission use.",
         responsible_role: "Identity and Azure RBAC owner",
         where_to_go: "Access investigation and the named IAM/PIM scope",
         why_it_matters:
@@ -4106,6 +4472,57 @@
         }<p><button class="btn" id="open-wider-findings">Open ${
           report.findings.length - inventoryLinkedFindingIds().size
         } wider and unlinked findings</button> <button class="btn" id="open-all-findings">Reset to all findings</button></p>`;
+    } else if (kind === "access") {
+      const displayName = principalDisplayName(item);
+      const identityLabel = principalLabel(item);
+      const grants = (item.assignments || [])
+        .map(
+          (assignment) => `<tr><td>${escapeHtml(
+            assignment.role_name || "Role name unavailable",
+          )}</td><td>${escapeHtml(
+            assignment.pim_state || "PIM state unavailable",
+          )}</td><td><code>${escapeHtml(
+            assignment.scope || "Scope unavailable",
+          )}</code></td><td>${escapeHtml(
+            assignment.role_definition_state === "READABLE"
+              ? "Role definition read"
+              : "Role definition unavailable",
+          )}</td></tr>`,
+        )
+        .join("");
+      body += `<h2>${escapeHtml(identityLabel)}</h2>${guidanceHtml(
+        itemGuidance(kind, item),
+      )}<dl class="kvs">
+        <div><dt>Principal type</dt><dd>${escapeHtml(
+          principalTypeLabel(item),
+        )}</dd></div>
+        <div><dt>Display name</dt><dd>${escapeHtml(
+          displayName || "Not returned",
+        )}</dd></div>
+        <div><dt>Object ID</dt><dd><code>${escapeHtml(
+          item.principal_id || "Unavailable",
+        )}</code></dd></div>
+        <div><dt>Identity evidence</dt><dd>${escapeHtml(
+          principalResolutionLabel(item),
+        )}</dd></div>
+        <div><dt>Name source</dt><dd>${escapeHtml(
+          item.identity_source ||
+            item.name_source ||
+            "No display-name source retained",
+        )}</dd></div>
+        <div><dt>Grant count</dt><dd>${escapeHtml(
+          countedLabel(item.assignment_count || 0, "assignment"),
+        )}</dd></div>
+      </dl>${
+        !displayName && item.identity_lookup_note
+          ? `<div class="warning"><strong>Display-name lookup:</strong> ${escapeHtml(
+              item.identity_lookup_note,
+            )}</div>`
+          : ""
+      }<h3>Grant paths</h3><div class="table-wrap"><table><thead><tr><th>Role</th><th>PIM state</th><th>Scope</th><th>Definition evidence</th></tr></thead><tbody>${
+        grants ||
+        '<tr><td colspan="4">No grant path was retained.</td></tr>'
+      }</tbody></table></div>`;
     } else {
       body += `${guidanceHtml(
         itemGuidance(kind, item),

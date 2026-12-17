@@ -13,20 +13,27 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Azure resource PIM | `roleEligibilityScheduleInstances/read`, `roleAssignmentScheduleInstances/read`, `roleManagementPolicyAssignments/read` |
 | Policy | policy assignments/definitions/set definitions/exemptions read |
 | Cost | budgets, Cost Management alerts, scheduled actions, and referenced action-group read |
-| Monitor | diagnostic settings/categories, activity log alerts, scheduled query rules, action groups, Activity Log read |
+| Monitor | resource diagnostic settings/categories, subscription Activity Log diagnostic settings, activity log alerts, scheduled query rules, action groups, Activity Log read |
 | Defender | `Microsoft.Security/assessments/read`, `Microsoft.Security/pricings/read` |
 | AI configuration | Cognitive Services deployments/RAI policies, Search/ML/resource read |
 | Foundry projects | `Microsoft.CognitiveServices/accounts/projects/read` on each project-capable Foundry account |
 | Foundry App Insights connection metadata | Azure Resource Graph read access; AIxSec projects only category, sharing flag, and `metadata.ResourceId`, never target or credentials |
 | Application Insights component metadata | `Microsoft.Insights/components/read` for exact referenced components |
-| Microsoft Entra diagnostic routing | Tenant-scoped `microsoft.aadiam/diagnosticsettings/read` and `microsoft.aadiam/diagnosticsettingscategories/read`; no diagnostic-settings write role is required |
-| API Management AI relationship | `Microsoft.ApiManagement/service/apis/read` at each named APIM instance; no backend, credential, policy-body, key, or request-data read |
+| Microsoft Entra diagnostic routing | Tenant-scoped `microsoft.aadiam/diagnosticsettings/read`; AIxSec uses the published category contract and requires no diagnostic-settings write role |
+| API Management API defaults | `Microsoft.ApiManagement/service/apis/read` at each named APIM instance |
+| API Management safe backend metadata | Azure Resource Graph access for a best-effort server-side projection of `Microsoft.ApiManagement/service/backends` route fields; the child type is not documented in the Resource Graph supported-type list, so empty results are inconclusive. AIxSec does not call the backend list REST operation because it can return credential and proxy-secret fields |
+| API Management product/workspace boundary | `Microsoft.ApiManagement/service/products/read` and `Microsoft.ApiManagement/service/workspaces/read` at each named APIM instance |
+| Optional API Management static policy routing | `Microsoft.ApiManagement/service/policies/read`, `service/apis/policies/read`, `service/apis/operations/read`, and `service/apis/operations/policies/read` at the named APIM instance; enabled only with `--include-apim-policy-routing` |
 | Workspace retention | `Microsoft.OperationalInsights/workspaces/read`, `Microsoft.OperationalInsights/workspaces/tables/read` |
 | Workspace data export rules | `Microsoft.OperationalInsights/workspaces/dataExports/read` |
 | Export delivery metrics | `Microsoft.Insights/metrics/read` on the workspace |
 | Sentinel | `Microsoft.SecurityInsights` onboarding states, data connectors, and alert rules read |
 
 `Reader` at each source and automatically linked subscription is a usual live baseline, not a universal requirement or guarantee. Equivalent narrower reads are supported. `Microsoft Sentinel Reader`, `Security Reader`, and `Cost Management Reader` are optional starting points only for those evidence families. Management-group evidence requires readable management-group scope.
+
+An APIM HTTP 422 or `ManagementApiRequestFailed` result is a rejected management read, not evidence that the identity lacks a grant. Repeat the documented read at the exact named service and API version, then inspect service state, provider health, and the matching Activity Log entry if it still fails. Do not broaden access solely from that status.
+
+APIM policy XML can contain sensitive configuration. The default scan does not request it. The optional flag reads the policy collection at the same service/API/operation scope so a successful empty collection is distinct from a failed or malformed provider response; inline XML is used only for in-memory static route extraction. Linked policy content, fragments, dynamic expressions, credentials, named-value contents, and runtime requests are never fetched or evaluated.
 
 ## Log Analytics
 
@@ -45,7 +52,7 @@ Query/data access and configuration metadata are separate:
 
 `AppGenAIContent` can contain prompts, responses, tool arguments, or other sensitive content. AIxSec reads table metadata only and never queries that table. Content access can require protected-table permissions such as `Privileged Monitoring Data Reader`; those permissions are not required for AIxSec's metadata assessment.
 
-Cross-subscription or centralized workspaces need access at the destination. An explicit scan automatically includes the owning subscription only after Azure Resource Manager proves it is readable, enabled, and in the active tenant. AIxSec queries only source-filtered aggregate counts and timestamps through the normal Analytics query endpoint. It does not issue billed Basic/Auxiliary `/search` queries.
+Cross-subscription or centralized workspaces need access at the destination. Explicit and all-accessible scans automatically include the owning subscription only after Azure Resource Manager proves it is readable, enabled, and in the active tenant. AIxSec queries only source-filtered aggregate counts and timestamps through the normal Analytics query endpoint. It does not issue billed Basic/Auxiliary `/search` queries.
 
 ## Microsoft Graph
 
@@ -56,11 +63,37 @@ Cross-subscription or centralized workspaces need access at the destination. An 
 | Applied CA policy details in sign-ins | `Policy.Read.All` or `Policy.Read.ConditionalAccess` in addition to sign-in access |
 | Risky users | `IdentityRiskyUser.Read.All` |
 | Authentication registration | `AuditLog.Read.All` plus a supported delegated Microsoft Entra role; AIxSec uses the tenant list report once and keeps only targeted privileged-user evidence |
-| Display names and optional group membership | `Directory.Read.All` |
+| Targeted user display names | `User.ReadBasic.All` for other users' basic profile; `User.Read` covers only the signed-in user |
+| Targeted service-principal / managed-identity display names | `Application.Read.All` |
+| Targeted group / foreign-group display names | `Group.ReadBasic.All` or another endpoint-supported group read permission |
+| Targeted device display names | `Device.Read.All` |
+| Privileged group typed transitive members | `GroupMember.ReadBasic.All` or `GroupMember.Read.All`; `User.ReadBasic.All` is also needed when user display fields must be populated rather than ID-only |
+| Conditional Access policy groups for a targeted privileged user | `User.Read.All` or `GroupMember.Read.All` for `/users/{id}/transitiveMemberOf`; `Member.Read.Hidden` can be required only for hidden memberships |
 
-Graph also requires supported Entra roles and licenses. A 403, missing field, empty retention window, or omitted applied-policy collection is reported as a coverage gap.
+Graph also requires supported Entra roles and licenses. A 403, missing field,
+empty retention window, or omitted applied-policy collection for a security
+control is reported as a coverage gap. A failed optional display-name lookup
+is retained on that principal as a naming limitation instead; the full object
+ID and ARM principal type remain usable evidence.
 
-Typical role prerequisites depend on the Graph evidence: `Reports Reader` commonly supports sign-in/report access and `Security Reader` supports security/risk evidence, but delegated scopes, tenant consent, licensing, API availability, user state, and API-specific supported roles still apply. Neither role is a substitute for the delegated permission. Global Administrator is neither required by AIxSec nor proof that a specific Graph report returned evidence.
+Typical role prerequisites depend on the Graph evidence: `Reports Reader`
+commonly supports sign-in/report access. The riskyUsers API requires
+`IdentityRiskyUser.Read.All`, Microsoft Entra ID P2, and a supported role such
+as Global Reader, Security Operator, Security Reader, or Security
+Administrator. Delegated scopes, tenant consent, licensing, API availability,
+user state, and API-specific supported roles remain separate requirements; no
+role substitutes for a missing token scope. Global Administrator is neither
+required by AIxSec nor proof that a specific Graph read succeeded.
+
+AIxSec uses exact typed object-ID reads for referenced principals only:
+`/users/{id}`, `/groups/{id}`, `/servicePrincipals/{id}`, and `/devices/{id}`.
+The `$select` list is limited to object ID, display name, and the minimum
+type-specific context. It never uses the application/client ID as the
+service-principal object ID and never enumerates the whole directory.
+`Directory.Read.All` can satisfy several reads as a broader fallback, but
+AIxSec does not require or request it when narrower type-specific permissions
+are sufficient. An ID-only or unreadable optional name remains an identity
+label limitation, not an `UNKNOWN` RBAC/PIM decision.
 
 AIxSec reuses the active Azure CLI cloud and tenant. It does not install a
 Graph PowerShell module, start `Connect-MgGraph`, prompt for consent, or change

@@ -120,6 +120,16 @@ Cloud Shell, redirected/CI/noninteractive runs, failures, and --no-open never au
         ),
     )
     parser.add_argument(
+        "--include-apim-policy-routing",
+        action="store_true",
+        help=(
+            "Opt in to receiving APIM service/API/operation policy XML so AIxSec "
+            "can extract static set-backend-service route candidates. Bodies are "
+            "parsed in memory and discarded; expressions, product/workspace policies, "
+            "and fragments remain unresolved."
+        ),
+    )
+    parser.add_argument(
         "--fixture",
         type=Path,
         help="Run entirely offline from a JSON fixture instead of accessing Azure.",
@@ -207,6 +217,9 @@ def main(argv: list[str] | None = None) -> int:
                 max_retries=args.max_retries,
                 workers=args.workers,
                 include_graph=not args.skip_graph,
+                include_apim_policy_routing=(
+                    args.include_apim_policy_routing
+                ),
                 create_zip=not args.no_zip,
                 progress=progress,
             )

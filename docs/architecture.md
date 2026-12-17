@@ -41,15 +41,17 @@ Azure CLI context
 7. MFA registration does not imply MFA enforcement.
 8. Defender plan registration does not imply protection or healthy detections.
 9. A configured diagnostic route does not imply ingestion; shared-workspace data from another source is not credited.
-10. A healthy Sentinel rule does not imply useful detection if relevant source data is absent.
-11. Saved Sentinel KQL is excluded; only aggregate built-in queries run.
-12. Linked resources are associations, not proof of exclusive ownership or use.
-13. Authentication registration is collected once per tenant report, but only targeted privileged-user fields are retained; registration never substitutes for Conditional Access enforcement.
-14. Scanner coverage gaps, historical Activity Log operations, and historical sign-in denials retain distinct origins even when their safe classification is the same.
-15. Every budget or anomaly assessment has a scoped `assessment_id`. Cards, Details, Review selections, JSON, and `budgets.csv` use that same identity; legacy rows receive a deterministic kind/scope/subject fallback rather than a display-name key.
-16. Review state has one authoritative set. Individual and bulk changes update every visible count without rebinding persistent navigation actions or replacing the focused checkbox.
-17. The offline report prints only the current rendered view/page and labels that boundary. Hidden or never-rendered views are not presented as complete print evidence.
-18. Landing-zone evidence alignment owns an explicit area ID, mapping/exclusion metadata, exact distinct finding IDs, status counts, and interpretation. HTML, JSON, and CSV consume that authoritative roll-up rather than recounting it differently.
+10. Aggregate evidence uses one count contract: finite, nonnegative, integer-valued numbers that are not booleans, with positive values required for event credit. Route delivery, Entra/App ingestion, Sentinel rule inputs, and Sentinel health all reject malformed counts; health totals must reconcile, only explicit failure status contributes to normal failure counts, connector failure-summary events retain their documented exception, and skipped/failed/partial queries cannot pass. Known aggregate table lists use strict rather than fuzzy Kusto union resolution. Sentinel success also requires a completed matching workspace query, while rule input credit is limited to rule-instance requirements with explicit payload provenance and tables recorded as actually included in the completed scoped aggregate query; inventory eligibility alone is insufficient.
+11. A healthy Sentinel rule does not imply useful detection if relevant source data is absent.
+12. Saved Sentinel KQL is excluded; only aggregate built-in queries run.
+13. Linked resources are associations, not proof of exclusive ownership or use.
+14. Authentication registration is collected once per tenant report, but only targeted privileged-user fields are retained; registration never substitutes for Conditional Access enforcement.
+15. Scanner coverage gaps, historical Activity Log operations, and historical sign-in denials retain distinct origins even when their safe classification is the same.
+16. Every budget or anomaly assessment has a scoped `assessment_id`. Cards, Details, Review selections, JSON, and `budgets.csv` use that same identity; legacy rows receive a deterministic kind/scope/subject fallback rather than a display-name key.
+17. Review state has one authoritative set. Individual and bulk changes update every visible count without rebinding persistent navigation actions or replacing the focused checkbox.
+18. The offline report prints only the current rendered view/page and labels that boundary. Hidden or never-rendered views are not presented as complete print evidence.
+19. Landing-zone evidence alignment owns an explicit area ID, mapping/exclusion metadata, exact distinct finding IDs, status counts, and interpretation. HTML, JSON, and CSV consume that authoritative roll-up rather than recounting it differently.
+20. Principal identity and access decisions are separate contracts. A readable ARM object ID/type remains authoritative when an optional display name is absent; naming failure never changes the RBAC/PIM status.
 
 ## Failure and partial-result behavior
 
@@ -64,11 +66,11 @@ Missing `value`/`data`, invalid rows, or malformed later pages are not treated
 as successful empty reads. Valid earlier rows remain available with an
 incomplete reason when the endpoint contract allows partial retention.
 
-Explicit subscription selection is enforced inside the collector. It skips tenant-wide management-group reads, then automatically includes each readable, enabled, same-active-tenant destination subscription reached through an enabled diagnostic-log workspace route. Expansion runs to a normalized fixed point, handles cycles, and never includes unrelated, foreign-tenant, disabled, malformed, or unverified destinations. Default discovery compares Azure CLI and ARM visibility; no visible subscriptions produces a coverage-only report rather than a false empty-tenant success.
+Explicit subscription selection is enforced inside the collector and skips tenant-wide management-group reads. Both explicit and all-accessible discovery then automatically include each exact readable, enabled, same-active-tenant destination subscription reached through an enabled diagnostic-log workspace route. Expansion runs to a normalized fixed point, handles cycles, and never includes unrelated, foreign-tenant, disabled, malformed, or unverified destinations. Default discovery compares Azure CLI and ARM visibility; a destination absent from that initial list can still receive one targeted safe subscription confirmation, while no visible subscriptions produces a coverage-only report rather than a false empty-tenant success.
 
 Independent live reads use one bounded worker budget (16 by default, configurable with `--workers`; `1` is serial). PIM scope reads, missing role definitions, Azure Policy assignment/exemption reads, policy definitions, and shared initiative members use that same budget in dependency-ordered phases; they do not create nested pools. Resource Graph remains grouped, each `nextLink`/skip-token chain remains serial, and no dataset is truncated to enable concurrency. Token refresh and progress output are single-writer/thread-safe. Results are merged in input order and source/gap manifests are normalized before reporting. Per-request timeouts, retries, and `Retry-After` behavior remain owned by the transport. One nested phase/batch progress state is active at a time: batches temporarily suspend and then resume their parent phase, preventing overlapping heartbeat writers or stale labels. Progress on stderr includes elapsed time, worker use, real completion/error counts, and periodic liveness checkpoints for slow phases without an invented ETA.
 
-Foundry logging collection preserves ownership boundaries: paged ARM project discovery is merged with Resource Graph before diagnostic-route expansion; account and project diagnostics remain separate; tenant Microsoft Entra settings never broaden subscription scope; and Application Insights connections are collected only through a safe Resource Graph projection that excludes targets and credentials. Aggregate workspace queries retain only counts and timestamps with exact resource or `AADTenantId` filters.
+Foundry logging collection preserves ownership boundaries: paged ARM project discovery is merged with Resource Graph before diagnostic-route expansion; account and project diagnostics remain separate; tenant Microsoft Entra settings never broaden subscription scope; and Application Insights connections are collected only through a safe Resource Graph projection that excludes targets and credentials. Executed aggregate workspace queries retain only counts and timestamps with exact resource or `AADTenantId` filters; evidence does not claim a filter ran when no applicable query was issued.
 
 Optional Microsoft Graph collection reuses the active Azure CLI cloud, tenant,
 and identity. When privileged user targets exist, the authentication
@@ -77,6 +79,29 @@ in-memory target predicate. Non-target rows are not accumulated in the
 snapshot; earlier target matches survive later page failures. A failed/partial
 report creates one safe tenant-scoped gap, and Azure CLI token acquisition
 failure cannot abort already collected Azure evidence.
+
+Directory presentation is resolved independently from MFA/risk flows. The
+collector deduplicates object IDs already referenced by readable RBAC/PIM
+evidence and uses the exact typed user, group, service-principal, or device
+endpoint with a minimum `$select` projection and the existing worker budget.
+It never enumerates the directory, crosses the active tenant, or substitutes
+an application/client ID for a service-principal object ID. Graph, assignment,
+and exact managed-identity ARM evidence feed one deterministic identity index;
+an ID-only, denied, skipped, or not-found optional name remains a local display
+limitation rather than a scan-wide coverage gap or an `UNKNOWN` access result.
+
+Conditional Access group targeting is a separate, policy-bounded read. For
+already targeted privileged users, AIxSec queries transitive group membership
+with the typed group cast, retains only IDs referenced by enabled policies, and
+keeps partial/denied evidence distinct from privileged-RBAC group expansion.
+Inclusion is OR-based, exclusions take precedence, and only uncertainty that
+can change the specific user's result blocks an MFA conclusion.
+
+PIM completeness is source-specific. Active assignment schedule gaps,
+conflicting end times, or unverified/contradicting origin role-assignment IDs
+can make duration unknown; eligibility or policy-read gaps do not erase a
+separately matched active schedule's known end. Full ARM origin IDs and bare
+GUID names are matched explicitly rather than by substring.
 
 ## Architectural decisions
 
@@ -96,6 +121,14 @@ Collectors preserve observed evidence and errors. Evaluators are deterministic a
 
 Queries return counts and last event/arrival timestamps by table/source/category. They never return event bodies, identities from event content, prompts, model output, or saved rule KQL.
 
+### Principal identity resolution
+
+ARM role assignments own the principal object ID and type. Optional exact
+Graph reads and managed-identity ARM references can add a display name or
+service-principal subtype, but cannot replace that ID/type or change the
+assignment finding. Case-insensitive IDs coalesce deterministically; conflicting
+types remain explicit rather than selecting whichever row arrived first.
+
 ### Offline investigation workspace
 
 The report serializes canonical subscription labels, per-budget and per-principal decision records, control/subscription summaries, a coverage matrix, and CAF Landing Zone evidence alignment. Operators can act without treating passing observations as a score or expanding raw evidence by default.
@@ -105,6 +138,24 @@ resolution. Text-search serialization is cached only when a nonempty search is
 performed; paging still limits rendered records without limiting filtering,
 selection, or export. Navigation actions are bound once per rendered owner so
 review updates cannot accumulate handlers.
+
+Every finding owns one serialized presentation contract in `guidance`: checked
+sources, concrete result, evidence limit, consequence, owner, inspection
+destination, first action, closure evidence, and optional logging context.
+Lists, Monitoring, Details, Review, JSON, and CSV consume that contract; raw
+evidence remains secondary. Logging context includes only retained fields and
+never collapses configuration, positive delivery, successful zero rows,
+partial/failed reads, skipped queries, or detection coverage into one state.
+After subcheck-specific presentation is selected, the evaluator finalizes
+`first_action`, `next_steps[0]`, the exported finding `recommendation`, and
+closure from the same decision. PASS sequences retain evidence without
+prescribing configuration, while UNKNOWN sequences require evidence before
+changes. Manual checklists, cost assessments, and authentication-registration
+flows retain their dedicated action contracts.
+Sentinel route findings additionally serialize one evaluator-owned
+`route_outcome` with validated per-category counts, decision, result, limit,
+first action, and compact table label. The browser does not independently
+reinterpret raw route rows when that contract is present.
 
 The Overview is a flat security briefing rather than a scorecard or card
 dashboard. It visualizes the five mutually exclusive finding states as one

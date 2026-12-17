@@ -37,6 +37,7 @@ def _gap_event(gap: dict[str, Any]) -> dict[str, Any]:
     code = str(gap.get("error_code") or "UNKNOWN")
     http_status = gap.get("http_status")
     category = _gap_category(
+        str(gap.get("component", "")),
         code,
         http_status,
         str(gap.get("reason", "")),
@@ -166,9 +167,19 @@ def _activity_event(
 
 
 def _conditional_access_event(item: dict[str, Any]) -> dict[str, Any] | None:
-    error_code = item.get("status", {}).get("errorCode")
+    status_value = item.get("status")
+    if not isinstance(status_value, dict):
+        return None
+    error_code = status_value.get("errorCode")
     conditional_access = str(item.get("conditionalAccessStatus", "")).lower()
-    if int(error_code or 0) != 53003 or conditional_access != "failure":
+    try:
+        normalized_error_code = int(error_code or 0)
+    except (TypeError, ValueError):
+        return None
+    if (
+        normalized_error_code != 53003
+        or conditional_access != "failure"
+    ):
         return None
     return {
         "event_id": str(item.get("id") or _id("signin", item.get("createdDateTime"), item.get("userId"))),
@@ -185,7 +196,16 @@ def _conditional_access_event(item: dict[str, Any]) -> dict[str, Any] | None:
         "event_data_id": item.get("id"),
         "error_code": "53003",
         "reason": "Microsoft Entra sign-in result maps error 53003 to BlockedByConditionalAccess.",
-        "unassessed": "Report-only policy results and other sign-in failures are not counted as denials.",
+        "risk_level_during_sign_in": item.get(
+            "riskLevelDuringSignIn"
+        ),
+        "risk_state_at_sign_in": item.get("riskState"),
+        "current_user_risk_verified": False,
+        "unassessed": (
+            "Report-only policy results and other sign-in failures are not "
+            "counted as denials. Sign-in risk is historical event context "
+            "and is not a current risky-user or compromise conclusion."
+        ),
         "portal_path": "Microsoft Entra admin center > Monitoring & health > Sign-in logs > Conditional Access",
         "least_privilege_read": "AuditLog.Read.All plus a supported delegated Microsoft Entra role.",
         "safe_next_step": "Review the applied Conditional Access result and policy mode; do not weaken policy solely to clear the event.",
@@ -195,11 +215,12 @@ def _conditional_access_event(item: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _gap_category(
+    component: str,
     code: str,
     http_status: Any,
     reason: str,
 ) -> str:
-    lowered = f"{code} {reason}".lower()
+    lowered = f"{component} {code} {reason}".lower()
     try:
         status = int(http_status) if http_status is not None else None
     except (TypeError, ValueError):
@@ -217,6 +238,40 @@ def _gap_category(
         return "PARTIAL_READ"
     if code.upper() in {"SCOPE_RESTRICTED", "GRAPH_SKIPPED"}:
         return "OUT_OF_SCOPE"
+    if code.upper() == "LINKED_DESTINATION_NOT_INCLUDED":
+        return (
+            "EXCLUDED_DESTINATION"
+            if any(
+                token in reason.lower()
+                for token in (
+                    "intentionally excluded",
+                    "explicitly excluded",
+                    "operator excluded",
+                    "outside the selected scan scope",
+                )
+            )
+            else "LINKED_DESTINATION_UNVERIFIED"
+        )
+    if (
+        status == 400
+        and "filternotfound" in lowered
+    ):
+        return "SCANNER_REQUEST_ERROR"
+    if (
+        status == 422
+        and "managementapirequestfailed" in lowered
+    ):
+        return "PROVIDER_MANAGEMENT_ERROR"
+    if code.upper() in {
+        "APIVERSIONNOTSUPPORTED",
+        "INVALIDRESOURCETYPE",
+        "NOREGISTEREDPROVIDERFOUND",
+        "OPERATIONNOTSUPPORTED",
+        "RESOURCEPROVIDERNOTREGISTERED",
+    }:
+        return "UNSUPPORTED_OR_MISSING"
+    if status == 400:
+        return "BAD_REQUEST_UNCLASSIFIED"
     if status == 401 or any(
         token in lowered for token in ("authenticationrequired", "invalidauthenticationtoken")
     ):
@@ -225,10 +280,14 @@ def _gap_category(
         return "THROTTLED"
     if status is not None and status >= 500:
         return "TRANSIENT"
+    if status == 403 and "graph" in component.lower():
+        return "GRAPH_PERMISSION_OR_SCOPE"
     if any(
         token in lowered
         for token in ("authorizationfailed", "authorization_requestdenied")
     ):
+        if "graph" in component.lower():
+            return "GRAPH_PERMISSION_OR_SCOPE"
         return "AUTHORIZATION_DENIED"
     if status == 403 or code.lower() in {"http_403", "forbidden"}:
         return "FORBIDDEN_AMBIGUOUS"
@@ -248,7 +307,14 @@ def _safe_gap_reason(category: str, code: str) -> str:
         "THROTTLED": "The service throttled the read.",
         "TRANSIENT": "The read was interrupted by a transient network, timeout, or service condition.",
         "PARTIAL_READ": "One or more pages were retained, but the complete result set was not read.",
+        "REQUEST_REJECTED_AMBIGUOUS": "The management API rejected the read, but the safe metadata doesn't establish why or prove a missing grant.",
         "UNSUPPORTED_OR_MISSING": "The provider reported this operation/resource as unsupported or missing.",
+        "EXCLUDED_DESTINATION": "The linked destination was deliberately excluded from the assessed scope; this is not a failed read.",
+        "LINKED_DESTINATION_UNVERIFIED": "The linked destination was not included, but the retained evidence does not establish a deliberate scope exclusion or a completed destination read.",
+        "SCANNER_REQUEST_ERROR": "The scanner request shape was rejected; no permission conclusion follows from this client-side request defect.",
+        "PROVIDER_MANAGEMENT_ERROR": "The provider management API rejected the request; this does not establish an RBAC denial.",
+        "BAD_REQUEST_UNCLASSIFIED": "The provider returned a bad request, but the safe metadata does not establish whether the request, API version, resource shape, or service state was responsible.",
+        "GRAPH_PERMISSION_OR_SCOPE": "Microsoft Graph rejected the read; verify the exact Graph token scope, delegated/application permission, role, license, and tenant context without treating this as Azure RBAC evidence.",
         "UNKNOWN_READ_FAILURE": "The read did not complete and the safe metadata is insufficient to classify why.",
     }[category] + f" Code: {code}."
 

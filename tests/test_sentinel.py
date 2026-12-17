@@ -24,8 +24,35 @@ WORKSPACE_ID = (
 class SentinelTests(unittest.TestCase):
     def setUp(self) -> None:
         self.snapshot = load_fixture(FIXTURE)
+        self._ensure_synthetic_query_provenance()
+
+    def _ensure_synthetic_query_provenance(self) -> None:
+        self.snapshot["sentinel"].setdefault(
+            "ingestion_queried_tables",
+            {},
+        ).setdefault(
+            WORKSPACE_ID,
+            [
+                "AzureActivity",
+                "AzureDiagnostics",
+                "AmlOnlineEndpointTrafficLog",
+            ],
+        )
+
+    @staticmethod
+    def _set_rule_required_data_types(
+        rule,
+        data_types,
+    ) -> None:
+        rule["properties"]["requiredDataConnectors"] = [
+            {"dataTypes": list(data_types)}
+        ]
+        rule["properties"][
+            "requiredDataConnectorsReportedByAlertRule"
+        ] = True
 
     def _find(self, title_fragment: str):
+        self._ensure_synthetic_query_provenance()
         report = evaluate_snapshot(self.snapshot)
         matches = [
             item
@@ -48,15 +75,16 @@ class SentinelTests(unittest.TestCase):
         rule = self.snapshot["sentinel"]["alert_rules"][
             WORKSPACE_ID
         ][0]
-        rule["properties"]["requiredDataConnectors"] = [
-            {
-                "connectorId": "AzureActivity",
-                "dataTypes": ["AzureActivity"],
-            }
-        ]
+        self._set_rule_required_data_types(
+            rule,
+            ["AzureActivity"],
+        )
         self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
             "Operation"
         ] = "Scheduled analytics rule run"
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "ResourceType"
+        ] = "AlertRule"
         self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
             "EventCount"
         ] = 1
@@ -77,6 +105,296 @@ class SentinelTests(unittest.TestCase):
         self.assertEqual(
             "MATCHED",
             finding.evidence[0].data["input_attribution_state"],
+        )
+
+    def test_template_only_input_metadata_is_not_rule_evidence(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rule["properties"]["requiredDataConnectors"] = [
+            {"dataTypes": ["AzureActivity"]}
+        ]
+        rule["properties"].pop(
+            "requiredDataConnectorsReportedByAlertRule",
+            None,
+        )
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "AzureActivity", "EventCount": 8}
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "AlertRule",
+                "ResourceName": rule["name"],
+                "ResourceId": rule["id"],
+                "Operation": "Scheduled analytics rule run",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "InformationalCount": 0,
+                "FailureCount": 0,
+                "UnclassifiedCount": 0,
+            }
+        ]
+
+        finding = self._find("SYNTHETIC Privileged role changes")
+
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(
+            "UNRESOLVED",
+            finding.evidence[0].data[
+                "input_attribution_state"
+            ],
+        )
+        self.assertEqual(
+            ["azureactivity"],
+            finding.evidence[0].data[
+                "unverified_declared_data_types"
+            ],
+        )
+        self.assertFalse(
+            finding.evidence[0].data[
+                "required_data_types_reported_by_alert_rule"
+            ]
+        )
+
+    def test_rule_input_counts_use_strict_aggregate_contract(self) -> None:
+        cases = [
+            (1, ControlStatus.PASS, "MATCHED"),
+            (10**30, ControlStatus.PASS, "MATCHED"),
+            (0, ControlStatus.REVIEW, "NOT_OBSERVED"),
+            (True, ControlStatus.UNKNOWN, "MALFORMED"),
+            ("1", ControlStatus.UNKNOWN, "MALFORMED"),
+            (float("inf"), ControlStatus.UNKNOWN, "MALFORMED"),
+            (1.5, ControlStatus.UNKNOWN, "MALFORMED"),
+            (None, ControlStatus.UNKNOWN, "MALFORMED"),
+        ]
+        for event_count, expected_status, expected_state in cases:
+            with self.subTest(event_count=event_count):
+                self.snapshot = load_fixture(FIXTURE)
+                rule = self.snapshot["sentinel"]["alert_rules"][
+                    WORKSPACE_ID
+                ][0]
+                self._set_rule_required_data_types(
+                    rule,
+                    ["AzureActivity"],
+                )
+                self.snapshot["sentinel"]["ingestion"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "SourceTable": "AzureActivity",
+                        "EventCount": event_count,
+                    }
+                ]
+                self.snapshot["sentinel"]["health"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "ResourceType": "Analytics Rule",
+                        "ResourceName": rule["name"],
+                        "ResourceId": rule["id"],
+                        "Operation": "Scheduled analytics rule run",
+                        "EventCount": 1,
+                        "SuccessCount": 1,
+                        "InformationalCount": 0,
+                        "FailureCount": 0,
+                    }
+                ]
+
+                finding = self._find(
+                    "SYNTHETIC Privileged role changes"
+                )
+
+                self.assertEqual(expected_status, finding.status)
+                self.assertEqual(
+                    expected_state,
+                    finding.evidence[0].data[
+                        "input_attribution_state"
+                    ],
+                )
+
+    def test_unqueried_rule_inputs_are_not_reported_missing_or_quiet(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        self._set_rule_required_data_types(
+            rule,
+            ["AzureActivity"],
+        )
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "AzureActivity", "EventCount": 9}
+        ]
+        self.snapshot["sources"] = [
+            source
+            for source in self.snapshot["sources"]
+            if not (
+                source.get("component")
+                == "Log Analytics Aggregate Ingestion"
+                and source.get("scope") == WORKSPACE_ID
+            )
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Analytics Rule",
+                "ResourceName": rule["name"],
+                "ResourceId": rule["id"],
+                "Operation": "Scheduled analytics rule run",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "InformationalCount": 0,
+                "FailureCount": 0,
+            }
+        ]
+
+        finding = self._find("SYNTHETIC Privileged role changes")
+
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertEqual(
+            "QUERY_NOT_ATTEMPTED",
+            finding.evidence[0].data[
+                "input_attribution_state"
+            ],
+        )
+        self.assertEqual(
+            [],
+            finding.evidence[0].data[
+                "missing_required_data_types"
+            ],
+        )
+        self.assertFalse(
+            finding.evidence[0].data[
+                "ingestion_query_attempted"
+            ]
+        )
+
+    def test_completed_query_does_not_credit_unqueried_required_tables(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        self._set_rule_required_data_types(
+            rule,
+            [
+                "AzureActivity",
+                "SigninLogs",
+                "AmlOnlineEndpointTrafficLog",
+            ],
+        )
+        aml_table = next(
+            table
+            for table in self.snapshot["sentinel"]["tables"][
+                WORKSPACE_ID
+            ]
+            if table["name"] == "AmlOnlineEndpointTrafficLog"
+        )
+        aml_table["properties"]["plan"] = "Basic"
+        self.snapshot["sentinel"]["ingestion_queried_tables"][
+            WORKSPACE_ID
+        ] = ["AzureActivity"]
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "AzureActivity", "EventCount": 2},
+            {"SourceTable": "SigninLogs", "EventCount": 3},
+            {
+                "SourceTable": "AmlOnlineEndpointTrafficLog",
+                "EventCount": 4,
+            },
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "AlertRule",
+                "ResourceName": rule["name"],
+                "ResourceId": rule["id"],
+                "Operation": "Scheduled analytics rule run",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "InformationalCount": 0,
+                "FailureCount": 0,
+                "UnclassifiedCount": 0,
+            }
+        ]
+
+        finding = self._find("SYNTHETIC Privileged role changes")
+
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertEqual(
+            "UNQUERIED",
+            finding.evidence[0].data[
+                "input_attribution_state"
+            ],
+        )
+        self.assertEqual(
+            [
+                "amlonlineendpointtrafficlog",
+                "signinlogs",
+            ],
+            finding.evidence[0].data[
+                "unqueried_required_data_types"
+            ],
+        )
+        self.assertEqual(
+            ["AzureActivity"],
+            [
+                row["SourceTable"]
+                for row in finding.evidence[0].data[
+                    "matching_input_rows"
+                ]
+            ],
+        )
+        self.assertEqual(
+            [],
+            finding.evidence[0].data[
+                "missing_required_data_types"
+            ],
+        )
+
+    def test_completed_query_without_table_provenance_does_not_infer_inventory(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        self._set_rule_required_data_types(
+            rule,
+            ["AzureActivity"],
+        )
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "AzureActivity", "EventCount": 5}
+        ]
+        self.snapshot["sentinel"]["ingestion_queried_tables"][
+            WORKSPACE_ID
+        ] = None
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "AlertRule",
+                "ResourceName": rule["name"],
+                "ResourceId": rule["id"],
+                "Operation": "Scheduled analytics rule run",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "InformationalCount": 0,
+                "FailureCount": 0,
+                "UnclassifiedCount": 0,
+            }
+        ]
+
+        finding = self._find("SYNTHETIC Privileged role changes")
+
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertEqual(
+            "UNQUERIED",
+            finding.evidence[0].data[
+                "input_attribution_state"
+            ],
+        )
+        self.assertEqual(
+            [],
+            finding.evidence[0].data["queried_input_tables"],
+        )
+        self.assertEqual(
+            ["azureactivity"],
+            finding.evidence[0].data[
+                "unqueried_required_data_types"
+            ],
         )
 
     def test_similar_rule_name_and_unrelated_data_do_not_pass(self) -> None:
@@ -132,7 +450,10 @@ class SentinelTests(unittest.TestCase):
     def test_shared_workspace_does_not_credit_wrong_source(self) -> None:
         finding = self._find("Diagnostic route ingestion: search-with-private-endpoint")
         self.assertEqual(ControlStatus.REVIEW, finding.status)
-        self.assertIn("no aggregate row matched this source ID", finding.evidence[0].summary)
+        self.assertIn(
+            "no row matched this exact source and configured category",
+            finding.evidence[0].summary,
+        )
 
     def test_multi_category_route_reports_unverified_categories(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
@@ -171,6 +492,28 @@ class SentinelTests(unittest.TestCase):
             finding.evidence[0].data["route_tables_not_queried"],
         )
 
+    def test_route_expected_table_must_be_in_submitted_query_set(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["sentinel"]["ingestion_queried_tables"][
+            WORKSPACE_ID
+        ] = ["AzureActivity"]
+        finding = self._find(
+            "Diagnostic route ingestion: foundry-private"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertEqual(
+            ["azurediagnostics"],
+            finding.evidence[0].data[
+                "route_tables_not_queried"
+            ],
+        )
+        self.assertEqual(
+            ["azureactivity"],
+            finding.evidence[0].data[
+                "queried_route_tables"
+            ],
+        )
+
     def test_enabled_route_with_no_workspace_data_is_review_not_fail(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
         self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = []
@@ -178,9 +521,232 @@ class SentinelTests(unittest.TestCase):
         self.assertEqual(ControlStatus.REVIEW, finding.status)
         self.assertIn("quiet workload", finding.evidence[0].summary)
 
+    def test_route_requires_positive_finite_event_count(self) -> None:
+        source_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/"
+            "Microsoft.CognitiveServices/accounts/foundry-private"
+        )
+        other_source_id = source_id.replace(
+            "foundry-private",
+            "other-source",
+        )
+        route = {
+            "source_id": source_id,
+            "workspace_id": WORKSPACE_ID,
+            "setting_id": "count-check",
+            "enabled_categories": ["aUdIt"],
+            "enabled_category_groups": [],
+            "destination_status": "INCLUDED",
+        }
+        cases = [
+            (1, ControlStatus.PASS, 0, 0),
+            (0, ControlStatus.REVIEW, 1, 0),
+            (None, ControlStatus.UNKNOWN, 0, 1),
+            (-1, ControlStatus.UNKNOWN, 0, 1),
+            (True, ControlStatus.UNKNOWN, 0, 1),
+            ("1", ControlStatus.UNKNOWN, 0, 1),
+            (1.5, ControlStatus.UNKNOWN, 0, 1),
+            (float("inf"), ControlStatus.UNKNOWN, 0, 1),
+            (float("nan"), ControlStatus.UNKNOWN, 0, 1),
+        ]
+        for count, expected_status, zero_count, malformed_count in cases:
+            with self.subTest(count=count):
+                self.snapshot = load_fixture(FIXTURE)
+                self.snapshot["sentinel"]["routes"] = [route]
+                self.snapshot["sentinel"]["ingestion"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "SourceTable": "AzureDiagnostics",
+                        "SourceResourceId": source_id,
+                        "EventCategory": "AUDIT",
+                        "EventCount": count,
+                    },
+                    {
+                        "SourceTable": "AzureDiagnostics",
+                        "SourceResourceId": other_source_id,
+                        "EventCategory": "Audit",
+                        "EventCount": 7,
+                    },
+                ]
+                self.snapshot["sentinel"][
+                    "ingestion_skipped_tables"
+                ][WORKSPACE_ID] = []
+
+                finding = self._find(
+                    "Diagnostic route ingestion: foundry-private"
+                )
+                evidence = finding.evidence[0].data
+
+                self.assertEqual(expected_status, finding.status)
+                self.assertEqual(
+                    zero_count,
+                    len(evidence["zero_count_rows"]),
+                )
+                self.assertEqual(
+                    malformed_count,
+                    len(evidence["malformed_count_rows"]),
+                )
+                self.assertEqual(
+                    1
+                    + (
+                        1
+                        if count == 1 and count is not True
+                        else 0
+                    ),
+                    evidence["workspace_valid_positive_row_count"],
+                )
+
+    def test_disjoint_routes_verify_independently_but_overlaps_do_not(self) -> None:
+        source_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/"
+            "Microsoft.CognitiveServices/accounts/foundry-private"
+        )
+        base_routes = [
+            {
+                "source_id": source_id,
+                "workspace_id": WORKSPACE_ID,
+                "setting_id": "audit-setting",
+                "enabled_categories": ["Audit"],
+                "enabled_category_groups": [],
+                "destination_status": "INCLUDED",
+            },
+            {
+                "source_id": source_id,
+                "workspace_id": WORKSPACE_ID,
+                "setting_id": "trace-setting",
+                "enabled_categories": ["tRaCe"],
+                "enabled_category_groups": [],
+                "destination_status": "INCLUDED",
+            },
+        ]
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["sentinel"]["routes"] = base_routes
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {
+                "SourceTable": "AzureDiagnostics",
+                "SourceResourceId": source_id,
+                "EventCategory": "AUDIT",
+                "EventCount": 2,
+            },
+            {
+                "SourceTable": "AzureDiagnostics",
+                "SourceResourceId": source_id,
+                "EventCategory": "trace",
+                "EventCount": 3,
+            },
+        ]
+        self.snapshot["sentinel"]["ingestion_skipped_tables"][
+            WORKSPACE_ID
+        ] = []
+
+        report = evaluate_snapshot(self.snapshot)
+        disjoint = [
+            finding
+            for finding in report.findings
+            if finding.control == "Sentinel ingestion"
+            and finding.resource_id == source_id
+        ]
+        self.assertEqual(2, len(disjoint))
+        self.assertEqual(
+            {ControlStatus.PASS},
+            {finding.status for finding in disjoint},
+        )
+        self.assertEqual(
+            {0},
+            {
+                finding.evidence[0].data[
+                    "overlapping_route_count"
+                ]
+                for finding in disjoint
+            },
+        )
+
+        self.snapshot["sentinel"]["routes"][1][
+            "enabled_categories"
+        ] = ["audit"]
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID][0]
+        ]
+        report = evaluate_snapshot(self.snapshot)
+        overlapping = [
+            finding
+            for finding in report.findings
+            if finding.control == "Sentinel ingestion"
+            and finding.resource_id == source_id
+        ]
+        self.assertEqual(2, len(overlapping))
+        self.assertEqual(
+            {ControlStatus.REVIEW},
+            {finding.status for finding in overlapping},
+        )
+        self.assertEqual(
+            {1},
+            {
+                finding.evidence[0].data[
+                    "overlapping_route_count"
+                ]
+                for finding in overlapping
+            },
+        )
+
+    def test_category_group_route_never_claims_per_route_delivery(self) -> None:
+        source_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/"
+            "Microsoft.CognitiveServices/accounts/foundry-private"
+        )
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["sentinel"]["routes"] = [
+            {
+                "source_id": source_id,
+                "workspace_id": WORKSPACE_ID,
+                "setting_id": "all-logs",
+                "enabled_categories": [],
+                "enabled_category_groups": ["allLogs"],
+                "destination_status": "INCLUDED",
+            }
+        ]
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {
+                "SourceTable": "AzureDiagnostics",
+                "SourceResourceId": source_id,
+                "EventCategory": "Audit",
+                "EventCount": 4,
+            }
+        ]
+        self.snapshot["sentinel"]["ingestion_skipped_tables"][
+            WORKSPACE_ID
+        ] = []
+
+        finding = self._find(
+            "Diagnostic route ingestion: foundry-private"
+        )
+
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertTrue(
+            finding.evidence[0].data[
+                "route_attribution_ambiguous"
+            ]
+        )
+        self.assertFalse(
+            finding.evidence[0].data["exact_category_evidence"]
+        )
+
     def test_unattempted_workspace_query_is_unknown_not_zero(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
         self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = None
+        self.snapshot["sources"] = [
+            source
+            for source in self.snapshot["sources"]
+            if not (
+                source.get("component")
+                == "Log Analytics Aggregate Ingestion"
+                and source.get("scope") == WORKSPACE_ID
+            )
+        ]
         self.snapshot["coverage_gaps"].append(
             {
                 "component": "Log Analytics Aggregate Ingestion",
@@ -193,6 +759,13 @@ class SentinelTests(unittest.TestCase):
         finding = self._find("Diagnostic route ingestion: foundry-private")
         self.assertEqual(ControlStatus.UNKNOWN, finding.status)
         self.assertIsNone(finding.evidence[0].data["matching_rows"])
+        self.assertEqual(
+            "NOT_ATTEMPTED",
+            finding.evidence[0].data["query_state"],
+        )
+        self.assertFalse(
+            finding.evidence[0].data["query_attempted"]
+        )
 
     def test_missing_sentinel_health_is_unknown_not_healthy_or_broken(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
@@ -215,6 +788,207 @@ class SentinelTests(unittest.TestCase):
         rule = self._find("SYNTHETIC Privileged role changes")
         self.assertEqual(ControlStatus.UNKNOWN, connector.status)
         self.assertEqual(ControlStatus.UNKNOWN, rule.status)
+
+    def test_health_success_requires_completed_query_but_failure_survives(self) -> None:
+        connector_id = (
+            f"{WORKSPACE_ID}/providers/"
+            "Microsoft.SecurityInsights/dataConnectors/exact"
+        )
+        query_states = [
+            ("NOT_ATTEMPTED", None, None),
+            ("FAILED", "AuthorizationFailed", 0),
+            ("PARTIAL", "PartialError", 2),
+        ]
+        for expected_state, error_code, item_count in query_states:
+            with self.subTest(expected_state=expected_state):
+                self.snapshot = load_fixture(FIXTURE)
+                rule = self.snapshot["sentinel"]["alert_rules"][
+                    WORKSPACE_ID
+                ][0]
+                self._set_rule_required_data_types(
+                    rule,
+                    ["AzureActivity"],
+                )
+                self.snapshot["sentinel"]["ingestion"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "SourceTable": "AzureActivity",
+                        "EventCount": 1,
+                    }
+                ]
+                self.snapshot["sentinel"]["data_connectors"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "id": connector_id,
+                        "name": "exact",
+                        "kind": "AzureActivity",
+                    }
+                ]
+                self.snapshot["sentinel"]["health"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "ResourceType": "DataConnector",
+                        "ResourceName": "exact",
+                        "ResourceId": connector_id,
+                        "Operation": "Data fetch status change",
+                        "EventCount": 1,
+                        "SuccessCount": 1,
+                        "InformationalCount": 0,
+                        "FailureCount": 0,
+                        "UnclassifiedCount": 0,
+                    },
+                    {
+                        "ResourceType": "AlertRule",
+                        "ResourceName": rule["name"],
+                        "ResourceId": rule["id"],
+                        "Operation": "Scheduled analytics rule run",
+                        "EventCount": 1,
+                        "SuccessCount": 1,
+                        "InformationalCount": 0,
+                        "FailureCount": 0,
+                        "UnclassifiedCount": 0,
+                    },
+                ]
+                health_sources = [
+                    source
+                    for source in self.snapshot["sources"]
+                    if not (
+                        source.get("component")
+                        == "Microsoft Sentinel Health"
+                        and source.get("scope") == WORKSPACE_ID
+                    )
+                ]
+                if expected_state != "NOT_ATTEMPTED":
+                    health_sources.append(
+                        {
+                            "component": "Microsoft Sentinel Health",
+                            "scope": WORKSPACE_ID,
+                            "method": "POST",
+                            "url": "https://api.loganalytics.io/query",
+                            "collected_at": "2026-12-17T00:00:00Z",
+                            "complete": False,
+                            "item_count": item_count,
+                            "page_count": 1,
+                            "error": error_code,
+                        }
+                    )
+                    self.snapshot["coverage_gaps"].append(
+                        {
+                            "component": "Microsoft Sentinel Health",
+                            "scope": WORKSPACE_ID,
+                            "reason": error_code,
+                            "error_code": error_code,
+                            "status": "UNKNOWN",
+                        }
+                    )
+                self.snapshot["sources"] = health_sources
+
+                connector = self._find(
+                    "Sentinel connector configuration and health"
+                )
+                rule_finding = self._find(
+                    "SYNTHETIC Privileged role changes"
+                )
+
+                self.assertEqual(
+                    ControlStatus.UNKNOWN,
+                    connector.status,
+                )
+                self.assertEqual(
+                    ControlStatus.UNKNOWN,
+                    rule_finding.status,
+                )
+                self.assertEqual(
+                    expected_state,
+                    connector.evidence[0].data[
+                        "health_query_state"
+                    ],
+                )
+                self.assertEqual(
+                    expected_state,
+                    rule_finding.evidence[0].data[
+                        "health_query_state"
+                    ],
+                )
+
+        self.snapshot = load_fixture(FIXTURE)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        self._set_rule_required_data_types(
+            rule,
+            ["AzureActivity"],
+        )
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "AzureActivity", "EventCount": 1}
+        ]
+        self.snapshot["sentinel"]["data_connectors"][
+            WORKSPACE_ID
+        ] = [
+            {
+                "id": connector_id,
+                "name": "exact",
+                "kind": "AzureActivity",
+            }
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "DataConnector",
+                "ResourceName": "exact",
+                "ResourceId": connector_id,
+                "Operation": "Data fetch status change",
+                "Status": "Failure",
+                "EventCount": 1,
+                "SuccessCount": 0,
+                "InformationalCount": 0,
+                "FailureCount": 1,
+                "UnclassifiedCount": 0,
+            },
+            {
+                "ResourceType": "AlertRule",
+                "ResourceName": rule["name"],
+                "ResourceId": rule["id"],
+                "Operation": "Scheduled analytics rule run",
+                "Status": "Failure",
+                "EventCount": 1,
+                "SuccessCount": 0,
+                "InformationalCount": 0,
+                "FailureCount": 1,
+                "UnclassifiedCount": 0,
+            },
+        ]
+        self.snapshot["sources"] = [
+            source
+            for source in self.snapshot["sources"]
+            if not (
+                source.get("component")
+                == "Microsoft Sentinel Health"
+                and source.get("scope") == WORKSPACE_ID
+            )
+        ]
+
+        connector = self._find(
+            "Sentinel connector configuration and health"
+        )
+        rule_finding = self._find(
+            "SYNTHETIC Privileged role changes"
+        )
+
+        self.assertEqual(ControlStatus.FAIL, connector.status)
+        self.assertEqual(ControlStatus.FAIL, rule_finding.status)
+        self.assertTrue(
+            connector.evidence[0].data[
+                "retained_failure_without_completed_query"
+            ]
+        )
+        self.assertTrue(
+            rule_finding.evidence[0].data[
+                "retained_failure_without_completed_query"
+            ]
+        )
 
     def test_connector_health_requires_exact_connector_identity(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
@@ -239,6 +1013,7 @@ class SentinelTests(unittest.TestCase):
                 "Operation": "Data fetch status change",
                 "EventCount": 1,
                 "SuccessCount": 1,
+                "InformationalCount": 0,
                 "FailureCount": 0,
             }
         ]
@@ -252,10 +1027,254 @@ class SentinelTests(unittest.TestCase):
         self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
             "ResourceId"
         ] = connector_id
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "ResourceType"
+        ] = "DataConnector"
         finding = self._find(
             "Sentinel connector configuration and health"
         )
         self.assertEqual(ControlStatus.PASS, finding.status)
+
+    def test_invalid_health_counts_are_unknown_but_failures_survive(self) -> None:
+        connector_id = (
+            f"{WORKSPACE_ID}/providers/"
+            "Microsoft.SecurityInsights/dataConnectors/exact"
+        )
+        invalid_rows = [
+            {
+                "EventCount": 1,
+                "SuccessCount": True,
+                "InformationalCount": 0,
+                "FailureCount": 0,
+            },
+            {
+                "EventCount": 1,
+                "SuccessCount": "1",
+                "InformationalCount": 0,
+                "FailureCount": 0,
+            },
+            {
+                "EventCount": 1,
+                "SuccessCount": float("inf"),
+                "InformationalCount": 0,
+                "FailureCount": 0,
+            },
+            {
+                "EventCount": 1,
+                "InformationalCount": 0,
+                "FailureCount": 0,
+            },
+            {
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "InformationalCount": 1,
+                "FailureCount": 0,
+            },
+        ]
+        for counts in invalid_rows:
+            with self.subTest(counts=counts):
+                self.snapshot = load_fixture(FIXTURE)
+                self.snapshot["sentinel"]["data_connectors"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "id": connector_id,
+                        "name": "exact",
+                        "kind": "AzureActivity",
+                    }
+                ]
+                self.snapshot["sentinel"]["health"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "ResourceType": "Data Connector",
+                        "ResourceName": "exact",
+                        "ResourceId": connector_id,
+                        "Operation": "Data fetch status change",
+                        **counts,
+                    }
+                ]
+
+                finding = self._find(
+                    "Sentinel connector configuration and health"
+                )
+
+                self.assertEqual(
+                    ControlStatus.UNKNOWN,
+                    finding.status,
+                )
+                self.assertEqual(
+                    1,
+                    len(
+                        finding.evidence[0].data[
+                            "invalid_health_rows"
+                        ]
+                    ),
+                )
+
+        for failure_row in (
+            {
+                "EventCount": float("inf"),
+                "SuccessCount": "invalid",
+                "FailureCount": 1,
+            },
+            {
+                "Status": "Failure",
+                "EventCount": "invalid",
+                "SuccessCount": True,
+                "FailureCount": False,
+            },
+        ):
+            with self.subTest(failure_row=failure_row):
+                self.snapshot = load_fixture(FIXTURE)
+                self.snapshot["sentinel"]["data_connectors"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "id": connector_id,
+                        "name": "exact",
+                        "kind": "AzureActivity",
+                    }
+                ]
+                self.snapshot["sentinel"]["health"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "ResourceType": "Data Connector",
+                        "ResourceName": "exact",
+                        "ResourceId": connector_id,
+                        "Operation": "Data fetch status change",
+                        **failure_row,
+                    }
+                ]
+
+                finding = self._find(
+                    "Sentinel connector configuration and health"
+                )
+
+                self.assertEqual(ControlStatus.FAIL, finding.status)
+                self.assertGreater(
+                    finding.evidence[0].data[
+                        "health_failure_count"
+                    ],
+                    0,
+                )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["sentinel"]["data_connectors"][
+            WORKSPACE_ID
+        ] = [
+            {
+                "id": connector_id,
+                "name": "exact",
+                "kind": "AzureActivity",
+            }
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            "malformed",
+            {
+                "ResourceType": "Data connector",
+                "ResourceName": "exact",
+                "ResourceId": connector_id,
+                "Operation": "Data fetch status change",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "InformationalCount": 0,
+                "FailureCount": 0,
+                "UnclassifiedCount": 0,
+            },
+        ]
+        malformed = self._find(
+            "Sentinel connector configuration and health"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, malformed.status)
+        self.assertEqual(
+            1,
+            malformed.evidence[0].data[
+                "malformed_health_record_count"
+            ],
+        )
+
+    def test_warning_partial_success_and_blank_health_are_inconclusive(self) -> None:
+        connector_id = (
+            f"{WORKSPACE_ID}/providers/"
+            "Microsoft.SecurityInsights/dataConnectors/exact"
+        )
+        for status in ("Warning", "Partial Success", ""):
+            with self.subTest(status=status):
+                self.snapshot = load_fixture(FIXTURE)
+                self.snapshot["sentinel"]["data_connectors"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "id": connector_id,
+                        "name": "exact",
+                        "kind": "AzureActivity",
+                    }
+                ]
+                self.snapshot["sentinel"]["health"][
+                    WORKSPACE_ID
+                ] = [
+                    {
+                        "ResourceType": "Data connector",
+                        "ResourceName": "exact",
+                        "ResourceId": connector_id,
+                        "Operation": "Data fetch status change",
+                        "Status": status,
+                        "EventCount": 1,
+                        "SuccessCount": 0,
+                        "InformationalCount": 0,
+                        "FailureCount": 0,
+                        "UnclassifiedCount": 1,
+                    }
+                ]
+
+                finding = self._find(
+                    "Sentinel connector configuration and health"
+                )
+
+                self.assertEqual(ControlStatus.REVIEW, finding.status)
+                self.assertEqual(
+                    0,
+                    finding.evidence[0].data[
+                        "health_failure_count"
+                    ],
+                )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["sentinel"]["data_connectors"][
+            WORKSPACE_ID
+        ] = [
+            {
+                "id": connector_id,
+                "name": "exact",
+                "kind": "AzureActivity",
+            }
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Data connector",
+                "ResourceName": "exact",
+                "ResourceId": connector_id,
+                "Operation": "Data fetch status change",
+                "Status": "Warning",
+                "EventCount": 1,
+                "SuccessCount": 0,
+                "InformationalCount": 0,
+                "FailureCount": 1,
+                "UnclassifiedCount": 0,
+            }
+        ]
+        contradictory = self._find(
+            "Sentinel connector configuration and health"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, contradictory.status)
+        self.assertEqual(
+            0,
+            contradictory.evidence[0].data[
+                "health_failure_count"
+            ],
+        )
 
     def test_conflicting_health_id_cannot_fallback_to_same_name(
         self,
@@ -264,11 +1283,12 @@ class SentinelTests(unittest.TestCase):
         rule = self.snapshot["sentinel"]["alert_rules"][
             WORKSPACE_ID
         ][0]
-        rule["properties"]["requiredDataConnectors"] = [
-            {"dataTypes": ["AzureActivity"]}
-        ]
+        self._set_rule_required_data_types(
+            rule,
+            ["AzureActivity"],
+        )
         self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID].append(
-            {"SourceTable": "AzureActivity"}
+            {"SourceTable": "AzureActivity", "EventCount": 1}
         )
         self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
             {
@@ -281,6 +1301,7 @@ class SentinelTests(unittest.TestCase):
                 "Operation": "Scheduled analytics rule run",
                 "EventCount": 1,
                 "SuccessCount": 1,
+                "InformationalCount": 0,
                 "FailureCount": 0,
             }
         ]
@@ -308,9 +1329,10 @@ class SentinelTests(unittest.TestCase):
             )
             rule["name"] = suffix
             rule["properties"]["displayName"] = "Duplicate display"
-            rule["properties"]["requiredDataConnectors"] = [
-                {"dataTypes": ["AzureActivity"]}
-            ]
+            self._set_rule_required_data_types(
+                rule,
+                ["AzureActivity"],
+            )
             rules.append(rule)
         self.snapshot["sentinel"]["alert_rules"][
             WORKSPACE_ID
@@ -326,6 +1348,7 @@ class SentinelTests(unittest.TestCase):
                 "Status": "Success",
                 "EventCount": 1,
                 "SuccessCount": 1,
+                "InformationalCount": 0,
                 "FailureCount": 0,
             }
         ]
@@ -352,9 +1375,10 @@ class SentinelTests(unittest.TestCase):
         rule = self.snapshot["sentinel"]["alert_rules"][
             WORKSPACE_ID
         ][0]
-        rule["properties"]["requiredDataConnectors"] = [
-            {"dataTypes": ["AzureActivity"]}
-        ]
+        self._set_rule_required_data_types(
+            rule,
+            ["AzureActivity"],
+        )
         self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
             {"SourceTable": "AzureActivity", "EventCount": 1}
         ]
@@ -367,6 +1391,7 @@ class SentinelTests(unittest.TestCase):
                 "Status": "Success",
                 "EventCount": 1,
                 "SuccessCount": 1,
+                "InformationalCount": 0,
                 "FailureCount": 0,
             }
         ]
@@ -416,9 +1441,10 @@ class SentinelTests(unittest.TestCase):
         rule = self.snapshot["sentinel"]["alert_rules"][
             WORKSPACE_ID
         ][0]
-        rule["properties"]["requiredDataConnectors"] = [
-            {"dataTypes": ["AzureActivity", "SecurityEvent"]}
-        ]
+        self._set_rule_required_data_types(
+            rule,
+            ["AzureActivity", "SecurityEvent"],
+        )
         self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
             {"SourceTable": "AzureActivity", "EventCount": 1}
         ]
@@ -431,15 +1457,22 @@ class SentinelTests(unittest.TestCase):
                 "Status": "Success",
                 "EventCount": 1,
                 "SuccessCount": 1,
+                "InformationalCount": 0,
                 "FailureCount": 0,
             }
         ]
         finding = self._find("SYNTHETIC Privileged role changes")
-        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertEqual(
+            [],
+            finding.evidence[0].data[
+                "missing_required_data_types"
+            ],
+        )
         self.assertEqual(
             ["securityevent"],
             finding.evidence[0].data[
-                "missing_required_data_types"
+                "unqueried_required_data_types"
             ],
         )
 
@@ -483,11 +1516,12 @@ class SentinelTests(unittest.TestCase):
         ][0]
         rule["properties"]["queryFrequency"] = "PT5M"
         rule["properties"]["queryPeriod"] = "PT7M"
-        rule["properties"]["requiredDataConnectors"] = [
-            {"dataTypes": ["AzureActivity"]}
-        ]
+        self._set_rule_required_data_types(
+            rule,
+            ["AzureActivity"],
+        )
         self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID].append(
-            {"SourceTable": "AzureActivity"}
+            {"SourceTable": "AzureActivity", "EventCount": 1}
         )
         self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
             "Operation"
@@ -495,6 +1529,15 @@ class SentinelTests(unittest.TestCase):
         self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
             "SuccessCount"
         ] = 1
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "EventCount"
+        ] = 1
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "InformationalCount"
+        ] = 0
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "FailureCount"
+        ] = 0
         finding = self._find("SYNTHETIC Privileged role changes")
         self.assertEqual(ControlStatus.REVIEW, finding.status)
 
@@ -538,9 +1581,10 @@ class SentinelTests(unittest.TestCase):
         rule = self.snapshot["sentinel"]["alert_rules"][
             WORKSPACE_ID
         ][0]
-        rule["properties"]["requiredDataConnectors"] = [
-            {"dataTypes": ["AzureActivity"]}
-        ]
+        self._set_rule_required_data_types(
+            rule,
+            ["AzureActivity"],
+        )
         self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
             {"SourceTable": "AzureActivity", "EventCount": 0}
         ]
@@ -585,9 +1629,60 @@ class SentinelTests(unittest.TestCase):
         finding = self._find("Diagnostic route ingestion: foundry-private")
         self.assertEqual(ControlStatus.UNKNOWN, finding.status)
         self.assertTrue(finding.evidence[0].data["query_partial"])
+        self.assertTrue(
+            finding.evidence[0].data["query_attempted"]
+        )
+        self.assertFalse(
+            finding.evidence[0].data["query_completed"]
+        )
+        self.assertEqual(
+            "PARTIAL",
+            finding.evidence[0].data["query_state"],
+        )
+        self.assertTrue(
+            finding.evidence[0].data["matching_rows"]
+        )
         rule = self._find("SYNTHETIC Privileged role changes")
         self.assertEqual(ControlStatus.UNKNOWN, rule.status)
         self.assertTrue(rule.evidence[0].data["ingestion_query_partial"])
+
+    def test_failed_log_query_is_attempted_but_not_completed(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = None
+        for source in self.snapshot["sources"]:
+            if (
+                source.get("component")
+                == "Log Analytics Aggregate Ingestion"
+                and source.get("scope") == WORKSPACE_ID
+            ):
+                source["complete"] = False
+                source["item_count"] = 0
+                source["error"] = "AuthorizationFailed"
+        self.snapshot["coverage_gaps"].append(
+            {
+                "component": "Log Analytics Aggregate Ingestion",
+                "scope": WORKSPACE_ID,
+                "reason": "The query request failed.",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+
+        finding = self._find(
+            "Diagnostic route ingestion: foundry-private"
+        )
+
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertEqual(
+            "FAILED",
+            finding.evidence[0].data["query_state"],
+        )
+        self.assertTrue(
+            finding.evidence[0].data["query_attempted"]
+        )
+        self.assertFalse(
+            finding.evidence[0].data["query_completed"]
+        )
 
     def test_inaccessible_central_workspace_is_unknown(self) -> None:
         finding = self._find("Configured diagnostic workspace was not assessed")
@@ -694,6 +1789,136 @@ class SentinelTests(unittest.TestCase):
             finding.evidence[0].data["tables_below_advisory_total_retention"],
         )
 
+    def test_documented_90_day_defaults_do_not_create_false_conflicts(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        documented_defaults = {
+            "AzureActivity",
+            "AppDependencies",
+            "AppRequests",
+            "AppTraces",
+            "AppExceptions",
+            "AppEvents",
+            "AppGenAIContent",
+        }
+        for table in self.snapshot["sentinel"]["tables"][WORKSPACE_ID]:
+            if table["name"] not in documented_defaults:
+                continue
+            properties = table["properties"]
+            properties.update(
+                {
+                    "plan": "Analytics",
+                    "retentionInDays": 90,
+                    "totalRetentionInDays": 90,
+                    "retentionInDaysAsDefault": True,
+                    "totalRetentionInDaysAsDefault": True,
+                    "archiveRetentionInDays": 0,
+                }
+            )
+
+        second_workspace = WORKSPACE_ID.replace(
+            "/workspaces/security",
+            "/workspaces/security-secondary",
+        )
+        second_metadata = copy.deepcopy(
+            self.snapshot["sentinel"]["workspaces"][WORKSPACE_ID]
+        )
+        second_metadata["id"] = second_workspace
+        second_metadata["name"] = "security-secondary"
+        self.snapshot["sentinel"]["workspaces"][
+            second_workspace
+        ] = second_metadata
+        self.snapshot["sentinel"]["tables"][second_workspace] = (
+            copy.deepcopy(
+                self.snapshot["sentinel"]["tables"][WORKSPACE_ID]
+            )
+        )
+        for key, value in {
+            "onboarding": [],
+            "data_connectors": [],
+            "alert_rules": [],
+            "ingestion": [],
+            "entra_ingestion": [],
+            "app_insights_ingestion": [],
+            "ingestion_skipped_tables": [],
+            "health": [],
+            "data_exports": [],
+            "export_metrics": {},
+        }.items():
+            self.snapshot["sentinel"][key][second_workspace] = value
+
+        report = evaluate_snapshot(self.snapshot)
+        findings = {
+            finding.resource_id: finding
+            for finding in report.findings
+            if finding.control == "Sentinel retention"
+            and finding.resource_id
+            in {WORKSPACE_ID, second_workspace}
+        }
+        self.assertEqual(
+            {WORKSPACE_ID, second_workspace},
+            set(findings),
+        )
+        for workspace_id, finding in findings.items():
+            with self.subTest(workspace_id=workspace_id):
+                self.assertEqual(ControlStatus.REVIEW, finding.status)
+                by_name = {
+                    item["name"]: item
+                    for item in finding.evidence[0].data[
+                        "table_retention"
+                    ]
+                }
+                for table_name in documented_defaults.intersection(
+                    by_name
+                ):
+                    self.assertEqual(
+                        [],
+                        by_name[table_name]["retention_conflicts"],
+                    )
+                    self.assertEqual(
+                        90,
+                        by_name[table_name][
+                            "documented_service_default_floor_days"
+                        ],
+                    )
+                self.assertIn(
+                    "AuditLogs",
+                    finding.evidence[0].data[
+                        "tables_below_advisory_total_retention"
+                    ],
+                )
+
+    def test_non_documented_default_retention_conflict_remains_unknown(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        audit_logs = next(
+            item
+            for item in self.snapshot["sentinel"]["tables"][
+                WORKSPACE_ID
+            ]
+            if item["name"] == "AuditLogs"
+        )
+        audit_logs["properties"].update(
+            {
+                "plan": "Analytics",
+                "retentionInDays": 90,
+                "totalRetentionInDays": 90,
+                "retentionInDaysAsDefault": True,
+                "totalRetentionInDaysAsDefault": True,
+                "archiveRetentionInDays": 0,
+            }
+        )
+
+        finding = self._find("Security table plan and retention")
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        table = next(
+            item
+            for item in finding.evidence[0].data["table_retention"]
+            if item["name"] == "AuditLogs"
+        )
+        self.assertIn(
+            "retentionInDaysAsDefault conflicts with the documented inherited effective retention",
+            table["retention_conflicts"],
+        )
+
     def test_synthetic_table_plans_use_supported_examples(self) -> None:
         plans = {
             table["name"]: table["properties"]["plan"]
@@ -797,7 +2022,13 @@ class SentinelTests(unittest.TestCase):
                 ]
             ],
         )
-        self.assertEqual(ControlStatus.PASS, research.status)
+        self.assertEqual(ControlStatus.REVIEW, research.status)
+        self.assertEqual(
+            ["audit"],
+            research.evidence[0].data[
+                "unresolved_category_groups"
+            ],
+        )
 
     def test_foundry_audit_requires_destination_on_the_same_setting(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
@@ -980,11 +2211,17 @@ class SentinelTests(unittest.TestCase):
         self.assertEqual(ControlStatus.UNKNOWN, finding.status)
         self.assertTrue(finding.evidence[0].data["settings_partial"])
 
-    def test_partial_subscription_category_inventory_is_unknown(self) -> None:
+    def test_subscription_category_lookup_gap_does_not_mask_export(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
         subscription_scope = (
             "/subscriptions/11111111-1111-1111-1111-111111111111"
         )
+        self.snapshot["monitor"]["diagnostic_settings"][
+            subscription_scope
+        ][0]["properties"]["logs"] = [
+            {"category": "aDmInIsTrAtIvE", "enabled": True},
+            {"category": "SECURITY", "enabled": True},
+        ]
         self.snapshot["coverage_gaps"].append(
             {
                 "component": "Subscription Diagnostic Settings Categories",
@@ -997,10 +2234,72 @@ class SentinelTests(unittest.TestCase):
         finding = self._find(
             "Activity Log export: SYNTHETIC-AI-Production"
         )
-        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
-        self.assertTrue(
-            finding.evidence[0].data["categories_partial"]
+        self.assertEqual(ControlStatus.PASS, finding.status)
+        self.assertFalse(
+            finding.evidence[0].data["runtime_category_inventory_required"]
         )
+        self.assertFalse(finding.evidence[0].data["delivery_proven"])
+
+    def test_malformed_subscription_diagnostic_records_are_unknown(self) -> None:
+        subscription_scope = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111"
+        )
+        cases = [
+            {
+                "workspaceId": "not-an-arm-resource-id",
+                "logs": [
+                    {
+                        "category": "Administrative",
+                        "enabled": True,
+                    }
+                ],
+            },
+            {
+                "workspaceId": WORKSPACE_ID,
+                "logs": [
+                    "malformed",
+                    {
+                        "category": "Administrative",
+                        "enabled": True,
+                    },
+                ],
+            },
+        ]
+        for properties in cases:
+            with self.subTest(properties=properties):
+                self.snapshot = load_fixture(FIXTURE)
+                self.snapshot["monitor"]["diagnostic_settings"][
+                    subscription_scope
+                ] = [
+                    {
+                        "id": "malformed-setting",
+                        "properties": properties,
+                    }
+                ]
+
+                finding = self._find(
+                    "Activity Log export: SYNTHETIC-AI-Production"
+                )
+
+                self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+                if (
+                    properties["workspaceId"]
+                    == "not-an-arm-resource-id"
+                ):
+                    self.assertEqual(
+                        [],
+                        _enabled_log_destinations(
+                            self.snapshot["monitor"][
+                                "diagnostic_settings"
+                            ][subscription_scope]
+                        ),
+                    )
+                else:
+                    self.assertTrue(
+                        finding.evidence[0].data[
+                            "administrative_export_destinations"
+                        ]
+                    )
 
     def test_entra_routing_and_exact_tenant_ingestion_are_separate_from_graph(self) -> None:
         routing = self._find(
@@ -1019,6 +2318,111 @@ class SentinelTests(unittest.TestCase):
             ingestion.evidence[0].data[
                 "workspace_tenant_id_filter_used"
             ]
+        )
+
+    def test_entra_complete_empty_settings_fail_routing_without_query_claim(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["monitor"]["entra_diagnostic_settings"] = []
+        self.snapshot["monitor"]["entra_diagnostic_categories"] = None
+        self.snapshot["monitor"]["entra_routes"] = []
+        self.snapshot["coverage_gaps"].append(
+            {
+                "component": "Microsoft Entra Diagnostic Categories",
+                "scope": "/tenants/00000000-0000-0000-0000-000000000001",
+                "reason": "HTTP 400 ResourceTypeNotSupported",
+                "error_code": "ResourceTypeNotSupported",
+                "status": "UNKNOWN",
+            }
+        )
+
+        routing = self._find(
+            "Microsoft Entra audit and workload sign-in routing"
+        )
+        ingestion = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+
+        self.assertEqual(ControlStatus.FAIL, routing.status)
+        self.assertEqual(
+            {
+                "AuditLogs",
+                "SignInLogs",
+                "NonInteractiveUserSignInLogs",
+                "ServicePrincipalSignInLogs",
+                "ManagedIdentitySignInLogs",
+            },
+            set(routing.evidence[0].data["missing_categories"]),
+        )
+        self.assertEqual(
+            ControlStatus.NOT_APPLICABLE,
+            ingestion.status,
+        )
+        self.assertFalse(
+            ingestion.evidence[0].data["aggregate_query_executed"]
+        )
+        self.assertFalse(
+            ingestion.evidence[0].data[
+                "aad_tenant_id_filter_planned"
+            ]
+        )
+        self.assertFalse(
+            ingestion.evidence[0].data["aad_tenant_id_filter_used"]
+        )
+        self.assertIsNone(
+            ingestion.evidence[0].data["matching_rows"]
+        )
+        self.assertIn(
+            "No applicable Entra aggregate query was attempted",
+            ingestion.evidence[0].summary,
+        )
+
+    def test_entra_failed_query_retains_attempted_filter_evidence(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["sentinel"]["entra_ingestion"][
+            WORKSPACE_ID
+        ] = None
+        for source in self.snapshot["sources"]:
+            if (
+                source.get("component")
+                == "Microsoft Entra Aggregate Ingestion"
+                and source.get("scope") == WORKSPACE_ID
+            ):
+                source["complete"] = False
+                source["item_count"] = 0
+                source["error"] = "AuthorizationFailed"
+        self.snapshot["coverage_gaps"].append(
+            {
+                "component": "Microsoft Entra Aggregate Ingestion",
+                "scope": WORKSPACE_ID,
+                "reason": "The query request failed.",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+
+        finding = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertTrue(
+            finding.evidence[0].data[
+                "aggregate_query_attempted"
+            ]
+        )
+        self.assertFalse(
+            finding.evidence[0].data[
+                "aggregate_query_completed"
+            ]
+        )
+        self.assertTrue(
+            finding.evidence[0].data[
+                "aad_tenant_id_filter_used"
+            ]
+        )
+        self.assertIn(
+            "attempted but did not complete",
+            finding.evidence[0].summary,
         )
 
     def test_entra_disabled_partial_and_wrong_source_stay_explicit(self) -> None:
@@ -1108,7 +2512,19 @@ class SentinelTests(unittest.TestCase):
         no_routes = self._find(
             "Microsoft Entra source-specific aggregate ingestion"
         )
-        self.assertEqual(ControlStatus.UNKNOWN, no_routes.status)
+        self.assertEqual(
+            ControlStatus.NOT_APPLICABLE,
+            no_routes.status,
+        )
+        self.assertFalse(
+            no_routes.evidence[0].data["aggregate_query_executed"]
+        )
+        self.assertFalse(
+            no_routes.evidence[0].data["aad_tenant_id_filter_used"]
+        )
+        self.assertIsNone(
+            no_routes.evidence[0].data["matching_rows"]
+        )
 
         self.snapshot = load_fixture(FIXTURE)
         self.snapshot["monitor"]["entra_diagnostic_settings"][0][
@@ -1165,6 +2581,19 @@ class SentinelTests(unittest.TestCase):
             )
         )
         self.snapshot["sentinel"]["entra_ingestion"][second_workspace] = []
+        self.snapshot["sources"].append(
+            {
+                "component": "Microsoft Entra Aggregate Ingestion",
+                "scope": second_workspace,
+                "method": "POST",
+                "url": "https://api.loganalytics.io/query",
+                "collected_at": "2026-12-17T00:00:00Z",
+                "complete": True,
+                "item_count": 0,
+                "page_count": 1,
+                "error": None,
+            }
+        )
 
         finding = self._find(
             "Microsoft Entra source-specific aggregate ingestion"
@@ -1236,59 +2665,26 @@ class SentinelTests(unittest.TestCase):
         )
         self.assertEqual([], audit["matching_rows"])
 
-    def test_entra_empty_category_inventory_and_nonanalytics_table_do_not_pass(self) -> None:
-        self.snapshot = copy.deepcopy(self.snapshot)
-        self.snapshot["monitor"]["entra_diagnostic_categories"] = []
-        routing = self._find(
-            "Microsoft Entra audit and workload sign-in routing"
-        )
-        ingestion = self._find(
-            "Microsoft Entra source-specific aggregate ingestion"
-        )
-        self.assertEqual(ControlStatus.UNKNOWN, routing.status)
-        self.assertEqual(
-            [],
-            routing.evidence[0].data["missing_categories"],
-        )
-        self.assertEqual(ControlStatus.UNKNOWN, ingestion.status)
-
-        self.snapshot = load_fixture(FIXTURE)
-        self.snapshot["monitor"]["entra_diagnostic_categories"] = [
-            "malformed"
-        ]
-        malformed_categories = self._find(
-            "Microsoft Entra audit and workload sign-in routing"
-        )
-        self.assertEqual(
-            ControlStatus.UNKNOWN,
-            malformed_categories.status,
-        )
-        self.assertEqual(
-            [],
-            malformed_categories.evidence[0].data[
-                "missing_categories"
-            ],
-        )
-
-        self.snapshot = load_fixture(FIXTURE)
-        self.snapshot["monitor"]["entra_diagnostic_categories"].append(
-            {}
-        )
-        mixed_categories = self._find(
-            "Microsoft Entra audit and workload sign-in routing"
-        )
-        self.assertEqual(ControlStatus.UNKNOWN, mixed_categories.status)
-        self.assertFalse(
-            mixed_categories.evidence[0].data[
-                "category_inventory_well_formed"
-            ]
-        )
-        self.assertEqual(
-            [],
-            mixed_categories.evidence[0].data[
-                "missing_categories"
-            ],
-        )
+    def test_entra_runtime_category_inventory_is_not_required(self) -> None:
+        for runtime_categories in ([], ["malformed"], [{}]):
+            with self.subTest(runtime_categories=runtime_categories):
+                self.snapshot = load_fixture(FIXTURE)
+                self.snapshot["monitor"][
+                    "entra_diagnostic_categories"
+                ] = runtime_categories
+                routing = self._find(
+                    "Microsoft Entra audit and workload sign-in routing"
+                )
+                ingestion = self._find(
+                    "Microsoft Entra source-specific aggregate ingestion"
+                )
+                self.assertEqual(ControlStatus.PASS, routing.status)
+                self.assertEqual(ControlStatus.PASS, ingestion.status)
+                self.assertFalse(
+                    routing.evidence[0].data[
+                        "runtime_category_inventory_required"
+                    ]
+                )
 
         self.snapshot = load_fixture(FIXTURE)
         self.snapshot["monitor"]["entra_diagnostic_settings"] = None
@@ -1379,6 +2775,47 @@ class SentinelTests(unittest.TestCase):
             "TENANT_ID_UNAVAILABLE",
             audit["destinations"][0]["status"],
         )
+
+    def test_entra_and_app_aggregates_share_strict_count_contract(self) -> None:
+        invalid_counts = [True, "1", 1.5, float("inf")]
+        for invalid_count in invalid_counts:
+            with self.subTest(
+                family="entra",
+                invalid_count=invalid_count,
+            ):
+                self.snapshot = load_fixture(FIXTURE)
+                self.snapshot["sentinel"]["entra_ingestion"][
+                    WORKSPACE_ID
+                ][0]["EventCount"] = invalid_count
+                finding = self._find(
+                    "Microsoft Entra source-specific aggregate ingestion"
+                )
+                self.assertEqual(
+                    ControlStatus.UNKNOWN,
+                    finding.status,
+                )
+
+            with self.subTest(
+                family="app-insights",
+                invalid_count=invalid_count,
+            ):
+                self.snapshot = load_fixture(FIXTURE)
+                self.snapshot["sentinel"][
+                    "app_insights_ingestion"
+                ][WORKSPACE_ID][0]["EventCount"] = invalid_count
+                finding = self._find(
+                    "Foundry project Application Insights: assistant-project"
+                )
+                self.assertEqual(
+                    ControlStatus.UNKNOWN,
+                    finding.status,
+                )
+                self.assertEqual(
+                    "MALFORMED_COMPLETE_RESULT",
+                    finding.evidence[0].data[
+                        "aggregate_query_state"
+                    ],
+                )
 
     def test_foundry_app_insights_connection_and_privacy_boundaries(self) -> None:
         account = self._find(
@@ -1699,7 +3136,7 @@ class SentinelTests(unittest.TestCase):
         )
         self.assertEqual(ControlStatus.UNKNOWN, malformed_rows.status)
         self.assertEqual(
-            "UNAVAILABLE_OR_PARTIAL",
+            "MALFORMED_COMPLETE_RESULT",
             malformed_rows.evidence[0].data[
                 "aggregate_query_state"
             ],
@@ -1781,16 +3218,25 @@ class SentinelTests(unittest.TestCase):
                 "SourceTable": "AzureActivity",
                 "SourceResourceId": source_id,
                 "EventCategory": "Administrative",
+                "EventCount": 1,
             },
             {
                 "SourceTable": "AzureDiagnostics",
                 "SourceResourceId": source_id,
                 "EventCategory": "Other",
+                "EventCount": 1,
+            },
+            {
+                "SourceTable": "ApiManagementGatewayLlmLog",
+                "SourceResourceId": source_id,
+                "EventCategory": "Other",
+                "EventCount": 1,
             },
             {
                 "SourceTable": "ApiManagementGatewayLlmLog",
                 "SourceResourceId": source_id,
                 "EventCategory": "",
+                "EventCount": 1,
             },
         ]
         matched = _matching_ingestion_rows(
@@ -1807,14 +3253,17 @@ class SentinelTests(unittest.TestCase):
                 "SourceTable": "AzureActivity",
                 "SourceSubscriptionId": "",
                 "SubscriptionId": "",
+                "EventCount": 1,
             },
             {
                 "SourceTable": "AzureActivity",
                 "SourceSubscriptionId": "11111111-1111-1111-1111-111111111111-extra",
+                "EventCount": 1,
             },
             {
                 "SourceTable": "AzureActivity",
                 "SourceSubscriptionId": "11111111-1111-1111-1111-111111111111",
+                "EventCount": 1,
             },
         ]
         matched = _matching_ingestion_rows(source_id, rows)
@@ -1826,9 +3275,21 @@ class SentinelTests(unittest.TestCase):
                 {
                     "id": "setting",
                     "properties": {
-                        "workspaceId": "/subscriptions/one/workspaces/logs",
-                        "storageAccountId": "/subscriptions/one/storage/archive",
-                        "eventHubAuthorizationRuleId": "/subscriptions/one/eventhubs/rule",
+                        "workspaceId": (
+                            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+                            "resourceGroups/rg/providers/"
+                            "Microsoft.OperationalInsights/workspaces/logs"
+                        ),
+                        "storageAccountId": (
+                            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+                            "resourceGroups/rg/providers/"
+                            "Microsoft.Storage/storageAccounts/archive"
+                        ),
+                        "eventHubAuthorizationRuleId": (
+                            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+                            "resourceGroups/rg/providers/Microsoft.EventHub/"
+                            "namespaces/events/authorizationRules/send"
+                        ),
                         "logs": [{"category": "Audit", "enabled": True}],
                         "metrics": [{"category": "AllMetrics", "enabled": True}],
                     },
@@ -2154,12 +3615,20 @@ class SentinelTests(unittest.TestCase):
                 "properties": {
                     "query": "SensitiveTable | take 10",
                     "apiToken": "secret-value",
-                    "displayName": "Synthetic"
+                    "displayName": "Synthetic",
+                    "requiredDataConnectors": [
+                        {"dataTypes": ["AzureActivity"]}
+                    ],
                 }
             }
         )
         self.assertNotIn("query", sanitized["properties"])
         self.assertEqual("<redacted>", sanitized["properties"]["apiToken"])
+        self.assertTrue(
+            sanitized["properties"][
+                "requiredDataConnectorsReportedByAlertRule"
+            ]
+        )
 
 
 if __name__ == "__main__":

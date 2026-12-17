@@ -39,7 +39,9 @@ def load_fixture(path: Path) -> dict[str, Any]:
     ai_details.setdefault("app_insights_components", {})
     ai_details.setdefault("app_insights_links", [])
     ai_details.setdefault("app_insights_connection_issues", [])
-    payload.setdefault("apim", {})
+    apim = payload.setdefault("apim", {})
+    apim.setdefault("relationships", {})
+    apim.setdefault("policy_routing_opt_in", False)
     sentinel = payload.setdefault("sentinel", {})
     for key, default in (
         ("workspaces", {}),
@@ -49,6 +51,7 @@ def load_fixture(path: Path) -> dict[str, Any]:
         ("alert_rules", {}),
         ("tables", {}),
         ("ingestion", {}),
+        ("ingestion_queried_tables", {}),
         ("entra_ingestion", {}),
         ("app_insights_ingestion", {}),
         ("ingestion_skipped_tables", {}),
@@ -58,6 +61,13 @@ def load_fixture(path: Path) -> dict[str, Any]:
     ):
         sentinel.setdefault(key, default)
     graph = payload.setdefault("graph", {})
+    graph.setdefault("objects", {})
+    graph.setdefault("object_lookups", {})
+    graph.setdefault("group_members", {})
+    graph.setdefault(
+        "conditional_access_group_memberships",
+        {},
+    )
     graph.setdefault("registration_report", None)
     return payload
 
@@ -96,6 +106,7 @@ def run_live_scan(
     request_timeout: int,
     max_retries: int,
     include_graph: bool,
+    include_apim_policy_routing: bool = False,
     create_zip: bool,
     progress: ProgressReporter,
     workers: int = DEFAULT_WORKERS,
@@ -107,6 +118,7 @@ def run_live_scan(
         lookback_days=lookback_days,
         workers=workers,
         include_graph=include_graph,
+        include_apim_policy_routing=include_apim_policy_routing,
     )
     snapshot = collector.collect(
         subscription_selectors=subscriptions,

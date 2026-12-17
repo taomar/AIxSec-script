@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import io
 import json
 import os
@@ -9,14 +10,23 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import unquote, urlsplit
 
 from aixsec import __version__
 from aixsec.collectors import LiveAzureCollector
+from aixsec.evaluate import evaluate_snapshot
+from aixsec.models import ControlStatus
 from aixsec.collection.azure import (
     FOUNDRY_CONNECTION_QUERY,
     _app_insights_ingestion_query,
     _entra_ingestion_query,
+    _ingestion_query,
+    _inherit_apim_policy_routes,
+    _parse_apim_policy_collection,
+    _parse_apim_policy_payload,
     _parse_workspace_resource_id,
+    _project_apim_backend_metadata,
+    _resolve_apim_backend_targets,
     _sanitize_app_insights_component,
     _sanitize_foundry_app_insights_connection,
     _sanitize_pim_policy_assignment,
@@ -158,6 +168,7 @@ class _SentinelCollector(LiveAzureCollector):
         onboarded=False,
         sentinel_health_plan=None,
         include_analytics=True,
+        table_items=None,
     ):
         super().__init__(
             progress=ProgressReporter(stream=io.StringIO()),
@@ -174,6 +185,7 @@ class _SentinelCollector(LiveAzureCollector):
         self.onboarded = onboarded
         self.sentinel_health_plan = sentinel_health_plan
         self.include_analytics = include_analytics
+        self.table_items = table_items
 
     def _paged(self, component, scope, url, **kwargs):
         if component == "Microsoft Sentinel Onboarding":
@@ -183,6 +195,12 @@ class _SentinelCollector(LiveAzureCollector):
                 complete=True,
             )
         if component == "Log Analytics Tables":
+            if self.table_items is not None:
+                return PagedResult(
+                    items=copy.deepcopy(self.table_items),
+                    pages=1,
+                    complete=self.tables_complete,
+                )
             items = [
                 {
                     "name": "AuditLogs",
@@ -305,7 +323,6 @@ class _CostCollector(LiveAzureCollector):
         stream,
         *,
         deny_categories,
-        deny_subscription_categories=False,
     ):
         super().__init__(
             progress=ProgressReporter(stream=stream),
@@ -314,9 +331,6 @@ class _CostCollector(LiveAzureCollector):
         )
         self.tenant_id = "tenant"
         self.deny_categories = deny_categories
-        self.deny_subscription_categories = (
-            deny_subscription_categories
-        )
         self.paged_calls = []
         self.client = SimpleNamespace(
             profile=SimpleNamespace(
@@ -329,11 +343,6 @@ class _CostCollector(LiveAzureCollector):
         if (
             component == "Diagnostic Settings Categories"
             and self.deny_categories
-        ):
-            return None
-        if (
-            component == "Subscription Diagnostic Settings Categories"
-            and self.deny_subscription_categories
         ):
             return None
         return PagedResult(items=[], pages=1, complete=True)
@@ -646,15 +655,11 @@ class ConcurrencyTests(unittest.TestCase):
         *,
         cached_categories: bool,
         deny_categories: bool,
-        deny_subscription_categories: bool = False,
     ):
         stream = io.StringIO()
         collector = _CostCollector(
             stream,
             deny_categories=deny_categories,
-            deny_subscription_categories=(
-                deny_subscription_categories
-            ),
         )
         subscription_id = "11111111-1111-1111-1111-111111111111"
         resource_id = (
@@ -1341,7 +1346,7 @@ class ConcurrencyTests(unittest.TestCase):
         subscription_scope = (
             "/subscriptions/11111111-1111-1111-1111-111111111111"
         )
-        self.assertIn(
+        self.assertNotIn(
             "Subscription Diagnostic Settings Categories",
             [
                 component
@@ -1349,23 +1354,9 @@ class ConcurrencyTests(unittest.TestCase):
                 if scope == subscription_scope
             ],
         )
-        self.assertEqual(
-            [],
-            denied.snapshot["monitor"]["diagnostic_categories"][
-                subscription_scope
-            ],
-        )
-
-        subscription_denied, _, _ = self._cost_collector(
-            cached_categories=True,
-            deny_categories=False,
-            deny_subscription_categories=True,
-        )
-        subscription_denied._collect_cost_monitor_defender()
-        self.assertIsNone(
-            subscription_denied.snapshot["monitor"][
-                "diagnostic_categories"
-            ][subscription_scope]
+        self.assertNotIn(
+            subscription_scope,
+            denied.snapshot["monitor"]["diagnostic_categories"],
         )
 
         cached, cached_stream, _ = self._cost_collector(
@@ -1454,6 +1445,211 @@ class CollectorScopeTests(unittest.TestCase):
         collector.selected_subscription_ids = {subscription_id}
         return collector, workspace_id
 
+    def test_malformed_diagnostic_logs_do_not_crash_route_collection(self):
+        source_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/ai"
+        )
+        workspace_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/"
+            "Microsoft.OperationalInsights/workspaces/security"
+        )
+        self.collector.snapshot = {
+            "monitor": {
+                "diagnostic_settings": {
+                    source_id: [
+                        {
+                            "id": "mixed-setting",
+                            "properties": {
+                                "workspaceId": workspace_id,
+                                "logs": [
+                                    None,
+                                    "malformed",
+                                    {
+                                        "category": {"bad": "shape"},
+                                        "enabled": True,
+                                    },
+                                    {
+                                        "category": "aUdIt",
+                                        "enabled": True,
+                                    },
+                                ],
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+
+        routes = self.collector._enabled_diagnostic_routes()
+
+        self.assertEqual(1, len(routes))
+        self.assertEqual(["aUdIt"], routes[0]["enabled_categories"])
+        self.assertEqual(
+            ["audit"],
+            routes[0]["normalized_enabled_categories"],
+        )
+
+        self.collector.snapshot["monitor"]["diagnostic_settings"][
+            source_id
+        ][0]["properties"]["logs"] = [
+            None,
+            "malformed",
+            {
+                "category": {"bad": "shape"},
+                "enabled": True,
+            },
+        ]
+        self.assertEqual([], self.collector._enabled_diagnostic_routes())
+
+    def test_entra_collection_retains_valid_routes_and_marks_malformed(self):
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        workspace_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/"
+            "providers/Microsoft.OperationalInsights/workspaces/identity"
+        )
+        subscription = {
+            "subscriptionId": subscription_id,
+            "displayName": "Synthetic",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        self.collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com",
+            )
+        )
+        self.collector.snapshot = self.collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[subscription],
+            selectors=[subscription_id],
+            cli_candidates=[subscription],
+        )
+        self.collector.selected_subscription_ids = {subscription_id}
+
+        def fake_paged(component, scope, url, **kwargs):
+            self.assertEqual(
+                "Microsoft Entra Diagnostic Settings",
+                component,
+            )
+            return PagedResult(
+                items=[
+                    "malformed",
+                    {"properties": []},
+                    {
+                        "id": "valid",
+                        "properties": {
+                            "workspaceId": workspace_id,
+                            "logs": [
+                                None,
+                                {
+                                    "category": "AuditLogs",
+                                    "enabled": True,
+                                },
+                            ],
+                        },
+                    },
+                ],
+                pages=1,
+                complete=True,
+            )
+
+        self.collector._paged = fake_paged
+
+        self.collector._collect_entra_diagnostics()
+
+        self.assertEqual(
+            ["AuditLogs"],
+            self.collector.snapshot["monitor"]["entra_routes"][0][
+                "enabled_categories"
+            ],
+        )
+        gaps = [
+            gap
+            for gap in self.collector.snapshot["coverage_gaps"]
+            if gap["component"]
+            == "Microsoft Entra Diagnostic Settings"
+        ]
+        self.assertEqual(1, len(gaps))
+        self.assertEqual(
+            "MALFORMED_ENTRA_DIAGNOSTIC_SETTINGS",
+            gaps[0]["error_code"],
+        )
+        routing = next(
+            finding
+            for finding in evaluate_snapshot(
+                self.collector.snapshot
+            ).findings
+            if finding.title
+            == "Microsoft Entra audit and workload sign-in routing"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, routing.status)
+        self.assertTrue(
+            routing.evidence[0].data["category_destinations"][
+                "AuditLogs"
+            ]
+        )
+
+    def test_invalid_and_duplicate_tables_are_excluded_from_queries(self):
+        collector, workspace_id = self._prepared_sentinel_collector(
+            table_items=[
+                {
+                    "name": "AzureDiagnostics",
+                    "properties": {
+                        "plan": "Analytics",
+                        "retentionInDays": 30,
+                        "totalRetentionInDays": 30,
+                    },
+                },
+                {
+                    "name": "AuditLogs",
+                    "properties": {"plan": "Analytics"},
+                },
+                {
+                    "name": "auditlogs",
+                    "properties": {"plan": "Basic"},
+                },
+                {"name": "Broken", "properties": []},
+                "malformed",
+            ]
+        )
+
+        collector._collect_sentinel()
+
+        self.assertEqual(1, len(collector.queries))
+        query = collector.queries[0][1]
+        self.assertIn("AzureDiagnostics", query)
+        self.assertNotIn("AuditLogs", query)
+        self.assertEqual(
+            ["AzureDiagnostics"],
+            collector.snapshot["sentinel"][
+                "ingestion_queried_tables"
+            ][workspace_id],
+        )
+        gaps = [
+            gap
+            for gap in collector.snapshot["coverage_gaps"]
+            if gap["component"] == "Log Analytics Tables"
+        ]
+        self.assertEqual(1, len(gaps))
+        self.assertEqual(
+            "MALFORMED_OR_DUPLICATE_TABLE_METADATA",
+            gaps[0]["error_code"],
+        )
+        retention = next(
+            finding
+            for finding in evaluate_snapshot(
+                collector.snapshot
+            ).findings
+            if finding.control == "Sentinel retention"
+            and finding.resource_id == workspace_id
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, retention.status)
+
     def test_sentinel_health_query_preserves_success_discriminator(
         self,
     ) -> None:
@@ -1464,6 +1660,18 @@ class CollectorScopeTests(unittest.TestCase):
         )
         self.assertIn(
             'InformationalCount=countif(HealthStatus =~ "Informational")',
+            query,
+        )
+        self.assertIn(
+            'FailureCount=countif(HealthStatus =~ "Failure")',
+            query,
+        )
+        self.assertIn(
+            'UnclassifiedCount=countif(HealthStatus !in~ ("Success", "Failure", "Informational"))',
+            query,
+        )
+        self.assertIn(
+            'LastFailure=maxif(TimeGenerated, HealthStatus =~ "Failure")',
             query,
         )
 
@@ -1560,11 +1768,19 @@ class CollectorScopeTests(unittest.TestCase):
             include_graph=True,
         )
         collector.tenant_id = "tenant"
-        collector.client = SimpleNamespace(
-            profile=SimpleNamespace(
+        class Client:
+            profile = SimpleNamespace(
                 graph_endpoint="https://graph.microsoft.com"
             )
-        )
+
+            def request_json(self, method, url, tenant_id):
+                principal_id = url.split("?", 1)[0].rsplit("/", 1)[-1]
+                return {
+                    "id": principal_id,
+                    "displayName": f"Resolved {principal_id}",
+                }
+
+        collector.client = Client()
         collector.snapshot = collector._new_snapshot(
             active_tenant="tenant",
             cloud_name="AzureCloud",
@@ -1617,6 +1833,472 @@ class CollectorScopeTests(unittest.TestCase):
             ["user-one"],
             collector.observed_privileged_users,
         )
+
+    def test_graph_principal_resolution_is_typed_deduplicated_and_optional(
+        self,
+    ) -> None:
+        calls = []
+        lock = threading.Lock()
+
+        class Client:
+            profile = SimpleNamespace(
+                graph_endpoint="https://graph.microsoft.com"
+            )
+
+            def request_json(self, method, url, tenant_id):
+                path = urlsplit(url).path
+                collection, principal_id = path.rsplit("/", 2)[-2:]
+                principal_id = unquote(principal_id)
+                with lock:
+                    calls.append((collection, principal_id, url))
+                if principal_id == "foreign-one":
+                    raise AzureRequestError(
+                        "private Graph response",
+                        status=404,
+                        code="Request_ResourceNotFound",
+                    )
+                if principal_id == "token-one":
+                    raise AzureCliError("private token failure")
+                payload = {
+                    "id": (
+                        "different-object"
+                        if principal_id == "mismatch-one"
+                        else principal_id
+                    )
+                }
+                if principal_id != "user-id-only":
+                    payload["displayName"] = (
+                        f"Resolved {principal_id}"
+                    )
+                if collection == "servicePrincipals":
+                    payload["servicePrincipalType"] = (
+                        "ManagedIdentity"
+                    )
+                return payload
+
+        progress_stream = io.StringIO()
+        collector = LiveAzureCollector(
+            progress=ProgressReporter(
+                stream=progress_stream,
+            ),
+            include_graph=True,
+            workers=4,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = Client()
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector._collect_graph_principal_objects(
+            "https://graph.microsoft.com",
+            [
+                {
+                    "principal_id": "SP-ONE",
+                    "principal_type": "ServicePrincipal",
+                },
+                {
+                    "principal_id": "sp-one",
+                    "principal_type": "ManagedIdentity",
+                },
+                {
+                    "principal_id": "user-id-only",
+                    "principal_type": "User",
+                },
+                {
+                    "principal_id": "group-one",
+                    "principal_type": "Group",
+                },
+                {
+                    "principal_id": "foreign-one",
+                    "principal_type": "ForeignGroup",
+                },
+                {
+                    "principal_id": "device-one",
+                    "principal_type": "Device",
+                },
+                {
+                    "principal_id": "mismatch-one",
+                    "principal_type": "User",
+                },
+                {
+                    "principal_id": "token-one",
+                    "principal_type": "User",
+                },
+                {
+                    "principal_id": "unknown-one",
+                    "principal_type": "Unknown",
+                },
+            ],
+        )
+
+        self.assertEqual(
+            {
+                ("servicePrincipals", "sp-one"),
+                ("users", "user-id-only"),
+                ("groups", "group-one"),
+                ("groups", "foreign-one"),
+                ("devices", "device-one"),
+                ("users", "mismatch-one"),
+                ("users", "token-one"),
+            },
+            {(collection, principal_id) for collection, principal_id, _ in calls},
+        )
+        self.assertTrue(
+            all("appId" not in url for _, _, url in calls)
+        )
+        graph = collector.snapshot["graph"]
+        self.assertEqual(
+            "ManagedIdentity",
+            graph["objects"]["sp-one"][
+                "servicePrincipalType"
+            ],
+        )
+        self.assertEqual(
+            "ID_ONLY",
+            graph["object_lookups"]["user-id-only"][
+                "state"
+            ],
+        )
+        self.assertEqual(
+            "NOT_FOUND",
+            graph["object_lookups"]["foreign-one"][
+                "state"
+            ],
+        )
+        self.assertEqual(
+            "TYPE_UNAVAILABLE",
+            graph["object_lookups"]["unknown-one"][
+                "state"
+            ],
+        )
+        self.assertEqual(
+            "INVALID_RESPONSE",
+            graph["object_lookups"]["mismatch-one"][
+                "state"
+            ],
+        )
+        self.assertNotIn("mismatch-one", graph["objects"])
+        self.assertEqual(
+            "UNAVAILABLE",
+            graph["object_lookups"]["token-one"]["state"],
+        )
+        self.assertIn("sp-one", graph["objects"])
+        self.assertNotIn(
+            "private token failure",
+            json.dumps(collector.snapshot),
+        )
+        self.assertEqual([], collector.snapshot["coverage_gaps"])
+        progress = progress_stream.getvalue().lower()
+        for principal_id in (
+            "sp-one",
+            "user-id-only",
+            "group-one",
+            "foreign-one",
+            "device-one",
+            "mismatch-one",
+            "token-one",
+        ):
+            self.assertNotIn(principal_id, progress)
+
+    def test_graph_resolves_non_privileged_service_principal_before_user_flows(
+        self,
+    ) -> None:
+        service_principal_id = (
+            "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        )
+
+        class Client:
+            profile = SimpleNamespace(
+                graph_endpoint="https://graph.microsoft.com"
+            )
+
+            def request_json(self, method, url, tenant_id):
+                return {
+                    "id": service_principal_id,
+                    "displayName": "Synthetic workload",
+                    "servicePrincipalType": "Application",
+                }
+
+        class Collector(LiveAzureCollector):
+            def _paged(self, component, scope, url, **kwargs):
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+
+            def _collect_graph_registration_report(
+                self,
+                graph_endpoint,
+                tenant_scope,
+                privileged_users,
+            ):
+                raise AssertionError(
+                    "No privileged user registration read is expected"
+                )
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=True,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = Client()
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["role_assignments"] = [
+            {
+                "id": "/subscriptions/one/assignments/workload",
+                "properties": {
+                    "principalId": service_principal_id.upper(),
+                    "principalType": "ServicePrincipal",
+                    "roleDefinitionId": "/roles/reader",
+                    "scope": "/subscriptions/one",
+                },
+            }
+        ]
+
+        collector._collect_graph_impl()
+
+        self.assertEqual(
+            "Synthetic workload",
+            collector.snapshot["graph"]["objects"][
+                service_principal_id
+            ]["displayName"],
+        )
+        self.assertEqual(
+            "RESOLVED",
+            collector.snapshot["graph"]["object_lookups"][
+                service_principal_id
+            ]["state"],
+        )
+
+    def test_graph_risk_denial_does_not_block_independent_policy_or_identity_reads(
+        self,
+    ) -> None:
+        service_principal_id = (
+            "dddddddd-dddd-dddd-dddd-dddddddddddd"
+        )
+
+        class Client:
+            profile = SimpleNamespace(
+                graph_endpoint="https://graph.microsoft.com"
+            )
+
+            def request_json(self, method, url, tenant_id):
+                return {
+                    "id": service_principal_id,
+                    "displayName": "Independent workload",
+                    "servicePrincipalType": "Application",
+                }
+
+        class Collector(LiveAzureCollector):
+            def _paged(self, component, scope, url, **kwargs):
+                if component == "Graph Risky Users":
+                    self._gap(
+                        component,
+                        scope,
+                        "Synthetic riskyUsers denial.",
+                        "Authorization_RequestDenied",
+                        http_status=403,
+                    )
+                    return None
+                if component == "Graph Conditional Access":
+                    return PagedResult(
+                        items=[{"id": "policy-one"}],
+                        pages=1,
+                        complete=True,
+                    )
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=True,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = Client()
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["role_assignments"] = [
+            {
+                "id": "/subscriptions/one/assignments/workload",
+                "properties": {
+                    "principalId": service_principal_id,
+                    "principalType": "ServicePrincipal",
+                    "roleDefinitionId": "/roles/reader",
+                    "scope": "/subscriptions/one",
+                },
+            }
+        ]
+
+        collector._collect_graph_impl()
+
+        self.assertIsNone(
+            collector.snapshot["graph"]["risky_users"]
+        )
+        self.assertEqual(
+            [{"id": "policy-one"}],
+            collector.snapshot["graph"]["conditional_access"],
+        )
+        self.assertEqual(
+            "Independent workload",
+            collector.snapshot["graph"]["objects"][
+                service_principal_id
+            ]["displayName"],
+        )
+
+    def test_conditional_access_group_membership_is_targeted_minimal_and_partial_safe(
+        self,
+    ) -> None:
+        calls = []
+
+        class Client:
+            profile = SimpleNamespace(
+                graph_endpoint="https://graph.microsoft.com"
+            )
+
+            def get_paginated(self, url, tenant_id, **kwargs):
+                calls.append((url, tenant_id, kwargs))
+                items = [
+                    {"id": "policy-group-one"},
+                    {"id": "unrelated-group"},
+                ]
+                if "/users/user-three/" in url:
+                    items.append({})
+                retained = [
+                    item
+                    for item in items
+                    if kwargs["item_filter"](item)
+                ]
+                partial = "/users/user-two/" in url
+                return PagedResult(
+                    items=retained,
+                    pages=2 if partial else 1,
+                    complete=not partial,
+                    requests=[url],
+                    error=(
+                        "private later-page response"
+                        if partial
+                        else None
+                    ),
+                    error_code=(
+                        "Authorization_RequestDenied"
+                        if partial
+                        else None
+                    ),
+                    error_status=403 if partial else None,
+                )
+
+        progress_stream = io.StringIO()
+        collector = LiveAzureCollector(
+            progress=ProgressReporter(
+                stream=progress_stream,
+            ),
+            include_graph=True,
+            workers=2,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = Client()
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector._collect_graph_conditional_access_memberships(
+            "https://graph.microsoft.com",
+            ["user-one", "user-two"],
+            ["policy-group-one", "policy-group-two"],
+        )
+        collector._collect_graph_conditional_access_memberships(
+            "https://graph.microsoft.com",
+            ["user-three"],
+            ["policy-group-one", "policy-group-two"],
+        )
+
+        memberships = collector.snapshot["graph"][
+            "conditional_access_group_memberships"
+        ]
+        self.assertEqual(
+            ["policy-group-one"],
+            memberships["user-one"],
+        )
+        self.assertEqual(
+            ["policy-group-one"],
+            memberships["user-two"],
+        )
+        self.assertEqual(
+            ["policy-group-one"],
+            memberships["user-three"],
+        )
+        self.assertTrue(
+            all(
+                "transitiveMemberOf/microsoft.graph.group"
+                in url
+                and "%24count=true" in url
+                and "%24select=id" in url
+                for url, _, _ in calls
+            )
+        )
+        self.assertTrue(
+            all(
+                kwargs["headers"]
+                == {"ConsistencyLevel": "eventual"}
+                and kwargs["strict_next_link"]
+                for _, _, kwargs in calls
+            )
+        )
+        self.assertNotIn(
+            "unrelated-group",
+            json.dumps(memberships),
+        )
+        gaps = [
+            item
+            for item in collector.snapshot["coverage_gaps"]
+            if item["component"]
+            == "Graph Conditional Access Group Membership"
+        ]
+        self.assertEqual(2, len(gaps))
+        self.assertEqual(
+            {
+                ("user-two", "Authorization_RequestDenied"),
+                ("user-three", "MALFORMED_GRAPH_OBJECT"),
+            },
+            {
+                (item["scope"], item["error_code"])
+                for item in gaps
+            },
+        )
+        self.assertNotIn(
+            "private later-page response",
+            json.dumps(collector.snapshot),
+        )
+        progress = progress_stream.getvalue()
+        self.assertNotIn("user-one", progress)
+        self.assertNotIn("user-two", progress)
+        self.assertNotIn("user-three", progress)
 
     def test_pim_collects_eligible_only_scopes_and_deduplicates(self) -> None:
         subscription_id = "11111111-1111-1111-1111-111111111111"
@@ -1888,6 +2570,486 @@ class CollectorScopeTests(unittest.TestCase):
             [
                 item["id"]
                 for item in sanitized["properties"]["effectiveRules"]
+            ],
+        )
+
+    def test_policy_exemption_reads_use_supported_scope_filter(self) -> None:
+        calls = []
+
+        class Collector(LiveAzureCollector):
+            def _paged(self, component, scope, url, **kwargs):
+                calls.append((component, scope, url))
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+
+            def _resource_graph(self, component, subscriptions, query):
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com"
+            )
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[
+                {
+                    "subscriptionId": (
+                        "11111111-1111-1111-1111-111111111111"
+                    ),
+                    "displayName": "Synthetic",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            ],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["management_groups"] = [
+            {
+                "id": (
+                    "/providers/Microsoft.Management/"
+                    "managementGroups/mg"
+                )
+            }
+        ]
+        collector.snapshot["resources"] = [
+            {
+                "id": (
+                    "/subscriptions/"
+                    "11111111-1111-1111-1111-111111111111/"
+                    "resourceGroups/rg/providers/"
+                    "Microsoft.CognitiveServices/accounts/ai"
+                ),
+                "type": (
+                    "Microsoft.CognitiveServices/accounts"
+                ),
+            }
+        ]
+        collector._collect_policy()
+        exemption_calls = [
+            (scope, url)
+            for component, scope, url in calls
+            if component == "Azure Policy Exemptions"
+        ]
+        self.assertEqual(3, len(exemption_calls))
+        subscription_url = next(
+            url
+            for scope, url in exemption_calls
+            if scope.lower()
+            == (
+                "/subscriptions/"
+                "11111111-1111-1111-1111-111111111111"
+            )
+        )
+        self.assertNotIn("%24filter=", subscription_url)
+        self.assertTrue(
+            all(
+                "%24filter=atScope%28%29" in url
+                for scope, url in exemption_calls
+                if scope.lower()
+                != (
+                    "/subscriptions/"
+                    "11111111-1111-1111-1111-111111111111"
+                )
+            )
+        )
+
+    def test_exact_ai_network_configuration_fills_projected_fields(
+        self,
+    ) -> None:
+        resource_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/ai"
+        )
+        calls = []
+
+        class Collector(LiveAzureCollector):
+            def _get(self, component, scope, url):
+                calls.append((component, scope, url))
+                return {
+                    "id": resource_id,
+                    "properties": {
+                        "publicNetworkAccess": "Enabled",
+                        "networkAcls": {"defaultAction": "Deny"},
+                        "disableLocalAuth": True,
+                    },
+                }
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com"
+            )
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": resource_id,
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "AIServices",
+                "properties": {
+                    "publicNetworkAccess": "Enabled"
+                },
+            }
+        ]
+        collector._collect_ai_network_configuration()
+        resource = collector.snapshot["resources"][0]
+        self.assertEqual(
+            {"defaultAction": "Deny"},
+            resource["properties"]["networkAcls"],
+        )
+        self.assertTrue(resource["properties"]["disableLocalAuth"])
+        self.assertEqual(
+            "COMPLETE",
+            resource["networkConfigurationEvidence"]["state"],
+        )
+        self.assertEqual(1, len(calls))
+
+        resource["properties"].pop("networkAcls")
+        resource["properties"]["disableLocalAuth"] = False
+        collector._collect_ai_network_configuration()
+        self.assertEqual(
+            "COMPLETE",
+            resource["networkConfigurationEvidence"]["state"],
+        )
+        self.assertEqual(
+            "CONFLICTING",
+            resource["networkConfigurationEvidence"][
+                "authentication_evidence_state"
+            ],
+        )
+        self.assertTrue(
+            resource["properties"]["disableLocalAuth"]
+        )
+
+        resource["properties"]["networkAcls"] = {
+            "defaultAction": "Allow"
+        }
+        resource["properties"].pop("disableLocalAuth")
+        collector._collect_ai_network_configuration()
+        self.assertEqual(
+            "CONFLICTING",
+            resource["networkConfigurationEvidence"]["state"],
+        )
+
+    def test_exact_ml_network_configuration_preserves_selected_ip_rules(
+        self,
+    ) -> None:
+        resource_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/"
+            "Microsoft.MachineLearningServices/workspaces/ml"
+        )
+        calls = []
+
+        class Collector(LiveAzureCollector):
+            def _get(self, component, scope, url):
+                calls.append((component, scope, url))
+                return {
+                    "id": resource_id,
+                    "properties": {
+                        "publicNetworkAccess": "Enabled",
+                        "networkAcls": {
+                            "defaultAction": "Deny",
+                            "ipRules": [
+                                {"value": "203.0.113.0/24"}
+                            ],
+                        },
+                    },
+                }
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com"
+            )
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": resource_id,
+                "type": (
+                    "Microsoft.MachineLearningServices/workspaces"
+                ),
+                "properties": {
+                    "publicNetworkAccess": "Enabled"
+                },
+            }
+        ]
+        collector._collect_ai_network_configuration()
+        resource = collector.snapshot["resources"][0]
+        self.assertEqual(
+            "Deny",
+            resource["properties"]["networkAcls"][
+                "defaultAction"
+            ],
+        )
+        self.assertEqual(1, len(calls))
+        self.assertIn(
+            "api-version=2025-07-01-preview",
+            calls[0][2],
+        )
+
+    def test_exact_configuration_rejects_mismatched_resource_id(
+        self,
+    ) -> None:
+        resource_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/ai"
+        )
+
+        class Collector(LiveAzureCollector):
+            def _get(self, component, scope, url):
+                return {
+                    "id": resource_id + "-other",
+                    "properties": {
+                        "publicNetworkAccess": "Disabled",
+                        "disableLocalAuth": True,
+                    },
+                }
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com"
+            )
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": resource_id,
+                "type": (
+                    "Microsoft.CognitiveServices/accounts"
+                ),
+                "properties": {},
+            }
+        ]
+        collector._collect_ai_network_configuration()
+        self.assertEqual(
+            "MALFORMED",
+            collector.snapshot["resources"][0][
+                "networkConfigurationEvidence"
+            ]["state"],
+        )
+        self.assertEqual(
+            "MISMATCHED_RESOURCE_ID",
+            collector.snapshot["coverage_gaps"][0][
+                "error_code"
+            ],
+        )
+
+    def test_exact_linked_vault_configuration_fills_projected_fields(
+        self,
+    ) -> None:
+        vault_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.KeyVault/vaults/vault"
+        )
+        unrelated_vault_id = vault_id + "-unrelated"
+        calls = []
+
+        class Collector(LiveAzureCollector):
+            def _get(self, component, scope, url):
+                calls.append((component, scope, url))
+                return {
+                    "id": vault_id,
+                    "properties": {
+                        "enableRbacAuthorization": True,
+                        "enablePurgeProtection": True,
+                        "enableSoftDelete": True,
+                        "publicNetworkAccess": "Disabled",
+                        "networkAcls": {"defaultAction": "Deny"},
+                        "accessPolicies": [],
+                    },
+                }
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com"
+            )
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": (
+                    "/subscriptions/11111111-1111-1111-1111-111111111111/"
+                    "resourceGroups/rg/providers/"
+                    "Microsoft.MachineLearningServices/workspaces/ml"
+                ),
+                "type": (
+                    "Microsoft.MachineLearningServices/workspaces"
+                ),
+                "properties": {"keyVault": vault_id},
+            }
+        ]
+        collector.snapshot["dependencies"] = [
+            {
+                "id": vault_id,
+                "type": "Microsoft.KeyVault/vaults",
+                "properties": {},
+            },
+            {
+                "id": unrelated_vault_id,
+                "type": "Microsoft.KeyVault/vaults",
+                "properties": {},
+            },
+        ]
+        collector._collect_linked_vault_configuration()
+        vault = collector.snapshot["dependencies"][0]
+        self.assertTrue(
+            vault["properties"]["enableRbacAuthorization"]
+        )
+        self.assertEqual(
+            "Disabled",
+            vault["properties"]["publicNetworkAccess"],
+        )
+        self.assertEqual(
+            "COMPLETE",
+            vault["configurationEvidence"]["state"],
+        )
+        self.assertEqual(1, len(calls))
+        self.assertEqual(
+            {},
+            collector.snapshot["dependencies"][1][
+                "properties"
+            ],
+        )
+        self.assertIn("api-version=2024-11-01", calls[0][2])
+
+    def test_exact_linked_vault_configuration_applies_documented_defaults(
+        self,
+    ) -> None:
+        vault_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.KeyVault/vaults/vault"
+        )
+
+        class Collector(LiveAzureCollector):
+            def _get(self, component, scope, url):
+                return {
+                    "id": vault_id,
+                    "properties": {
+                        "enablePurgeProtection": True,
+                        "enableSoftDelete": True,
+                    },
+                }
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com"
+            )
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": (
+                    "/subscriptions/11111111-1111-1111-1111-111111111111/"
+                    "resourceGroups/rg/providers/"
+                    "Microsoft.MachineLearningServices/workspaces/ml"
+                ),
+                "type": (
+                    "Microsoft.MachineLearningServices/workspaces"
+                ),
+                "properties": {"keyVault": vault_id},
+            }
+        ]
+        collector.snapshot["dependencies"] = [
+            {
+                "id": vault_id,
+                "type": "Microsoft.KeyVault/vaults",
+                "properties": {},
+            }
+        ]
+        collector._collect_linked_vault_configuration()
+        vault = collector.snapshot["dependencies"][0]
+        self.assertFalse(
+            vault["properties"]["enableRbacAuthorization"]
+        )
+        self.assertEqual(
+            "Enabled",
+            vault["properties"]["publicNetworkAccess"],
+        )
+        self.assertEqual(
+            [
+                "enableRbacAuthorization",
+                "publicNetworkAccess",
+            ],
+            vault["configurationEvidence"][
+                "documented_default_fields"
             ],
         )
 
@@ -2295,6 +3457,11 @@ class CollectorScopeTests(unittest.TestCase):
             30,
             [component_id],
         )
+        resource_query = _ingestion_query(
+            ["AzureActivity", "AzureDiagnostics"],
+            30,
+            ["/subscriptions/11111111-1111-1111-1111-111111111111"],
+        )
         self.assertIn('column_ifexists("AADTenantId"', entra_query)
         self.assertNotIn('column_ifexists("TenantId"', entra_query)
         self.assertIn(tenant_id, entra_query)
@@ -2302,6 +3469,9 @@ class CollectorScopeTests(unittest.TestCase):
         self.assertNotIn("AppGenAIContent", app_query)
         self.assertNotIn("customDimensions", app_query)
         self.assertNotIn("prompt", app_query.lower())
+        for query in (resource_query, entra_query, app_query):
+            self.assertIn("union withsource=SourceTable", query)
+            self.assertNotIn("isfuzzy=true", query)
 
     def test_entra_diagnostic_routes_do_not_expand_subscription_scope(self):
         subscription_id = "11111111-1111-1111-1111-111111111111"
@@ -2356,17 +3526,6 @@ class CollectorScopeTests(unittest.TestCase):
                     pages=1,
                     complete=True,
                 )
-            if component == "Microsoft Entra Diagnostic Categories":
-                return PagedResult(
-                    items=[
-                        {
-                            "name": "AuditLogs",
-                            "properties": {"categoryType": "Logs"},
-                        }
-                    ],
-                    pages=1,
-                    complete=True,
-                )
             raise AssertionError(component)
 
         collector._paged = fake_paged
@@ -2376,6 +3535,18 @@ class CollectorScopeTests(unittest.TestCase):
             "OUT_OF_SCOPE",
             collector.snapshot["monitor"]["entra_routes"][0][
                 "destination_status"
+            ],
+        )
+        self.assertEqual(
+            [
+                "AuditLogs",
+                "SignInLogs",
+                "NonInteractiveUserSignInLogs",
+                "ServicePrincipalSignInLogs",
+                "ManagedIdentitySignInLogs",
+            ],
+            collector.snapshot["monitor"][
+                "entra_diagnostic_category_contract"
             ],
         )
 
@@ -2577,6 +3748,12 @@ class CollectorScopeTests(unittest.TestCase):
         self.assertNotIn("AuditLogs", query)
         self.assertNotIn("AmlOnlineEndpointTrafficLog", query)
         self.assertNotIn("/search", query)
+        self.assertEqual(
+            ["AzureDiagnostics"],
+            collector.snapshot["sentinel"][
+                "ingestion_queried_tables"
+            ][workspace_id],
+        )
         skipped = collector.snapshot["sentinel"]["ingestion_skipped_tables"][
             workspace_id
         ]
@@ -2716,6 +3893,117 @@ class CollectorScopeTests(unittest.TestCase):
                     "linked_workspace_decisions"
                 ].values()
             )
+        )
+
+    def test_all_accessible_scope_confirms_missing_linked_subscription(self):
+        one = "11111111-1111-1111-1111-111111111111"
+        two = "22222222-2222-2222-2222-222222222222"
+        workspace_id = (
+            f"/subscriptions/{two}/resourceGroups/rg-monitor/"
+            "providers/Microsoft.OperationalInsights/workspaces/security"
+        )
+        initial = {
+            "subscriptionId": one,
+            "displayName": "Discovered",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+
+        class Cli:
+            def run_json(self, arguments):
+                if arguments == ["account", "show"]:
+                    return {"tenantId": "tenant", "id": one}
+                if arguments == ["account", "list", "--all"]:
+                    return [initial]
+                raise AssertionError(arguments)
+
+            def active_cloud(self):
+                return SimpleNamespace(
+                    name="AzureCloud",
+                    resource_manager="https://management.azure.com",
+                    graph_endpoint="https://graph.microsoft.com",
+                    graph_resource="https://graph.microsoft.com",
+                    log_analytics_endpoint="https://api.loganalytics.io",
+                    log_analytics_resource="https://api.loganalytics.io",
+                    allowed_hosts={
+                        "management.azure.com",
+                        "graph.microsoft.com",
+                        "api.loganalytics.io",
+                    },
+                    audience_for_url=lambda url: "https://management.azure.com",
+                )
+
+        class Collector(_LinkedCollector):
+            def _confirm_subscriptions(self, subscriptions):
+                return subscriptions
+
+            def _collect_management_groups(self):
+                return None
+
+            def _collect_ai_network_configuration(self):
+                return None
+
+            def _collect_linked_vault_configuration(self):
+                return None
+
+            def _collect_foundry_observability(self, subscription_ids):
+                return None
+
+            def _collect_entra_diagnostics(self):
+                return None
+
+            def _collect_rbac(self):
+                return None
+
+            def _collect_pim(self):
+                return None
+
+            def _collect_policy(self):
+                return None
+
+            def _collect_cost_monitor_defender(self):
+                return None
+
+            def _collect_sentinel(self):
+                return None
+
+            def _collect_ai_details(self):
+                return None
+
+        collector = Collector(
+            [
+                {
+                    "name": "external",
+                    "source_subscription": one,
+                    "workspace_id": workspace_id,
+                }
+            ],
+            {
+                two: {
+                    "subscriptionId": two,
+                    "displayName": "Linked",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            },
+        )
+        collector.cli = Cli()
+
+        snapshot = collector.collect()
+
+        self.assertEqual(
+            {one, two},
+            {
+                item["subscriptionId"]
+                for item in snapshot["subscriptions"]
+            },
+        )
+        self.assertEqual([two], collector.subscription_reads)
+        self.assertEqual(
+            [two],
+            snapshot["metadata"]["scope"][
+                "automatically_included_subscription_ids"
+            ],
         )
 
     def test_linked_confirmation_heartbeat_success_failure_and_quiet(
@@ -3296,6 +4584,12 @@ class CollectorScopeTests(unittest.TestCase):
 
         def fake_paged(component, scope, url, **kwargs):
             calls.append((component, scope, url))
+            if not url.endswith("/apis"):
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
             service_url = (
                 "https://foundry-account.services.ai.azure.com/openai"
                 "?api-version=synthetic"
@@ -3304,6 +4598,7 @@ class CollectorScopeTests(unittest.TestCase):
             )
             items = [
                 {
+                    "id": f"{scope}/apis/default",
                     "properties": {
                         "serviceUrl": service_url,
                         "displayName": "must-not-be-retained",
@@ -3313,6 +4608,7 @@ class CollectorScopeTests(unittest.TestCase):
             if scope == shared_apim_id:
                 items.append(
                     {
+                        "id": f"{scope}/apis/global",
                         "properties": {
                             "serviceUrl": (
                                 "https://api.cognitive.microsofttranslator.com/"
@@ -3330,6 +4626,13 @@ class CollectorScopeTests(unittest.TestCase):
             lambda path, parameters: f"https://management.azure.com{path}"
         )
         self.collector._paged = fake_paged
+        self.collector._resource_graph = (
+            lambda component, subscriptions, query: PagedResult(
+                items=[],
+                pages=1,
+                complete=True,
+            )
+        )
 
         self.collector._collect_apim_relationships()
 
@@ -3337,18 +4640,27 @@ class CollectorScopeTests(unittest.TestCase):
         direct = relationships[direct_apim_id.lower()]
         shared = relationships[shared_apim_id.lower()]
         self.assertEqual(
-            "DIRECT_AI_BACKEND_OBSERVED",
+            "CONFIGURED_AI_ROUTE_OBSERVED",
             direct["relationship_state"],
         )
         self.assertEqual([unique_ai_id], direct["matched_resource_ids"])
         self.assertEqual("UNRESOLVED", shared["relationship_state"])
+        self.assertFalse(shared["route_exclusion_complete"])
         serialized = json.dumps(relationships)
         self.assertNotIn("api-version=synthetic", serialized)
         self.assertNotIn("must-not-be-retained", serialized)
         self.assertNotIn(project_id, serialized)
         self.assertNotIn(ml_id, serialized)
         self.assertNotIn(translator_ai_id, serialized)
-        self.assertTrue(all("/apis" in call[2] for call in calls))
+        self.assertEqual(2, sum(call[2].endswith("/apis") for call in calls))
+        self.assertEqual(
+            2,
+            sum(call[2].endswith("/products") for call in calls),
+        )
+        self.assertEqual(
+            2,
+            sum(call[2].endswith("/workspaces") for call in calls),
+        )
         self.assertTrue(all("/backends" not in call[2] for call in calls))
 
     def test_apim_relationship_failures_discard_raw_provider_details(self) -> None:
@@ -3405,6 +4717,9 @@ class CollectorScopeTests(unittest.TestCase):
             lambda path, parameters: f"https://management.azure.com{path}"
         )
         self.collector._paged = fake_paged
+        self.collector._resource_graph = (
+            lambda component, subscriptions, query: None
+        )
 
         self.collector._collect_apim_relationships()
 
@@ -3428,6 +4743,1215 @@ class CollectorScopeTests(unittest.TestCase):
         self.assertEqual(
             403,
             self.collector.snapshot["coverage_gaps"][0]["http_status"],
+        )
+
+    def test_apim_policy_routes_resolve_static_pool_and_inherited_candidates(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        apim_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-gateway/"
+            "providers/Microsoft.ApiManagement/service/gateway"
+        )
+        first_ai_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-ai/"
+            "providers/Microsoft.CognitiveServices/accounts/first-ai"
+        )
+        unused_ai_id = first_ai_id.replace("first-ai", "unused-ai")
+        conditional_ai_id = first_ai_id.replace(
+            "first-ai",
+            "conditional-ai",
+        )
+        first_backend_id = f"{apim_id}/backends/first-backend"
+        unused_backend_id = f"{apim_id}/backends/unused-backend"
+        pool_backend_id = f"{apim_id}/backends/ai-pool"
+        api_id = f"{apim_id}/apis/chat"
+        operation_id = f"{api_id}/operations/respond"
+        self.collector.include_apim_policy_routing = True
+        self.collector.snapshot = {
+            "resources": [
+                {
+                    "id": first_ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://first-ai.openai.azure.com/"
+                    },
+                },
+                {
+                    "id": unused_ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://unused-ai.openai.azure.com/"
+                    },
+                },
+                {
+                    "id": conditional_ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": (
+                            "https://conditional-ai.openai.azure.com/"
+                        )
+                    },
+                },
+                {
+                    "id": apim_id,
+                    "type": "Microsoft.ApiManagement/service",
+                },
+            ],
+            "apim": {
+                "relationships": {},
+                "policy_routing_opt_in": True,
+            },
+            "sources": [],
+            "coverage_gaps": [],
+        }
+
+        def fake_resource_graph(component, subscriptions, query):
+            self.assertIn("project", query)
+            self.assertNotIn("credentials", query.lower())
+            return PagedResult(
+                items=[
+                    {
+                        "id": first_backend_id,
+                        "backend_type": "Single",
+                        "backend_url": (
+                            "https://first-ai.openai.azure.com/openai"
+                        ),
+                        "backend_resource_id": first_ai_id,
+                        "pool_services": [],
+                    },
+                    {
+                        "id": unused_backend_id,
+                        "backend_type": "Single",
+                        "backend_url": (
+                            "https://unused-ai.openai.azure.com/openai"
+                        ),
+                        "backend_resource_id": unused_ai_id,
+                        "pool_services": [],
+                    },
+                    {
+                        "id": pool_backend_id,
+                        "backend_type": "Pool",
+                        "backend_url": "",
+                        "backend_resource_id": "",
+                        "pool_services": [
+                            {"id": first_backend_id},
+                            {
+                                "id": (
+                                    f"{apim_id.replace('gateway', 'other')}/"
+                                    "backends/external"
+                                )
+                            },
+                        ],
+                    },
+                ],
+                pages=2,
+                complete=True,
+            )
+
+        def fake_paged(component, scope, url, **kwargs):
+            if url.endswith("/apis"):
+                return PagedResult(
+                    items=[{"id": api_id, "properties": {}}],
+                    pages=2,
+                    complete=True,
+                )
+            if url.endswith("/products"):
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+            if url.endswith("/workspaces"):
+                return PagedResult(
+                    items=[{"id": f"{apim_id}/workspaces/hidden-name"}],
+                    pages=1,
+                    complete=True,
+                )
+            if url.endswith("/operations"):
+                return PagedResult(
+                    items=[{"id": operation_id}],
+                    pages=3,
+                    complete=True,
+                )
+            raise AssertionError(url)
+
+        service_policy = """
+        <policies>
+          <inbound>
+            <set-backend-service backend-id="ai-pool" />
+          </inbound>
+          <backend />
+        </policies>
+        """
+        api_policy = """
+        <policies>
+          <inbound>
+            <base />
+            <choose>
+              <when condition="@(context.Request.Method == &quot;POST&quot;)">
+                <set-backend-service
+                  base-url="https://conditional-ai.openai.azure.com/openai"
+                />
+              </when>
+            </choose>
+            <include-fragment fragment-id="must-not-remain" />
+          </inbound>
+          <backend><base /></backend>
+        </policies>
+        """
+        operation_policy = """
+        <policies>
+          <inbound>
+            <base />
+            <set-backend-service backend-id="first-backend" />
+            <set-backend-service backend-id="@(context.Variables[&quot;route&quot;])" />
+          </inbound>
+          <backend><base /></backend>
+        </policies>
+        """
+
+        policy_bodies = {
+            f"https://management.azure.com{apim_id}/policies": (
+                f"{apim_id}/policies/policy",
+                service_policy,
+            ),
+            f"https://management.azure.com{api_id}/policies": (
+                f"{api_id}/policies/policy",
+                api_policy,
+            ),
+            f"https://management.azure.com{operation_id}/policies": (
+                f"{operation_id}/policies/policy",
+                operation_policy,
+            ),
+        }
+        original_fake_paged = fake_paged
+
+        def fake_paged(component, scope, url, **kwargs):
+            policy = policy_bodies.get(url)
+            if policy is not None:
+                policy_id, body = policy
+                return PagedResult(
+                    items=[
+                        {
+                            "id": policy_id,
+                            "properties": {
+                                "format": "rawxml",
+                                "value": body,
+                            },
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            return original_fake_paged(
+                component,
+                scope,
+                url,
+                **kwargs,
+            )
+
+        self.collector._arm_url = (
+            lambda path, parameters: f"https://management.azure.com{path}"
+        )
+        self.collector._resource_graph = fake_resource_graph
+        self.collector._paged = fake_paged
+
+        self.collector._collect_apim_relationships()
+
+        relationship = self.collector.snapshot["apim"]["relationships"][
+            apim_id.lower()
+        ]
+        self.assertEqual(
+            "CONFIGURED_AI_ROUTE_OBSERVED",
+            relationship["relationship_state"],
+        )
+        self.assertEqual(
+            {first_ai_id, conditional_ai_id},
+            set(relationship["matched_resource_ids"]),
+        )
+        self.assertNotIn(
+            unused_ai_id,
+            relationship["matched_resource_ids"],
+        )
+        self.assertEqual(3, relationship["policy_route_candidate_count"])
+        self.assertEqual(3, relationship["policy_route_match_count"])
+        self.assertEqual(1, relationship["conditional_policy_route_count"])
+        self.assertEqual(3, relationship["inherited_policy_route_count"])
+        self.assertEqual(
+            {"service": 1, "api": 1, "operation": 1},
+            relationship["policy_scope_route_counts"],
+        )
+        self.assertEqual(1, relationship["referenced_pool_route_count"])
+        self.assertEqual(
+            1,
+            relationship["out_of_service_backend_reference_count"],
+        )
+        self.assertEqual(1, relationship["policy_expression_route_count"])
+        self.assertEqual(
+            1,
+            relationship["policy_fragment_reference_count"],
+        )
+        self.assertIn(
+            "WORKSPACE_POLICY_SCOPE_UNASSESSED",
+            relationship["blind_spots"],
+        )
+        self.assertIn(
+            "BACKEND_METADATA_INDEX_NOT_DOCUMENTED",
+            relationship["blind_spots"],
+        )
+        self.assertEqual(
+            "BEST_EFFORT_PROJECTED",
+            relationship["backend_metadata_source_state"],
+        )
+        self.assertFalse(relationship["route_exclusion_complete"])
+        serialized = json.dumps(relationship)
+        for secret_value in (
+            "must-not-remain",
+            "ai-pool",
+            "first-backend",
+            "unused-backend",
+            "context.Variables",
+            "conditional-ai.openai.azure.com",
+        ):
+            self.assertNotIn(secret_value, serialized)
+
+    def test_apim_partial_api_failure_preserves_safe_backend_inventory_without_match(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        apim_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-gateway/"
+            "providers/Microsoft.ApiManagement/service/gateway"
+        )
+        ai_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-ai/"
+            "providers/Microsoft.CognitiveServices/accounts/ai"
+        )
+        self.collector.snapshot = {
+            "resources": [
+                {
+                    "id": ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://ai.openai.azure.com/"
+                    },
+                },
+                {
+                    "id": apim_id,
+                    "type": "Microsoft.ApiManagement/service",
+                },
+            ],
+            "apim": {"relationships": {}},
+            "sources": [],
+            "coverage_gaps": [],
+        }
+
+        def fake_paged(component, scope, url, **kwargs):
+            if url.endswith("/apis"):
+                self.collector._gap(
+                    component,
+                    scope,
+                    "raw provider detail must not remain",
+                    "ManagementApiRequestFailed",
+                    http_status=422,
+                )
+                return None
+            return PagedResult(
+                items=[],
+                pages=1,
+                complete=True,
+            )
+
+        self.collector._arm_url = (
+            lambda path, parameters: f"https://management.azure.com{path}"
+        )
+        self.collector._paged = fake_paged
+        self.collector._resource_graph = (
+            lambda component, subscriptions, query: PagedResult(
+                items=[
+                    {
+                        "id": f"{apim_id}/backends/unreferenced",
+                        "backend_type": "Single",
+                        "backend_url": (
+                            "https://ai.openai.azure.com/openai"
+                        ),
+                        "backend_resource_id": ai_id,
+                        "pool_services": [],
+                    }
+                ],
+                pages=4,
+                complete=True,
+            )
+        )
+
+        self.collector._collect_apim_relationships()
+
+        relationship = self.collector.snapshot["apim"]["relationships"][
+            apim_id.lower()
+        ]
+        self.assertEqual(
+            "PARTIAL_UNRESOLVED",
+            relationship["relationship_state"],
+        )
+        self.assertEqual([], relationship["matched_resource_ids"])
+        self.assertEqual(1, relationship["backend_ai_candidate_count"])
+        self.assertEqual(0, relationship["matched_route_candidate_count"])
+        self.assertFalse(relationship["route_exclusion_complete"])
+        gap = self.collector.snapshot["coverage_gaps"][0]
+        self.assertEqual(422, gap["http_status"])
+        self.assertEqual(
+            "ManagementApiRequestFailed",
+            gap["error_code"],
+        )
+        self.assertNotIn("raw provider detail", gap["reason"])
+
+    def test_apim_partial_pages_keep_returned_direct_route_match(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        apim_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-gateway/"
+            "providers/Microsoft.ApiManagement/service/gateway"
+        )
+        ai_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-ai/"
+            "providers/Microsoft.CognitiveServices/accounts/ai"
+        )
+        self.collector.snapshot = {
+            "resources": [
+                {
+                    "id": ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://ai.openai.azure.com/"
+                    },
+                },
+                {
+                    "id": apim_id,
+                    "type": "Microsoft.ApiManagement/service",
+                },
+            ],
+            "apim": {"relationships": {}},
+            "sources": [],
+            "coverage_gaps": [],
+        }
+
+        def fake_paged(component, scope, url, **kwargs):
+            if url.endswith("/apis"):
+                return PagedResult(
+                    items=[
+                        {
+                            "id": f"{apim_id}/apis/chat",
+                            "properties": {
+                                "serviceUrl": (
+                                    "https://ai.openai.azure.com/openai"
+                                )
+                            },
+                        }
+                    ],
+                    pages=2,
+                    complete=False,
+                    error="page three failed",
+                    error_code="SyntheticPartial",
+                    error_status=503,
+                )
+            return PagedResult(
+                items=[],
+                pages=1,
+                complete=True,
+            )
+
+        self.collector._arm_url = (
+            lambda path, parameters: f"https://management.azure.com{path}"
+        )
+        self.collector._paged = fake_paged
+        self.collector._resource_graph = (
+            lambda component, subscriptions, query: PagedResult(
+                items=[],
+                pages=2,
+                complete=False,
+                error="later backend page failed",
+                error_code="SyntheticBackendPartial",
+                error_status=503,
+            )
+        )
+
+        self.collector._collect_apim_relationships()
+
+        relationship = self.collector.snapshot["apim"]["relationships"][
+            apim_id.lower()
+        ]
+        self.assertEqual(
+            "CONFIGURED_AI_ROUTE_PARTIAL",
+            relationship["relationship_state"],
+        )
+        self.assertEqual([ai_id], relationship["matched_resource_ids"])
+        self.assertEqual(1, relationship["api_default_route_match_count"])
+        self.assertFalse(relationship["complete"])
+
+    def test_apim_service_policy_remains_usable_when_api_list_fails(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        apim_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-gateway/"
+            "providers/Microsoft.ApiManagement/service/gateway"
+        )
+        ai_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-ai/"
+            "providers/Microsoft.CognitiveServices/accounts/ai"
+        )
+        self.collector.include_apim_policy_routing = True
+        self.collector.snapshot = {
+            "resources": [
+                {
+                    "id": ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://ai.openai.azure.com/"
+                    },
+                },
+                {
+                    "id": apim_id,
+                    "type": "Microsoft.ApiManagement/service",
+                },
+            ],
+            "apim": {
+                "relationships": {},
+                "policy_routing_opt_in": True,
+            },
+            "sources": [],
+            "coverage_gaps": [],
+        }
+
+        def fake_paged(component, scope, url, **kwargs):
+            if url.endswith("/apis"):
+                return None
+            if url.endswith("/policies"):
+                return PagedResult(
+                    items=[
+                        {
+                            "id": f"{apim_id}/policies/policy",
+                            "properties": {
+                                "format": "rawxml",
+                                "value": (
+                                    "<policies><inbound>"
+                                    '<set-backend-service base-url="https://ai.openai.azure.com/openai" />'
+                                    "</inbound></policies>"
+                                ),
+                            },
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            return PagedResult(
+                items=[],
+                pages=1,
+                complete=True,
+            )
+
+        self.collector._arm_url = (
+            lambda path, parameters: f"https://management.azure.com{path}"
+        )
+        self.collector._paged = fake_paged
+        self.collector._resource_graph = (
+            lambda component, subscriptions, query: PagedResult(
+                items=[],
+                pages=1,
+                complete=True,
+            )
+        )
+
+        self.collector._collect_apim_relationships()
+
+        relationship = self.collector.snapshot["apim"]["relationships"][
+            apim_id.lower()
+        ]
+        self.assertEqual(
+            "CONFIGURED_AI_ROUTE_PARTIAL",
+            relationship["relationship_state"],
+        )
+        self.assertEqual([ai_id], relationship["matched_resource_ids"])
+        self.assertEqual(1, relationship["policy_route_match_count"])
+        self.assertEqual(0, relationship["api_count_examined"])
+        self.assertEqual(
+            "PARTIAL",
+            relationship["policy_route_read_state"],
+        )
+
+    def test_apim_default_routes_require_exact_same_service_api_ids(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        apim_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-gateway/"
+            "providers/Microsoft.ApiManagement/service/gateway"
+        )
+        sibling_apim_id = apim_id.replace(
+            "/service/gateway",
+            "/service/sibling",
+        )
+        valid_ai_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-ai/"
+            "providers/Microsoft.CognitiveServices/accounts/valid"
+        )
+        rejected_ai_id = valid_ai_id.replace(
+            "/accounts/valid",
+            "/accounts/rejected",
+        )
+        valid_api_id = f"{apim_id}/apis/valid"
+        self.collector.include_apim_policy_routing = True
+        self.collector.snapshot = {
+            "resources": [
+                {
+                    "id": valid_ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://valid.openai.azure.com/"
+                    },
+                },
+                {
+                    "id": rejected_ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://rejected.openai.azure.com/"
+                    },
+                },
+                {
+                    "id": apim_id,
+                    "type": "Microsoft.ApiManagement/service",
+                },
+            ],
+            "apim": {
+                "relationships": {},
+                "policy_routing_opt_in": True,
+            },
+            "sources": [],
+            "coverage_gaps": [],
+        }
+
+        def fake_paged(component, scope, url, **kwargs):
+            if url.endswith("/apis"):
+                return PagedResult(
+                    items=[
+                        {
+                            "id": valid_api_id,
+                            "properties": {
+                                "serviceUrl": (
+                                    "https://valid.openai.azure.com/openai"
+                                )
+                            },
+                        },
+                        {
+                            "id": f"{sibling_apim_id}/apis/sibling",
+                            "properties": {
+                                "serviceUrl": (
+                                    "https://rejected.openai.azure.com/openai"
+                                )
+                            },
+                        },
+                        {
+                            "properties": {
+                                "serviceUrl": (
+                                    "https://rejected.openai.azure.com/openai"
+                                )
+                            }
+                        },
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            if url.endswith("/operations") or url.endswith(
+                "/policies"
+            ) or url.endswith("/products") or url.endswith("/workspaces"):
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+            raise AssertionError(url)
+
+        self.collector._arm_url = (
+            lambda path, parameters: f"https://management.azure.com{path}"
+        )
+        self.collector._paged = fake_paged
+        self.collector._resource_graph = (
+            lambda component, subscriptions, query: PagedResult(
+                items=[],
+                pages=1,
+                complete=True,
+            )
+        )
+
+        self.collector._collect_apim_relationships()
+
+        relationship = self.collector.snapshot["apim"]["relationships"][
+            apim_id.lower()
+        ]
+        self.assertEqual([valid_ai_id], relationship["matched_resource_ids"])
+        self.assertEqual(1, relationship["service_url_host_count"])
+        self.assertEqual(2, relationship["invalid_api_metadata_count"])
+        self.assertEqual(
+            "PARTIAL",
+            relationship["policy_route_read_state"],
+        )
+        self.assertEqual(
+            "CONFIGURED_AI_ROUTE_PARTIAL",
+            relationship["relationship_state"],
+        )
+
+    def test_apim_service_policy_survives_partial_invalid_operation_discovery(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        apim_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-gateway/"
+            "providers/Microsoft.ApiManagement/service/gateway"
+        )
+        api_id = f"{apim_id}/apis/chat"
+        ai_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-ai/"
+            "providers/Microsoft.CognitiveServices/accounts/ai"
+        )
+        self.collector.include_apim_policy_routing = True
+        self.collector.snapshot = {
+            "resources": [
+                {
+                    "id": ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://ai.openai.azure.com/"
+                    },
+                },
+                {
+                    "id": apim_id,
+                    "type": "Microsoft.ApiManagement/service",
+                },
+            ],
+            "apim": {
+                "relationships": {},
+                "policy_routing_opt_in": True,
+            },
+            "sources": [],
+            "coverage_gaps": [],
+        }
+
+        def fake_paged(component, scope, url, **kwargs):
+            if url.endswith("/apis"):
+                return PagedResult(
+                    items=[{"id": api_id, "properties": {}}],
+                    pages=1,
+                    complete=True,
+                )
+            if url == f"https://management.azure.com{apim_id}/policies":
+                return PagedResult(
+                    items=[
+                        {
+                            "id": f"{apim_id}/policies/policy",
+                            "properties": {
+                                "format": "rawxml",
+                                "value": (
+                                    "<policies><inbound>"
+                                    '<set-backend-service base-url="https://ai.openai.azure.com/openai" />'
+                                    "</inbound></policies>"
+                                ),
+                            },
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            if url == f"https://management.azure.com{api_id}/policies":
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+            if url.endswith("/operations"):
+                return PagedResult(
+                    items=[
+                        {
+                            "id": (
+                                f"{apim_id}/apis/other/"
+                                "operations/not-this-api"
+                            )
+                        }
+                    ],
+                    pages=2,
+                    complete=False,
+                    error="later operation page failed",
+                    error_code="SyntheticPartial",
+                    error_status=503,
+                )
+            if url.endswith("/products") or url.endswith("/workspaces"):
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+            raise AssertionError(url)
+
+        self.collector._arm_url = (
+            lambda path, parameters: f"https://management.azure.com{path}"
+        )
+        self.collector._paged = fake_paged
+        self.collector._resource_graph = (
+            lambda component, subscriptions, query: PagedResult(
+                items=[],
+                pages=1,
+                complete=True,
+            )
+        )
+
+        self.collector._collect_apim_relationships()
+
+        relationship = self.collector.snapshot["apim"]["relationships"][
+            apim_id.lower()
+        ]
+        self.assertEqual([ai_id], relationship["matched_resource_ids"])
+        self.assertEqual(1, relationship["invalid_operation_metadata_count"])
+        self.assertEqual(
+            "PARTIAL",
+            relationship["policy_route_read_state"],
+        )
+        self.assertEqual(
+            "CONFIGURED_AI_ROUTE_PARTIAL",
+            relationship["relationship_state"],
+        )
+
+    def test_apim_policy_parser_rejects_entities_links_and_dynamic_routes(self) -> None:
+        entity = _parse_apim_policy_payload(
+            {
+                "properties": {
+                    "format": "rawxml",
+                    "value": (
+                        '<!DOCTYPE policies [<!ENTITY xxe SYSTEM "file:///x">]>'
+                        "<policies><inbound>&xxe;</inbound></policies>"
+                    ),
+                }
+            }
+        )
+        linked = _parse_apim_policy_payload(
+            {
+                "properties": {
+                    "format": "rawxml-link",
+                    "value": "https://untrusted.example/policy.xml",
+                }
+            }
+        )
+        dynamic = _parse_apim_policy_payload(
+            {
+                "properties": {
+                    "format": "rawxml",
+                    "value": (
+                        "<policies><inbound>"
+                        '<set-backend-service base-url="@((string)context.Variables[&quot;target&quot;])" />'
+                        "</inbound></policies>"
+                    ),
+                }
+            }
+        )
+        self.assertEqual(1, entity["policy_parse_failure_count"])
+        self.assertEqual(1, linked["policy_parse_failure_count"])
+        self.assertEqual(1, dynamic["policy_expression_route_count"])
+        self.assertEqual(
+            {"inbound": [], "backend": []},
+            dynamic["routes_by_section"],
+        )
+
+    def test_apim_policy_collection_distinguishes_absent_failed_and_invalid_reads(self) -> None:
+        parent_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.ApiManagement/"
+            "service/gateway"
+        )
+        policy = {
+            "id": f"{parent_id}/policies/policy",
+            "properties": {
+                "format": "rawxml",
+                "value": (
+                    "<policies><inbound>"
+                    '<set-backend-service base-url="https://ai.openai.azure.com/openai" />'
+                    "</inbound></policies>"
+                ),
+            },
+        }
+        absent = _parse_apim_policy_collection(
+            PagedResult(items=[], pages=1, complete=True),
+            parent_id,
+        )
+        failed = _parse_apim_policy_collection(None, parent_id)
+        invalid = _parse_apim_policy_collection(
+            PagedResult(items=[{}], pages=1, complete=True),
+            parent_id,
+        )
+        partial = _parse_apim_policy_collection(
+            PagedResult(
+                items=[policy],
+                pages=2,
+                complete=False,
+                error="later page failed",
+                error_code="SyntheticPartial",
+                error_status=503,
+            ),
+            parent_id,
+        )
+
+        self.assertEqual("ABSENT", absent["read_state"])
+        self.assertTrue(absent["readable"])
+        self.assertEqual("FAILED", failed["read_state"])
+        self.assertFalse(failed["readable"])
+        self.assertEqual("INVALID", invalid["read_state"])
+        self.assertEqual(1, invalid["policy_parse_failure_count"])
+        self.assertEqual("PARTIAL", partial["read_state"])
+        self.assertFalse(partial["readable"])
+        self.assertEqual(
+            1,
+            len(partial["routes_by_section"]["inbound"]),
+        )
+
+    def test_apim_backend_names_are_resolved_only_within_the_same_service(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        first_service = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/"
+            "providers/Microsoft.ApiManagement/service/first"
+        )
+        second_service = first_service.replace(
+            "/service/first",
+            "/service/second",
+        )
+        first_ai = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-ai/"
+            "providers/Microsoft.CognitiveServices/accounts/first"
+        )
+        second_ai = first_ai.replace("/accounts/first", "/accounts/second")
+        projected = _project_apim_backend_metadata(
+            [
+                {
+                    "id": f"{first_service}/backends/shared-name",
+                    "backend_type": "Single",
+                    "backend_url": (
+                        "https://first.openai.azure.com/openai"
+                    ),
+                    "backend_resource_id": first_ai,
+                    "pool_services": [],
+                },
+                {
+                    "id": f"{second_service}/backends/shared-name",
+                    "backend_type": "Single",
+                    "backend_url": (
+                        "https://second.openai.azure.com/openai"
+                    ),
+                    "backend_resource_id": second_ai,
+                    "pool_services": [],
+                },
+            ],
+            {
+                first_service.lower(): first_service,
+                second_service.lower(): second_service,
+            },
+            {
+                first_ai.lower(): first_ai,
+                second_ai.lower(): second_ai,
+            },
+            {
+                "first.openai.azure.com": {first_ai},
+                "second.openai.azure.com": {second_ai},
+            },
+        )
+
+        first_matches = _resolve_apim_backend_targets(
+            "shared-name",
+            projected[first_service.lower()],
+        )[0]
+        second_matches = _resolve_apim_backend_targets(
+            "shared-name",
+            projected[second_service.lower()],
+        )[0]
+
+        self.assertEqual({first_ai}, first_matches)
+        self.assertEqual({second_ai}, second_matches)
+        ambiguous = _project_apim_backend_metadata(
+            [
+                {
+                    "id": f"{first_service}/backends/duplicate",
+                    "backend_type": "Single",
+                    "backend_url": (
+                        "https://first.openai.azure.com/openai"
+                    ),
+                    "backend_resource_id": first_ai,
+                    "pool_services": [],
+                },
+                {
+                    "id": f"{first_service}/backends/duplicate",
+                    "backend_type": "Single",
+                    "backend_url": (
+                        "https://second.openai.azure.com/openai"
+                    ),
+                    "backend_resource_id": second_ai,
+                    "pool_services": [],
+                },
+            ],
+            {first_service.lower(): first_service},
+            {
+                first_ai.lower(): first_ai,
+                second_ai.lower(): second_ai,
+            },
+            {
+                "first.openai.azure.com": {first_ai},
+                "second.openai.azure.com": {second_ai},
+            },
+        )
+        ambiguous_matches, unresolved, _, _ = (
+            _resolve_apim_backend_targets(
+                "duplicate",
+                ambiguous[first_service.lower()],
+            )
+        )
+        self.assertEqual(set(), ambiguous_matches)
+        self.assertEqual(1, unresolved)
+
+    def test_apim_pool_ignores_own_target_and_single_requires_runtime_url(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        service_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/"
+            "providers/Microsoft.ApiManagement/service/gateway"
+        )
+        pool_ai = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-ai/"
+            "providers/Microsoft.CognitiveServices/accounts/pool-own"
+        )
+        member_ai = pool_ai.replace(
+            "/accounts/pool-own",
+            "/accounts/member",
+        )
+        management_only_ai = pool_ai.replace(
+            "/accounts/pool-own",
+            "/accounts/management-only",
+        )
+        member_backend = f"{service_id}/backends/member"
+        projected = _project_apim_backend_metadata(
+            [
+                {
+                    "id": member_backend,
+                    "backend_type": "Single",
+                    "backend_url": (
+                        "https://member.openai.azure.com/openai"
+                    ),
+                    "backend_resource_id": member_ai,
+                    "pool_services": [],
+                },
+                {
+                    "id": f"{service_id}/backends/pool",
+                    "backend_type": "Pool",
+                    "backend_url": (
+                        "https://pool-own.openai.azure.com/openai"
+                    ),
+                    "backend_resource_id": pool_ai,
+                    "pool_services": [{"id": member_backend}],
+                },
+                {
+                    "id": f"{service_id}/backends/management-only",
+                    "backend_type": "Single",
+                    "backend_url": "",
+                    "backend_resource_id": management_only_ai,
+                    "pool_services": [],
+                },
+                {
+                    "id": f"{service_id}/backends/contradictory",
+                    "backend_type": "Single",
+                    "backend_url": (
+                        "https://member.openai.azure.com/openai"
+                    ),
+                    "backend_resource_id": pool_ai,
+                    "pool_services": [],
+                },
+                {
+                    "id": f"{service_id}/backends/malformed-single",
+                    "backend_type": "Single",
+                    "backend_url": (
+                        "https://member.openai.azure.com/openai"
+                    ),
+                    "backend_resource_id": {"not": "a resource ID"},
+                    "pool_services": "not-a-list",
+                },
+            ],
+            {service_id.lower(): service_id},
+            {
+                pool_ai.lower(): pool_ai,
+                member_ai.lower(): member_ai,
+                management_only_ai.lower(): management_only_ai,
+            },
+            {
+                "pool-own.openai.azure.com": {pool_ai},
+                "member.openai.azure.com": {member_ai},
+            },
+        )
+
+        pool_matches, pool_unresolved, is_pool, _ = (
+            _resolve_apim_backend_targets(
+                "pool",
+                projected[service_id.lower()],
+            )
+        )
+        management_matches, management_unresolved, _, _ = (
+            _resolve_apim_backend_targets(
+                "management-only",
+                projected[service_id.lower()],
+            )
+        )
+        contradictory_matches, contradictory_unresolved, _, _ = (
+            _resolve_apim_backend_targets(
+                "contradictory",
+                projected[service_id.lower()],
+            )
+        )
+        malformed_matches, malformed_unresolved, _, _ = (
+            _resolve_apim_backend_targets(
+                "malformed-single",
+                projected[service_id.lower()],
+            )
+        )
+
+        self.assertTrue(is_pool)
+        self.assertEqual({member_ai}, pool_matches)
+        self.assertNotIn(pool_ai, pool_matches)
+        self.assertGreaterEqual(pool_unresolved, 1)
+        self.assertEqual(set(), management_matches)
+        self.assertGreaterEqual(management_unresolved, 1)
+        self.assertEqual(set(), contradictory_matches)
+        self.assertGreaterEqual(contradictory_unresolved, 1)
+        self.assertEqual(set(), malformed_matches)
+        self.assertGreaterEqual(malformed_unresolved, 1)
+
+    def test_apim_malformed_provider_metadata_is_unresolved_without_match(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        service_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/"
+            "providers/Microsoft.ApiManagement/service/gateway"
+        )
+        api_id = f"{service_id}/apis/chat"
+        ai_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-ai/"
+            "providers/Microsoft.CognitiveServices/accounts/ai"
+        )
+        self.collector.include_apim_policy_routing = True
+        self.collector.snapshot = {
+            "resources": [
+                {
+                    "id": ai_id,
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "properties": {
+                        "endpoint": "https://ai.openai.azure.com/"
+                    },
+                },
+                {
+                    "id": service_id,
+                    "type": "Microsoft.ApiManagement/service",
+                },
+            ],
+            "apim": {
+                "relationships": {},
+                "policy_routing_opt_in": True,
+            },
+            "sources": [],
+            "coverage_gaps": [],
+        }
+
+        def fake_paged(component, scope, url, **kwargs):
+            if url.endswith("/apis"):
+                return PagedResult(
+                    items=[
+                        {
+                            "id": api_id,
+                            "properties": "not-an-object",
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            if url == f"https://management.azure.com{service_id}/policies":
+                return PagedResult(
+                    items=[
+                        {
+                            "id": f"{service_id}/policies/policy",
+                            "properties": "not-an-object",
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            if url.endswith("/policies") or url.endswith(
+                "/operations"
+            ) or url.endswith("/products") or url.endswith("/workspaces"):
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+            raise AssertionError(url)
+
+        self.collector._arm_url = (
+            lambda path, parameters: f"https://management.azure.com{path}"
+        )
+        self.collector._paged = fake_paged
+        self.collector._resource_graph = (
+            lambda component, subscriptions, query: PagedResult(
+                items=[
+                    None,
+                    {
+                        "id": f"{service_id}/backends/malformed",
+                        "backend_type": "Single",
+                        "backend_url": {"not": "a URL"},
+                        "backend_resource_id": ai_id,
+                        "pool_services": "not-a-list",
+                    },
+                ],
+                pages=1,
+                complete=True,
+            )
+        )
+
+        self.collector._collect_apim_relationships()
+
+        relationship = self.collector.snapshot["apim"]["relationships"][
+            service_id.lower()
+        ]
+        self.assertEqual([], relationship["matched_resource_ids"])
+        self.assertEqual(1, relationship["invalid_api_metadata_count"])
+        self.assertEqual(1, relationship["policy_parse_failure_count"])
+        self.assertEqual(
+            "PARTIAL",
+            relationship["policy_route_read_state"],
+        )
+        self.assertEqual(
+            "PARTIAL_UNRESOLVED",
+            relationship["relationship_state"],
+        )
+
+    def test_apim_policy_without_base_does_not_inherit_overridden_routes(self) -> None:
+        parent = {
+            "inbound": [
+                {
+                    "kind": "base_url",
+                    "host": "parent.openai.azure.com",
+                    "conditional": False,
+                }
+            ],
+            "backend": [],
+        }
+        child = _parse_apim_policy_payload(
+            {
+                "properties": {
+                    "format": "rawxml",
+                    "value": (
+                        "<policies><inbound>"
+                        '<set-backend-service base-url="https://child.openai.azure.com/openai" />'
+                        "</inbound><backend /></policies>"
+                    ),
+                }
+            }
+        )
+
+        effective, inherited_count = _inherit_apim_policy_routes(
+            parent,
+            child,
+        )
+
+        self.assertEqual(0, inherited_count)
+        self.assertEqual(
+            ["child.openai.azure.com"],
+            [item["host"] for item in effective["inbound"]],
         )
 
     def test_explicit_arm_tenant_conflict_is_excluded_without_cli_fallback(self) -> None:
@@ -3898,7 +6422,10 @@ class CollectorScopeTests(unittest.TestCase):
             def _collect_management_groups(self):
                 return None
 
-            def _collect_inventory(self, subscription_ids):
+            def _collect_inventory(self, subscription_ids, *, merge=False):
+                return None
+
+            def _collect_linked_route_diagnostics(self, subscription_ids):
                 return None
 
             def _collect_foundry_observability(self, subscription_ids):

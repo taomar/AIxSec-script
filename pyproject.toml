@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aixsec"
-version = "0.4.3"
+version = "0.4.4"
 description = "Read-only Azure AI security posture assessment for Azure Cloud Shell"
 readme = "README.md"
 requires-python = ">=3.9"

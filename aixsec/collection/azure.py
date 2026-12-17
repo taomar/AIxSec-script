@@ -3,12 +3,18 @@ from __future__ import annotations
 import math
 import re
 import threading
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, TypeVar
 from urllib.parse import quote, urlencode, urlsplit
 
 from ..assessment.models import ControlStatus, __version__, utc_now
+from ..identity import (
+    canonical_principal_type,
+    graph_principal_lookup,
+    normalize_principal_id,
+)
 from ..permissions import (
     pim_activation_rule_kind,
     role_definition_decision,
@@ -36,6 +42,8 @@ POLICY_EXEMPTION_API = "2022-07-01-preview"
 COGNITIVE_API = "2024-10-01"
 FOUNDRY_API = "2025-06-01"
 SEARCH_API = "2025-05-01"
+MACHINE_LEARNING_API = "2025-07-01-preview"
+KEY_VAULT_API = "2024-11-01"
 DIAGNOSTIC_API = "2021-05-01-preview"
 ENTRA_DIAGNOSTIC_API = "2017-04-01"
 SENTINEL_API = "2024-03-01"
@@ -45,6 +53,66 @@ APIM_API = "2024-05-01"
 DATA_EXPORT_API = "2025-07-01"
 METRICS_API = "2023-10-01"
 DEFAULT_WORKERS = 16
+
+APIM_SAFE_ROUTE_METADATA_QUERY = r"""
+Resources
+| where type =~ 'microsoft.apimanagement/service/backends'
+| project
+    id,
+    backend_type=tostring(properties.type),
+    backend_url=tostring(properties.url),
+    backend_resource_id=tostring(properties.resourceId),
+    pool_services=properties.pool.services
+"""
+
+def normalize_diagnostic_category(value: Any) -> str:
+    return re.sub(r"\s+", "", str(value or "")).casefold()
+
+
+def _validated_table_plan_index(
+    tables: Any,
+) -> tuple[dict[str, str], int, list[str]]:
+    if not isinstance(tables, list):
+        return {}, 0, []
+    candidates: dict[str, list[tuple[str, str]]] = {}
+    malformed_count = 0
+    for table in tables:
+        if not isinstance(table, dict):
+            malformed_count += 1
+            continue
+        name = table.get("name")
+        properties = table.get("properties")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(properties, dict)
+        ):
+            malformed_count += 1
+            continue
+        plan_value = properties.get("plan")
+        if plan_value is None or plan_value == "":
+            plan = "Unreported"
+        elif isinstance(plan_value, str) and plan_value.strip():
+            plan = plan_value.strip()
+        else:
+            malformed_count += 1
+            continue
+        normalized_name = name.strip().casefold()
+        candidates.setdefault(normalized_name, []).append(
+            (name.strip(), plan)
+        )
+    duplicate_names = sorted(
+        values[0][0]
+        for values in candidates.values()
+        if len(values) > 1
+    )
+    index = {
+        values[0][0]: values[0][1]
+        for values in candidates.values()
+        if len(values) == 1
+    }
+    return index, malformed_count, duplicate_names
+
 
 AI_PRIMARY_TYPES = {
     "microsoft.cognitiveservices/accounts",
@@ -73,13 +141,15 @@ RESOURCE_DIAGNOSTIC_TABLES = {
     "AmlOnlineEndpointTrafficLog",
 }
 
-ENTRA_LOG_TABLES = {
-    "SigninLogs",
-    "AADNonInteractiveUserSignInLogs",
-    "AADServicePrincipalSignInLogs",
-    "AADManagedIdentitySignInLogs",
-    "AuditLogs",
+ENTRA_DIAGNOSTIC_CATEGORY_TABLES = {
+    "AuditLogs": "AuditLogs",
+    "SignInLogs": "SigninLogs",
+    "NonInteractiveUserSignInLogs": "AADNonInteractiveUserSignInLogs",
+    "ServicePrincipalSignInLogs": "AADServicePrincipalSignInLogs",
+    "ManagedIdentitySignInLogs": "AADManagedIdentitySignInLogs",
 }
+
+ENTRA_LOG_TABLES = set(ENTRA_DIAGNOSTIC_CATEGORY_TABLES.values())
 
 APPLICATION_INSIGHTS_TABLES = {
     "AppDependencies",
@@ -147,6 +217,71 @@ def _casefold_unique(values: Iterable[str]) -> list[str]:
     ):
         retained.setdefault(value.lower(), value)
     return list(retained.values())
+
+
+def _network_configuration_incomplete(
+    resource: dict[str, Any],
+) -> bool:
+    resource_type = str(resource.get("type") or "").lower()
+    if resource_type not in {
+        "microsoft.cognitiveservices/accounts",
+        "microsoft.search/searchservices",
+        "microsoft.machinelearningservices/workspaces",
+    }:
+        return False
+    properties = resource.get("properties")
+    if not isinstance(properties, dict):
+        return True
+    public = properties.get("publicNetworkAccess")
+    if public is None:
+        return True
+    if resource_type in {
+        "microsoft.cognitiveservices/accounts",
+        "microsoft.search/searchservices",
+    } and "disableLocalAuth" not in properties:
+        return True
+    if str(public).lower() != "enabled":
+        return False
+    if (
+        resource_type
+        == "microsoft.machinelearningservices/workspaces"
+    ):
+        acls = properties.get("networkAcls")
+        return (
+            not isinstance(acls, dict)
+            or "defaultAction" not in acls
+            or "ipRules" not in acls
+        )
+    if resource_type == "microsoft.search/searchservices":
+        rules = properties.get("networkRuleSet")
+        return (
+            not isinstance(rules, dict)
+            or "ipRules" not in rules
+        )
+    acls = properties.get("networkAcls")
+    return (
+        not isinstance(acls, dict)
+        or "defaultAction" not in acls
+    )
+
+
+def _vault_configuration_incomplete(
+    resource: dict[str, Any],
+) -> bool:
+    properties = resource.get("properties")
+    if not isinstance(properties, dict):
+        return True
+    return any(
+        key not in properties
+        for key in (
+            "enableRbacAuthorization",
+            "enablePurgeProtection",
+            "enableSoftDelete",
+            "publicNetworkAccess",
+            "networkAcls",
+        )
+    )
+
 
 RESOURCE_GROUP_QUERY = r"""
 ResourceContainers
@@ -233,6 +368,7 @@ class LiveAzureCollector:
         max_retries: int = 5,
         lookback_days: int = 30,
         include_graph: bool = True,
+        include_apim_policy_routing: bool = False,
         workers: int = DEFAULT_WORKERS,
         cli: AzCli | None = None,
     ) -> None:
@@ -245,6 +381,7 @@ class LiveAzureCollector:
         self.max_retries = max_retries
         self.lookback_days = lookback_days
         self.include_graph = include_graph
+        self.include_apim_policy_routing = include_apim_policy_routing
         self.workers = workers
         self.cli = cli or AzCli(default_timeout=request_timeout)
         self.snapshot: dict[str, Any] = {}
@@ -350,18 +487,15 @@ class LiveAzureCollector:
             self._finalize_snapshot_order()
             return self.snapshot
 
-        inventory_precollected = False
-        if self.explicit_subscription_scope:
-            subscriptions = self._expand_linked_subscriptions(subscriptions)
-            self.snapshot["subscriptions"] = subscriptions
-            self.selected_subscription_ids = {
-                str(item["subscriptionId"]).lower()
-                for item in subscriptions
-            }
-            self.snapshot["metadata"]["scope"][
-                "assessed_subscription_count"
-            ] = len(subscriptions)
-            inventory_precollected = True
+        subscriptions = self._expand_linked_subscriptions(subscriptions)
+        self.snapshot["subscriptions"] = subscriptions
+        self.selected_subscription_ids = {
+            str(item["subscriptionId"]).lower()
+            for item in subscriptions
+        }
+        self.snapshot["metadata"]["scope"][
+            "assessed_subscription_count"
+        ] = len(subscriptions)
 
         subscription_ids = [item["subscriptionId"] for item in subscriptions]
         base_scope_count = sum(
@@ -375,8 +509,8 @@ class LiveAzureCollector:
             f"{sum(item.get('selectionReason') == 'linked-diagnostic-destination' for item in subscriptions)} linked)"
         )
         self._collect_management_groups()
-        if not inventory_precollected:
-            self._collect_inventory(subscription_ids)
+        self._collect_ai_network_configuration()
+        self._collect_linked_vault_configuration()
         self._collect_foundry_observability(subscription_ids)
         self._collect_entra_diagnostics()
         self._collect_rbac()
@@ -396,7 +530,9 @@ class LiveAzureCollector:
                     "conditional_access": None,
                     "risky_users": None,
                     "objects": {},
+                    "object_lookups": {},
                     "group_members": {},
+                    "conditional_access_group_memberships": {},
                     "sign_ins": None,
                     "registrations": None,
                     "registration_report": {
@@ -406,6 +542,23 @@ class LiveAzureCollector:
                     },
                 }
             )
+            for target in self._graph_principal_targets():
+                principal_id = normalize_principal_id(
+                    target.get("principal_id")
+                )
+                self.snapshot["graph"]["object_lookups"][
+                    principal_id
+                ] = {
+                    "state": "SKIPPED",
+                    "principal_type": target.get(
+                        "principal_type"
+                    ),
+                    "reason": (
+                        "Microsoft Graph collection was explicitly "
+                        "skipped; the full ARM object ID remains "
+                        "available."
+                    ),
+                }
             self._gap(
                 "Microsoft Graph",
                 f"/tenants/{self.tenant_id}",
@@ -529,6 +682,9 @@ class LiveAzureCollector:
                 "live_scan": True,
                 "lookback_days": self.lookback_days,
                 "collection_workers": self.workers,
+                "apim_policy_routing_enabled": (
+                    self.include_apim_policy_routing
+                ),
                 "active_subscription_preserved": True,
                 "scope": {
                     "mode": "explicit" if selectors else "all-accessible-enabled",
@@ -581,6 +737,9 @@ class LiveAzureCollector:
                 "diagnostic_categories": {},
                 "entra_diagnostic_settings": None,
                 "entra_diagnostic_categories": None,
+                "entra_diagnostic_category_contract": list(
+                    ENTRA_DIAGNOSTIC_CATEGORY_TABLES
+                ),
                 "entra_routes": [],
                 "activity_log_alerts": {},
                 "scheduled_query_rules": {},
@@ -590,7 +749,6 @@ class LiveAzureCollector:
             "defender": {
                 "assessments": {},
                 "pricings": {},
-                "resource_pricings": {},
             },
             "ai_details": {
                 "deployments": {},
@@ -601,7 +759,12 @@ class LiveAzureCollector:
                 "app_insights_links": [],
                 "app_insights_connection_issues": [],
             },
-            "apim": {"relationships": {}},
+            "apim": {
+                "relationships": {},
+                "policy_routing_opt_in": (
+                    self.include_apim_policy_routing
+                ),
+            },
             "sentinel": {
                 "workspaces": {},
                 "routes": [],
@@ -610,6 +773,7 @@ class LiveAzureCollector:
                 "alert_rules": {},
                 "tables": {},
                 "ingestion": {},
+                "ingestion_queried_tables": {},
                 "entra_ingestion": {},
                 "app_insights_ingestion": {},
                 "ingestion_skipped_tables": {},
@@ -622,7 +786,9 @@ class LiveAzureCollector:
                 "conditional_access": [],
                 "risky_users": [],
                 "objects": {},
+                "object_lookups": {},
                 "group_members": {},
+                "conditional_access_group_memberships": {},
                 "sign_ins": [],
                 "registrations": [],
                 "registration_report": None,
@@ -1011,6 +1177,317 @@ class LiveAzureCollector:
                 discovered,
             )
 
+    def _collect_ai_network_configuration(self) -> None:
+        targets = [
+            resource
+            for resource in self.snapshot.get("resources", []) or []
+            if _network_configuration_incomplete(resource)
+        ]
+        if not targets:
+            return
+
+        def collect_resource(
+            resource: dict[str, Any],
+        ) -> tuple[str, dict[str, Any] | None]:
+            resource_id = str(resource.get("id") or "")
+            resource_type = str(resource.get("type") or "").lower()
+            api_version = (
+                COGNITIVE_API
+                if resource_type
+                == "microsoft.cognitiveservices/accounts"
+                else SEARCH_API
+                if resource_type
+                == "microsoft.search/searchservices"
+                else MACHINE_LEARNING_API
+            )
+            payload = self._get(
+                "AI Resource Network Configuration",
+                resource_id,
+                self._arm_url(
+                    resource_id,
+                    {"api-version": api_version},
+                ),
+            )
+            return (
+                resource_id,
+                payload if isinstance(payload, dict) else None,
+            )
+
+        resources_by_id = {
+            _normalized_resource_id(item.get("id")): item
+            for item in targets
+        }
+        for resource_id, payload in self._parallel_map(
+            "Exact AI resource configuration reads",
+            targets,
+            collect_resource,
+            succeeded=lambda item: item[1] is not None,
+        ):
+            resource = resources_by_id[
+                _normalized_resource_id(resource_id)
+            ]
+            if payload is None:
+                resource["networkConfigurationEvidence"] = {
+                    "state": "PARTIAL",
+                    "source": "Exact-scope ARM configuration read",
+                }
+                continue
+            exact_properties = payload.get("properties")
+            if not isinstance(exact_properties, dict):
+                resource["networkConfigurationEvidence"] = {
+                    "state": "MALFORMED",
+                    "source": "Exact-scope ARM configuration read",
+                }
+                self._gap(
+                    "AI Resource Network Configuration",
+                    resource_id,
+                    "The exact-scope ARM response omitted a properties object.",
+                    "INVALID_RESPONSE_SHAPE",
+                )
+                continue
+            returned_id = payload.get("id")
+            if (
+                returned_id
+                and _normalized_resource_id(returned_id)
+                != _normalized_resource_id(resource_id)
+            ):
+                resource["networkConfigurationEvidence"] = {
+                    "state": "MALFORMED",
+                    "source": "Exact-scope ARM configuration read",
+                }
+                self._gap(
+                    "AI Resource Network Configuration",
+                    resource_id,
+                    "The exact-scope ARM response identified a different resource.",
+                    "MISMATCHED_RESOURCE_ID",
+                )
+                continue
+            resource_type = str(resource.get("type") or "").lower()
+            defaulted_fields: list[str] = []
+            if (
+                resource_type
+                == "microsoft.search/searchservices"
+                and "publicNetworkAccess"
+                not in exact_properties
+            ):
+                exact_properties = {
+                    **exact_properties,
+                    "publicNetworkAccess": "Enabled",
+                }
+                defaulted_fields.append("publicNetworkAccess")
+            keys = (
+                ("publicNetworkAccess", "networkAcls", "disableLocalAuth")
+                if resource_type
+                == "microsoft.cognitiveservices/accounts"
+                else (
+                    "publicNetworkAccess",
+                    "networkRuleSet",
+                    "disableLocalAuth",
+                )
+                if resource_type
+                == "microsoft.search/searchservices"
+                else (
+                    "publicNetworkAccess",
+                    "networkAcls",
+                    "allowPublicAccessWhenBehindVnet",
+                )
+            )
+            projected_value = resource.get("properties")
+            projected = (
+                projected_value
+                if isinstance(projected_value, dict)
+                else {}
+            )
+            conflicts = [
+                key
+                for key in keys
+                if key in projected
+                and projected.get(key) is not None
+                and key in exact_properties
+                and exact_properties.get(key) is not None
+                and projected.get(key) != exact_properties.get(key)
+            ]
+            authentication_conflicts = [
+                key
+                for key in conflicts
+                if key == "disableLocalAuth"
+            ]
+            network_conflicts = [
+                key
+                for key in conflicts
+                if key != "disableLocalAuth"
+            ]
+            authentication_evidence_state = (
+                "NOT_APPLICABLE"
+                if "disableLocalAuth" not in keys
+                else "CONFLICTING"
+                if authentication_conflicts
+                else "COMPLETE"
+                if "disableLocalAuth" in exact_properties
+                else "PROJECTED"
+                if "disableLocalAuth" in projected
+                else "MISSING"
+            )
+            for key in keys:
+                if key in exact_properties:
+                    projected[key] = exact_properties.get(key)
+            resource["properties"] = projected
+            resource["networkConfigurationEvidence"] = {
+                "state": (
+                    "CONFLICTING"
+                    if network_conflicts
+                    else "COMPLETE"
+                ),
+                "source": "Exact-scope ARM configuration read",
+                "conflicting_fields": sorted(conflicts),
+                "network_conflicting_fields": sorted(
+                    network_conflicts
+                ),
+                "authentication_conflicting_fields": sorted(
+                    authentication_conflicts
+                ),
+                "authentication_evidence_state": (
+                    authentication_evidence_state
+                ),
+                "documented_default_fields": defaulted_fields,
+            }
+
+    def _collect_linked_vault_configuration(self) -> None:
+        linked_vault_ids = {
+            _normalized_resource_id(
+                (resource.get("properties", {}) or {}).get(
+                    "keyVault"
+                )
+            )
+            for resource in self.snapshot.get("resources", []) or []
+            if isinstance(resource.get("properties"), dict)
+            and (resource.get("properties", {}) or {}).get(
+                "keyVault"
+            )
+        }
+        targets = [
+            resource
+            for resource in self.snapshot.get("dependencies", []) or []
+            if str(resource.get("type") or "").lower()
+            == "microsoft.keyvault/vaults"
+            and _normalized_resource_id(resource.get("id"))
+            in linked_vault_ids
+            and _vault_configuration_incomplete(resource)
+        ]
+        if not targets:
+            return
+
+        def collect_vault(
+            resource: dict[str, Any],
+        ) -> tuple[str, dict[str, Any] | None]:
+            resource_id = str(resource.get("id") or "")
+            payload = self._get(
+                "Linked Key Vault Configuration",
+                resource_id,
+                self._arm_url(
+                    resource_id,
+                    {"api-version": KEY_VAULT_API},
+                ),
+            )
+            return (
+                resource_id,
+                payload if isinstance(payload, dict) else None,
+            )
+
+        by_id = {
+            _normalized_resource_id(item.get("id")): item
+            for item in targets
+        }
+        for resource_id, payload in self._parallel_map(
+            "Exact linked Key Vault configuration reads",
+            targets,
+            collect_vault,
+            succeeded=lambda item: item[1] is not None,
+        ):
+            resource = by_id[_normalized_resource_id(resource_id)]
+            if payload is None:
+                resource["configurationEvidence"] = {
+                    "state": "PARTIAL",
+                    "source": "Exact-scope ARM configuration read",
+                }
+                continue
+            exact_properties = payload.get("properties")
+            if not isinstance(exact_properties, dict):
+                resource["configurationEvidence"] = {
+                    "state": "MALFORMED",
+                    "source": "Exact-scope ARM configuration read",
+                }
+                self._gap(
+                    "Linked Key Vault Configuration",
+                    resource_id,
+                    "The exact-scope ARM response omitted a properties object.",
+                    "INVALID_RESPONSE_SHAPE",
+                )
+                continue
+            returned_id = payload.get("id")
+            if (
+                returned_id
+                and _normalized_resource_id(returned_id)
+                != _normalized_resource_id(resource_id)
+            ):
+                resource["configurationEvidence"] = {
+                    "state": "MALFORMED",
+                    "source": "Exact-scope ARM configuration read",
+                }
+                self._gap(
+                    "Linked Key Vault Configuration",
+                    resource_id,
+                    "The exact-scope ARM response identified a different resource.",
+                    "MISMATCHED_RESOURCE_ID",
+                )
+                continue
+            keys = (
+                "enableRbacAuthorization",
+                "enablePurgeProtection",
+                "enableSoftDelete",
+                "publicNetworkAccess",
+                "networkAcls",
+                "accessPolicies",
+            )
+            defaulted_fields: list[str] = []
+            defaults = {
+                "enableRbacAuthorization": False,
+                "enableSoftDelete": True,
+                "publicNetworkAccess": "Enabled",
+            }
+            for key, value in defaults.items():
+                if key not in exact_properties:
+                    exact_properties = {
+                        **exact_properties,
+                        key: value,
+                    }
+                    defaulted_fields.append(key)
+            projected_value = resource.get("properties")
+            projected = (
+                projected_value
+                if isinstance(projected_value, dict)
+                else {}
+            )
+            conflicts = [
+                key
+                for key in keys
+                if key in projected
+                and projected.get(key) is not None
+                and key in exact_properties
+                and exact_properties.get(key) is not None
+                and projected.get(key) != exact_properties.get(key)
+            ]
+            for key in keys:
+                if key in exact_properties:
+                    projected[key] = exact_properties.get(key)
+            resource["properties"] = projected
+            resource["configurationEvidence"] = {
+                "state": "CONFLICTING" if conflicts else "COMPLETE",
+                "source": "Exact-scope ARM configuration read",
+                "conflicting_fields": sorted(conflicts),
+                "documented_default_fields": defaulted_fields,
+            }
+
     def _collect_foundry_observability(
         self,
         subscription_ids: list[str],
@@ -1192,33 +1669,56 @@ class LiveAzureCollector:
                 {"api-version": ENTRA_DIAGNOSTIC_API},
             ),
         )
-        categories = self._paged(
-            "Microsoft Entra Diagnostic Categories",
-            tenant_scope,
-            self._arm_url(
-                "/providers/microsoft.aadiam/diagnosticSettingsCategories",
-                {"api-version": ENTRA_DIAGNOSTIC_API},
-            ),
-        )
         monitor = self.snapshot["monitor"]
         monitor["entra_diagnostic_settings"] = (
             settings.items if settings else None
         )
-        monitor["entra_diagnostic_categories"] = (
-            categories.items if categories else None
+        monitor["entra_diagnostic_category_contract"] = list(
+            ENTRA_DIAGNOSTIC_CATEGORY_TABLES
         )
         routes: list[dict[str, Any]] = []
+        malformed_record_count = 0
         for setting in settings.items if settings else []:
-            properties = setting.get("properties", {}) or {}
+            if not isinstance(setting, dict):
+                malformed_record_count += 1
+                continue
+            properties = setting.get("properties")
+            if not isinstance(properties, dict):
+                malformed_record_count += 1
+                continue
+            logs = properties.get("logs", [])
+            if logs is None:
+                logs = []
+            if not isinstance(logs, list):
+                malformed_record_count += 1
+                continue
+            valid_logs = [
+                item
+                for item in logs
+                if isinstance(item, dict)
+                and isinstance(item.get("enabled"), bool)
+                and isinstance(item.get("category"), str)
+                and str(item.get("category")).strip()
+            ]
+            malformed_record_count += len(logs) - len(valid_logs)
             enabled_categories = sorted(
                 {
-                    str(item.get("category"))
-                    for item in properties.get("logs", []) or []
+                    str(item.get("category")).strip()
+                    for item in valid_logs
                     if item.get("enabled") is True
-                    and item.get("category")
+                    and isinstance(item.get("category"), str)
+                    and str(item.get("category")).strip()
                 }
             )
-            workspace_id = str(properties.get("workspaceId") or "")
+            workspace_value = properties.get("workspaceId")
+            if (
+                workspace_value is not None
+                and workspace_value != ""
+                and not isinstance(workspace_value, str)
+            ):
+                malformed_record_count += 1
+                continue
+            workspace_id = str(workspace_value or "").strip()
             if not enabled_categories or not workspace_id:
                 continue
             parsed = _parse_workspace_resource_id(workspace_id)
@@ -1245,11 +1745,21 @@ class LiveAzureCollector:
                         and self._resource_id_is_selected(
                             canonical_workspace_id
                         )
-                        else "Tenant diagnostic destinations never broaden explicit subscription scope."
+                        else "Tenant diagnostic destinations never broaden subscription scope."
                         if parsed
                         else "Destination is not an exact Log Analytics workspace ARM ID."
                     ),
                 }
+            )
+        if malformed_record_count:
+            self._gap(
+                "Microsoft Entra Diagnostic Settings",
+                tenant_scope,
+                (
+                    f"{malformed_record_count} malformed setting/log record(s) were excluded; "
+                    "valid independent settings were retained."
+                ),
+                "MALFORMED_ENTRA_DIAGNOSTIC_SETTINGS",
             )
         monitor["entra_routes"] = routes
 
@@ -1557,13 +2067,30 @@ class LiveAzureCollector:
                     if isinstance(setting, dict)
                     else {}
                 ) or {}
+                if not isinstance(properties, dict):
+                    continue
+                logs = properties.get("logs", [])
+                if not isinstance(logs, list):
+                    continue
                 enabled_logs = [
                     log
-                    for log in properties.get("logs", []) or []
+                    for log in logs
+                    if isinstance(log, dict)
                     if log.get("enabled") is True
                     and (
-                        log.get("category")
-                        or log.get("categoryGroup")
+                        (
+                            isinstance(log.get("category"), str)
+                            and str(log.get("category")).strip()
+                        )
+                        or (
+                            isinstance(
+                                log.get("categoryGroup"),
+                                str,
+                            )
+                            and str(
+                                log.get("categoryGroup")
+                            ).strip()
+                        )
                     )
                 ]
                 workspace_id = properties.get("workspaceId")
@@ -1574,23 +2101,41 @@ class LiveAzureCollector:
                     or setting.get("name")
                     or f"unidentified-setting-{setting_index + 1}"
                 )
+                category_names = {
+                    normalize_diagnostic_category(
+                        log.get("category")
+                    ): str(log.get("category")).strip()
+                    for log in enabled_logs
+                    if normalize_diagnostic_category(
+                        log.get("category")
+                    )
+                }
+                category_group_names = {
+                    normalize_diagnostic_category(
+                        log.get("categoryGroup")
+                    ): str(log.get("categoryGroup")).strip()
+                    for log in enabled_logs
+                    if normalize_diagnostic_category(
+                        log.get("categoryGroup")
+                    )
+                }
                 route = {
                     "source_id": str(source_id),
                     "workspace_id": str(workspace_id),
                     "setting_id": str(setting_id),
                     "enabled_categories": sorted(
-                        {
-                            str(log.get("category"))
-                            for log in enabled_logs
-                            if log.get("category")
-                        }
+                        category_names.values(),
+                        key=str.casefold,
+                    ),
+                    "normalized_enabled_categories": sorted(
+                        category_names
                     ),
                     "enabled_category_groups": sorted(
-                        {
-                            str(log.get("categoryGroup"))
-                            for log in enabled_logs
-                            if log.get("categoryGroup")
-                        }
+                        category_group_names.values(),
+                        key=str.casefold,
+                    ),
+                    "normalized_enabled_category_groups": sorted(
+                        category_group_names
                     ),
                 }
                 key = (
@@ -2045,9 +2590,18 @@ class LiveAzureCollector:
                     "$expand": "LatestDefinitionVersion,EffectiveDefinitionVersion",
                 },
             )
+            exemption_parameters = {
+                "api-version": POLICY_EXEMPTION_API,
+            }
+            if not re.fullmatch(
+                r"/subscriptions/[^/]+",
+                scope,
+                flags=re.IGNORECASE,
+            ):
+                exemption_parameters["$filter"] = "atScope()"
             exemption_url = self._arm_url(
                 f"{scope}/providers/Microsoft.Authorization/policyExemptions",
-                {"api-version": POLICY_EXEMPTION_API},
+                exemption_parameters,
             )
             scope_jobs.extend(
                 [
@@ -2179,7 +2733,6 @@ class LiveAzureCollector:
 
         endpoint_jobs: list[tuple[str, str, str, str, str]] = []
         subscription_diagnostic_jobs: list[tuple[str, str, str]] = []
-        subscription_category_jobs: list[tuple[str, str]] = []
         for subscription in self.snapshot["subscriptions"]:
             subscription_id = subscription["subscriptionId"]
             scope = f"/subscriptions/{subscription_id}"
@@ -2282,19 +2835,6 @@ class LiveAzureCollector:
                 subscription_diagnostic_jobs.append(
                     (subscription_id, scope, subscription_diagnostics)
                 )
-            if scope not in self.snapshot["monitor"]["diagnostic_categories"]:
-                subscription_category_jobs.append(
-                    (
-                        scope,
-                        self._arm_url(
-                            (
-                                f"{scope}/providers/Microsoft.Insights/"
-                                "diagnosticSettingsCategories"
-                            ),
-                            {"api-version": DIAGNOSTIC_API},
-                        ),
-                    )
-                )
 
         def collect_endpoint(
             job: tuple[str, str, str, str, str],
@@ -2330,26 +2870,6 @@ class LiveAzureCollector:
             succeeded=lambda item: item[1] is not None and item[1].complete,
         ):
             self.snapshot["monitor"]["diagnostic_settings"][scope] = (
-                result.items if result else None
-            )
-
-        def collect_subscription_categories(
-            job: tuple[str, str],
-        ) -> tuple[str, PagedResult | None]:
-            scope, url = job
-            return scope, self._paged(
-                "Subscription Diagnostic Settings Categories",
-                scope,
-                url,
-            )
-
-        for scope, result in self._parallel_map(
-            "Subscription diagnostic category reads",
-            subscription_category_jobs,
-            collect_subscription_categories,
-            succeeded=lambda item: item[1] is not None and item[1].complete,
-        ):
-            self.snapshot["monitor"]["diagnostic_categories"][scope] = (
                 result.items if result else None
             )
 
@@ -2409,8 +2929,6 @@ class LiveAzureCollector:
                 self.snapshot["monitor"]["diagnostic_categories"][
                     resource_id
                 ] = result.items if result else None
-
-        self.snapshot["defender"]["resource_pricings"] = {}
 
     def _collect_sentinel(self) -> None:
         with self.progress.phase(
@@ -2698,6 +3216,7 @@ class LiveAzureCollector:
                     "WORKSPACE_CUSTOMER_ID_UNAVAILABLE",
                 )
                 sentinel["ingestion"][workspace_id] = None
+                sentinel["ingestion_queried_tables"][workspace_id] = []
                 sentinel["entra_ingestion"][workspace_id] = None
                 sentinel["app_insights_ingestion"][workspace_id] = None
                 sentinel["health"][workspace_id] = None
@@ -2705,6 +3224,7 @@ class LiveAzureCollector:
 
             if tables is None or not tables.complete:
                 sentinel["ingestion"][workspace_id] = None
+                sentinel["ingestion_queried_tables"][workspace_id] = []
                 sentinel["entra_ingestion"][workspace_id] = None
                 sentinel["app_insights_ingestion"][workspace_id] = None
                 sentinel["ingestion_skipped_tables"][workspace_id] = []
@@ -2720,14 +3240,32 @@ class LiveAzureCollector:
                 )
                 continue
 
-            table_plan_by_name = {
-                str(item.get("name")): str(
-                    (item.get("properties", {}) or {}).get("plan")
-                    or "Unreported"
+            (
+                table_plan_by_name,
+                malformed_table_record_count,
+                duplicate_table_names,
+            ) = _validated_table_plan_index(
+                sentinel["tables"].get(workspace_id)
+            )
+            if malformed_table_record_count or duplicate_table_names:
+                details = []
+                if malformed_table_record_count:
+                    details.append(
+                        f"{malformed_table_record_count} malformed record(s)"
+                    )
+                if duplicate_table_names:
+                    details.append(
+                        f"{len(duplicate_table_names)} duplicate name(s)"
+                    )
+                self._gap(
+                    "Log Analytics Tables",
+                    workspace_id,
+                    (
+                        f"Table metadata contained {' and '.join(details)}; "
+                        "ambiguous/invalid tables were excluded while valid unique tables were retained."
+                    ),
+                    "MALFORMED_OR_DUPLICATE_TABLE_METADATA",
                 )
-                for item in sentinel["tables"].get(workspace_id) or []
-                if item.get("name")
-            }
             table_names = set(table_plan_by_name)
             ingestion_tables = sorted(
                 name
@@ -2768,6 +3306,11 @@ class LiveAzureCollector:
                 and route.get("destination_status") == "INCLUDED"
                 and route.get("source_id")
             ]
+            sentinel["ingestion_queried_tables"][workspace_id] = (
+                list(ingestion_tables)
+                if workspace_source_ids and ingestion_tables
+                else []
+            )
             if workspace_source_ids and ingestion_tables:
                 sentinel["ingestion"][workspace_id] = self._log_query(
                     "Log Analytics Aggregate Ingestion",
@@ -2974,7 +3517,7 @@ class LiveAzureCollector:
             return
         with self.progress.phase(
             "Collecting sanitized API Management relationships",
-            workers=1,
+            workers=min(self.workers, len(services)),
         ):
             self._collect_apim_relationships_impl(services)
 
@@ -2983,94 +3526,681 @@ class LiveAzureCollector:
         services: list[dict[str, Any]],
     ) -> None:
         endpoint_resources = self._known_ai_endpoint_resources()
-        for service in services:
+        primary_ids = {
+            _normalized_resource_id(item.get("id")): str(item.get("id"))
+            for item in self.snapshot.get("resources", [])
+            if self._is_primary_ai_resource(item) and item.get("id")
+        }
+        service_ids = {
+            _normalized_resource_id(item.get("id")): str(item.get("id"))
+            for item in services
+            if item.get("id")
+        }
+        subscription_ids = sorted(
+            {
+                subscription_id
+                for resource_id in service_ids
+                if (
+                    subscription_id := _resource_subscription_id(
+                        resource_id
+                    )
+                )
+            },
+            key=str.lower,
+        )
+        backend_result = self._resource_graph(
+            "API Management Safe Backend Metadata",
+            subscription_ids,
+            APIM_SAFE_ROUTE_METADATA_QUERY,
+        )
+        backend_records = _project_apim_backend_metadata(
+            backend_result.items if backend_result else [],
+            service_ids,
+            primary_ids,
+            endpoint_resources,
+        )
+
+        def collect_service(
+            service: dict[str, Any],
+        ) -> dict[str, Any]:
             resource_id = str(service.get("id", ""))
-            source_start = len(self.snapshot["sources"])
-            gap_start = len(self.snapshot["coverage_gaps"])
-            result = self._paged(
-                "API Management API Relationships",
+            api_result = self._paged(
+                "API Management API Defaults",
                 resource_id,
                 self._arm_url(
                     f"{resource_id}/apis",
                     {"api-version": APIM_API},
                 ),
             )
-            self._sanitize_apim_relationship_records(
-                source_start,
-                gap_start,
+            product_result = self._paged(
+                "API Management Product Scope Metadata",
                 resource_id,
+                self._arm_url(
+                    f"{resource_id}/products",
+                    {"api-version": APIM_API},
+                ),
             )
+            workspace_result = self._paged(
+                "API Management Workspace Scope Metadata",
+                resource_id,
+                self._arm_url(
+                    f"{resource_id}/workspaces",
+                    {"api-version": APIM_API},
+                ),
+            )
+            service_policy_result = None
+            if self.include_apim_policy_routing:
+                service_policy_result = self._paged(
+                    "API Management Service Policy Routes",
+                    resource_id,
+                    self._arm_url(
+                        f"{resource_id}/policies",
+                        {"api-version": APIM_API},
+                    ),
+                )
+            return {
+                "resource_id": resource_id,
+                "api_result": api_result,
+                "product_result": product_result,
+                "workspace_result": workspace_result,
+                "service_policy_result": service_policy_result,
+            }
+
+        service_reads = self._parallel_map(
+            "API Management service route metadata reads",
+            services,
+            collect_service,
+            succeeded=lambda item: (
+                item["api_result"] is not None
+                or backend_result is not None
+                or item["service_policy_result"] is not None
+            ),
+        )
+        api_tasks: list[tuple[str, str]] = []
+        valid_api_records: dict[
+            str,
+            list[tuple[str, dict[str, Any]]],
+        ] = {}
+        invalid_api_metadata_counts: dict[str, int] = {}
+        for read in service_reads:
+            service_id = _normalized_resource_id(read["resource_id"])
+            result = read["api_result"]
             if result is None:
-                self.snapshot["apim"]["relationships"][
-                    _normalized_resource_id(resource_id)
-                ] = {
-                    "relationship_state": "UNREADABLE",
-                    "matched_resource_ids": [],
-                    "api_count_examined": 0,
-                    "service_url_host_count": 0,
-                    "complete": False,
-                    "evidence_source": "Microsoft.ApiManagement/service/apis",
-                }
                 continue
+            for api in result.items:
+                if not isinstance(api, dict):
+                    invalid_api_metadata_counts[service_id] = (
+                        invalid_api_metadata_counts.get(service_id, 0) + 1
+                    )
+                    continue
+                api_id = _apim_direct_child_id(
+                    api.get("id"),
+                    service_id,
+                    "apis",
+                )
+                if api_id:
+                    api_tasks.append((service_id, api_id))
+                    valid_api_records.setdefault(service_id, []).append(
+                        (api_id, api)
+                    )
+                else:
+                    invalid_api_metadata_counts[service_id] = (
+                        invalid_api_metadata_counts.get(service_id, 0) + 1
+                    )
+
+        def collect_api(
+            task: tuple[str, str],
+        ) -> dict[str, Any]:
+            service_id, api_id = task
+            policy_result = self._paged(
+                "API Management API Policy Routes",
+                service_ids[service_id],
+                self._arm_url(
+                    f"{api_id}/policies",
+                    {"api-version": APIM_API},
+                ),
+            )
+            operations = self._paged(
+                "API Management API Operations",
+                service_ids[service_id],
+                self._arm_url(
+                    f"{api_id}/operations",
+                    {"api-version": APIM_API},
+                ),
+            )
+            return {
+                "service_id": service_id,
+                "api_id": api_id,
+                "policy_result": policy_result,
+                "operations": operations,
+            }
+
+        api_reads = (
+            self._parallel_map(
+                "API Management API and operation policy discovery",
+                api_tasks,
+                collect_api,
+                succeeded=lambda item: (
+                    item["policy_result"] is not None
+                    and item["operations"] is not None
+                    and item["operations"].complete
+                ),
+            )
+            if self.include_apim_policy_routing
+            else []
+        )
+        operation_tasks: list[tuple[str, str, str]] = []
+        invalid_operation_metadata_counts: dict[str, int] = {}
+        for read in api_reads:
+            operations = read["operations"]
+            if operations is None:
+                continue
+            for operation in operations.items:
+                if not isinstance(operation, dict):
+                    invalid_operation_metadata_counts[
+                        read["service_id"]
+                    ] = (
+                        invalid_operation_metadata_counts.get(
+                            read["service_id"],
+                            0,
+                        )
+                        + 1
+                    )
+                    continue
+                operation_id = _apim_direct_child_id(
+                    operation.get("id"),
+                    read["api_id"],
+                    "operations",
+                )
+                if operation_id:
+                    operation_tasks.append(
+                        (
+                            read["service_id"],
+                            read["api_id"],
+                            operation_id,
+                        )
+                    )
+                else:
+                    invalid_operation_metadata_counts[
+                        read["service_id"]
+                    ] = (
+                        invalid_operation_metadata_counts.get(
+                            read["service_id"],
+                            0,
+                        )
+                        + 1
+                    )
+
+        def collect_operation(
+            task: tuple[str, str, str],
+        ) -> dict[str, Any]:
+            service_id, api_id, operation_id = task
+            policy_result = self._paged(
+                "API Management Operation Policy Routes",
+                service_ids[service_id],
+                self._arm_url(
+                    f"{operation_id}/policies",
+                    {"api-version": APIM_API},
+                ),
+            )
+            return {
+                "service_id": service_id,
+                "api_id": api_id,
+                "operation_id": operation_id,
+                "policy_result": policy_result,
+            }
+
+        operation_reads = (
+            self._parallel_map(
+                "API Management operation policy reads",
+                operation_tasks,
+                collect_operation,
+                succeeded=lambda item: (
+                    item["policy_result"] is not None
+                    and item["policy_result"].complete
+                ),
+            )
+            if self.include_apim_policy_routing
+            else []
+        )
+        api_reads_by_id = {
+            _normalized_resource_id(item["api_id"]): item
+            for item in api_reads
+        }
+        operations_by_api: dict[str, list[dict[str, Any]]] = {}
+        for item in operation_reads:
+            operations_by_api.setdefault(
+                _normalized_resource_id(item["api_id"]),
+                [],
+            ).append(item)
+
+        for read in service_reads:
+            resource_id = str(read["resource_id"])
+            normalized_service_id = _normalized_resource_id(resource_id)
+            api_result = read["api_result"]
             matched_resource_ids: set[str] = set()
             host_count = 0
-            for api in result.items:
-                service_url = (api.get("properties", {}) or {}).get(
-                    "serviceUrl"
+            api_default_match_count = 0
+            if api_result is not None:
+                for _, api in valid_api_records.get(
+                    normalized_service_id,
+                    [],
+                ):
+                    raw_properties = api.get("properties")
+                    if raw_properties is None:
+                        properties: dict[str, Any] = {}
+                    elif isinstance(raw_properties, dict):
+                        properties = raw_properties
+                    else:
+                        invalid_api_metadata_counts[
+                            normalized_service_id
+                        ] = (
+                            invalid_api_metadata_counts.get(
+                                normalized_service_id,
+                                0,
+                            )
+                            + 1
+                        )
+                        continue
+                    service_url = properties.get("serviceUrl")
+                    host = _safe_https_host(service_url)
+                    if not host:
+                        continue
+                    host_count += 1
+                    matches = endpoint_resources.get(host, set())
+                    if matches:
+                        api_default_match_count += 1
+                        matched_resource_ids.update(matches)
+
+            service_backends = backend_records.get(
+                normalized_service_id,
+                {},
+            )
+            backend_candidate_count = sum(
+                bool(
+                    _resolve_apim_backend_targets(
+                        backend_id,
+                        service_backends,
+                    )[0]
                 )
-                host = _safe_https_host(service_url)
-                if not host:
-                    continue
-                host_count += 1
-                matched_resource_ids.update(endpoint_resources.get(host, []))
+                for backend_id in service_backends
+            )
+            backend_pool_count = sum(
+                str(record.get("backend_type") or "").lower() == "pool"
+                for record in service_backends.values()
+            )
+            policy_stats = _new_apim_policy_stats()
+            service_policy = (
+                _parse_apim_policy_collection(
+                    read["service_policy_result"],
+                    resource_id,
+                )
+                if self.include_apim_policy_routing
+                else _empty_apim_policy_parse()
+            )
+            _merge_apim_policy_stats(
+                policy_stats,
+                service_policy,
+                "service",
+                service_backends,
+                endpoint_resources,
+                matched_resource_ids,
+            )
+            service_effective = _policy_routes_by_section(service_policy)
+            policy_reads_complete = (
+                not self.include_apim_policy_routing
+                or (
+                    _apim_policy_read_complete(service_policy)
+                    and api_result is not None
+                    and api_result.complete
+                    and not invalid_api_metadata_counts.get(
+                        normalized_service_id,
+                        0,
+                    )
+                    and not invalid_operation_metadata_counts.get(
+                        normalized_service_id,
+                        0,
+                    )
+                )
+            )
+            api_policy_map: dict[str, dict[str, Any]] = {}
+            api_effective_map: dict[
+                str,
+                dict[str, list[dict[str, Any]]],
+            ] = {}
+            if self.include_apim_policy_routing and api_result is not None:
+                for api_id, _ in valid_api_records.get(
+                    normalized_service_id,
+                    [],
+                ):
+                    api_read = api_reads_by_id.get(
+                        _normalized_resource_id(api_id)
+                    )
+                    if api_read is None:
+                        policy_reads_complete = False
+                        api_policy = _empty_apim_policy_parse(
+                            readable=False
+                        )
+                    else:
+                        api_policy = _parse_apim_policy_collection(
+                            api_read["policy_result"],
+                            api_id,
+                        )
+                        if not _apim_policy_read_complete(api_policy):
+                            policy_reads_complete = False
+                        operations = api_read["operations"]
+                        if operations is None or not operations.complete:
+                            policy_reads_complete = False
+                    api_policy_map[
+                        _normalized_resource_id(api_id)
+                    ] = api_policy
+                    _merge_apim_policy_stats(
+                        policy_stats,
+                        api_policy,
+                        "api",
+                        service_backends,
+                        endpoint_resources,
+                        matched_resource_ids,
+                    )
+                    api_effective, inherited_count = (
+                        _inherit_apim_policy_routes(
+                            service_effective,
+                            api_policy,
+                        )
+                    )
+                    policy_stats[
+                        "inherited_policy_route_count"
+                    ] += inherited_count
+                    api_effective_map[
+                        _normalized_resource_id(api_id)
+                    ] = api_effective
+
+            if self.include_apim_policy_routing:
+                for api_id, operation_items in operations_by_api.items():
+                    if api_id not in api_policy_map:
+                        continue
+                    parent_routes = api_effective_map.get(
+                        api_id,
+                        service_effective,
+                    )
+                    for operation_item in operation_items:
+                        operation_policy = _parse_apim_policy_collection(
+                            operation_item["policy_result"],
+                            operation_item["operation_id"],
+                        )
+                        if not _apim_policy_read_complete(
+                            operation_policy
+                        ):
+                            policy_reads_complete = False
+                        _merge_apim_policy_stats(
+                            policy_stats,
+                            operation_policy,
+                            "operation",
+                            service_backends,
+                            endpoint_resources,
+                            matched_resource_ids,
+                        )
+                        _, inherited_count = _inherit_apim_policy_routes(
+                            parent_routes,
+                            operation_policy,
+                        )
+                        policy_stats[
+                            "inherited_policy_route_count"
+                        ] += inherited_count
+
+            product_result = read["product_result"]
+            workspace_result = read["workspace_result"]
+            blind_spots = {
+                "BACKEND_METADATA_INDEX_NOT_DOCUMENTED",
+                "EFFECTIVE_POLICY_EXECUTION_NOT_EVALUATED",
+                "RUNTIME_TRAFFIC_NOT_OBSERVED",
+            }
+            if not self.include_apim_policy_routing:
+                blind_spots.add("POLICY_ROUTING_NOT_REQUESTED")
+            invalid_api_metadata_count = (
+                invalid_api_metadata_counts.get(
+                    normalized_service_id,
+                    0,
+                )
+            )
+            invalid_operation_metadata_count = (
+                invalid_operation_metadata_counts.get(
+                    normalized_service_id,
+                    0,
+                )
+            )
+            if invalid_api_metadata_count:
+                blind_spots.add("INVALID_API_METADATA")
+            if invalid_operation_metadata_count:
+                blind_spots.add("INVALID_OPERATION_METADATA")
+            if product_result is None:
+                blind_spots.add("PRODUCT_SCOPE_METADATA_UNREADABLE")
+            elif product_result.items:
+                blind_spots.add("PRODUCT_POLICY_SCOPE_UNASSESSED")
+            if workspace_result is None:
+                blind_spots.add("WORKSPACE_SCOPE_METADATA_UNREADABLE")
+            elif workspace_result.items:
+                blind_spots.add("WORKSPACE_POLICY_SCOPE_UNASSESSED")
+            if policy_stats["policy_fragment_reference_count"]:
+                blind_spots.add("POLICY_FRAGMENT_CONTENT_UNASSESSED")
+            if policy_stats["policy_expression_route_count"]:
+                blind_spots.add("DYNAMIC_POLICY_ROUTE_UNRESOLVED")
+            if policy_stats["policy_parse_failure_count"]:
+                blind_spots.add("POLICY_PARSE_INCOMPLETE")
+                policy_reads_complete = False
+
+            complete = all(
+                (
+                    api_result is not None and api_result.complete,
+                    backend_result is not None and backend_result.complete,
+                    product_result is not None and product_result.complete,
+                    workspace_result is not None
+                    and workspace_result.complete,
+                    policy_reads_complete,
+                    not invalid_api_metadata_count,
+                    (
+                        not self.include_apim_policy_routing
+                        or not invalid_operation_metadata_count
+                    ),
+                )
+            )
             if matched_resource_ids:
                 state = (
-                    "DIRECT_AI_BACKEND_OBSERVED"
-                    if result.complete
-                    else "DIRECT_AI_BACKEND_PARTIAL"
+                    "CONFIGURED_AI_ROUTE_OBSERVED"
+                    if complete
+                    else "CONFIGURED_AI_ROUTE_PARTIAL"
                 )
-            elif result.complete:
+            elif complete:
                 state = "UNRESOLVED"
+            elif (
+                api_result is None
+                and backend_result is None
+                and (
+                    not self.include_apim_policy_routing
+                    or read["service_policy_result"] is None
+                )
+            ):
+                state = "UNREADABLE"
             else:
                 state = "PARTIAL_UNRESOLVED"
             self.snapshot["apim"]["relationships"][
-                _normalized_resource_id(resource_id)
+                normalized_service_id
             ] = {
                 "relationship_state": state,
                 "matched_resource_ids": sorted(
                     matched_resource_ids,
                     key=str.lower,
                 ),
-                "api_count_examined": len(result.items),
+                "api_count_examined": (
+                    len(api_result.items) if api_result else 0
+                ),
+                "invalid_api_metadata_count": (
+                    invalid_api_metadata_count
+                ),
+                "invalid_operation_metadata_count": (
+                    invalid_operation_metadata_count
+                ),
                 "service_url_host_count": host_count,
-                "complete": result.complete,
-                "evidence_source": "Microsoft.ApiManagement/service/apis",
+                "api_default_route_match_count": (
+                    api_default_match_count
+                ),
+                "backend_metadata_count": len(service_backends),
+                "backend_metadata_source_state": (
+                    "BEST_EFFORT_PROJECTED"
+                    if backend_result is not None
+                    else "UNAVAILABLE"
+                ),
+                "backend_ai_candidate_count": backend_candidate_count,
+                "backend_pool_count": backend_pool_count,
+                "policy_routing_opt_in": (
+                    self.include_apim_policy_routing
+                ),
+                "policy_route_read_state": (
+                    "NOT_REQUESTED"
+                    if not self.include_apim_policy_routing
+                    else "COMPLETE"
+                    if policy_reads_complete
+                    else "PARTIAL"
+                ),
+                "policy_route_candidate_count": policy_stats[
+                    "policy_route_candidate_count"
+                ],
+                "policy_route_match_count": policy_stats[
+                    "policy_route_match_count"
+                ],
+                "conditional_policy_route_count": policy_stats[
+                    "conditional_policy_route_count"
+                ],
+                "inherited_policy_route_count": policy_stats[
+                    "inherited_policy_route_count"
+                ],
+                "referenced_backend_route_count": policy_stats[
+                    "referenced_backend_route_count"
+                ],
+                "referenced_pool_route_count": policy_stats[
+                    "referenced_pool_route_count"
+                ],
+                "unresolved_backend_reference_count": policy_stats[
+                    "unresolved_backend_reference_count"
+                ],
+                "out_of_service_backend_reference_count": (
+                    policy_stats[
+                        "out_of_service_backend_reference_count"
+                    ]
+                ),
+                "policy_expression_route_count": policy_stats[
+                    "policy_expression_route_count"
+                ],
+                "policy_fragment_reference_count": policy_stats[
+                    "policy_fragment_reference_count"
+                ],
+                "policy_parse_failure_count": policy_stats[
+                    "policy_parse_failure_count"
+                ],
+                "policy_scope_route_counts": policy_stats[
+                    "policy_scope_route_counts"
+                ],
+                "product_count_examined": (
+                    len(product_result.items)
+                    if product_result
+                    else 0
+                ),
+                "workspace_count_examined": (
+                    len(workspace_result.items)
+                    if workspace_result
+                    else 0
+                ),
+                "configured_route_candidate_count": (
+                    host_count
+                    + policy_stats["policy_route_candidate_count"]
+                ),
+                "matched_route_candidate_count": (
+                    api_default_match_count
+                    + policy_stats["policy_route_match_count"]
+                ),
+                "route_exclusion_complete": False,
+                "effective_routing_observed": False,
+                "runtime_traffic_observed": False,
+                "blind_spots": sorted(blind_spots),
+                "complete": complete,
+                "evidence_source": (
+                    "APIM API defaults and safe projected route metadata"
+                ),
+                "evidence_sources": [
+                    "Microsoft.ApiManagement/service/apis",
+                    (
+                        "Best-effort Azure Resource Graph projected APIM "
+                        "backend metadata"
+                    ),
+                    *(
+                        [
+                            "Opt-in APIM service/API/operation policy XML"
+                        ]
+                        if self.include_apim_policy_routing
+                        else []
+                    ),
+                ],
             }
+        self._sanitize_apim_relationship_records()
 
     def _sanitize_apim_relationship_records(
         self,
-        source_start: int,
-        gap_start: int,
-        resource_id: str,
     ) -> None:
-        for source in self.snapshot["sources"][source_start:]:
-            if source.get("component") != (
-                "API Management API Relationships"
-            ):
+        safe_paths = {
+            "API Management API Defaults": "/apis",
+            "API Management Product Scope Metadata": "/products",
+            "API Management Workspace Scope Metadata": "/workspaces",
+            "API Management Service Policy Routes": (
+                "/policies"
+            ),
+            "API Management API Policy Routes": (
+                "/apis/*/policies"
+            ),
+            "API Management API Operations": (
+                "/apis/*/operations"
+            ),
+            "API Management Operation Policy Routes": (
+                "/apis/*/operations/*/policies"
+            ),
+        }
+        for source in self.snapshot["sources"]:
+            component = str(source.get("component") or "")
+            if component == "API Management Safe Backend Metadata":
+                if source.get("error"):
+                    source["error"] = (
+                        "API Management safe backend metadata projection "
+                        "did not complete; raw provider response was not retained."
+                    )
                 continue
-            source["url"] = f"{resource_id}/apis"
+            suffix = safe_paths.get(component)
+            if suffix is None:
+                continue
+            source["url"] = f"{source.get('scope')}{suffix}"
             if source.get("error"):
                 source["error"] = (
-                    "API Management API relationship read did not complete; "
+                    "API Management route evidence read did not complete; "
+                    "raw provider response and policy content were not retained."
+                )
+        for gap in self.snapshot["coverage_gaps"]:
+            component = str(gap.get("component") or "")
+            if not component.startswith("API Management "):
+                continue
+            if component == "API Management Safe Backend Metadata":
+                gap["reason"] = (
+                    "API Management safe backend metadata projection did not "
+                    "complete; raw provider response was not retained."
+                )
+            elif "Policy Routes" in component:
+                gap["reason"] = (
+                    "The opt-in API Management policy route read did not "
+                    "complete; policy content and raw provider response were "
+                    "not retained."
+                )
+            else:
+                gap["reason"] = (
+                    "API Management route metadata read did not complete; "
                     "raw provider response was not retained."
                 )
-        for gap in self.snapshot["coverage_gaps"][gap_start:]:
-            if gap.get("component") != "API Management API Relationships":
-                continue
-            gap["reason"] = (
-                "API Management API relationship read did not complete; "
-                "raw provider response was not retained."
-            )
 
     def _known_ai_endpoint_resources(self) -> dict[str, set[str]]:
         candidates_by_host: dict[str, set[str]] = {}
@@ -3136,9 +4266,15 @@ class LiveAzureCollector:
         )
         self.snapshot["graph"]["risky_users"] = risky_result.items if risky_result else None
 
+        self._collect_graph_principal_objects(
+            graph,
+            self._graph_principal_targets(),
+        )
         privileged_users = sorted(
             {
-                str(item.get("properties", {}).get("principalId"))
+                normalize_principal_id(
+                    item.get("properties", {}).get("principalId")
+                )
                 for item in self.snapshot["role_assignments"]
                 if str(item.get("properties", {}).get("principalType", "")).lower() == "user"
                 and item.get("properties", {}).get("principalId")
@@ -3147,14 +4283,17 @@ class LiveAzureCollector:
         )
         privileged_groups = sorted(
             {
-                str(item.get("properties", {}).get("principalId"))
+                normalize_principal_id(
+                    item.get("properties", {}).get("principalId")
+                )
                 for item in self.snapshot["role_assignments"]
                 if str(item.get("properties", {}).get("principalType", "")).lower()
-                == "group"
+                in {"group", "foreigngroup"}
                 and item.get("properties", {}).get("principalId")
                 and self._is_privileged_assignment(item)
             }
         )
+        member_targets: list[dict[str, str]] = []
         for group_id in privileged_groups:
             members_url = (
                 f"{graph}/v1.0/groups/{quote(group_id, safe='')}/"
@@ -3176,15 +4315,34 @@ class LiveAzureCollector:
                 members.items if members else None
             )
             if members:
-                privileged_users.extend(
-                    str(item.get("id"))
-                    for item in members.items
-                    if item.get("id")
-                )
+                for item in members.items:
+                    principal_id = normalize_principal_id(
+                        item.get("id")
+                    )
+                    if not principal_id:
+                        continue
+                    privileged_users.append(principal_id)
+                    member_targets.append(
+                        {
+                            "principal_id": principal_id,
+                            "principal_type": "User",
+                        }
+                    )
+        self._collect_graph_principal_objects(
+            graph,
+            member_targets,
+        )
         privileged_users = sorted(set(privileged_users))
         if not privileged_users:
             return
 
+        self._collect_graph_conditional_access_memberships(
+            graph,
+            privileged_users,
+            self._conditional_access_policy_group_ids(
+                ca_result.items if ca_result else []
+            ),
+        )
         if not self._collect_graph_registration_report(
             graph,
             tenant_scope,
@@ -3195,22 +4353,10 @@ class LiveAzureCollector:
         start = (
             datetime.now(timezone.utc) - timedelta(days=self.lookback_days)
         ).isoformat().replace("+00:00", "Z")
-        for index, principal_id in enumerate(privileged_users, start=1):
-            self.progress.emit(
-                f"Graph privileged identity {index}/{len(privileged_users)}: {principal_id}"
-            )
-            object_url = (
-                f"{graph}/v1.0/directoryObjects/{quote(principal_id, safe='')}"
-                "?$select=id,displayName,userPrincipalName"
-            )
-            payload = self._get(
-                "Graph Directory Objects",
-                principal_id,
-                object_url,
-            )
-            if isinstance(payload, dict):
-                self.snapshot["graph"]["objects"][principal_id] = payload
 
+        def collect_sign_ins(
+            principal_id: str,
+        ) -> tuple[str, PagedResult | None]:
             sign_in_url = (
                 f"{graph}/v1.0/auditLogs/signIns?"
                 + urlencode(
@@ -3226,13 +4372,554 @@ class LiveAzureCollector:
                     }
                 )
             )
-            sign_ins = self._paged("Graph Privileged Sign-ins", principal_id, sign_in_url)
+            sign_ins = self._paged(
+                "Graph Privileged Sign-ins",
+                principal_id,
+                sign_in_url,
+            )
+            return principal_id, sign_ins
+
+        for _, sign_ins in self._parallel_map(
+            "Graph privileged sign-in reads",
+            privileged_users,
+            collect_sign_ins,
+            succeeded=lambda item: (
+                item[1] is not None
+                and item[1].complete
+            ),
+        ):
             if sign_ins:
                 self.snapshot["graph"]["sign_ins"].extend(sign_ins.items)
+
+    def _graph_principal_targets(self) -> list[dict[str, str]]:
+        targets: dict[str, set[str]] = {}
+
+        def add(value: Any) -> None:
+            if not isinstance(value, dict):
+                return
+            properties = value.get("properties", {}) or {}
+            principal_id = normalize_principal_id(
+                properties.get("principalId")
+            )
+            if not principal_id:
+                return
+            principal_type = canonical_principal_type(
+                properties.get("principalType")
+            )
+            if principal_type != "Unknown":
+                targets.setdefault(principal_id, set()).add(
+                    principal_type
+                )
+            else:
+                targets.setdefault(principal_id, set())
+
+        for assignment in self.snapshot.get(
+            "role_assignments",
+            [],
+        ):
+            add(assignment)
+        pim = self.snapshot.get("pim", {}) or {}
+        for key in (
+            "eligibility_instances",
+            "assignment_instances",
+        ):
+            for instance in pim.get(key, []) or []:
+                add(instance)
+
+        result = []
+        for principal_id, principal_types in sorted(
+            targets.items(),
+        ):
+            compatible = set(principal_types)
+            if compatible <= {
+                "ServicePrincipal",
+                "ManagedIdentity",
+            } and compatible:
+                principal_type = (
+                    "ServicePrincipal"
+                    if "ServicePrincipal" in compatible
+                    else "ManagedIdentity"
+                )
+            elif len(compatible) == 1:
+                principal_type = next(iter(compatible))
+            elif not compatible:
+                principal_type = "Unknown"
+            else:
+                principal_type = "Multiple"
+            result.append(
+                {
+                    "principal_id": principal_id,
+                    "principal_type": principal_type,
+                }
+            )
+        return result
+
+    def _collect_graph_principal_objects(
+        self,
+        graph_endpoint: str,
+        targets: Iterable[dict[str, str]],
+    ) -> None:
+        lookups = self.snapshot["graph"].setdefault(
+            "object_lookups",
+            {},
+        )
+        target_types: dict[str, set[str]] = {}
+        for target in targets:
+            principal_id = normalize_principal_id(
+                target.get("principal_id")
+            )
+            if not principal_id or principal_id in lookups:
+                continue
+            principal_type = canonical_principal_type(
+                target.get("principal_type")
+            )
+            target_types.setdefault(principal_id, set()).add(
+                principal_type
+            )
+        pending = []
+        for principal_id, types in sorted(
+            target_types.items(),
+        ):
+            compatible = {
+                value
+                for value in types
+                if value != "Unknown"
+            }
+            if compatible <= {
+                "ServicePrincipal",
+                "ManagedIdentity",
+            } and compatible:
+                principal_type = (
+                    "ServicePrincipal"
+                    if "ServicePrincipal" in compatible
+                    else "ManagedIdentity"
+                )
+            elif len(compatible) == 1:
+                principal_type = next(iter(compatible))
+            elif not compatible:
+                principal_type = "Unknown"
+            else:
+                principal_type = "Multiple"
+            pending.append(
+                {
+                    "principal_id": principal_id,
+                    "principal_type": principal_type,
+                }
+            )
+        if not pending:
+            return
+
+        results = self._parallel_map(
+            "Graph typed principal lookups",
+            pending,
+            lambda target: self._graph_principal_lookup(
+                graph_endpoint,
+                target,
+            ),
+            succeeded=lambda item: item[2].get("state")
+            in {"RESOLVED", "ID_ONLY"},
+        )
+        for principal_id, payload, lookup in results:
+            lookups[principal_id] = lookup
+            if payload is not None:
+                self.snapshot["graph"]["objects"][
+                    principal_id
+                ] = payload
+
+    def _graph_principal_lookup(
+        self,
+        graph_endpoint: str,
+        target: dict[str, str],
+    ) -> tuple[str, dict[str, Any] | None, dict[str, Any]]:
+        principal_id = normalize_principal_id(
+            target.get("principal_id")
+        )
+        principal_type = canonical_principal_type(
+            target.get("principal_type")
+        )
+        lookup = graph_principal_lookup(principal_type)
+        if not lookup:
+            return (
+                principal_id,
+                None,
+                {
+                    "state": (
+                        "TYPE_CONFLICT"
+                        if principal_type == "Multiple"
+                        else "TYPE_UNAVAILABLE"
+                    ),
+                    "principal_type": principal_type,
+                    "reason": (
+                        "No single supported principal type was available "
+                        "for a safe typed Microsoft Graph lookup."
+                    ),
+                },
+            )
+
+        collection, fields = lookup
+        component_types = {
+            "users": "User",
+            "groups": "Group",
+            "servicePrincipals": "Service Principal",
+            "devices": "Device",
+        }
+        component = (
+            f"Graph {component_types[collection]} Resolution"
+        )
+        url = (
+            f"{graph_endpoint}/v1.0/{collection}/"
+            f"{quote(principal_id, safe='')}?"
+            + urlencode({"$select": ",".join(fields)})
+        )
+        collected_at = utc_now()
+        try:
+            response = self.client.request_json(
+                "GET",
+                url,
+                self.tenant_id,
+            )
+        except AzureCliError:
+            reason = (
+                "The current Azure CLI session could not provide a "
+                "Microsoft Graph token for this optional typed lookup. "
+                "The ARM principal type and full object ID remain "
+                "available."
+            )
+            self._source(
+                component,
+                principal_id,
+                "GET",
+                url,
+                collected_at,
+                complete=False,
+                error=reason,
+            )
+            return (
+                principal_id,
+                None,
+                {
+                    "state": "UNAVAILABLE",
+                    "principal_type": principal_type,
+                    "error_code": "GRAPH_TOKEN_UNAVAILABLE",
+                    "reason": reason,
+                },
+            )
+        except AzureRequestError as exc:
+            state = (
+                "NOT_FOUND"
+                if exc.status == 404
+                else "UNREADABLE"
+            )
+            reason = (
+                (
+                    "The exact typed object ID was not found in the "
+                    "active tenant; AIxSec did not attempt a cross-tenant "
+                    "lookup."
+                )
+                if exc.status == 404
+                else (
+                    "The typed Microsoft Graph lookup did not return a "
+                    "readable display name."
+                )
+            ) + (
+                " The ARM principal type and full object ID remain "
+                "available."
+            )
+            self._source(
+                component,
+                principal_id,
+                "GET",
+                url,
+                collected_at,
+                complete=False,
+                error=reason,
+            )
+            return (
+                principal_id,
+                None,
+                {
+                    "state": state,
+                    "principal_type": principal_type,
+                    "error_code": (
+                        exc.code
+                        or _status_code(exc.status)
+                    ),
+                    "http_status": exc.status,
+                    "reason": reason,
+                },
+            )
+
+        returned_id = normalize_principal_id(
+            response.get("id")
+            if isinstance(response, dict)
+            else None
+        )
+        if (
+            not isinstance(response, dict)
+            or returned_id != principal_id
+        ):
+            reason = (
+                "The typed Microsoft Graph lookup returned an invalid "
+                "or mismatched object. No display name was retained."
+            )
+            self._source(
+                component,
+                principal_id,
+                "GET",
+                url,
+                collected_at,
+                complete=False,
+                error=reason,
+            )
+            return (
+                principal_id,
+                None,
+                {
+                    "state": "INVALID_RESPONSE",
+                    "principal_type": principal_type,
+                    "reason": reason,
+                },
+            )
+
+        sanitized = {
+            "id": returned_id,
+            "principalType": principal_type,
+        }
+        for field in fields:
+            if field == "id":
+                continue
+            value = response.get(field)
+            if isinstance(value, str) and value.strip():
+                sanitized[field] = value.strip()
+            elif isinstance(value, list):
+                sanitized[field] = [
+                    str(item)
+                    for item in value
+                    if str(item).strip()
+                ]
+        resolved = bool(
+            sanitized.get("displayName")
+            or sanitized.get("userPrincipalName")
+        )
+        self._source(
+            component,
+            principal_id,
+            "GET",
+            url,
+            collected_at,
+            complete=True,
+            item_count=1,
+        )
+        return (
+            principal_id,
+            sanitized,
+            {
+                "state": (
+                    "RESOLVED"
+                    if resolved
+                    else "ID_ONLY"
+                ),
+                "principal_type": principal_type,
+                "reason": (
+                    "A display name was returned by the typed "
+                    "Microsoft Graph lookup."
+                    if resolved
+                    else "Microsoft Graph returned the object ID but no "
+                    "display name; the full ID remains the label."
+                ),
+            },
+        )
+
+    @staticmethod
+    def _conditional_access_policy_group_ids(
+        policies: Iterable[dict[str, Any]],
+    ) -> list[str]:
+        group_ids = set()
+        for policy in policies:
+            if (
+                not isinstance(policy, dict)
+                or str(policy.get("state") or "").lower()
+                != "enabled"
+            ):
+                continue
+            conditions = policy.get("conditions")
+            if not isinstance(conditions, dict):
+                continue
+            users = conditions.get("users")
+            if not isinstance(users, dict):
+                continue
+            for key in ("includeGroups", "excludeGroups"):
+                for group_id in users.get(key, []) or []:
+                    normalized = normalize_principal_id(group_id)
+                    if normalized:
+                        group_ids.add(normalized)
+        return sorted(group_ids)
+
+    def _collect_graph_conditional_access_memberships(
+        self,
+        graph_endpoint: str,
+        privileged_users: Iterable[str],
+        policy_group_ids: Iterable[str],
+    ) -> None:
+        targets = sorted(
+            {
+                normalize_principal_id(principal_id)
+                for principal_id in privileged_users
+                if normalize_principal_id(principal_id)
+            }
+        )
+        policy_groups = {
+            normalize_principal_id(group_id)
+            for group_id in policy_group_ids
+            if normalize_principal_id(group_id)
+        }
+        if not targets or not policy_groups:
+            return
+        component = (
+            "Graph Conditional Access Group Membership"
+        )
+
+        def collect(
+            principal_id: str,
+        ) -> tuple[str, list[str] | None, bool]:
+            url = (
+                f"{graph_endpoint}/v1.0/users/"
+                f"{quote(principal_id, safe='')}/"
+                "transitiveMemberOf/microsoft.graph.group?"
+                + urlencode(
+                    {
+                        "$select": "id",
+                        "$count": "true",
+                    }
+                )
+            )
+            collected_at = utc_now()
+            safe_failure = (
+                "Conditional Access group membership for this targeted "
+                "privileged user could not be read. Direct user targeting "
+                "and independently resolved groups remain valid."
+            )
+            safe_partial = (
+                "Conditional Access group membership was partially read. "
+                "Returned policy-relevant groups were retained; absent "
+                "groups remain unresolved."
+            )
+            try:
+                result = self.client.get_paginated(
+                    url,
+                    self.tenant_id,
+                    headers={
+                        "ConsistencyLevel": "eventual"
+                    },
+                    item_filter=lambda item: (
+                        not normalize_principal_id(
+                            item.get("id")
+                        )
+                        or normalize_principal_id(
+                            item.get("id")
+                        )
+                        in policy_groups
+                    ),
+                    require_item_key=True,
+                    strict_items=True,
+                    strict_next_link=True,
+                )
+            except AzureCliError:
+                self._source(
+                    component,
+                    principal_id,
+                    "GET",
+                    url,
+                    collected_at,
+                    complete=False,
+                    error=safe_failure,
+                )
+                self._gap(
+                    component,
+                    principal_id,
+                    safe_failure,
+                    "GRAPH_TOKEN_UNAVAILABLE",
+                )
+                return principal_id, None, False
+            except AzureRequestError as exc:
+                self._source(
+                    component,
+                    principal_id,
+                    "GET",
+                    url,
+                    collected_at,
+                    complete=False,
+                    error=safe_failure,
+                )
+                self._gap(
+                    component,
+                    principal_id,
+                    safe_failure,
+                    exc.code or _status_code(exc.status),
+                    http_status=exc.status,
+                )
+                return principal_id, None, False
+
+            malformed_count = sum(
+                not normalize_principal_id(item.get("id"))
+                for item in result.items
+            )
+            retained = sorted(
+                {
+                    normalize_principal_id(item.get("id"))
+                    for item in result.items
+                    if normalize_principal_id(item.get("id"))
+                    in policy_groups
+                }
+            )
+            complete = bool(
+                result.complete
+                and malformed_count == 0
+            )
+            self._source(
+                component,
+                principal_id,
+                "GET",
+                url,
+                collected_at,
+                complete=complete,
+                item_count=len(retained),
+                page_count=result.pages,
+                error=(
+                    None if complete else safe_partial
+                ),
+            )
+            if not complete:
+                self._gap(
+                    component,
+                    principal_id,
+                    safe_partial,
+                    (
+                        result.error_code
+                        or (
+                            "MALFORMED_GRAPH_OBJECT"
+                            if malformed_count
+                            else "PARTIAL_PAGINATION"
+                        )
+                    ),
+                    http_status=result.error_status,
+                )
+            return principal_id, retained, complete
+
+        for principal_id, groups, _ in self._parallel_map(
+            "Graph Conditional Access group membership reads",
+            targets,
+            collect,
+            succeeded=lambda item: item[2],
+        ):
+            self.snapshot["graph"][
+                "conditional_access_group_memberships"
+            ][principal_id] = groups
 
     def _record_graph_cli_unavailable(self) -> None:
         tenant_scope = f"/tenants/{self.tenant_id}"
         graph = self.snapshot["graph"]
+        graph.setdefault("object_lookups", {})
         component_fields = {
             "Graph Conditional Access": "conditional_access",
             "Graph Risky Users": "risky_users",
@@ -3270,6 +4957,24 @@ class LiveAzureCollector:
                     "Graph identity evidence is UNKNOWN."
                 ),
                 "GRAPH_TOKEN_UNAVAILABLE",
+            )
+        for target in self._graph_principal_targets():
+            principal_id = normalize_principal_id(
+                target.get("principal_id")
+            )
+            graph["object_lookups"].setdefault(
+                principal_id,
+                {
+                    "state": "UNAVAILABLE",
+                    "principal_type": target.get(
+                        "principal_type"
+                    ),
+                    "reason": (
+                        "The current Azure CLI session could not provide "
+                        "Microsoft Graph access. The full ARM object ID "
+                        "and principal type remain available."
+                    ),
+                },
             )
 
     def _collect_graph_registration_report(
@@ -3426,11 +5131,29 @@ class LiveAzureCollector:
         }
         return True
 
-    def _get(self, component: str, scope: str, url: str) -> Any | None:
+    def _get(
+        self,
+        component: str,
+        scope: str,
+        url: str,
+        *,
+        not_found_is_empty: bool = False,
+    ) -> Any | None:
         collected_at = utc_now()
         try:
             payload = self.client.request_json("GET", url, self.tenant_id)
         except AzureRequestError as exc:
+            if not_found_is_empty and exc.status == 404:
+                self._source(
+                    component,
+                    scope,
+                    "GET",
+                    url,
+                    collected_at,
+                    complete=True,
+                    item_count=0,
+                )
+                return {}
             self._source(
                 component,
                 scope,
@@ -3950,6 +5673,545 @@ def _safe_https_host(value: Any) -> str | None:
     return parsed.hostname.rstrip(".").lower()
 
 
+def _apim_direct_child_id(
+    value: Any,
+    parent_id: str,
+    collection: str,
+) -> str | None:
+    if not isinstance(value, str) or not value or "?" in value or "#" in value:
+        return None
+    raw = value.strip().rstrip("/")
+    normalized = _normalized_resource_id(raw)
+    prefix = (
+        f"{_normalized_resource_id(parent_id)}/"
+        f"{collection.strip('/').lower()}/"
+    )
+    if not normalized.startswith(prefix):
+        return None
+    child_name = normalized[len(prefix) :]
+    if not child_name or "/" in child_name:
+        return None
+    return raw
+
+
+def _project_apim_backend_metadata(
+    items: list[dict[str, Any]],
+    service_ids: dict[str, str],
+    primary_ids: dict[str, str],
+    endpoint_resources: dict[str, set[str]],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    projected: dict[str, dict[str, dict[str, Any]]] = {
+        service_id: {} for service_id in service_ids
+    }
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        backend_id = _normalized_resource_id(item.get("id"))
+        if not backend_id or "?" in backend_id or "#" in backend_id:
+            continue
+        marker = "/backends/"
+        if backend_id.count(marker) != 1:
+            continue
+        service_id, backend_name = backend_id.rsplit(marker, 1)
+        if (
+            service_id not in service_ids
+            or not backend_name
+            or "/" in backend_name
+        ):
+            continue
+        raw_properties = item.get("properties")
+        properties_valid = (
+            raw_properties is None
+            or isinstance(raw_properties, dict)
+        )
+        properties = (
+            raw_properties
+            if isinstance(raw_properties, dict)
+            else {}
+        )
+        backend_type = str(
+            item.get("backend_type")
+            or item.get("backendType")
+            or properties.get("type")
+            or ""
+        ).lower()
+        backend_url = (
+            item.get("backend_url")
+            or item.get("backendUrl")
+            or properties.get("url")
+        )
+        backend_resource_id = (
+            item.get("backend_resource_id")
+            or item.get("backendResourceId")
+            or properties.get("resourceId")
+        )
+        pool_services = (
+            item.get("pool_services")
+            or item.get("poolServices")
+            or (
+                properties.get("pool")
+                if isinstance(properties.get("pool"), dict)
+                else {}
+            ).get("services")
+            or []
+        )
+        pool_services_valid = isinstance(pool_services, list)
+        if not pool_services_valid:
+            pool_services = []
+        resource_match = None
+        resource_id_present = backend_resource_id not in (None, "")
+        resource_id_valid = (
+            isinstance(backend_resource_id, str)
+            and "?" not in backend_resource_id
+            and "#" not in backend_resource_id
+        )
+        if resource_id_valid:
+            resource_match = primary_ids.get(
+                _normalized_resource_id(backend_resource_id)
+            )
+        runtime_host = _safe_https_host(backend_url)
+        host_matches = endpoint_resources.get(
+            runtime_host or "",
+            set(),
+        )
+        target_conflict = bool(
+            backend_type == "single"
+            and resource_match
+            and host_matches
+            and _normalized_resource_id(resource_match)
+            not in {
+                _normalized_resource_id(value)
+                for value in host_matches
+            }
+        )
+        single_metadata_conflict = bool(
+            backend_type == "single"
+            and (
+                not pool_services_valid
+                or bool(pool_services)
+                or (resource_id_present and not resource_id_valid)
+                or not properties_valid
+            )
+        )
+        direct_matches = (
+            set(host_matches)
+            if (
+                backend_type == "single"
+                and not target_conflict
+                and not single_metadata_conflict
+            )
+            else set()
+        )
+        metadata_unresolved_count = 0
+        if backend_type == "pool":
+            if backend_url or backend_resource_id:
+                metadata_unresolved_count += 1
+            if not pool_services_valid or not properties_valid:
+                metadata_unresolved_count += 1
+        elif backend_type == "single":
+            if not runtime_host:
+                metadata_unresolved_count += 1
+            elif resource_match and not host_matches:
+                metadata_unresolved_count += 1
+            elif target_conflict:
+                metadata_unresolved_count += 1
+            if single_metadata_conflict:
+                metadata_unresolved_count += 1
+        else:
+            metadata_unresolved_count += 1
+        member_ids: list[str] = []
+        invalid_pool_member_count = 0
+        for entry in pool_services:
+            if not isinstance(entry, dict):
+                invalid_pool_member_count += 1
+                continue
+            member_id = entry.get("id")
+            if (
+                not isinstance(member_id, str)
+                or not member_id
+                or "?" in member_id
+                or "#" in member_id
+            ):
+                invalid_pool_member_count += 1
+                continue
+            member_ids.append(_normalized_resource_id(member_id))
+        metadata_unresolved_count += invalid_pool_member_count
+        record = {
+            "id": backend_id,
+            "service_id": service_id,
+            "backend_type": backend_type,
+            "direct_matches": direct_matches,
+            "target_conflict": target_conflict,
+            "metadata_unresolved_count": metadata_unresolved_count,
+            "pool_member_ids": member_ids,
+            "ambiguous": False,
+        }
+        existing = projected[service_id].get(backend_name)
+        if existing is not None:
+            existing["ambiguous"] = True
+            existing["direct_matches"] = set()
+            continue
+        projected[service_id][backend_name] = record
+    return projected
+
+
+def _resolve_apim_backend_targets(
+    backend_name: str,
+    records: dict[str, dict[str, Any]],
+    visited: set[str] | None = None,
+) -> tuple[set[str], int, bool, int]:
+    key = str(backend_name or "").strip().lower()
+    if not key or "/" in key:
+        return set(), 1, False, 0
+    record = records.get(key)
+    if not isinstance(record, dict) or record.get("ambiguous"):
+        return set(), 1, False, 0
+    seen = set(visited or set())
+    backend_type = str(record.get("backend_type") or "").lower()
+    is_pool = backend_type == "pool"
+    if key in seen:
+        return set(), 1, is_pool, 0
+    seen.add(key)
+    matches = (
+        set(record.get("direct_matches") or set())
+        if backend_type == "single"
+        else set()
+    )
+    raw_member_ids = record.get("pool_member_ids") or []
+    member_ids = (
+        list(raw_member_ids)
+        if isinstance(raw_member_ids, list)
+        else []
+    )
+    unresolved = int(record.get("metadata_unresolved_count") or 0)
+    if not is_pool:
+        return matches, unresolved, False, 0
+    if not member_ids:
+        return set(), unresolved or 1, True, 0
+    out_of_service = 0
+    for member_id in member_ids:
+        marker = "/backends/"
+        if member_id.count(marker) != 1:
+            unresolved += 1
+            continue
+        service_id, member_name = member_id.rsplit(marker, 1)
+        if service_id != record.get("service_id"):
+            out_of_service += 1
+            continue
+        member_record = records.get(member_name)
+        if (
+            member_record is None
+            or member_record.get("id") != member_id
+        ):
+            unresolved += 1
+            continue
+        (
+            member_matches,
+            member_unresolved,
+            _,
+            member_out_of_service,
+        ) = _resolve_apim_backend_targets(
+            member_name,
+            records,
+            seen,
+        )
+        matches.update(member_matches)
+        unresolved += member_unresolved
+        out_of_service += member_out_of_service
+    return matches, unresolved, True, out_of_service
+
+
+def _empty_apim_policy_parse(
+    *,
+    readable: bool = True,
+    read_state: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "readable": readable,
+        "present": False,
+        "read_state": (
+            read_state
+            or ("ABSENT" if readable else "FAILED")
+        ),
+        "routes_by_section": {"inbound": [], "backend": []},
+        "base_sections": set(),
+        "policy_expression_route_count": 0,
+        "policy_fragment_reference_count": 0,
+        "policy_parse_failure_count": 0,
+    }
+
+
+def _invalid_apim_policy_parse() -> dict[str, Any]:
+    result = _empty_apim_policy_parse(
+        readable=False,
+        read_state="INVALID",
+    )
+    result["policy_parse_failure_count"] = 1
+    return result
+
+
+def _parse_apim_policy_collection(
+    result: PagedResult | None,
+    parent_id: str,
+) -> dict[str, Any]:
+    if result is None:
+        return _empty_apim_policy_parse(readable=False)
+    if not isinstance(result.items, list):
+        return _invalid_apim_policy_parse()
+    if not result.items:
+        if result.complete:
+            return _empty_apim_policy_parse()
+        return _empty_apim_policy_parse(
+            readable=False,
+            read_state="PARTIAL",
+        )
+    if len(result.items) != 1:
+        return _invalid_apim_policy_parse()
+    payload = result.items[0]
+    if not isinstance(payload, dict):
+        return _invalid_apim_policy_parse()
+    policy_id = _apim_direct_child_id(
+        payload.get("id"),
+        parent_id,
+        "policies",
+    )
+    if (
+        policy_id is None
+        or _normalized_resource_id(policy_id).rsplit("/", 1)[-1]
+        != "policy"
+    ):
+        return _invalid_apim_policy_parse()
+    parsed = _parse_apim_policy_payload(payload)
+    if not result.complete:
+        parsed["readable"] = False
+        parsed["read_state"] = "PARTIAL"
+    return parsed
+
+
+def _apim_policy_read_complete(parsed: dict[str, Any]) -> bool:
+    return bool(parsed.get("readable")) and str(
+        parsed.get("read_state") or ""
+    ) in {"ABSENT", "PRESENT"} and not int(
+        parsed.get("policy_parse_failure_count") or 0
+    )
+
+
+def _parse_apim_policy_payload(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict) or not payload:
+        return _invalid_apim_policy_parse()
+    result = _empty_apim_policy_parse(read_state="PRESENT")
+    result["present"] = True
+    properties = payload.get("properties", {}) or {}
+    if not isinstance(properties, dict):
+        return _invalid_apim_policy_parse()
+    policy_format = str(properties.get("format") or "xml").lower()
+    value = properties.get("value")
+    if policy_format not in {"rawxml", "xml"} or not isinstance(value, str):
+        return _invalid_apim_policy_parse()
+    lowered = value.lower()
+    if "<!doctype" in lowered or "<!entity" in lowered:
+        return _invalid_apim_policy_parse()
+    try:
+        root = ET.fromstring(value)
+    except ET.ParseError:
+        return _invalid_apim_policy_parse()
+    if _xml_local_name(root.tag) != "policies":
+        return _invalid_apim_policy_parse()
+
+    def visit(
+        element: ET.Element,
+        section: str,
+        conditional: bool,
+    ) -> None:
+        tag = _xml_local_name(element.tag)
+        is_conditional = conditional or tag in {
+            "choose",
+            "when",
+            "otherwise",
+        } or "condition" in {
+            str(name).lower() for name in element.attrib
+        }
+        if tag == "base":
+            result["base_sections"].add(section)
+        elif tag == "include-fragment":
+            result["policy_fragment_reference_count"] += 1
+        elif tag == "set-backend-service":
+            base_url = element.attrib.get("base-url")
+            backend_id = element.attrib.get("backend-id")
+            if bool(base_url) == bool(backend_id):
+                result["policy_parse_failure_count"] += 1
+            elif base_url:
+                host = (
+                    _safe_https_host(base_url)
+                    if _static_apim_policy_value(base_url)
+                    else None
+                )
+                if host:
+                    result["routes_by_section"][section].append(
+                        {
+                            "kind": "base_url",
+                            "host": host,
+                            "conditional": is_conditional,
+                        }
+                    )
+                else:
+                    result["policy_expression_route_count"] += 1
+            elif backend_id:
+                normalized_backend = backend_id.strip().lower()
+                if (
+                    _static_apim_policy_value(backend_id)
+                    and normalized_backend
+                    and not any(
+                        token in normalized_backend
+                        for token in ("/", "?", "#", "<", ">")
+                    )
+                ):
+                    result["routes_by_section"][section].append(
+                        {
+                            "kind": "backend_id",
+                            "backend_id": normalized_backend,
+                            "conditional": is_conditional,
+                        }
+                    )
+                else:
+                    result["policy_expression_route_count"] += 1
+        for child in list(element):
+            visit(child, section, is_conditional)
+
+    for section_element in list(root):
+        section = _xml_local_name(section_element.tag)
+        if section not in {"inbound", "backend"}:
+            continue
+        for child in list(section_element):
+            visit(child, section, False)
+    return result
+
+
+def _xml_local_name(value: Any) -> str:
+    return str(value or "").rsplit("}", 1)[-1].lower()
+
+
+def _static_apim_policy_value(value: str) -> bool:
+    lowered = value.lower()
+    return not any(
+        token in lowered
+        for token in ("@(", "@{", "{{", "}}")
+    )
+
+
+def _new_apim_policy_stats() -> dict[str, Any]:
+    return {
+        "policy_route_candidate_count": 0,
+        "policy_route_match_count": 0,
+        "conditional_policy_route_count": 0,
+        "inherited_policy_route_count": 0,
+        "referenced_backend_route_count": 0,
+        "referenced_pool_route_count": 0,
+        "unresolved_backend_reference_count": 0,
+        "out_of_service_backend_reference_count": 0,
+        "policy_expression_route_count": 0,
+        "policy_fragment_reference_count": 0,
+        "policy_parse_failure_count": 0,
+        "policy_scope_route_counts": {
+            "service": 0,
+            "api": 0,
+            "operation": 0,
+        },
+    }
+
+
+def _merge_apim_policy_stats(
+    stats: dict[str, Any],
+    parsed: dict[str, Any],
+    scope_type: str,
+    backends: dict[str, dict[str, Any]],
+    endpoint_resources: dict[str, set[str]],
+    matched_resource_ids: set[str],
+) -> None:
+    stats["policy_expression_route_count"] += int(
+        parsed.get("policy_expression_route_count") or 0
+    )
+    stats["policy_fragment_reference_count"] += int(
+        parsed.get("policy_fragment_reference_count") or 0
+    )
+    stats["policy_parse_failure_count"] += int(
+        parsed.get("policy_parse_failure_count") or 0
+    )
+    for routes in (
+        parsed.get("routes_by_section", {}) or {}
+    ).values():
+        for route in routes or []:
+            stats["policy_route_candidate_count"] += 1
+            stats["policy_scope_route_counts"][scope_type] += 1
+            if route.get("conditional"):
+                stats["conditional_policy_route_count"] += 1
+            route_matches: set[str] = set()
+            if route.get("kind") == "base_url":
+                route_matches.update(
+                    endpoint_resources.get(
+                        str(route.get("host") or ""),
+                        set(),
+                    )
+                )
+            elif route.get("kind") == "backend_id":
+                stats["referenced_backend_route_count"] += 1
+                (
+                    route_matches,
+                    unresolved,
+                    referenced_pool,
+                    out_of_service,
+                ) = _resolve_apim_backend_targets(
+                    str(route.get("backend_id") or ""),
+                    backends,
+                )
+                stats[
+                    "unresolved_backend_reference_count"
+                ] += unresolved
+                stats[
+                    "out_of_service_backend_reference_count"
+                ] += out_of_service
+                if referenced_pool:
+                    stats["referenced_pool_route_count"] += 1
+            if route_matches:
+                stats["policy_route_match_count"] += 1
+                matched_resource_ids.update(route_matches)
+
+
+def _policy_routes_by_section(
+    parsed: dict[str, Any],
+) -> dict[str, list[dict[str, Any]]]:
+    routes = parsed.get("routes_by_section", {}) or {}
+    return {
+        section: list(routes.get(section, []) or [])
+        for section in ("inbound", "backend")
+    }
+
+
+def _inherit_apim_policy_routes(
+    parent: dict[str, list[dict[str, Any]]],
+    child: dict[str, Any],
+) -> tuple[dict[str, list[dict[str, Any]]], int]:
+    child_routes = _policy_routes_by_section(child)
+    if not child.get("readable", True):
+        return child_routes, 0
+    present = bool(child.get("present"))
+    base_sections = set(child.get("base_sections") or set())
+    inherited_count = 0
+    effective: dict[str, list[dict[str, Any]]] = {}
+    for section in ("inbound", "backend"):
+        inherited = (
+            list(parent.get(section, []))
+            if not present or section in base_sections
+            else []
+        )
+        inherited_count += len(inherited)
+        effective[section] = [
+            *inherited,
+            *child_routes.get(section, []),
+        ]
+    return effective, inherited_count
+
+
 def _resource_specific_ai_endpoint_host(
     resource_type: str,
     host: str,
@@ -4018,6 +6280,12 @@ def _sanitize_sentinel_rule(rule: dict[str, Any]) -> dict[str, Any]:
     if isinstance(sanitized, dict):
         properties = sanitized.get("properties")
         if isinstance(properties, dict):
+            properties[
+                "requiredDataConnectorsReportedByAlertRule"
+            ] = isinstance(
+                properties.get("requiredDataConnectors"),
+                list,
+            )
             properties.pop("query", None)
             properties.pop("customDetails", None)
             properties.pop("alertDetailsOverride", None)
@@ -4535,7 +6803,7 @@ def _ingestion_query(
         )
     source_filter = " or ".join(clauses) if clauses else "false"
     return f"""
-union isfuzzy=true withsource=SourceTable {table_list}
+union withsource=SourceTable {table_list}
 | where TimeGenerated >= ago({lookback_days}d)
 | extend SourceResourceId = tostring(column_ifexists("_ResourceId", "")),
          SourceSubscriptionId = tostring(column_ifexists("SubscriptionId", "")),
@@ -4561,7 +6829,7 @@ def _entra_ingestion_query(
     table_list = ", ".join(tables)
     safe_tenant_id = str(tenant_id).replace("'", "''")
     return f"""
-union isfuzzy=true withsource=SourceTable {table_list}
+union withsource=SourceTable {table_list}
 | where TimeGenerated >= ago({lookback_days}d)
 | extend SourceTenantId = tostring(column_ifexists("AADTenantId", "")),
          EventIngestionLagSeconds = datetime_diff('second', ingestion_time(), TimeGenerated)
@@ -4586,7 +6854,7 @@ def _app_insights_ingestion_query(
         for value in sorted(set(component_ids), key=str.lower)
     )
     return f"""
-union isfuzzy=true withsource=SourceTable {table_list}
+union withsource=SourceTable {table_list}
 | where TimeGenerated >= ago({lookback_days}d)
 | extend SourceResourceId = tostring(column_ifexists("_ResourceId", "")),
          EventIngestionLagSeconds = datetime_diff('second', ingestion_time(), TimeGenerated)
@@ -4613,9 +6881,10 @@ SentinelHealth
 | summarize EventCount=count(),
             SuccessCount=countif(HealthStatus =~ "Success"),
             InformationalCount=countif(HealthStatus =~ "Informational"),
-            FailureCount=countif(HealthStatus !in~ ("Success", "Informational")),
+            FailureCount=countif(HealthStatus =~ "Failure"),
+            UnclassifiedCount=countif(HealthStatus !in~ ("Success", "Failure", "Informational")),
             LastEvent=max(TimeGenerated),
-            LastFailure=maxif(TimeGenerated, HealthStatus !in~ ("Success", "Informational"))
+            LastFailure=maxif(TimeGenerated, HealthStatus =~ "Failure")
   by ResourceType, ResourceKind, ResourceName, ResourceId, Operation
 | order by ResourceType asc, ResourceName asc
 """.strip()

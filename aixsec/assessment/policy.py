@@ -187,6 +187,7 @@ def _policy_traces(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     {},
                     [],
                     ["Assigned definition was not readable."],
+                    "unreadable",
                 )
             )
             continue
@@ -213,6 +214,7 @@ def _policy_traces(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                                 generated_at,
                             ),
                             ["Initiative member definition was not readable."],
+                            "unreadable",
                         )
                     )
                     continue
@@ -222,11 +224,12 @@ def _policy_traces(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     member.get("parameters", {}) or {},
                     definition,
                 )
-                effect = _effective_effect(
+                effect, effect_metadata = _effective_effect(
                     member_definition,
                     parameters,
                     assignment_properties.get("overrides", []) or [],
                     reference_id,
+                    version_definition=definition,
                 )
                 traces.append(
                     _trace(
@@ -245,6 +248,7 @@ def _policy_traces(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         ),
                         initiative_definition=definition,
                         member_definition_version=member.get("definitionVersion"),
+                        effect_metadata=effect_metadata,
                     )
                 )
         else:
@@ -254,7 +258,7 @@ def _policy_traces(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 {},
                 None,
             )
-            effect = _effective_effect(
+            effect, effect_metadata = _effective_effect(
                 definition,
                 parameters,
                 assignment_properties.get("overrides", []) or [],
@@ -275,6 +279,7 @@ def _policy_traces(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         None,
                         generated_at,
                     ),
+                    effect_metadata=effect_metadata,
                 )
             )
     return traces
@@ -292,6 +297,7 @@ def _trace(
     *,
     initiative_definition: dict[str, Any] | None = None,
     member_definition_version: Any = None,
+    effect_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     definition_id = str(definition.get("id", "")).lower()
     definition_guid = definition_id.rstrip("/").rsplit("/", 1)[-1]
@@ -313,6 +319,7 @@ def _trace(
         definition,
     )
     trace["target_kinds"] = target_kinds
+    trace.update(effect_metadata or {})
     predicates = _conjunctive_predicates(
         definition.get("properties", {}).get("policyRule", {}).get("if")
     )
@@ -331,11 +338,24 @@ def _trace(
         )
     )
     version_consistent = version_consistent and member_version_consistent
+    version_consistent = (
+        version_consistent
+        and (effect_metadata or {}).get(
+            "override_definition_version_consistent",
+            True,
+        )
+    )
     trace["definition_version_consistent"] = version_consistent
     if version_limit:
         trace["limitations"].append(version_limit)
     if member_version_limit:
         trace["limitations"].append(member_version_limit)
+    trace["limitations"].extend(
+        (effect_metadata or {}).get(
+            "override_limitations",
+            [],
+        )
+    )
     trace["member_definition_version"] = member_definition_version
     trace["initiative_definition_version"] = (
         (initiative_definition or {}).get("properties", {}).get("version")
@@ -344,11 +364,26 @@ def _trace(
         .get("metadata", {})
         .get("version")
     )
-    unresolved = parameters.get("__unresolved_parameters", [])
+    unresolved = set(
+        parameters.get("__unresolved_parameters", [])
+        or []
+    )
+    if trace.get(
+        "effect_parameter_overridden_globally"
+    ):
+        unresolved.discard(
+            trace.get("effect_parameter_name")
+        )
     if unresolved:
         trace["limitations"].append(
             "Unresolved initiative/member parameter expressions: "
-            + ", ".join(str(item) for item in unresolved)
+            + ", ".join(
+                str(item)
+                for item in sorted(
+                    unresolved,
+                    key=str,
+                )
+            )
         )
     return trace
 
@@ -760,7 +795,9 @@ def _effective_effect(
     parameters: dict[str, Any],
     overrides: list[dict[str, Any]],
     reference_id: str | None,
-) -> str:
+    *,
+    version_definition: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
     raw_effect = (
         definition.get("properties", {})
         .get("policyRule", {})
@@ -778,34 +815,238 @@ def _effective_effect(
         effect = "unresolved"
     else:
         effect = raw_effect
-    for override in overrides:
-        if str(override.get("kind", "")).lower() != "policyeffect":
-            continue
-        if _override_applies(override, reference_id):
-            override_value = override.get("value")
-            effect = (
-                "unresolved"
-                if isinstance(override_value, str)
-                and override_value.strip().startswith("[")
-                else override_value
+    global_effect = str(effect or "unresolved")
+    scoped_effects: list[str] = []
+    scoped_version_overrides: list[str] = []
+    effect_override_state = "NONE"
+    effect_parameter_overridden_globally = False
+    definition_version_override_state = "NONE"
+    override_definition_version_consistent = True
+    general_override_limitations: list[str] = []
+    version_override_limitations: list[str] = []
+    override_evidence: list[dict[str, Any]] = []
+    version_target = version_definition or definition
+    version_properties = (
+        version_target.get("properties", {}) or {}
+    )
+    observed_version = str(
+        version_properties.get("version")
+        or version_properties
+        .get("metadata", {})
+        .get("version")
+        or ""
+    )
+    version_target_is_builtin = (
+        str(version_properties.get("policyType") or "")
+        .lower()
+        == "builtin"
+    )
+    hard_unresolved = False
+    version_unresolved = False
+    for index, override in enumerate(overrides):
+        if not isinstance(override, dict):
+            hard_unresolved = True
+            general_override_limitations.append(
+                f"Override {index} is malformed."
             )
-    return str(effect or "unresolved")
+            continue
+        kind = str(override.get("kind") or "").lower()
+        if kind not in {
+            "policyeffect",
+            "definitionversion",
+        }:
+            hard_unresolved = True
+            general_override_limitations.append(
+                f"Override {index} uses an unsupported kind."
+            )
+            continue
+        selector_state, selector_kinds = (
+            _override_selector_state(
+                override,
+                reference_id,
+                kind,
+            )
+        )
+        if selector_state == "UNRELATED":
+            continue
+        value = override.get("value")
+        value_text = str(value or "")
+        evidence = {
+            "index": index,
+            "kind": kind,
+            "selector_state": selector_state,
+            "selector_kinds": selector_kinds,
+            "value": value,
+        }
+        override_evidence.append(evidence)
+        if (
+            selector_state == "UNRESOLVED"
+            or not value_text
+            or value_text.strip().startswith("[")
+        ):
+            hard_unresolved = True
+            general_override_limitations.append(
+                f"Override {index} could not be resolved safely."
+            )
+            continue
+        if kind == "policyeffect":
+            if selector_state == "GLOBAL":
+                global_effect = value_text
+                scoped_effects = []
+                effect_override_state = "GLOBAL"
+                effect_parameter_overridden_globally = bool(
+                    parameter_name
+                )
+            else:
+                if value_text.lower() != global_effect.lower():
+                    effect_override_state = "SCOPED"
+                    scoped_effects.append(value_text)
+            continue
+
+        if not version_target_is_builtin:
+            hard_unresolved = True
+            general_override_limitations.append(
+                "definitionVersion overrides are supported only "
+                "for built-in definitions or initiatives."
+            )
+            continue
+
+        version_matches = bool(
+            observed_version
+            and _version_pattern_matches(
+                value_text,
+                observed_version,
+            )
+        )
+        if selector_state == "GLOBAL":
+            definition_version_override_state = "GLOBAL"
+            scoped_version_overrides = []
+            version_override_limitations = []
+            if not version_matches:
+                version_unresolved = True
+                override_definition_version_consistent = False
+                version_override_limitations.append(
+                    "A global definitionVersion override does not match "
+                    "the readable definition version."
+                )
+            else:
+                version_unresolved = False
+                override_definition_version_consistent = True
+        else:
+            if not version_matches:
+                definition_version_override_state = "SCOPED"
+                scoped_version_overrides.append(
+                    value_text
+                )
+                override_definition_version_consistent = False
+                version_override_limitations.append(
+                    "A resource-location definitionVersion override may "
+                    "change policy semantics for only part of the scope."
+                )
+            else:
+                definition_version_override_state = (
+                    "SCOPED_MATCHED"
+                )
+
+    if (
+        hard_unresolved
+        or version_unresolved
+        or global_effect.lower() == "unresolved"
+    ):
+        final_effect = "unresolved"
+        resolved_state = "UNRESOLVED"
+    elif scoped_effects or scoped_version_overrides:
+        final_effect = "scoped"
+        resolved_state = "SCOPED"
+    else:
+        final_effect = global_effect
+        resolved_state = (
+            effect_override_state
+            if effect_override_state != "NONE"
+            else definition_version_override_state
+        )
+    return final_effect, {
+        "base_effect": str(effect or "unresolved"),
+        "effect_resolution_state": resolved_state,
+        "effect_override_state": effect_override_state,
+        "effect_parameter_name": parameter_name,
+        "effect_parameter_overridden_globally": (
+            effect_parameter_overridden_globally
+        ),
+        "definition_version_override_state": (
+            definition_version_override_state
+        ),
+        "effect_variants": sorted(
+            {global_effect, *scoped_effects},
+            key=str.lower,
+        ),
+        "scoped_definition_versions": sorted(
+            set(scoped_version_overrides),
+            key=str.lower,
+        ),
+        "override_evidence": override_evidence,
+        "override_definition_version_consistent": (
+            override_definition_version_consistent
+        ),
+        "override_limitations": [
+            *general_override_limitations,
+            *version_override_limitations,
+        ],
+    }
 
 
-def _override_applies(override: dict[str, Any], reference_id: str | None) -> bool:
-    selectors = override.get("selectors", []) or []
-    if not selectors:
-        return True
+def _override_selector_state(
+    override: dict[str, Any],
+    reference_id: str | None,
+    override_kind: str,
+) -> tuple[str, list[str]]:
+    selectors = override.get("selectors")
+    if selectors in (None, []):
+        return "GLOBAL", []
+    if not isinstance(selectors, list):
+        return "UNRESOLVED", []
+    selector_kinds: list[str] = []
+    location_scoped = False
+    seen_kinds: set[str] = set()
     for selector in selectors:
-        if str(selector.get("kind", "")).lower() != "policydefinitionreferenceid":
-            return False
-        allowed = {str(item) for item in selector.get("in", []) or []}
-        denied = {str(item) for item in selector.get("notIn", []) or []}
-        if allowed and str(reference_id) not in allowed:
-            return False
-        if str(reference_id) in denied:
-            return False
-    return True
+        if not isinstance(selector, dict):
+            return "UNRESOLVED", selector_kinds
+        kind = str(selector.get("kind") or "").lower()
+        selector_kinds.append(kind)
+        if not kind or kind in seen_kinds:
+            return "UNRESOLVED", selector_kinds
+        seen_kinds.add(kind)
+        allowed = selector.get("in")
+        denied = selector.get("notIn")
+        if (allowed is None) == (denied is None):
+            return "UNRESOLVED", selector_kinds
+        values = allowed if allowed is not None else denied
+        if not isinstance(values, list) or not all(
+            isinstance(item, str) and item
+            for item in values
+        ):
+            return "UNRESOLVED", selector_kinds
+        if kind == "policydefinitionreferenceid":
+            if override_kind != "policyeffect":
+                return "UNRESOLVED", selector_kinds
+            if reference_id is None:
+                return "UNRELATED", selector_kinds
+            if allowed is not None and reference_id not in values:
+                return "UNRELATED", selector_kinds
+            if denied is not None and reference_id in values:
+                return "UNRELATED", selector_kinds
+        elif kind == "resourcelocation":
+            if allowed is not None and not values:
+                return "UNRELATED", selector_kinds
+            if denied is not None and not values:
+                continue
+            location_scoped = True
+        else:
+            return "UNRESOLVED", selector_kinds
+    return (
+        "SCOPED" if location_scoped else "GLOBAL",
+        selector_kinds,
+    )
 
 
 def _matching_exemptions(
@@ -853,14 +1094,16 @@ def _network_decision(
     relevant = [
         trace
         for trace in traces
-        if trace["semantics"]
-        in {
-            "network-restrict",
-            "public-disable-custom",
-            "public-disable-builtin",
-            "public-disable-legacy",
-            "public-disable-modify",
-        }
+        if _trace_may_have_semantics(
+            trace,
+            {
+                "network-restrict",
+                "public-disable-custom",
+                "public-disable-builtin",
+                "public-disable-legacy",
+                "public-disable-modify",
+            },
+        )
         and _trace_targets_kind(trace, kind)
     ]
     deny_traces = [
@@ -897,18 +1140,45 @@ def _network_decision(
             "modify",
             "deployifnotexists",
             "disabled",
-            "unresolved",
         }
         or str(trace["enforcement_mode"]).lower() == "donotenforce"
+    ]
+    unresolved_effects = [
+        trace
+        for trace in relevant
+        if trace["effect"].lower() == "unresolved"
+        and str(trace["enforcement_mode"]).lower()
+        != "donotenforce"
+        and _trace_scope_is_universal(
+            trace,
+            subscription_id,
+        )
+    ]
+    scoped_effects = [
+        trace
+        for trace in relevant
+        if trace["effect"].lower() == "scoped"
+        and str(trace["enforcement_mode"]).lower()
+        != "donotenforce"
     ]
     configuration_incomplete = _policy_configuration_incomplete(
         snapshot,
         subscription_id,
     )
-    exemptions_incomplete = _policy_component_incomplete(
+    trace_incomplete = any(
+        (
+            trace.get("effect") == "unreadable"
+            or trace.get("semantics") == "unreadable"
+        )
+        and _trace_is_universal(
+            trace,
+            subscription_id,
+        )
+        for trace in relevant
+    )
+    exemptions_incomplete = _policy_exemptions_incomplete(
         snapshot,
         subscription_id,
-        {"azure policy exemptions"},
     )
     states_incomplete = _policy_component_incomplete(
         snapshot,
@@ -952,12 +1222,40 @@ def _network_decision(
             "At least one Deny is configured, but exclusions, selectors, scoped exemptions, "
             "or other conditions prevent a universal conclusion."
         )
+    elif trace_incomplete:
+        state = "UNKNOWN_PARTIAL_EVIDENCE"
+        would_deny = None
+        status = "UNKNOWN"
+        severity = "HIGH"
+        conclusion = (
+            "A relevant assignment was retained, but its definition "
+            "or initiative member was unreadable."
+        )
+    elif unresolved_effects:
+        state = "UNKNOWN_EFFECT_OVERRIDE"
+        would_deny = None
+        status = "UNKNOWN"
+        severity = "HIGH"
+        conclusion = (
+            "A relevant assignment has an unresolved effect or "
+            "definition-version override and cannot prove Deny or "
+            "a known non-blocking outcome."
+        )
     elif configuration_incomplete:
         state = "UNKNOWN_PARTIAL_EVIDENCE"
         would_deny = None
         status = "UNKNOWN"
         severity = "HIGH"
         conclusion = "Policy evidence is incomplete; absence of a retained Deny is not proof of allowance."
+    elif scoped_effects:
+        state = "CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT"
+        would_deny = None
+        status = "REVIEW"
+        severity = "MEDIUM"
+        conclusion = (
+            "A location- or version-scoped override changes the "
+            "effective result for only part of the assignment scope."
+        )
     elif nonblocking:
         state = "NON_BLOCKING_CONTROL_ONLY"
         would_deny = None
@@ -1056,7 +1354,14 @@ def _supporting_decisions(
         ("private-link-sku", "Does Search policy require a private-link-capable SKU?", "private-link"),
         ("diagnostics", "Is a diagnostics deployment/audit policy configured?", "diagnostics"),
     ):
-        relevant = [trace for trace in traces if trace["semantics"] == semantics]
+        relevant = [
+            trace
+            for trace in traces
+            if _trace_may_have_semantics(
+                trace,
+                {semantics},
+            )
+        ]
         decisions.append(
             _supporting_decision(
                 subscription_id,
@@ -1075,7 +1380,14 @@ def _supporting_decisions(
             subscription_name,
             "model-eligibility",
             "Would policy restrict preview or non-direct Foundry models?",
-            [trace for trace in traces if trace["semantics"] == "model-eligibility"],
+            [
+                trace
+                for trace in traces
+                if _trace_may_have_semantics(
+                    trace,
+                    {"model-eligibility"},
+                )
+            ],
             states,
             snapshot,
         )
@@ -1086,7 +1398,14 @@ def _supporting_decisions(
             subscription_name,
             "approved-models",
             "Would policy restrict Foundry deployments to approved models or publishers?",
-            [trace for trace in traces if trace["semantics"] == "approved-models"],
+            [
+                trace
+                for trace in traces
+                if _trace_may_have_semantics(
+                    trace,
+                    {"approved-models"},
+                )
+            ],
             states,
             snapshot,
         )
@@ -1143,6 +1462,20 @@ def _supporting_decision(
         and trace["effect"].lower() != "disabled"
     ]
     inactive = [trace for trace in traces if trace not in active]
+    unreadable = [
+        trace
+        for trace in traces
+        if trace.get("effect") == "unreadable"
+        or trace.get("semantics") == "unreadable"
+    ]
+    unreadable_universal = [
+        trace
+        for trace in unreadable
+        if _trace_is_universal(
+            trace,
+            subscription_id,
+        )
+    ]
     effective = [
         trace for trace in active if _trace_is_universal(trace, subscription_id)
     ]
@@ -1154,10 +1487,23 @@ def _supporting_decision(
         if trace["effect"].lower()
         in {"audit", "auditifnotexists", "modify", "deployifnotexists"}
     ]
-    exemptions_incomplete = _policy_component_incomplete(
+    unresolved_effects = [
+        trace
+        for trace in active
+        if trace["effect"].lower() == "unresolved"
+        and _trace_scope_is_universal(
+            trace,
+            subscription_id,
+        )
+    ]
+    scoped_effects = [
+        trace
+        for trace in active
+        if trace["effect"].lower() == "scoped"
+    ]
+    exemptions_incomplete = _policy_exemptions_incomplete(
         snapshot,
         subscription_id,
-        {"azure policy exemptions"},
     )
     states_incomplete = _policy_component_incomplete(
         snapshot,
@@ -1176,6 +1522,22 @@ def _supporting_decision(
         status = "PASS"
         severity = "INFO"
         conclusion = "Readable effective Deny assignment is configured."
+    elif unresolved_effects:
+        state = "UNKNOWN_EFFECT_OVERRIDE"
+        status = "UNKNOWN"
+        severity = "MEDIUM"
+        conclusion = (
+            "A relevant supporting assignment has an unresolved "
+            "effect or definition-version override."
+        )
+    elif scoped_effects:
+        state = "CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT"
+        status = "REVIEW"
+        severity = "MEDIUM"
+        conclusion = (
+            "A location- or version-scoped override changes the "
+            "supporting effect for only part of the assignment scope."
+        )
     elif nonblocking:
         state = "CONFIGURED_NON_BLOCKING"
         status = "REVIEW"
@@ -1199,6 +1561,22 @@ def _supporting_decision(
         conclusion = (
             "Relevant assignment configuration is visible, but it is Disabled or uses "
             "DoNotEnforce and therefore is not enforcement evidence."
+        )
+    elif unreadable_universal:
+        state = "UNKNOWN_PARTIAL_EVIDENCE"
+        status = "UNKNOWN"
+        severity = "MEDIUM"
+        conclusion = (
+            "A relevant assignment was retained, but its definition "
+            "or initiative member was unreadable."
+        )
+    elif unreadable:
+        state = "CONFIGURED_TARGETED_OR_CONDITIONAL"
+        status = "REVIEW"
+        severity = "MEDIUM"
+        conclusion = (
+            "An unreadable assignment exists only at a narrower scope "
+            "and cannot establish a subscription-wide supporting control."
         )
     elif _policy_configuration_incomplete(snapshot, subscription_id):
         state = "UNKNOWN_PARTIAL_EVIDENCE"
@@ -1268,6 +1646,38 @@ def _model_decision(
         if str(trace["enforcement_mode"]).lower() == "donotenforce"
         or trace["effect"].lower() == "disabled"
     ]
+    unreadable = [
+        trace
+        for trace in traces
+        if trace.get("effect") == "unreadable"
+        or trace.get("semantics") == "unreadable"
+    ]
+    unreadable_universal = [
+        trace
+        for trace in unreadable
+        if _trace_is_universal(
+            trace,
+            subscription_id,
+        )
+    ]
+    unresolved_effects = [
+        trace
+        for trace in traces
+        if trace["effect"].lower() == "unresolved"
+        and str(trace["enforcement_mode"]).lower()
+        != "donotenforce"
+        and _trace_scope_is_universal(
+            trace,
+            subscription_id,
+        )
+    ]
+    scoped_effects = [
+        trace
+        for trace in traces
+        if trace["effect"].lower() == "scoped"
+        and str(trace["enforcement_mode"]).lower()
+        != "donotenforce"
+    ]
     effective = [
         trace
         for trace in active_denies
@@ -1303,10 +1713,9 @@ def _model_decision(
                 if not publishers and not assets
                 else f"{len(publishers)} publisher(s), {len(assets)} asset prefix(es)."
             )
-    exemptions_incomplete = _policy_component_incomplete(
+    exemptions_incomplete = _policy_exemptions_incomplete(
         snapshot,
         subscription_id,
-        {"azure policy exemptions"},
     )
     states_incomplete = _policy_component_incomplete(
         snapshot,
@@ -1338,6 +1747,22 @@ def _model_decision(
             if status == "PASS"
             else "Readable Deny assignment has empty allowlists and would deny every model deployment."
         )
+    elif unresolved_effects:
+        state = "UNKNOWN_EFFECT_OVERRIDE"
+        status = "UNKNOWN"
+        severity = "HIGH"
+        conclusion = (
+            "A model-governance assignment has an unresolved effect "
+            "or definition-version override."
+        )
+    elif scoped_effects:
+        state = "CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT"
+        status = "REVIEW"
+        severity = "MEDIUM"
+        conclusion = (
+            "A location- or version-scoped override changes model "
+            "governance for only part of the assignment scope."
+        )
     elif nonrestrictive:
         state = "DENY_EFFECT_WITH_NO_RESTRICTION"
         status = "REVIEW"
@@ -1361,6 +1786,22 @@ def _model_decision(
         conclusion = (
             "Model-governance assignment configuration is visible, but it is Disabled or "
             "uses DoNotEnforce."
+        )
+    elif unreadable_universal:
+        state = "UNKNOWN_PARTIAL_EVIDENCE"
+        status = "UNKNOWN"
+        severity = "HIGH"
+        conclusion = (
+            "A relevant assignment was retained, but its definition "
+            "or initiative member was unreadable."
+        )
+    elif unreadable:
+        state = "CONFIGURED_TARGETED_OR_CONDITIONAL_DENY"
+        status = "REVIEW"
+        severity = "MEDIUM"
+        conclusion = (
+            "An unreadable assignment exists only at a narrower scope "
+            "and cannot establish a subscription-wide model restriction."
         )
     elif _policy_configuration_incomplete(snapshot, subscription_id):
         state = "UNKNOWN_PARTIAL_EVIDENCE"
@@ -1466,7 +1907,57 @@ def _trace_targets_kind(trace: dict[str, Any], kind: str) -> bool:
     return True
 
 
+def _trace_may_have_semantics(
+    trace: dict[str, Any],
+    expected: set[str],
+) -> bool:
+    semantics = str(trace.get("semantics") or "")
+    if semantics != "unreadable":
+        return semantics in expected
+    definition_id = str(
+        trace.get("definition_id") or ""
+    ).lower()
+    definition_guid = (
+        definition_id.rstrip("/").rsplit("/", 1)[-1]
+    )
+    catalog_entry = BUILTIN_CATALOG.get(definition_guid)
+    if catalog_entry is None:
+        return True
+    return catalog_entry[0] in expected
+
+
 def _trace_is_universal(trace: dict[str, Any], subscription_id: str) -> bool:
+    if not _trace_scope_is_universal(
+        trace,
+        subscription_id,
+    ):
+        return False
+    if trace.get("semantics") == "unsupported":
+        return False
+    if trace.get("definition_version_consistent") is False:
+        return False
+    unresolved_parameters = set(
+        trace.get("parameters", {}).get(
+            "__unresolved_parameters",
+            [],
+        )
+        or []
+    )
+    if trace.get(
+        "effect_parameter_overridden_globally"
+    ):
+        unresolved_parameters.discard(
+            trace.get("effect_parameter_name")
+        )
+    if unresolved_parameters:
+        return False
+    return True
+
+
+def _trace_scope_is_universal(
+    trace: dict[str, Any],
+    subscription_id: str,
+) -> bool:
     if str(trace.get("enforcement_mode", "")).lower() == "donotenforce":
         return False
     if trace.get("resource_selectors"):
@@ -1492,12 +1983,6 @@ def _trace_is_universal(trace: dict[str, Any], subscription_id: str) -> bool:
         _exemption_intersects_subscription(exemption, subscription_id)
         for exemption in active_exemptions
     ):
-        return False
-    if trace.get("semantics") == "unsupported":
-        return False
-    if trace.get("definition_version_consistent") is False:
-        return False
-    if trace.get("parameters", {}).get("__unresolved_parameters"):
         return False
     return True
 
@@ -1578,7 +2063,10 @@ def _current_network_posture(
         "resource_count": len(relevant),
         "unrestricted_public": 0,
         "selected_networks": 0,
+        "public_enabled_firewall_unresolved": 0,
         "public_disabled": 0,
+        "contradictory": 0,
+        "malformed": 0,
         "unresolved": 0,
         "resources": [],
     }
@@ -1670,8 +2158,6 @@ def _policy_configuration_incomplete(
         subscription_id,
         {
             "azure policy assignments",
-            "azure policy definitions",
-            "azure policy exemptions",
         },
     )
 
@@ -1683,12 +2169,95 @@ def _policy_component_incomplete(
 ) -> bool:
     return any(
         str(gap.get("component", "")).lower() in components
-        and (
-            not _subscription_id(str(gap.get("scope", "")))
-            or _subscription_id(str(gap.get("scope", ""))) == subscription_id
+        and _policy_gap_applies_to_subscription(
+            snapshot,
+            str(gap.get("scope", "")),
+            subscription_id,
         )
         for gap in snapshot.get("coverage_gaps", []) or []
     )
+
+
+def _policy_exemptions_incomplete(
+    snapshot: dict[str, Any],
+    subscription_id: str,
+) -> bool:
+    subscription_scope = (
+        f"/subscriptions/{subscription_id}".lower()
+    )
+    complete_subscription_source = any(
+        str(source.get("component") or "").lower()
+        == "azure policy exemptions"
+        and str(source.get("scope") or "")
+        .strip()
+        .rstrip("/")
+        .lower()
+        == subscription_scope
+        and source.get("complete") is True
+        and "filter=atscope" not in str(
+            source.get("url") or ""
+        ).lower()
+        for source in snapshot.get("sources", []) or []
+    )
+    if complete_subscription_source:
+        return False
+    return _policy_component_incomplete(
+        snapshot,
+        subscription_id,
+        {"azure policy exemptions"},
+    )
+
+
+def _policy_gap_applies_to_subscription(
+    snapshot: dict[str, Any],
+    gap_scope: str,
+    subscription_id: str,
+) -> bool:
+    normalized = gap_scope.strip().rstrip("/").lower()
+    if not normalized:
+        return True
+    bare_scopes = {
+        item.strip().strip("/").lower()
+        for item in normalized.split(",")
+        if item.strip()
+    }
+    if subscription_id.lower() in bare_scopes:
+        return True
+    subscription_scope = f"/subscriptions/{subscription_id}".lower()
+    if normalized == subscription_scope:
+        return True
+    if normalized.startswith(subscription_scope + "/"):
+        return False
+    if (
+        "/providers/microsoft.management/managementgroups/"
+        not in normalized
+    ):
+        return False
+    ancestor_ids: set[str] = set()
+    for subscription in snapshot.get("subscriptions", []) or []:
+        if str(
+            subscription.get("subscriptionId") or ""
+        ).lower() != subscription_id.lower():
+            continue
+        for item in (
+            subscription.get("managementGroupAncestorsChain") or []
+        ):
+            if not isinstance(item, dict):
+                continue
+            value = str(
+                item.get("id") or item.get("name") or ""
+            ).strip()
+            if not value:
+                continue
+            ancestor_ids.add(
+                value.rstrip("/").lower()
+                if value.startswith("/")
+                else (
+                    "/providers/microsoft.management/"
+                    f"managementgroups/{value}"
+                ).lower()
+            )
+    return normalized in ancestor_ids
 
 
 def _definition_targets_other_ai(trace: dict[str, Any]) -> bool:

@@ -26,6 +26,62 @@ def _activity(status, *, sub_status=None, operation="Contoso/widgets/write"):
 
 
 class AccessEvidenceTests(unittest.TestCase):
+    def test_graph_membership_guidance_is_api_specific(self):
+        policy_membership = least_privilege_read(
+            "Graph Conditional Access Group Membership"
+        )
+        privileged_membership = least_privilege_read(
+            "Graph Privileged Group Membership"
+        )
+        self.assertIn("User.Read.All", policy_membership)
+        self.assertIn("GroupMember.Read.All", policy_membership)
+        self.assertIn("Member.Read.Hidden", policy_membership)
+        self.assertIn(
+            "GroupMember.ReadBasic.All",
+            privileged_membership,
+        )
+        events = build_access_events(
+            {
+                "coverage_gaps": [
+                    {
+                        "component": (
+                            "Graph Conditional Access Group Membership"
+                        ),
+                        "scope": "user-one",
+                        "error_code": (
+                            "Authorization_RequestDenied"
+                        ),
+                        "http_status": 403,
+                        "reason": "Synthetic denial.",
+                    },
+                    {
+                        "component": (
+                            "Graph Privileged Group Membership"
+                        ),
+                        "scope": "group-one",
+                        "error_code": (
+                            "Authorization_RequestDenied"
+                        ),
+                        "http_status": 403,
+                        "reason": "Synthetic denial.",
+                    },
+                ]
+            }
+        )
+        by_source = {item["source"]: item for item in events}
+        self.assertIn(
+            "targeted user's transitive memberships",
+            by_source[
+                "Graph Conditional Access Group Membership"
+            ]["safe_next_step"],
+        )
+        self.assertIn(
+            "typed transitive-member read",
+            by_source[
+                "Graph Privileged Group Membership"
+            ]["safe_next_step"],
+        )
+
     def test_workspace_guidance_does_not_require_sentinel(self):
         query = least_privilege_read("Log Analytics Aggregate Ingestion")
         export = least_privilege_read("Log Analytics Data Exports")
@@ -42,6 +98,7 @@ class AccessEvidenceTests(unittest.TestCase):
         self.assertIn("Microsoft.Insights/metrics/read", metrics)
         self.assertIn("Microsoft.SecurityInsights", sentinel)
         self.assertIn("microsoft.aadiam/diagnosticsettings/read", entra)
+        self.assertNotIn("categories", entra.lower())
         self.assertNotIn("write", entra.lower())
         self.assertIn("accounts/projects/read", projects)
         self.assertIn("Log Analytics Data Reader", app_query)
@@ -122,6 +179,17 @@ class AccessEvidenceTests(unittest.TestCase):
                     "http_status": 403,
                     "reason": "Sanitized relationship read failure",
                 },
+                {
+                    "component": "API Management API Defaults",
+                    "scope": (
+                        f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/"
+                        "rg-gateway/providers/Microsoft.ApiManagement/"
+                        "service/rejected"
+                    ),
+                    "error_code": "ManagementApiRequestFailed",
+                    "http_status": 422,
+                    "reason": "Sanitized route metadata read failure",
+                },
             ]
         }
         events = build_access_events(snapshot)
@@ -149,6 +217,18 @@ class AccessEvidenceTests(unittest.TestCase):
             apim["least_privilege_read"],
         )
         self.assertIn("API Management service > APIs", apim["portal_path"])
+        self.assertIn(
+            "exact component-specific APIM read",
+            apim["safe_next_step"],
+        )
+        rejected = by_code["ManagementApiRequestFailed"]
+        self.assertEqual(
+            "PROVIDER_MANAGEMENT_ERROR",
+            rejected["category"],
+        )
+        self.assertFalse(rejected["explicit_denial"])
+        self.assertIn("does not prove a missing grant", rejected["safe_next_step"])
+        self.assertNotIn("Grant", rejected["safe_next_step"])
 
     def test_only_structured_activity_denials_count(self):
         snapshot = {
@@ -183,6 +263,134 @@ class AccessEvidenceTests(unittest.TestCase):
         self.assertIn("FORBIDDEN_AMBIGUOUS", categories)
         self.assertEqual(8, len(events))
 
+    def test_request_provider_scope_and_graph_gaps_are_distinct(self):
+        events = build_access_events(
+            {
+                "coverage_gaps": [
+                    {
+                        "component": "Azure Policy Exemptions",
+                        "scope": (
+                            "/providers/Microsoft.Management/"
+                            "managementGroups/mg"
+                        ),
+                        "error_code": "FilterNotFound",
+                        "http_status": 400,
+                        "reason": "required filter missing",
+                    },
+                    {
+                        "component": "API Management API Relationships",
+                        "scope": "/subscriptions/one/apim",
+                        "error_code": "ManagementApiRequestFailed",
+                        "http_status": 422,
+                        "reason": "provider wrapper failure",
+                    },
+                    {
+                        "component": "Cross-subscription Log Analytics Route",
+                        "scope": "/subscriptions/one/resource",
+                        "error_code": "LINKED_DESTINATION_NOT_INCLUDED",
+                        "reason": (
+                            "operator intentionally excluded destination "
+                            "from selected scope"
+                        ),
+                    },
+                    {
+                        "component": "Graph Conditional Access",
+                        "scope": "/tenants/current",
+                        "error_code": "Forbidden",
+                        "http_status": 403,
+                        "reason": "token scope unavailable",
+                    },
+                    {
+                        "component": "Unknown Provider",
+                        "scope": "/subscriptions/one",
+                        "error_code": "BadRequest",
+                        "http_status": 400,
+                        "reason": "bad request",
+                    },
+                    {
+                        "component": "Known Unsupported Provider",
+                        "scope": "/subscriptions/one",
+                        "error_code": "InvalidResourceType",
+                        "http_status": 400,
+                        "reason": "unsupported resource type",
+                    },
+                ]
+            }
+        )
+        by_source = {item["source"]: item for item in events}
+        self.assertEqual(
+            "SCANNER_REQUEST_ERROR",
+            by_source["Azure Policy Exemptions"]["category"],
+        )
+        self.assertEqual(
+            "PROVIDER_MANAGEMENT_ERROR",
+            by_source["API Management API Relationships"][
+                "category"
+            ],
+        )
+        self.assertEqual(
+            "EXCLUDED_DESTINATION",
+            by_source["Cross-subscription Log Analytics Route"][
+                "category"
+            ],
+        )
+        self.assertEqual(
+            "GRAPH_PERMISSION_OR_SCOPE",
+            by_source["Graph Conditional Access"]["category"],
+        )
+        self.assertEqual(
+            "BAD_REQUEST_UNCLASSIFIED",
+            by_source["Unknown Provider"]["category"],
+        )
+        self.assertEqual(
+            "UNSUPPORTED_OR_MISSING",
+            by_source["Known Unsupported Provider"][
+                "category"
+            ],
+        )
+        self.assertTrue(
+            all(
+                item["explicit_denial"] is False
+                for item in events
+            )
+        )
+        self.assertNotIn(
+            "role assignment",
+            by_source["Azure Policy Exemptions"][
+                "safe_next_step"
+            ].lower(),
+        )
+
+    def test_unexplained_linked_destination_is_not_called_excluded(
+        self,
+    ):
+        event = build_access_events(
+            {
+                "coverage_gaps": [
+                    {
+                        "component": (
+                            "Cross-subscription Log Analytics Route"
+                        ),
+                        "scope": "/subscriptions/one/resource",
+                        "error_code": (
+                            "LINKED_DESTINATION_NOT_INCLUDED"
+                        ),
+                        "reason": (
+                            "The linked destination decision was unavailable."
+                        ),
+                    }
+                ]
+            }
+        )[0]
+        self.assertEqual(
+            "LINKED_DESTINATION_UNVERIFIED",
+            event["category"],
+        )
+        self.assertNotIn(
+            "excluded",
+            event["reason"].lower(),
+        )
+
     def test_invariant_value_wins_over_localized_text(self):
         snapshot = {
             "monitor": {
@@ -201,7 +409,7 @@ class AccessEvidenceTests(unittest.TestCase):
         }
         self.assertEqual([], build_access_events(snapshot))
 
-    def test_same_forbidden_category_retains_distinct_origins(self):
+    def test_graph_forbidden_is_distinct_from_activity_forbidden(self):
         snapshot = {
             "coverage_gaps": [
                 {
@@ -221,18 +429,21 @@ class AccessEvidenceTests(unittest.TestCase):
             },
         }
         events = build_access_events(snapshot)
-        forbidden = [
-            item
-            for item in events
-            if item["category"] == "FORBIDDEN_AMBIGUOUS"
-        ]
-        self.assertEqual(2, len(forbidden))
         self.assertEqual(
             {
-                "SCANNER_COVERAGE_GAP",
-                "HISTORICAL_ACTIVITY_LOG",
+                (
+                    "SCANNER_COVERAGE_GAP",
+                    "GRAPH_PERMISSION_OR_SCOPE",
+                ),
+                (
+                    "HISTORICAL_ACTIVITY_LOG",
+                    "FORBIDDEN_AMBIGUOUS",
+                ),
             },
-            {item["origin"] for item in forbidden},
+            {
+                (item["origin"], item["category"])
+                for item in events
+            },
         )
 
     def test_conditional_access_requires_53003_and_enforced_failure(self):
@@ -243,10 +454,18 @@ class AccessEvidenceTests(unittest.TestCase):
             "userPrincipalName": "user@example.invalid",
             "appDisplayName": "Synthetic app",
             "status": {"errorCode": 53003},
+            "riskLevelDuringSignIn": "high",
+            "riskState": "atRisk",
         }
         snapshot = {
             "graph": {
                 "sign_ins": [
+                    {**base, "id": "missing-status", "status": None},
+                    {
+                        **base,
+                        "id": "malformed-code",
+                        "status": {"errorCode": "not-a-number"},
+                    },
                     {**base, "conditionalAccessStatus": "failure"},
                     {
                         **base,
@@ -267,6 +486,15 @@ class AccessEvidenceTests(unittest.TestCase):
         self.assertEqual("CONDITIONAL_ACCESS_DENIED", events[0]["category"])
         self.assertIsNone(events[0]["correlation_id"])
         self.assertTrue(events[0]["explicit_denial"])
+        self.assertFalse(events[0]["current_user_risk_verified"])
+        self.assertEqual(
+            "high",
+            events[0]["risk_level_during_sign_in"],
+        )
+        self.assertIn(
+            "not a current risky-user",
+            events[0]["unassessed"],
+        )
 
 
 if __name__ == "__main__":

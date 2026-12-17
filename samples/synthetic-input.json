@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "scanner_version": "0.4.3",
+    "scanner_version": "0.4.4",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "cloud": "AzureCloud",
@@ -1671,9 +1671,12 @@
     "pricings": {
       "11111111-1111-1111-1111-111111111111": [
         {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Security/pricings/CloudPosture",
           "name": "CloudPosture",
+          "type": "Microsoft.Security/pricings",
           "properties": {
             "pricingTier": "Standard",
+            "resourcesCoverageStatus": "FullyCovered",
             "extensions": [
               {
                 "name": "AgentlessVmScanning",
@@ -1683,37 +1686,18 @@
           }
         },
         {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Security/pricings/AI",
           "name": "AI",
+          "type": "Microsoft.Security/pricings",
           "properties": {
             "pricingTier": "Free",
+            "resourcesCoverageStatus": "NotCovered",
             "subPlan": "P1",
             "extensions": []
           }
         }
       ],
       "22222222-2222-2222-2222-222222222222": null
-    },
-    "resource_pricings": {
-      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public": [
-        {
-          "name": "AI",
-          "properties": {
-            "pricingTier": "Free",
-            "inherited": "False",
-            "enforce": "False"
-          }
-        }
-      ],
-      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private": [
-        {
-          "name": "AI",
-          "properties": {
-            "pricingTier": "Standard",
-            "inherited": "True",
-            "enforce": "True"
-          }
-        }
-      ]
     }
   },
   "sentinel": {
@@ -2054,6 +2038,13 @@
             "archiveRetentionInDays": 60
           }
         }
+      ]
+    },
+    "ingestion_queried_tables": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        "AzureActivity",
+        "AzureDiagnostics",
+        "AmlOnlineEndpointTrafficLog"
       ]
     },
     "ingestion": {

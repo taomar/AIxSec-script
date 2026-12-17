@@ -333,10 +333,18 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
         "resource_id",
         "recommendation",
         "guidance_disposition",
+        "guidance_what_was_checked",
+        "guidance_concrete_result",
+        "guidance_what_was_not_checked",
+        "guidance_consequence",
         "guidance_responsible_role",
         "guidance_where_to_go",
+        "guidance_first_action",
         "guidance_next_steps",
         "guidance_expected_outcome",
+        "guidance_closure_evidence",
+        "guidance_evidence_state",
+        "guidance_evidence_context",
         "guidance_if_unmet",
         "guidance_manual_checklist",
         "evidence_kinds",
@@ -351,6 +359,26 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
                 "guidance_disposition": (
                     finding.get("guidance", {}).get("disposition")
                 ),
+                "guidance_what_was_checked": (
+                    finding.get("guidance", {}).get(
+                        "what_was_checked"
+                    )
+                ),
+                "guidance_concrete_result": (
+                    finding.get("guidance", {}).get(
+                        "concrete_result"
+                    )
+                ),
+                "guidance_what_was_not_checked": (
+                    finding.get("guidance", {}).get(
+                        "what_was_not_checked"
+                    )
+                ),
+                "guidance_consequence": (
+                    finding.get("guidance", {}).get(
+                        "consequence"
+                    )
+                ),
                 "guidance_responsible_role": (
                     finding.get("guidance", {}).get(
                         "responsible_role"
@@ -358,6 +386,11 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
                 ),
                 "guidance_where_to_go": (
                     finding.get("guidance", {}).get("where_to_go")
+                ),
+                "guidance_first_action": (
+                    finding.get("guidance", {}).get(
+                        "first_action"
+                    )
                 ),
                 "guidance_next_steps": " | ".join(
                     finding.get("guidance", {}).get(
@@ -369,6 +402,24 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
                     finding.get("guidance", {}).get(
                         "expected_outcome"
                     )
+                ),
+                "guidance_closure_evidence": (
+                    finding.get("guidance", {}).get(
+                        "closure_evidence"
+                    )
+                ),
+                "guidance_evidence_state": (
+                    finding.get("guidance", {}).get(
+                        "evidence_state"
+                    )
+                ),
+                "guidance_evidence_context": json.dumps(
+                    finding.get("guidance", {}).get(
+                        "evidence_context",
+                        {},
+                    ),
+                    ensure_ascii=False,
+                    sort_keys=True,
                 ),
                 "guidance_if_unmet": (
                     finding.get("guidance", {}).get("if_unmet")
@@ -394,9 +445,16 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
     columns = [
         "principal_id",
         "principal_name",
+        "principal_label",
         "principal_type",
+        "principal_type_label",
+        "principal_subtype",
+        "principal_type_values",
         "principal_category",
         "name_resolution",
+        "identity_source",
+        "identity_lookup_state",
+        "identity_lookup_note",
         "status",
         "severity",
         "subscription_ids",
@@ -434,9 +492,30 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
                 {
                     "principal_id": review.get("principal_id"),
                     "principal_name": review.get("principal_name"),
+                    "principal_label": review.get(
+                        "principal_label"
+                    ),
                     "principal_type": review.get("principal_type"),
+                    "principal_type_label": review.get(
+                        "principal_type_label"
+                    ),
+                    "principal_subtype": review.get(
+                        "principal_subtype"
+                    ),
+                    "principal_type_values": review.get(
+                        "principal_type_values"
+                    ),
                     "principal_category": review.get("principal_category"),
                     "name_resolution": review.get("name_resolution"),
+                    "identity_source": review.get(
+                        "identity_source"
+                    ),
+                    "identity_lookup_state": review.get(
+                        "identity_lookup_state"
+                    ),
+                    "identity_lookup_note": review.get(
+                        "identity_lookup_note"
+                    ),
                     "status": review.get("status"),
                     "severity": review.get("severity"),
                     "subscription_ids": review.get("subscription_ids"),

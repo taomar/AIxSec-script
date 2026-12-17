@@ -492,7 +492,10 @@ class PolicyDecisionTests(unittest.TestCase):
         states_unreadable["coverage_gaps"] = [
             {
                 "component": "Azure Policy States",
-                "scope": SUBSCRIPTION_SCOPE,
+                "scope": (
+                    f"{SUBSCRIPTION_ID},"
+                    "22222222-2222-2222-2222-222222222222"
+                ),
                 "error_code": "AuthorizationFailed",
             }
         ]
@@ -503,6 +506,186 @@ class PolicyDecisionTests(unittest.TestCase):
         self.assertEqual("CONFIGURED_UNIVERSAL_DENY", configured["decision_state"])
         self.assertIs(True, configured["would_deny"])
         self.assertFalse(configured["policy_state_complete"])
+
+    def test_exemption_gap_only_affects_relevant_deny_claims(self):
+        policy_id = POLICY_IDS["network_restrict"]
+        definition_id = (
+            f"/providers/Microsoft.Authorization/policyDefinitions/{policy_id}"
+        )
+        audit_assignment = _assignment(
+            "network-audit",
+            definition_id,
+            parameters={"effect": {"value": "Audit"}},
+        )
+        snapshot = _snapshot(
+            [audit_assignment],
+            {
+                definition_id: _builtin_definition(
+                    policy_id,
+                    "3.3.0",
+                )
+            },
+        )
+        snapshot["subscriptions"][0][
+            "managementGroupAncestorsChain"
+        ] = [{"name": "linked"}]
+        snapshot["coverage_gaps"] = [
+            {
+                "component": "Azure Policy Exemptions",
+                "scope": (
+                    "/providers/Microsoft.Management/"
+                    "managementGroups/linked"
+                ),
+                "error_code": "FilterNotFound",
+            }
+        ]
+        audit = _decision(
+            build_policy_decisions(snapshot),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual("NON_BLOCKING_CONTROL_ONLY", audit["decision_state"])
+        self.assertEqual("REVIEW", audit["status"])
+
+        no_trace = copy.deepcopy(snapshot)
+        no_trace["policy"]["assignments"] = []
+        no_trace["policy"]["definitions"] = {}
+        absent = _decision(
+            build_policy_decisions(no_trace),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual("NO_DENY_EVIDENCE", absent["decision_state"])
+        self.assertEqual("REVIEW", absent["status"])
+
+        deny = copy.deepcopy(snapshot)
+        deny["policy"]["assignments"][0]["properties"][
+            "parameters"
+        ] = {"effect": {"value": "Deny"}}
+        uncertain = _decision(
+            build_policy_decisions(deny),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "CONFIGURED_DENY_EXEMPTIONS_UNREADABLE",
+            uncertain["decision_state"],
+        )
+        self.assertEqual("UNKNOWN", uncertain["status"])
+
+        unrelated = copy.deepcopy(deny)
+        unrelated["coverage_gaps"][0]["scope"] = (
+            "/providers/Microsoft.Management/"
+            "managementGroups/unrelated"
+        )
+        configured = _decision(
+            build_policy_decisions(unrelated),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "CONFIGURED_UNIVERSAL_DENY",
+            configured["decision_state"],
+        )
+
+        complete_subscription_list = copy.deepcopy(deny)
+        complete_subscription_list["sources"] = [
+            {
+                "component": "Azure Policy Exemptions",
+                "scope": SUBSCRIPTION_SCOPE,
+                "url": (
+                    f"https://management.azure.com{SUBSCRIPTION_SCOPE}/"
+                    "providers/Microsoft.Authorization/"
+                    "policyExemptions?api-version=2022-07-01-preview"
+                ),
+                "complete": True,
+            }
+        ]
+        configured = _decision(
+            build_policy_decisions(
+                complete_subscription_list
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "CONFIGURED_UNIVERSAL_DENY",
+            configured["decision_state"],
+        )
+
+    def test_unreadable_policy_definition_is_scoped_and_not_dropped(
+        self,
+    ):
+        policy_id = POLICY_IDS["network_restrict"]
+        definition_id = (
+            f"/providers/Microsoft.Authorization/"
+            f"policyDefinitions/{policy_id}"
+        )
+        subscription = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [_assignment("missing", definition_id)],
+                    {},
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "UNKNOWN_PARTIAL_EVIDENCE",
+            subscription["decision_state"],
+        )
+        self.assertEqual("UNKNOWN", subscription["status"])
+
+        resource_group_scope = (
+            f"{SUBSCRIPTION_SCOPE}/resourceGroups/rg"
+        )
+        targeted = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [
+                        _assignment(
+                            "missing",
+                            definition_id,
+                            scope=resource_group_scope,
+                        )
+                    ],
+                    {},
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertNotEqual(
+            "UNKNOWN",
+            targeted["status"],
+        )
+
+        initiative_id = (
+            f"{SUBSCRIPTION_SCOPE}/providers/"
+            "Microsoft.Authorization/policySetDefinitions/set"
+        )
+        initiative = {
+            "id": initiative_id,
+            "type": (
+                "Microsoft.Authorization/"
+                "policySetDefinitions"
+            ),
+            "properties": {
+                "policyDefinitions": [
+                    {
+                        "policyDefinitionId": definition_id,
+                        "policyDefinitionReferenceId": "network",
+                    }
+                ]
+            },
+        }
+        missing_member = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [_assignment("set", initiative_id)],
+                    {initiative_id: initiative},
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "UNKNOWN_PARTIAL_EVIDENCE",
+            missing_member["decision_state"],
+        )
 
     def test_version_conflict_and_targeted_modify_cannot_prove_universal_block(self):
         network_id = POLICY_IDS["network_restrict"]
@@ -612,6 +795,460 @@ class PolicyDecisionTests(unittest.TestCase):
         )
         self.assertEqual("DENY_AND_MODIFY_CONFIGURED", decision["decision_state"])
         self.assertIsNone(decision["would_deny"])
+
+    def test_scoped_policy_effect_and_version_overrides_do_not_prove_universal(
+        self,
+    ):
+        policy_id = POLICY_IDS["network_restrict"]
+        definition_id = (
+            f"/providers/Microsoft.Authorization/"
+            f"policyDefinitions/{policy_id}"
+        )
+        definition = _builtin_definition(
+            policy_id,
+            "3.3.0",
+        )
+        for override in (
+            {
+                "kind": "policyEffect",
+                "value": "Audit",
+                "selectors": [
+                    {
+                        "kind": "resourceLocation",
+                        "in": ["eastus"],
+                    }
+                ],
+            },
+            {
+                "kind": "definitionVersion",
+                "value": "3.4.0",
+                "selectors": [
+                    {
+                        "kind": "resourceLocation",
+                        "in": ["eastus"],
+                    }
+                ],
+            },
+        ):
+            assignment = _assignment(
+                "scoped-override",
+                definition_id,
+            )
+            assignment["properties"]["overrides"] = [
+                override
+            ]
+            decision = _decision(
+                build_policy_decisions(
+                    _snapshot(
+                        [assignment],
+                        {definition_id: definition},
+                    )
+                ),
+                "aiservices-unrestricted-public",
+            )
+            self.assertEqual(
+                "CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT",
+                decision["decision_state"],
+            )
+            self.assertEqual("REVIEW", decision["status"])
+            self.assertIsNone(decision["would_deny"])
+            self.assertEqual(
+                "scoped",
+                decision["traces"][0]["effect"],
+            )
+
+        not_enforced = _assignment(
+            "not-enforced",
+            definition_id,
+        )
+        not_enforced["properties"]["enforcementMode"] = (
+            "DoNotEnforce"
+        )
+        not_enforced["properties"]["overrides"] = [
+            {
+                "kind": "policyEffect",
+                "value": "Audit",
+                "selectors": [
+                    {
+                        "kind": "resourceLocation",
+                        "in": ["eastus"],
+                    }
+                ],
+            }
+        ]
+        decision = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [not_enforced],
+                    {definition_id: definition},
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "NON_BLOCKING_CONTROL_ONLY",
+            decision["decision_state"],
+        )
+
+    def test_unresolved_effect_is_not_labeled_nonblocking(
+        self,
+    ):
+        policy_id = POLICY_IDS["network_restrict"]
+        member_id = (
+            f"/providers/Microsoft.Authorization/"
+            f"policyDefinitions/{policy_id}"
+        )
+        initiative_id = (
+            f"{SUBSCRIPTION_SCOPE}/providers/"
+            "Microsoft.Authorization/policySetDefinitions/"
+            "unresolved-effect"
+        )
+        initiative = {
+            "id": initiative_id,
+            "type": (
+                "Microsoft.Authorization/"
+                "policySetDefinitions"
+            ),
+            "properties": {
+                "parameters": {},
+                "policyDefinitions": [
+                    {
+                        "policyDefinitionId": member_id,
+                        "policyDefinitionReferenceId": "network",
+                        "parameters": {
+                            "effect": {
+                                "value": (
+                                    "[parameters('missingEffect')]"
+                                )
+                            }
+                        },
+                    }
+                ],
+            },
+        }
+        decision = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [_assignment("set", initiative_id)],
+                    {
+                        initiative_id: initiative,
+                        member_id: _builtin_definition(
+                            policy_id,
+                            "3.3.0",
+                        ),
+                    },
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "UNKNOWN_EFFECT_OVERRIDE",
+            decision["decision_state"],
+        )
+        self.assertEqual("UNKNOWN", decision["status"])
+
+        resolved_assignment = _assignment(
+            "resolved-set",
+            initiative_id,
+        )
+        resolved_assignment["properties"]["overrides"] = [
+            {
+                "kind": "policyEffect",
+                "value": "Deny",
+                "selectors": [
+                    {
+                        "kind": (
+                            "policyDefinitionReferenceId"
+                        ),
+                        "in": ["network"],
+                    }
+                ],
+            }
+        ]
+        resolved = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [resolved_assignment],
+                    {
+                        initiative_id: initiative,
+                        member_id: _builtin_definition(
+                            policy_id,
+                            "3.3.0",
+                        ),
+                    },
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "CONFIGURED_UNIVERSAL_DENY",
+            resolved["decision_state"],
+        )
+
+        direct = _assignment("direct", member_id)
+        direct["properties"]["overrides"] = [
+            {
+                "kind": "policyEffect",
+                "value": "Audit",
+                "selectors": [
+                    {
+                        "kind": "resourceLocation",
+                        "in": ["eastus"],
+                        "notIn": ["westus"],
+                    }
+                ],
+            }
+        ]
+        malformed_override = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [direct],
+                    {
+                        member_id: _builtin_definition(
+                            policy_id,
+                            "3.3.0",
+                        )
+                    },
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "UNKNOWN_EFFECT_OVERRIDE",
+            malformed_override["decision_state"],
+        )
+
+        narrow = copy.deepcopy(direct)
+        narrow_scope = (
+            f"{SUBSCRIPTION_SCOPE}/resourceGroups/rg"
+        )
+        narrow["id"] = (
+            f"{narrow_scope}/providers/"
+            "Microsoft.Authorization/policyAssignments/direct"
+        )
+        narrow["properties"]["scope"] = narrow_scope
+        narrow["observedAtScopes"] = [narrow_scope]
+        narrow_decision = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [narrow],
+                    {
+                        member_id: _builtin_definition(
+                            policy_id,
+                            "3.3.0",
+                        )
+                    },
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertNotEqual(
+            "UNKNOWN",
+            narrow_decision["status"],
+        )
+
+        independent = _assignment("independent", member_id)
+        preserved = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [independent, direct],
+                    {
+                        member_id: _builtin_definition(
+                            policy_id,
+                            "3.3.0",
+                        )
+                    },
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "CONFIGURED_UNIVERSAL_DENY",
+            preserved["decision_state"],
+        )
+
+    def test_member_and_location_override_targeting_is_preserved(
+        self,
+    ):
+        policy_id = POLICY_IDS["network_restrict"]
+        member_id = (
+            f"/providers/Microsoft.Authorization/"
+            f"policyDefinitions/{policy_id}"
+        )
+        initiative_id = (
+            f"{SUBSCRIPTION_SCOPE}/providers/"
+            "Microsoft.Authorization/policySetDefinitions/"
+            "member-targeting"
+        )
+        initiative = {
+            "id": initiative_id,
+            "type": (
+                "Microsoft.Authorization/"
+                "policySetDefinitions"
+            ),
+            "properties": {
+                "policyDefinitions": [
+                    {
+                        "policyDefinitionId": member_id,
+                        "policyDefinitionReferenceId": "network",
+                        "parameters": {
+                            "effect": {"value": "Deny"}
+                        },
+                    }
+                ]
+            },
+        }
+        assignment = _assignment("set", initiative_id)
+        assignment["properties"]["overrides"] = [
+            {
+                "kind": "policyEffect",
+                "value": "Audit",
+                "selectors": [
+                    {
+                        "kind": (
+                            "policyDefinitionReferenceId"
+                        ),
+                        "in": ["unrelated"],
+                    }
+                ],
+            }
+        ]
+        unrelated = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [assignment],
+                    {
+                        initiative_id: initiative,
+                        member_id: _builtin_definition(
+                            policy_id,
+                            "3.3.0",
+                        ),
+                    },
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "CONFIGURED_UNIVERSAL_DENY",
+            unrelated["decision_state"],
+        )
+
+        assignment["properties"]["overrides"][0][
+            "selectors"
+        ] = [
+            {
+                "kind": "policyDefinitionReferenceId",
+                "in": ["network"],
+            },
+            {
+                "kind": "resourceLocation",
+                "notIn": ["westus"],
+            },
+        ]
+        scoped = _decision(
+            build_policy_decisions(
+                _snapshot(
+                    [assignment],
+                    {
+                        initiative_id: initiative,
+                        member_id: _builtin_definition(
+                            policy_id,
+                            "3.3.0",
+                        ),
+                    },
+                )
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertEqual(
+            "CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT",
+            scoped["decision_state"],
+        )
+
+    def test_scoped_overrides_remain_scoped_in_supporting_and_model_decisions(
+        self,
+    ):
+        override = {
+            "kind": "policyEffect",
+            "value": "Audit",
+            "selectors": [
+                {
+                    "kind": "resourceLocation",
+                    "in": ["eastus"],
+                }
+            ],
+        }
+        local_id = POLICY_IDS["local_auth"]
+        local_definition_id = (
+            f"/providers/Microsoft.Authorization/"
+            f"policyDefinitions/{local_id}"
+        )
+        local_assignment = _assignment(
+            "local-auth",
+            local_definition_id,
+        )
+        local_assignment["properties"]["overrides"] = [
+            override
+        ]
+
+        model_id = POLICY_IDS["approved_models"]
+        model_definition_id = (
+            f"/providers/Microsoft.Authorization/"
+            f"policyDefinitions/{model_id}"
+        )
+        model_assignment = _assignment(
+            "models",
+            model_definition_id,
+            parameters={
+                "effect": {"value": "Deny"},
+                "allowedPublishers": {
+                    "value": ["Microsoft"]
+                },
+                "allowedAssetIds": {"value": []},
+            },
+        )
+        model_assignment["properties"]["overrides"] = [
+            override
+        ]
+        decisions = build_policy_decisions(
+            _snapshot(
+                [local_assignment, model_assignment],
+                {
+                    local_definition_id: _builtin_definition(
+                        local_id,
+                        "1.1.0",
+                    ),
+                    model_definition_id: _builtin_definition(
+                        model_id,
+                        "1.0.2",
+                        parameters={
+                            "effect": {
+                                "type": "String",
+                                "defaultValue": "Deny",
+                            },
+                            "allowedPublishers": {
+                                "type": "Array",
+                                "defaultValue": [],
+                            },
+                            "allowedAssetIds": {
+                                "type": "Array",
+                                "defaultValue": [],
+                            },
+                        },
+                    ),
+                },
+            )
+        )
+        local = _decision(decisions, "local-auth")
+        model = _decision(decisions, "approved-models")
+        self.assertEqual(
+            "CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT",
+            local["decision_state"],
+        )
+        self.assertEqual(
+            "CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT",
+            model["decision_state"],
+        )
 
 
 if __name__ == "__main__":

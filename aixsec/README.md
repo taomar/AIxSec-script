@@ -208,12 +208,14 @@ With no `--subscription`, AIxSec scans all accessible subscriptions whose state 
 | Evidence scope | Usual starting access |
 |---|---|
 | Starting and automatically linked subscriptions | Azure `Reader`, or equivalent narrower reads |
-| Optional tenant Microsoft Entra diagnostic configuration | Tenant-scoped `microsoft.aadiam/diagnosticsettings/read` and `microsoft.aadiam/diagnosticsettingscategories/read`; separate from Microsoft Graph |
+| Optional tenant Microsoft Entra diagnostic configuration | Tenant-scoped `microsoft.aadiam/diagnosticsettings/read`; the published category contract is evaluated separately from Microsoft Graph |
 | Log Analytics query/data | `Log Analytics Data Reader`, plus approved workspace/table/export/metric metadata reads; broader `Log Analytics Reader` is optional |
 | Optional Sentinel configuration | `Microsoft Sentinel Reader`, or equivalent `Microsoft.SecurityInsights/*/read` |
 | Optional Defender evidence | `Security Reader`, or equivalent `Microsoft.Security/*/read` |
 | Optional budgets and cost alerts | `Cost Management Reader`, or equivalent approved reads |
 | Optional management-group evidence | Reader-equivalent access at the intended management-group scope |
+| Default APIM route metadata | `Microsoft.ApiManagement/service/apis/read`, product/workspace list reads, and Azure Resource Graph access for a server-side projection of backend route fields |
+| Optional APIM static policy routing | `Microsoft.ApiManagement/service/policies/read`, `service/apis/policies/read`, and `service/apis/operations/read` plus `service/apis/operations/policies/read` on the named service |
 
 Microsoft Graph checks are optional and separate from Azure RBAC:
 
@@ -223,11 +225,31 @@ Microsoft Graph checks are optional and separate from Azure RBAC:
 | Sign-ins and authentication registration | `AuditLog.Read.All` |
 | Applied Conditional Access details | `Policy.Read.All` or `Policy.Read.ConditionalAccess` in addition to sign-in access |
 | Risky users | `IdentityRiskyUser.Read.All` |
-| Optional directory/group resolution | `Directory.Read.All` |
+| Targeted user display names | `User.ReadBasic.All` for other users; `User.Read` covers only the signed-in user's own profile |
+| Targeted service-principal / managed-identity display names | `Application.Read.All` |
+| Targeted group / foreign-group display names | `Group.ReadBasic.All` or another endpoint-supported group read permission |
+| Targeted device display names | `Device.Read.All` |
+| Privileged group typed transitive members | `GroupMember.ReadBasic.All` or `GroupMember.Read.All`; user display fields additionally need `User.ReadBasic.All` |
+| Conditional Access policy groups for a targeted privileged user | `User.Read.All` or `GroupMember.Read.All`; hidden memberships can additionally require `Member.Read.Hidden` |
 
 Graph also depends on supported Entra roles, commonly `Reports Reader` and/or `Security Reader`, plus licensing and tenant consent. Use `--skip-graph` when Graph evidence is intentionally excluded.
 
+The riskyUsers API separately requires Microsoft Entra ID P2 and a supported
+role such as Global Reader, Security Operator, Security Reader, or Security
+Administrator in addition to `IdentityRiskyUser.Read.All`. A supported role
+does not add a missing delegated token scope.
+
 `Owner`, `Contributor`, and Microsoft Entra `Global Administrator` are not prerequisites. AIxSec does not elevate or grant access. Missing evidence remains `UNKNOWN` or `PARTIAL`.
+
+Principal naming is a targeted convenience read, not a prerequisite for RBAC
+assessment. AIxSec deduplicates object IDs already present in readable
+assignment/PIM evidence and calls only the matching typed object endpoint in
+the active tenant with minimum selected fields. It does not enumerate the
+directory, cross tenants, or treat an application/client ID as a
+service-principal object ID. `Directory.Read.All` is a broader fallback rather
+than the default when the type-specific scopes above are available. If Graph
+returns only an ID or the lookup is skipped/denied, Access keeps the actual ARM
+principal type and full object ID without changing the assignment finding.
 
 AIxSec uses the current Azure CLI cloud and tenant for Graph on Cloud Shell
 Bash, Cloud Shell PowerShell, and Windows PowerShell. When privileged user
@@ -273,7 +295,14 @@ Details, Review and export, including repeated absence labels in different
 subscriptions. Review counters use one selection set. Browser exports say
 **Download requested** rather than claiming persistence, clipboard failure
 offers manual copy, and print output is labeled as the current rendered
-view/page only.
+view/page only. Finding and monitoring surfaces lead with the affected
+resource/scope, checked source, concrete result, evidence limit, owner, first
+useful action, inspection destination, and closure evidence. Logging context
+shows only fields actually retained—such as configured category, destination
+workspace, table/window, query state, and matching count—and keeps configured
+routes, observed delivery, successful zero rows, partial/failed reads, skipped
+queries, and detection coverage distinct. JSON and `findings.csv` carry the
+same presentation contract; raw technical fields stay secondary.
 
 ## Advanced options
 
@@ -297,6 +326,9 @@ python -m aixsec
 --max-retries COUNT         Retry 429/5xx/network errors and honor Retry-After
 --workers COUNT             Concurrent independent reads; default 16, serial 1
 --skip-graph                Skip optional Graph checks; leave them UNKNOWN
+--include-apim-policy-routing
+                            Receive APIM service/API/operation policy XML for
+                            in-memory static set-backend-service extraction
 --output PATH               Output directory
 --fixture PATH              Evaluate an approved local fixture without Azure
 --demo                      Generate the fabricated demo without Azure
@@ -326,6 +358,16 @@ PowerShell:
 .\run.ps1 --subscription (az account show --query id -o tsv)
 ```
 
+When policy XML access is explicitly approved:
+
+```bash
+./run.sh --include-apim-policy-routing
+```
+
+```powershell
+.\run.ps1 --include-apim-policy-routing
+```
+
 This is a starting scope. Linked log-destination subscriptions can still be included.
 
 Explicit scope is fail-closed: it never falls back to all subscriptions, and an empty selector is rejected before live collection.
@@ -337,7 +379,10 @@ Explicit scope is fail-closed: it never falls back to all subscriptions, and an 
 - Shared-workspace data is credited only to exact source/category evidence.
 - Foundry account and project diagnostics are checked independently; tenant Entra routing and safe Application Insights aggregates are separate evidence.
 - Basic/Auxiliary billed `/search` queries are not issued.
-- No prompts, responses, documents, secret values, model inference, endpoint probing, APIM policy bodies, or telemetry payloads are collected.
+- Default APIM routing checks read API defaults plus a best-effort Resource Graph projection limited to backend type, URL, exact resource ID, and pool member IDs. Microsoft documents the APIM service resource, but not the backend child type, in the Resource Graph supported-type list; an empty projection is not proof that no backend exists. AIxSec does not call the APIM backend list REST operation because the documented response can contain credential and proxy-secret fields.
+- APIM policy bodies are not requested by default. With `--include-apim-policy-routing`, AIxSec reads each service/API/operation policy collection so a successful empty collection is distinct from a failed or malformed provider response. Inline XML is parsed in memory with DTD/entity declarations rejected and then discarded. Linked content is never followed; expressions, raw bodies, backend names, URLs, paths, credentials, named-value contents, and provider messages are not retained.
+- Product/workspace policy chains, fragment contents, dynamic policy expressions, effective routing, and runtime traffic remain manual boundaries even after the opt-in.
+- No prompts, responses, documents, secret values, model inference, endpoint probing, or telemetry payloads are collected.
 
 Live reports are sensitive. Git ignores default `aixsec-output*/` and `reports/` directories, but a custom `--output` path is not automatically ignored.
 
