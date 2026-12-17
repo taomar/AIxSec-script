@@ -1,131 +1,259 @@
 # AIxSec
 
-AIxSec is a **read-only Azure AI security posture scanner** for Azure Cloud Shell, Bash, and Windows PowerShell. It inventories in-scope Azure AI resources across accessible enabled subscriptions, evaluates management-plane security evidence, and creates a self-contained offline investigation report.
+AIxSec is a read-only Azure AI security posture scanner that creates a standalone local HTML report plus JSON, CSV, and ZIP outputs.
 
-- **Start safely:** inspect the [fabricated sample report](samples/synthetic-report/index.html) or [download its ZIP bundle directly](https://github.com/taomar/AIxSec-script/raw/refs/heads/main/samples/synthetic-report/aixsec-report-bundle.zip).
-- **Run it:** follow the maintained [`aixsec/README.md`](aixsec/README.md) runbook.
-- **Understand the evidence:** read [control semantics](docs/controls.md) and [permissions](docs/permissions.md).
+- [Azure Cloud Shell Bash](#azure-cloud-shell-bash)
+- [Azure Cloud Shell PowerShell](#azure-cloud-shell-powershell)
+- [Windows PowerShell](#windows-powershell)
+- [Offline demo](#offline-demo)
 
-AIxSec does not change Azure configuration, grant permissions, retrieve key or secret values, call a model, deploy resources, or collect prompts, responses, documents, APIM policy bodies, request data, or other data-plane content.
+## Read this before a live scan
 
-> **Report privacy:** live reports contain tenant, subscription, resource, identity, network, and security metadata. Treat them as sensitive. Git ignores the default `aixsec-output*/` and `reports/` directories; a custom `--output` path is not automatically ignored.
+- Live setup requires Python 3.9+, Git, and Azure CLI. No `pip install` is required. Cloud Shell already provides these tools.
+- With no `--subscription` option, AIxSec scans every accessible subscription whose state is `Enabled` in the active Azure CLI tenant.
+- Accessible, enabled, same-tenant subscriptions linked through enabled diagnostic-log workspace routes can also be added and assessed.
+- Azure `Reader`, or equivalent narrower reads, is the usual baseline on starting and linked subscriptions. Extra evidence needs the named optional access listed under [Roles and permissions](#roles-and-permissions).
+- AIxSec does not change configuration, switch tenant/subscription, grant access, retrieve secrets, call models, or upload reports.
+- A live report contains sensitive tenant, resource, identity, network, and security metadata. Keep it private.
 
-## Get a first report without Azure access
+**If any command fails, stop and fix that step before continuing.**
 
-The synthetic demo needs only Python 3.9+. It does **not** require Azure CLI, `az login`, permissions, or network access to Azure.
+## Azure Cloud Shell Bash
 
-From a fresh checkout:
+**Easiest path; no local installation.**
+
+1. Open [Azure Cloud Shell](https://shell.azure.com) and choose **Bash**. Cloud Shell runs on Linux and is normally already signed in.
+
+2. Display the current account and **pause to confirm the intended tenant and subscription**:
+
+   ```bash
+   az account show -o table
+   ```
+
+   This confirms the current context; it does not limit the normal scan to the displayed default subscription.
+
+3. Clone AIxSec once. If `$HOME/AIxSec-script` already exists, skip this step:
+
+   ```bash
+   cd "$HOME"
+   git clone https://github.com/taomar/AIxSec-script.git
+   ```
+
+4. Run the live scan. Use these same two commands for later scans; do not clone again:
+
+   ```bash
+   cd "$HOME/AIxSec-script"
+   ./run.sh
+   ```
+
+5. After success, AIxSec prints absolute paths like:
+
+   ```text
+   AIxSec report generated:
+     html: /home/.../AIxSec-script/aixsec-output-.../index.html
+     zip:  /home/.../AIxSec-script/aixsec-output-.../aixsec-report-bundle.zip
+   ```
+
+6. Before the Cloud Shell session files are lost:
+
+   - copy only the full path after `html:`;
+   - select **Manage files** > **Download** in the Cloud Shell toolbar;
+   - paste the path;
+   - open the downloaded HTML on your computer.
+
+   Download the path after `zip:` instead if you want the complete bundle.
+
+## Azure Cloud Shell PowerShell
+
+1. Open [Azure Cloud Shell](https://shell.azure.com) and choose **PowerShell**. Cloud Shell PowerShell runs on Linux, so use `$HOME`, not a Windows drive or the Azure provider drive.
+
+2. Display the current account and **pause to confirm the intended tenant and subscription**:
+
+   ```powershell
+   az account show -o table
+   ```
+
+   This confirms the current context; it does not limit the normal scan to the displayed default subscription.
+
+3. Clone AIxSec once. If `$HOME/AIxSec-script` already exists, skip this step:
+
+   ```powershell
+   Set-Location $HOME
+   git clone https://github.com/taomar/AIxSec-script.git
+   ```
+
+4. Run the live scan. Use these same two commands for later scans:
+
+   ```powershell
+   Set-Location "$HOME/AIxSec-script"
+   ./run.ps1
+   ```
+
+5. After success, copy the full path after `html:`. Select **Manage files** > **Download**, paste that path, and open the downloaded HTML locally. The printed `zip:` path is optional.
+
+## Windows PowerShell
+
+1. Open Windows PowerShell and check the tools:
+
+   ```powershell
+   python --version
+   git --version
+   az version
+   ```
+
+   Install only missing tools:
+
+   ```powershell
+   winget install --id Python.Python.3.13 --exact
+   winget install --id Git.Git --exact
+   winget install --id Microsoft.AzureCLI --exact
+   ```
+
+   Close PowerShell completely and reopen it after an installation.
+
+2. Sign in and finish any browser authentication or tenant selection before continuing:
+
+   ```powershell
+   az login
+   ```
+
+3. Display the current account and **pause to confirm the intended tenant and default subscription**:
+
+   ```powershell
+   az account show -o table
+   ```
+
+   This confirms the current context; it does not limit the normal scan to that default subscription.
+
+4. Clone AIxSec once. If `$HOME\AIxSec-script` already exists, skip this step:
+
+   ```powershell
+   Set-Location $HOME
+   git clone https://github.com/taomar/AIxSec-script.git
+   ```
+
+5. Run the live scan. Use these same two commands for later scans:
+
+   ```powershell
+   Set-Location "$HOME\AIxSec-script"
+   .\run.ps1
+   ```
+
+   Interactive Windows PowerShell normally opens the completed HTML automatically.
+
+6. If it does not open, copy the full path after `html:` from the successful output, paste it into the File Explorer address bar, and press Enter.
+
+### If PowerShell blocks the script
+
+Do not change execution policy just for AIxSec. From `$HOME\AIxSec-script`, use:
+
+```powershell
+python -m aixsec
+```
+
+If your Python command is `py`, use:
+
+```powershell
+py -3 -m aixsec
+```
+
+The Python path prints the same `html:` and `zip:` locations but does not auto-open the report.
+
+## Offline demo
+
+The demo is fabricated and does not contact Azure. It needs Python 3.9+ but no Azure CLI login or Azure role.
+
+From the repository root:
 
 ```bash
-git clone https://github.com/taomar/AIxSec-script.git
-cd AIxSec-script
-./run.sh --demo --output "./demo-output"
+./run.sh --demo
 ```
 
 Windows PowerShell:
 
 ```powershell
-git clone https://github.com/taomar/AIxSec-script.git
-Set-Location .\AIxSec-script
-.\run.ps1 --demo --output ".\demo-output"
+.\run.ps1 --demo
 ```
 
-Open `demo-output/index.html`. Interactive Windows PowerShell normally opens it automatically; add `--no-open` to opt out. AIxSec never starts a local server or uploads the report.
+Open the path printed after `html:`, or [download the committed synthetic ZIP directly](https://github.com/taomar/AIxSec-script/raw/refs/heads/main/samples/synthetic-report/aixsec-report-bundle.zip).
 
-## Requirements and privileges
+## Roles and permissions
 
-| Scope | Usual least-privilege starting point | Needed? |
-|---|---|---|
-| Offline help, demo, fixture | Python 3.9+; no Azure sign-in or Azure role | Only for offline use |
-| Assessed source and automatically linked subscriptions | Azure `Reader` at each intended scope, or equivalent narrower reads | Live baseline |
-| Each queried Log Analytics workspace | `Log Analytics Data Reader` for query/data plus approved metadata reads; broader `Log Analytics Reader` also reads monitoring settings | For ingestion evidence |
-| Sentinel configuration | `Microsoft Sentinel Reader` or equivalent `Microsoft.SecurityInsights/*/read` | Optional |
-| Defender evidence | `Security Reader` or equivalent `Microsoft.Security/*/read` | Optional |
-| Budgets and cost alerts | `Cost Management Reader` or equivalent approved reads | Optional |
-| Microsoft Graph identity evidence | Delegated Graph scopes plus supported Entra role/license/consent, often `Reports Reader` and/or `Security Reader` | Optional; use `--skip-graph` |
+| Evidence scope | Usual starting access |
+|---|---|
+| Starting and automatically linked subscriptions | Azure `Reader`, or equivalent narrower reads |
+| Log Analytics query/data | `Log Analytics Data Reader`, plus approved workspace/table/export/metric metadata reads; broader `Log Analytics Reader` is optional |
+| Optional Sentinel configuration | `Microsoft Sentinel Reader`, or equivalent `Microsoft.SecurityInsights/*/read` |
+| Optional Defender evidence | `Security Reader`, or equivalent `Microsoft.Security/*/read` |
+| Optional budgets and cost alerts | `Cost Management Reader`, or equivalent approved reads |
+| Optional management-group evidence | Reader-equivalent access at the intended management-group scope |
+| Optional Conditional Access | Delegated `Policy.Read.All` |
+| Optional sign-ins and authentication registration | Delegated `AuditLog.Read.All` |
+| Optional risky users | Delegated `IdentityRiskyUser.Read.All` |
+| Optional directory/group resolution | Delegated `Directory.Read.All` |
 
-`Owner`, `Contributor`, and Microsoft Entra `Global Administrator` are **not prerequisites**. No single role guarantees full coverage, and AIxSec never elevates or grants access. Missing, denied, unlicensed, or partial evidence remains `PARTIAL`/`UNKNOWN`.
+Microsoft Graph checks also depend on supported Entra roles, commonly `Reports Reader` and/or `Security Reader`, plus licensing and tenant consent. Use `--skip-graph` when Graph evidence is intentionally excluded.
 
-Windows setup, if tools are missing:
+`Owner`, `Contributor`, and Microsoft Entra `Global Administrator` are not prerequisites. Missing or denied evidence remains `UNKNOWN` or `PARTIAL`.
 
-```powershell
-winget install --id Python.Python.3.13 --exact
-winget install --id Git.Git --exact
-winget install --id Microsoft.AzureCLI --exact
-```
+See the [full permission matrix](docs/permissions.md).
 
-See the [runbook privilege guidance](aixsec/README.md#live-privilege-guidance) and [full permission matrix](docs/permissions.md).
+## Scope and common options
 
-## Choose offline or live
+- **Normal run:** omit `--subscription` to scan all accessible enabled subscriptions in the active tenant.
+- **Selected starting scope:** repeat `--subscription ID_OR_NAME`; accessible linked workspace subscriptions can still be added.
+- **Skip Graph:** add `--skip-graph`.
+- **Serial collection:** add `--workers 1`; the default is 8.
+- **No Windows auto-open:** add `--no-open`.
+- **No ZIP:** add `--no-zip`.
 
-| Mode | Azure access | Use it for |
-|---|---|---|
-| `--demo` | None | Fabricated walkthrough and UI evaluation |
-| `--fixture PATH` | None | Re-evaluating an approved local snapshot |
-| Live default | Read-only calls to enabled evidence sources | All accessible enabled subscriptions in the active Azure CLI tenant |
-| Live selected scope | Read-only calls to enabled evidence sources | One or more starting subscriptions; accessible linked log-destination subscriptions can be added automatically |
-
-### Live scan — contacts Azure
-
-Use live mode only with Python 3.9+, Azure CLI installed, and Azure CLI signed in to the intended tenant. Azure `Reader` (or narrower equivalent reads) is the usual baseline on every starting or automatically linked subscription; workspace queries and optional evidence need the separate roles shown above.
+Start from the current active subscription:
 
 ```bash
-az account show
-./run.sh
+./run.sh --subscription "$(az account show --query id -o tsv)"
 ```
 
-Windows PowerShell:
+PowerShell:
 
 ```powershell
-az account show
-.\run.ps1
+.\run.ps1 --subscription (az account show --query id -o tsv)
 ```
 
-With no `--subscription` flag, AIxSec scans **all accessible enabled subscriptions** in the active tenant. It preserves the active Azure CLI subscription and never runs `az account set`.
+This is a starting scope, not a promise that linked log-destination subscriptions will be excluded.
 
-For an explicit scan, the values below are **starting subscriptions**. An enabled diagnostic-log route can automatically add its accessible, enabled, same-active-tenant destination subscription. AIxSec repeats this to a fixed point, scans each added subscription normally, records requested versus linked scope, and never adds unrelated, disabled, foreign-tenant, or unverified subscriptions.
+## Output files
 
-To select subscriptions explicitly:
+AIxSec creates a new timestamped `aixsec-output-...` directory for each run and prints its absolute paths only after successful report generation.
 
-```bash
-./run.sh \
-  --subscription SUBSCRIPTION_ID \
-  --subscription "Subscription display name"
-```
+| File | Purpose |
+|---|---|
+| `index.html` | Standalone offline investigation report |
+| `aixsec-report-bundle.zip` | Portable bundle of all report outputs |
+| `report.json` | Complete machine-readable evaluated report |
+| `findings.csv`, `inventory.csv`, and other CSV files | Local analysis exports |
 
-An explicitly empty selector is rejected before any Azure call; it never broadens into the default all-subscriptions scan. See the [runbook](aixsec/README.md#choose-live-scan-scope) for Bash and PowerShell examples.
+AIxSec does not upload or serve these files.
 
-Live collection uses 8 concurrent workers by default for independent reads while keeping each pagination chain serial. Use `--workers 1` for serial collection or another positive count for your environment. Interactive terminals show batch progress bars; redirected runs keep plain checkpoints, and `--quiet` suppresses progress output.
+A custom `--output` path is not automatically ignored by Git.
 
-## What the report helps investigate
+## Evidence boundaries
 
-| Area | Automated evidence | Boundary |
+| Area | Automated evidence | What it does not prove |
 |---|---|---|
-| AI inventory | Foundry/AI Services, Azure OpenAI, Search, ML, APIM, linked resources, GPU metadata | Metadata does not prove every workload is AI. |
-| Network exposure | Public settings, firewall metadata, private endpoints, APIM ingress posture | A private endpoint does not prove isolation. |
-| Access and identity | RBAC, PIM, risky identities, sign-ins, Conditional Access metadata | MFA registration does not prove enforcement. |
-| Policy | Assignment, effect, scope, versions, exclusions, exemptions, policy state | Configured policy is not a deployment test. |
-| Cost | Budgets, thresholds, anomaly schedules, recipients, fired alerts | A budget is not a spending cap. |
-| Shared logs | Exact enabled routes, linked subscriptions, source-filtered aggregates, gaps | Other workspace traffic does not prove this source works. |
-| Retention and export | Query/total days, table plan, direct destinations, export rules and metrics | An export rule does not prove delivery. |
-| API Management | Public ingress and sanitized unique AI endpoint relationships | Unresolved routing is not a confirmed AI gateway. |
+| Identity | RBAC, PIM, risk, sign-in, and Conditional Access metadata where readable | MFA registration does not prove enforcement. |
+| Shared logs | Exact routes, linked scope, retention, aggregate source evidence, and export metrics | Other workspace traffic or an export rule does not prove delivery for this source. |
+| Network | Public settings, firewall metadata, private endpoints, and APIM ingress | A private endpoint does not prove isolation. |
+| Cost | Budgets, thresholds, recipients, and alert metadata | A budget is not a spending cap. |
 | Application AI security | Prompt, agent/tool, RAG, provenance, and supply-chain checklists | Metadata scanning is not a penetration test. |
 
-See [control semantics](docs/controls.md) for the detailed rules. `PASS`, `FAIL`, `REVIEW`, `UNKNOWN`, and `NOT_APPLICABLE` are narrow evidence states, not a compliance score. Every technical claim is labeled `OBSERVED` or `INFERRED`.
+`PASS`, `FAIL`, `REVIEW`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
 
-## Documentation
+## More help
 
-- [Practical runbook](aixsec/README.md)
+- [Detailed runbook](aixsec/README.md)
+- [Permissions](docs/permissions.md)
+- [Control semantics](docs/controls.md)
 - [Architecture and read-only safety](docs/architecture.md)
-- [Control and evidence semantics](docs/controls.md)
-- [Least-privilege permission matrix](docs/permissions.md)
+- [Synthetic sample HTML](samples/synthetic-report/index.html)
 - [Official Microsoft references](docs/references.md)
 - [Security policy](SECURITY.md)
-
-## Validate locally
-
-```bash
-python -m unittest discover -s tests -v
-python -m aixsec --help
-python -m aixsec --demo --no-open --output ./aixsec-output-demo
-```
