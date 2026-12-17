@@ -32,6 +32,16 @@ API shapes, versions, permissions, and recommendations were grounded against Mic
 - [Cost Management scheduled actions](https://learn.microsoft.com/rest/api/cost-management/scheduled-actions/list-by-scope)
 - [Azure Monitor diagnostic settings](https://learn.microsoft.com/rest/api/monitor/diagnostic-settings/list)
 - [Azure Monitor Activity Log](https://learn.microsoft.com/azure/azure-monitor/fundamentals/activity-log)
+- [Log Analytics API response and HTTP 200 PartialError](https://learn.microsoft.com/azure/azure-monitor/logs/api/response-format)
+- [Manage Log Analytics workspace and table access](https://learn.microsoft.com/azure/azure-monitor/logs/manage-access)
+- [Log Analytics table retention](https://learn.microsoft.com/azure/azure-monitor/logs/data-retention-configure)
+- [Query Basic and Auxiliary tables](https://learn.microsoft.com/azure/azure-monitor/logs/basic-logs-query)
+- [Log Analytics data export rules](https://learn.microsoft.com/azure/azure-monitor/logs/logs-data-export)
+- [Data exports list by workspace REST API](https://learn.microsoft.com/rest/api/loganalytics/data-exports/list-by-workspace?view=rest-loganalytics-2025-07-01)
+- [Log Analytics workspace export metrics](https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-operationalinsights-workspaces-metrics)
+- [Microsoft Cloud Security Benchmark LT-6](https://learn.microsoft.com/security/benchmark/azure/mcsb-logging-threat-detection#lt-6-configure-log-storage-retention)
+- [API Management supported log tables](https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-apimanagement-service-logs)
+- [Azure ML online endpoint supported log tables](https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-machinelearningservices-workspaces-onlineendpoints-logs)
 - [Azure AI Services diagnostic logging](https://learn.microsoft.com/azure/ai-services/diagnostic-logging)
 - [Microsoft Sentinel REST API versions](https://learn.microsoft.com/azure/sentinel/api-versions)
 - [Microsoft Sentinel analytics rule health](https://learn.microsoft.com/azure/sentinel/monitor-analytics-rule-integrity)
@@ -46,3 +56,7 @@ API shapes, versions, permissions, and recommendations were grounded against Mic
 - [Azure Key Vault security](https://learn.microsoft.com/azure/key-vault/general/security-features)
 - [Cloud Adoption Framework: secure an AI platform](https://learn.microsoft.com/azure/cloud-adoption-framework/ai/platform/security)
 - [Azure Landing Zone design areas](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-areas)
+
+Additional advisory benchmark:
+
+- [CIS Control 8: Audit Log Management](https://cas.docs.cisecurity.org/en/latest/source/Controls8/) — Safeguard 8.10 is displayed as an advisory 90-day comparison, not as a universal AIxSec policy.

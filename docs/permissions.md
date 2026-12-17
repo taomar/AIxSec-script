@@ -7,6 +7,7 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Evidence | Relevant read operations |
 |---|---|
 | Resources and dependencies | `*/read`, Resource Graph query |
+| Explicit linked-subscription validation | `Microsoft.Resources/subscriptions/read` on each referenced destination subscription; it must be readable, enabled, and in the active tenant before automatic inclusion |
 | Management groups | `Microsoft.Management/managementGroups/read` |
 | RBAC | `Microsoft.Authorization/roleAssignments/read`, `roleDefinitions/read` |
 | Azure resource PIM | `roleEligibilityScheduleInstances/read`, `roleAssignmentScheduleInstances/read`, `roleManagementPolicyAssignments/read` |
@@ -16,13 +17,27 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Defender | `Microsoft.Security/assessments/read`, `Microsoft.Security/pricings/read` |
 | AI configuration | Cognitive Services deployments/RAI policies, Search/ML/resource read |
 | API Management AI relationship | `Microsoft.ApiManagement/service/apis/read` at each named APIM instance; no backend, credential, policy-body, key, or request-data read |
-| Sentinel | workspaces/tables plus `Microsoft.SecurityInsights` onboarding states, data connectors, and alert rules read |
+| Workspace retention | `Microsoft.OperationalInsights/workspaces/read`, `Microsoft.OperationalInsights/workspaces/tables/read` |
+| Workspace data export rules | `Microsoft.OperationalInsights/workspaces/dataExports/read` |
+| Export delivery metrics | `Microsoft.Insights/metrics/read` on the workspace |
+| Sentinel | `Microsoft.SecurityInsights` onboarding states, data connectors, and alert rules read |
 
-Reader often covers resource configuration, but Authorization, Policy, Security, Sentinel, Cost, and management-group evidence can require additional explicit read permissions.
+`Reader` at each source and automatically linked subscription is a usual live baseline, not a universal requirement or guarantee. Equivalent narrower reads are supported. `Microsoft Sentinel Reader`, `Security Reader`, and `Cost Management Reader` are optional starting points only for those evidence families. Management-group evidence requires readable management-group scope.
 
 ## Log Analytics
 
-`Log Analytics Reader` on each approved workspace queried by AIxSec. Cross-subscription or centralized workspaces need access in their owning subscription/tenant. AIxSec queries only aggregate counts and timestamps.
+Query/data access and configuration metadata are separate:
+
+- Query execution: `Microsoft.OperationalInsights/workspaces/query/read`.
+- Permitted table data: legacy `Microsoft.OperationalInsights/workspaces/query/<table>/read` or granular `Microsoft.OperationalInsights/workspaces/tables/data/read`, as applicable.
+- Workspace metadata: `Microsoft.OperationalInsights/workspaces/read`.
+- Table plan/retention metadata: `Microsoft.OperationalInsights/workspaces/tables/read`.
+- Data export rules: `Microsoft.OperationalInsights/workspaces/dataExports/read`.
+- Rule delivery metrics: `Microsoft.Insights/metrics/read`.
+
+`Log Analytics Data Reader` is the minimum built-in starting point for workspace query/data access. The broader `Log Analytics Reader` includes `*/read`, can query workspace data, and can read monitoring settings. A custom role can separate the exact metadata and table data required by the approved scope.
+
+Cross-subscription or centralized workspaces need access at the destination. An explicit scan automatically includes the owning subscription only after Azure Resource Manager proves it is readable, enabled, and in the active tenant. AIxSec queries only source-filtered aggregate counts and timestamps through the normal Analytics query endpoint. It does not issue billed Basic/Auxiliary `/search` queries.
 
 ## Microsoft Graph
 
@@ -37,7 +52,9 @@ Reader often covers resource configuration, but Authorization, Policy, Security,
 
 Graph also requires supported Entra roles and licenses. A 403, missing field, empty retention window, or omitted applied-policy collection is reported as a coverage gap.
 
-Azure Owner does not grant Microsoft Graph consent or Log Analytics query access. AIxSec continues independent ARM checks when Graph or workspace queries are denied.
+Typical role prerequisites depend on the Graph evidence: `Reports Reader` commonly supports sign-in/report access and `Security Reader` supports security/risk evidence, but delegated scopes, tenant consent, licensing, and API-specific supported roles still apply. Neither role is a substitute for the delegated permission, and Global Administrator is not required by AIxSec.
+
+Azure Owner does not grant Microsoft Graph consent and does not automatically confer cross-subscription workspace-context access. At its own resource scope, Owner/Reader-style resource permissions can allow resource-context logs when the workspace access-control mode and table permissions permit it. AIxSec evaluates the actual readable query result and continues independent ARM checks when Graph or workspace evidence is denied.
 
 ## No automated grants
 

@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from fnmatch import fnmatchcase
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
-from ..collection.azure import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES
+from ..collection.azure import (
+    AI_GATEWAY_TYPES,
+    AI_PRIMARY_TYPES,
+    MONITORED_SECURITY_TABLES,
+)
 from .access import build_access_events
 from .guidance import least_privilege_read
 from .models import (
@@ -22,6 +27,17 @@ from .models import (
     utc_now,
 )
 from .policy import build_policy_decisions
+
+DIAGNOSTIC_CATEGORY_TABLES = {
+    "developerportalauditlogs": "apimdevportalauditdiagnosticlog",
+    "gatewayllmlogs": "apimanagementgatewayllmlog",
+    "gatewaylogs": "apimanagementgatewaylogs",
+    "gatewaymcplogs": "apimanagementgatewaymcplog",
+    "websocketconnectionlogs": "apimanagementwebsocketconnectionlogs",
+    "amlonlineendpointconsolelog": "amlonlineendpointconsolelog",
+    "amlonlineendpointeventlog": "amlonlineendpointeventlog",
+    "amlonlineendpointtrafficlog": "amlonlineendpointtrafficlog",
+}
 
 REFERENCES = [
     {
@@ -2217,7 +2233,7 @@ def _evaluate_apim_gateways(snapshot: dict[str, Any]) -> list[Finding]:
                     "Review the retained relationship evidence and the APIM API/backend "
                     "configuration in the portal. Confirm authentication, authorization, "
                     "rate/token limits, content safety, observability, and backend network "
-                    "privacy without exporting policy bodies, credentials, or request data."
+                    "privacy without exporting APIM policy bodies, credentials, or request data."
                 ),
                 evidence=[
                     _obs(
@@ -2677,7 +2693,7 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
     workspaces = sentinel.get("workspaces", {}) or {}
     routes = sentinel.get("routes", []) or []
     if not workspaces:
-        return [
+        findings.append(
             Finding(
                 finding_id="sentinel-workspaces-none",
                 control="Microsoft Sentinel",
@@ -2700,7 +2716,7 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
                 references=[REFERENCES[15]["url"], REFERENCES[16]["url"]],
                 tags=["sentinel", "coverage"],
             )
-        ]
+        )
 
     known_workspace_ids = {item.lower() for item in workspaces}
     for route in routes:
@@ -2710,18 +2726,26 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
         source_id = str(route.get("source_id", "unknown"))
         findings.append(
             Finding(
-                finding_id=_id("sentinel-route-workspace-unavailable", source_id, workspace_id),
+                finding_id=_id(
+                    "sentinel-route-workspace-unavailable",
+                    source_id,
+                    workspace_id,
+                    str(route.get("setting_id") or ""),
+                    ",".join(route.get("enabled_categories", []) or []),
+                    ",".join(route.get("enabled_category_groups", []) or []),
+                ),
                 control="Sentinel ingestion",
-                title=f"Configured diagnostic workspace is inaccessible: {_resource_name(workspace_id)}",
+                title=f"Configured diagnostic workspace was not assessed: {_resource_name(workspace_id)}",
                 status=ControlStatus.UNKNOWN,
                 severity=Severity.HIGH,
                 scope=source_id,
                 subscription_id=_subscription_id(source_id),
                 resource_id=source_id,
                 recommendation=(
-                    "Confirm the cross-subscription or centralized workspace ID, access, tenant, "
-                    "Sentinel onboarding, table plan, and ingestion. A configured destination that "
-                    "cannot be read is not credited as working."
+                    "Review the recorded destination decision, then confirm the exact workspace "
+                    "ID, subscription state, active tenant, access, Sentinel onboarding, table "
+                    "plan, and ingestion. A configured destination that cannot be assessed is not "
+                    "credited as working."
                 ),
                 evidence=[
                     _obs(
@@ -2731,6 +2755,23 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
                         {
                             "workspace_id": workspace_id,
                             "setting_id": route.get("setting_id"),
+                            "destination_status": route.get(
+                                "destination_status"
+                            ),
+                            "destination_reason": route.get(
+                                "destination_reason"
+                            ),
+                            "external_destination": route.get(
+                                "external_destination"
+                            ),
+                            "enabled_categories": route.get(
+                                "enabled_categories",
+                                [],
+                            ),
+                            "enabled_category_groups": route.get(
+                                "enabled_category_groups",
+                                [],
+                            ),
                         },
                     )
                 ],
@@ -2745,6 +2786,25 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
             for item in routes
             if str(item.get("workspace_id", "")).lower() == workspace_id.lower()
         ]
+        tables = _mapping_value(sentinel.get("tables", {}) or {}, workspace_id)
+        ingestion = _mapping_value(
+            sentinel.get("ingestion", {}) or {},
+            workspace_id,
+        )
+        skipped_tables = _mapping_value(
+            sentinel.get("ingestion_skipped_tables", {}) or {},
+            workspace_id,
+        )
+        health = _mapping_value(sentinel.get("health", {}) or {}, workspace_id)
+        connectors = _mapping_value(
+            sentinel.get("data_connectors", {}) or {},
+            workspace_id,
+        )
+        rules = _mapping_value(
+            sentinel.get("alert_rules", {}) or {},
+            workspace_id,
+        )
+        onboarded = bool(onboarding)
         if onboarding is None:
             findings.append(
                 Finding(
@@ -2771,15 +2831,12 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
                     tags=["sentinel", "onboarding", "coverage"],
                 )
             )
-            continue
-
-        onboarded = bool(onboarding)
-        onboarding_partial = _has_gap(
-            snapshot,
-            "Microsoft Sentinel Onboarding",
-            workspace_id,
-        )
-        if not onboarded:
+        elif not onboarded:
+            onboarding_partial = _has_gap(
+                snapshot,
+                "Microsoft Sentinel Onboarding",
+                workspace_id,
+            )
             findings.append(
                 Finding(
                     finding_id=_id("sentinel-not-onboarded", workspace_id),
@@ -2820,38 +2877,14 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
                     tags=["sentinel", "onboarding"],
                 )
             )
-            continue
 
-        tables = (sentinel.get("tables", {}) or {}).get(workspace_id)
-        ingestion = (sentinel.get("ingestion", {}) or {}).get(workspace_id)
-        health = (sentinel.get("health", {}) or {}).get(workspace_id)
-        connectors = (sentinel.get("data_connectors", {}) or {}).get(workspace_id)
-        rules = (sentinel.get("alert_rules", {}) or {}).get(workspace_id)
-        findings.extend(
-            _evaluate_sentinel_connectors(
-                snapshot,
-                workspace_id,
-                workspace,
-                connectors,
-                health,
-            )
-        )
         findings.extend(
             _evaluate_sentinel_routes(
                 snapshot,
                 workspace_id,
                 workspace_routes,
                 ingestion,
-            )
-        )
-        findings.extend(
-            _evaluate_sentinel_rules(
-                snapshot,
-                workspace_id,
-                workspace,
-                rules,
-                health,
-                ingestion,
+                skipped_tables,
             )
         )
         findings.extend(
@@ -2861,6 +2894,27 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
                 tables,
             )
         )
+        findings.extend(_evaluate_workspace_data_exports(snapshot, workspace_id))
+        if onboarded:
+            findings.extend(
+                _evaluate_sentinel_connectors(
+                    snapshot,
+                    workspace_id,
+                    workspace,
+                    connectors,
+                    health,
+                )
+            )
+            findings.extend(
+                _evaluate_sentinel_rules(
+                    snapshot,
+                    workspace_id,
+                    workspace,
+                    rules,
+                    health,
+                    ingestion,
+                )
+            )
     return findings
 
 
@@ -2871,6 +2925,16 @@ def _evaluate_sentinel_connectors(
     connectors: list[dict[str, Any]] | None,
     health: list[dict[str, Any]] | None,
 ) -> list[Finding]:
+    connector_partial = _has_gap(
+        snapshot,
+        "Microsoft Sentinel Data Connectors",
+        workspace_id,
+    )
+    health_partial = _has_gap(
+        snapshot,
+        "Microsoft Sentinel Health",
+        workspace_id,
+    )
     if connectors is None:
         status = ControlStatus.UNKNOWN
         severity = Severity.HIGH
@@ -2886,11 +2950,14 @@ def _evaluate_sentinel_connectors(
             ).lower()
         ]
         failure_count = sum(_as_int(row.get("FailureCount")) for row in health_rows)
-        if health is None:
+        if failure_count:
+            status = ControlStatus.FAIL
+            severity = Severity.HIGH
+        elif connector_partial or health_partial:
             status = ControlStatus.UNKNOWN
             severity = Severity.HIGH
-        elif failure_count:
-            status = ControlStatus.FAIL
+        elif health is None:
+            status = ControlStatus.UNKNOWN
             severity = Severity.HIGH
         elif health_rows:
             status = ControlStatus.PASS
@@ -2926,6 +2993,8 @@ def _evaluate_sentinel_connectors(
                         "health_failure_count": sum(
                             _as_int(row.get("FailureCount")) for row in health_rows
                         ),
+                        "connector_collection_partial": connector_partial,
+                        "health_query_partial": health_partial,
                         "connector_secrets_collected": False,
                     },
                 )
@@ -2941,16 +3010,131 @@ def _evaluate_sentinel_routes(
     workspace_id: str,
     routes: list[dict[str, Any]],
     ingestion: list[dict[str, Any]] | None,
+    skipped_tables: list[dict[str, Any]] | None = None,
 ) -> list[Finding]:
     findings: list[Finding] = []
     for route in routes:
         source_id = str(route.get("source_id"))
-        matched = _matching_ingestion_rows(source_id, ingestion or [])
+        matched = _matching_ingestion_rows(
+            source_id,
+            ingestion or [],
+            route=route,
+        )
+        enabled_categories = [
+            str(value)
+            for value in route.get("enabled_categories", []) or []
+            if value
+        ]
+        enabled_category_groups = [
+            str(value)
+            for value in route.get("enabled_category_groups", []) or []
+            if value
+        ]
+        matched_categories = sorted(
+            category
+            for category in enabled_categories
+            if any(_row_matches_category(row, category) for row in matched)
+        )
+        unverified_categories = sorted(
+            set(enabled_categories) - set(matched_categories)
+        )
+        source_route_count = sum(
+            str(item.get("source_id") or "").strip().rstrip("/").lower()
+            == source_id.strip().rstrip("/").lower()
+            for item in routes
+        )
+        exact_category_evidence = bool(enabled_categories) and not (
+            unverified_categories or enabled_category_groups
+        )
+        route_attribution_ambiguous = (
+            source_route_count > 1 or not exact_category_evidence
+        )
         workspace_has_data = bool(ingestion)
+        lag_seconds = None
+        latest_timestamp_difference_seconds = None
+        skipped_table_names = {
+            str(item.get("name") or "").lower()
+            for item in skipped_tables or []
+            if item.get("name")
+        }
+        route_expected_tables = {
+            DIAGNOSTIC_CATEGORY_TABLES[category]
+            for category in (
+                value.lower() for value in enabled_categories
+            )
+            if category in DIAGNOSTIC_CATEGORY_TABLES
+        }
+        source_subscription_id = _subscription_id(source_id)
+        if (
+            source_subscription_id
+            and source_id.strip().rstrip("/").lower()
+            == f"/subscriptions/{source_subscription_id}".lower()
+        ):
+            route_expected_tables.add("azureactivity")
+        elif (
+            enabled_category_groups
+            or any(
+                category.lower() not in DIAGNOSTIC_CATEGORY_TABLES
+                for category in enabled_categories
+            )
+        ):
+            route_expected_tables.add("azurediagnostics")
+        unqueried_route_tables = sorted(
+            route_expected_tables.intersection(skipped_table_names)
+        )
+        latest_event, event_age_seconds = _latest_observed_time(
+            snapshot,
+            matched,
+            "LastEvent",
+        )
+        latest_arrival, arrival_age_seconds = _latest_observed_time(
+            snapshot,
+            matched,
+            "LastArrival",
+        )
+        query_partial = _has_gap(
+            snapshot,
+            "Log Analytics Aggregate Ingestion",
+            workspace_id,
+        )
+        diagnostic_component = (
+            "Subscription Activity Log Diagnostic Settings"
+            if source_subscription_id
+            and source_id.strip().rstrip("/").lower()
+            == f"/subscriptions/{source_subscription_id}".lower()
+            else "AI Resource Diagnostic Settings"
+        )
+        diagnostic_partial = _has_gap(
+            snapshot,
+            diagnostic_component,
+            source_id,
+        )
         if ingestion is None:
             status = ControlStatus.UNKNOWN
             severity = Severity.HIGH
             interpretation = "The workspace query was unavailable."
+        elif diagnostic_partial:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.HIGH
+            interpretation = (
+                "Diagnostic-setting collection for this exact source was partial; "
+                "the retained route cannot establish a unique complete setting."
+            )
+        elif query_partial:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.HIGH
+            interpretation = (
+                "The source-restricted workspace query was partial or failed; retained "
+                "aggregate rows are disclosed but do not establish complete route evidence."
+            )
+        elif unqueried_route_tables:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.MEDIUM
+            interpretation = (
+                "The route includes a Basic, Auxiliary, or unreported-plan table that "
+                "AIxSec did not query through the billed /search endpoint. Other Analytics "
+                "table evidence is retained without claiming complete route verification."
+            )
         elif matched:
             lag_seconds = max(
                 (
@@ -2960,17 +3144,33 @@ def _evaluate_sentinel_routes(
                 ),
                 default=None,
             )
-            status = (
-                ControlStatus.REVIEW
-                if lag_seconds is not None and lag_seconds > 1800
-                else ControlStatus.PASS
+            latest_timestamp_difference_seconds = max(
+                (
+                    _latest_timestamp_difference_seconds(row)
+                    for row in matched
+                    if _latest_timestamp_difference_seconds(row) is not None
+                ),
+                default=None,
             )
-            severity = Severity.MEDIUM if status == ControlStatus.REVIEW else Severity.INFO
-            interpretation = "Recent aggregate telemetry was attributed to the configured source."
+            if route_attribution_ambiguous:
+                status = ControlStatus.REVIEW
+                severity = Severity.MEDIUM
+                interpretation = (
+                    "Aggregate telemetry matched the exact source, but setting/category "
+                    "attribution is not unique. It is not credited as proof that this "
+                    "specific diagnostic route delivered the row."
+                )
+            else:
+                status = ControlStatus.PASS
+                severity = Severity.INFO
+                interpretation = (
+                    "Aggregate telemetry was attributed to the exact configured source and "
+                    "enabled category within the requested lookback. Event freshness and "
+                    "ingestion delay are reported separately without an invented threshold."
+                )
         elif workspace_has_data:
             status = ControlStatus.REVIEW
             severity = Severity.HIGH
-            lag_seconds = None
             interpretation = (
                 "The shared workspace has recent data, but no aggregate row matched this source ID; "
                 "other-source data is not credited to the configured route."
@@ -2978,14 +3178,25 @@ def _evaluate_sentinel_routes(
         else:
             status = ControlStatus.REVIEW
             severity = Severity.MEDIUM
-            lag_seconds = None
             interpretation = (
                 "The diagnostic route is enabled but no recent aggregate data was observed. "
                 "This can be a quiet workload, ingestion gap, wrong workspace, or retention issue."
             )
+        matching_rows_evidence = (
+            None
+            if ingestion is None or unqueried_route_tables
+            else matched
+        )
         findings.append(
             Finding(
-                finding_id=_id("sentinel-route", source_id, workspace_id),
+                finding_id=_id(
+                    "sentinel-route",
+                    source_id,
+                    workspace_id,
+                    str(route.get("setting_id") or ""),
+                    ",".join(route.get("enabled_categories", []) or []),
+                    ",".join(route.get("enabled_category_groups", []) or []),
+                ),
                 control="Sentinel ingestion",
                 title=f"Diagnostic route ingestion: {_resource_name(source_id)}",
                 status=status,
@@ -3007,9 +3218,44 @@ def _evaluate_sentinel_routes(
                         {
                             "workspace_id": workspace_id,
                             "diagnostic_setting_id": route.get("setting_id"),
-                            "matching_rows": matched,
+                            "matching_rows": matching_rows_evidence,
                             "workspace_has_any_relevant_data": workspace_has_data,
-                            "maximum_observed_ingestion_lag_seconds": lag_seconds,
+                            "source_route_count": source_route_count,
+                            "exact_category_evidence": exact_category_evidence,
+                            "route_attribution_ambiguous": route_attribution_ambiguous,
+                            "matched_enabled_categories": matched_categories,
+                            "unverified_enabled_categories": unverified_categories,
+                            "unverified_category_groups": enabled_category_groups,
+                            "maximum_event_ingestion_lag_seconds": lag_seconds,
+                            "latest_arrival_minus_latest_event_seconds": (
+                                latest_timestamp_difference_seconds
+                            ),
+                            "latest_event_timestamp": latest_event,
+                            "latest_event_age_seconds": event_age_seconds,
+                            "latest_arrival_timestamp": latest_arrival,
+                            "latest_arrival_age_seconds": arrival_age_seconds,
+                            "query_partial": query_partial,
+                            "diagnostic_settings_partial": diagnostic_partial,
+                            "workspace_tables_not_queried": skipped_tables or [],
+                            "route_tables_not_queried": unqueried_route_tables,
+                            "billed_search_query_executed": False,
+                            "destination_status": route.get(
+                                "destination_status"
+                            ),
+                            "destination_reason": route.get(
+                                "destination_reason"
+                            ),
+                            "external_destination": route.get(
+                                "external_destination"
+                            ),
+                            "enabled_categories": route.get(
+                                "enabled_categories",
+                                [],
+                            ),
+                            "enabled_category_groups": route.get(
+                                "enabled_category_groups",
+                                [],
+                            ),
                             "telemetry_payload_collected": False,
                         },
                     )
@@ -3092,6 +3338,21 @@ def _evaluate_sentinel_rules(
         ]
 
     findings: list[Finding] = []
+    ingestion_partial = _has_gap(
+        snapshot,
+        "Log Analytics Aggregate Ingestion",
+        workspace_id,
+    )
+    rules_partial = _has_gap(
+        snapshot,
+        "Microsoft Sentinel Analytics Rules",
+        workspace_id,
+    )
+    health_partial = _has_gap(
+        snapshot,
+        "Microsoft Sentinel Health",
+        workspace_id,
+    )
     for rule in rules:
         properties = rule.get("properties", {}) or {}
         rule_id = str(rule.get("id", ""))
@@ -3180,6 +3441,14 @@ def _evaluate_sentinel_rules(
         ):
             status = ControlStatus.PASS
             severity = Severity.INFO
+        if ingestion_partial or rules_partial or health_partial:
+            if status != ControlStatus.FAIL:
+                status = ControlStatus.UNKNOWN
+                severity = Severity.HIGH
+            reasons.append(
+                "One or more rule, ingestion, or SentinelHealth sources were partial; "
+                "retained rows cannot establish complete execution evidence."
+            )
         if not workspace_has_data and status == ControlStatus.PASS:
             status = ControlStatus.REVIEW
             severity = Severity.MEDIUM
@@ -3216,6 +3485,9 @@ def _evaluate_sentinel_rules(
                             "matching_health_rows": matching_health,
                             "health_failure_count": health_failures,
                             "workspace_has_recent_relevant_ingestion": workspace_has_data,
+                            "ingestion_query_partial": ingestion_partial,
+                            "rule_collection_partial": rules_partial,
+                            "health_query_partial": health_partial,
                             "evaluation_reasons": reasons,
                             "saved_rule_query_collected": False,
                         },
@@ -3233,69 +3505,648 @@ def _evaluate_workspace_retention(
     workspace_id: str,
     tables: list[dict[str, Any]] | None,
 ) -> list[Finding]:
-    if tables is None:
-        status = ControlStatus.UNKNOWN
-        short_tables: list[dict[str, Any]] = []
-    else:
-        lookback = int(snapshot.get("metadata", {}).get("lookback_days", 30) or 30)
-        relevant_names = {
-            "AzureDiagnostics",
-            "AzureActivity",
-            "SigninLogs",
-            "AADNonInteractiveUserSignInLogs",
-            "AADServicePrincipalSignInLogs",
-            "AuditLogs",
-            "SentinelHealth",
-            "SecurityAlert",
-            "SecurityIncident",
-        }
-        short_tables = []
+    lookback = int(snapshot.get("metadata", {}).get("lookback_days", 30) or 30)
+    workspaces = snapshot.get("sentinel", {}).get("workspaces", {}) or {}
+    workspace = _mapping_value(workspaces, workspace_id) or {}
+    workspace_properties = workspace.get("properties", {}) or {}
+    workspace_default = _positive_days(workspace_properties.get("retentionInDays"))
+    workspace_default_state = (
+        "configured"
+        if workspace_default is not None
+        else "not_reported"
+        if "retentionInDays" not in workspace_properties
+        else "invalid"
+    )
+    immediate_purge = (workspace_properties.get("features", {}) or {}).get(
+        "immediatePurgeDataOn30Days"
+    )
+    relevant_names = MONITORED_SECURITY_TABLES
+    table_collection_partial = _has_gap(
+        snapshot,
+        "Log Analytics Tables",
+        workspace_id,
+    )
+    workspace_rules = _mapping_value(
+        snapshot.get("sentinel", {}).get("alert_rules", {}) or {},
+        workspace_id,
+    )
+    alert_lookback_seconds = max(
+        (
+            seconds
+            for rule in workspace_rules or []
+            if (
+                seconds := _duration_seconds(
+                    (rule.get("properties", {}) or {}).get("queryPeriod")
+                )
+            )
+            is not None
+        ),
+        default=None,
+    )
+    table_retention: list[dict[str, Any]] = []
+    if tables is not None:
         for table in tables:
-            if str(table.get("name")) not in relevant_names:
+            table_name = str(table.get("name") or "")
+            if table_name not in relevant_names:
                 continue
             properties = table.get("properties", {}) or {}
-            retention = (
-                properties.get("totalRetentionInDays")
-                or properties.get("retentionInDays")
+            plan = str(properties.get("plan") or "Unreported")
+            analytics_state, configured_analytics = _retention_setting(
+                properties,
+                "retentionInDays",
             )
-            if isinstance(retention, (int, float)) and retention < lookback:
-                short_tables.append(
-                    {
-                        "name": table.get("name"),
-                        "plan": properties.get("plan"),
-                        "retention_days": retention,
-                    }
+            total_state, configured_total = _retention_setting(
+                properties,
+                "totalRetentionInDays",
+            )
+            analytics_as_default = properties.get(
+                "retentionInDaysAsDefault"
+            )
+            total_as_default = properties.get(
+                "totalRetentionInDaysAsDefault"
+            )
+            if analytics_as_default is True and analytics_state == "configured":
+                analytics_state = "workspace_default_effective"
+            if total_as_default is True and total_state == "configured":
+                total_state = "analytics_default_effective"
+            archive_days = _nonnegative_days(
+                properties.get("archiveRetentionInDays")
+            )
+            plan_lower = plan.lower()
+            if plan_lower == "basic":
+                query_days = 30
+                query_source = "documented Basic plan fixed query window"
+                if total_state in {"configured", "analytics_default_effective"}:
+                    total_days = configured_total
+                    total_source = (
+                        "API effective total with totalRetentionInDaysAsDefault=true"
+                        if total_state == "analytics_default_effective"
+                        else "table totalRetentionInDays"
+                    )
+                elif total_state == "inherit":
+                    total_days = query_days
+                    total_source = "explicit -1: use retentionInDays"
+                else:
+                    total_days = None
+                    total_source = total_state
+            elif plan_lower == "auxiliary":
+                if total_state in {"configured", "analytics_default_effective"}:
+                    total_days = configured_total
+                    total_source = (
+                        "API effective total with totalRetentionInDaysAsDefault=true"
+                        if total_state == "analytics_default_effective"
+                        else "table totalRetentionInDays"
+                    )
+                elif (
+                    total_state == "inherit"
+                    and analytics_state
+                    in {"configured", "workspace_default_effective"}
+                ):
+                    total_days = configured_analytics
+                    total_source = "explicit -1: use retentionInDays"
+                else:
+                    total_days = None
+                    total_source = (
+                        "explicit -1 without readable retentionInDays"
+                        if total_state == "inherit"
+                        else total_state
+                    )
+                query_days = total_days
+                query_source = "Auxiliary plan total retention"
+            elif plan_lower == "analytics":
+                if analytics_state in {
+                    "configured",
+                    "workspace_default_effective",
+                }:
+                    query_days = configured_analytics
+                    query_source = (
+                        "API effective value with retentionInDaysAsDefault=true"
+                        if analytics_state == "workspace_default_effective"
+                        else "table retentionInDays"
+                    )
+                elif analytics_state == "inherit" and workspace_default is not None:
+                    query_days = workspace_default
+                    query_source = "explicit -1: workspace default retentionInDays"
+                else:
+                    query_days = None
+                    query_source = (
+                        "explicit -1 with unreadable workspace default"
+                        if analytics_state == "inherit"
+                        else analytics_state
+                    )
+                if total_state in {"configured", "analytics_default_effective"}:
+                    total_days = configured_total
+                    total_source = (
+                        "API effective total with totalRetentionInDaysAsDefault=true"
+                        if total_state == "analytics_default_effective"
+                        else "table totalRetentionInDays"
+                    )
+                elif total_state == "inherit" and query_days is not None:
+                    total_days = query_days
+                    total_source = "explicit -1: no separate long-term retention"
+                else:
+                    total_days = None
+                    total_source = (
+                        "explicit -1 with unresolved analytics retention"
+                        if total_state == "inherit"
+                        else total_state
+                    )
+            else:
+                query_days = None
+                query_source = "table plan was not reported or recognized"
+                total_days = None
+                total_source = "table plan was not reported or recognized"
+            retention_conflicts: list[str] = []
+            if (
+                analytics_state == "workspace_default_effective"
+                and workspace_default is not None
+                and configured_analytics != workspace_default
+            ):
+                retention_conflicts.append(
+                    "retentionInDaysAsDefault conflicts with the readable workspace default"
                 )
-        status = ControlStatus.REVIEW if short_tables else ControlStatus.PASS
+            if (
+                total_state == "analytics_default_effective"
+                and query_days is not None
+                and configured_total != query_days
+            ):
+                retention_conflicts.append(
+                    "totalRetentionInDaysAsDefault conflicts with effective query retention"
+                )
+            if (
+                query_days is not None
+                and total_days is not None
+                and total_days < query_days
+            ):
+                retention_conflicts.append(
+                    "total retention is shorter than query retention"
+                )
+            expected_archive_basis = (
+                configured_analytics
+                if plan_lower == "auxiliary"
+                and configured_analytics is not None
+                else query_days
+            )
+            expected_archive = (
+                max(total_days - expected_archive_basis, 0)
+                if total_days is not None
+                and expected_archive_basis is not None
+                else None
+            )
+            if (
+                archive_days is not None
+                and expected_archive is not None
+                and archive_days != expected_archive
+            ):
+                retention_conflicts.append(
+                    "archiveRetentionInDays conflicts with total minus query retention"
+                )
+            table_retention.append(
+                {
+                    "name": table_name,
+                    "plan": plan,
+                    "analytics_retention_setting_state": analytics_state,
+                    "retention_in_days_as_default": analytics_as_default,
+                    "configured_analytics_retention_days": configured_analytics,
+                    "total_retention_setting_state": total_state,
+                    "total_retention_in_days_as_default": total_as_default,
+                    "configured_total_retention_days": configured_total,
+                    "configured_archive_retention_days": archive_days,
+                    "effective_query_retention_days": query_days,
+                    "query_retention_source": query_source,
+                    "effective_total_retention_days": total_days,
+                    "total_retention_source": total_source,
+                    "long_term_retention_days": expected_archive,
+                    "retention_conflicts": retention_conflicts,
+                    "scan_lookback_queryable": (
+                        query_days >= lookback if query_days is not None else None
+                    ),
+                    "scan_lookback_retrievable": (
+                        total_days >= lookback if total_days is not None else None
+                    ),
+                    "meets_cis_8_10_advisory_90_days": (
+                        total_days >= 90 if total_days is not None else None
+                    ),
+                    "supports_maximum_alert_lookback": (
+                        query_days * 86400 >= alert_lookback_seconds
+                        if query_days is not None
+                        and alert_lookback_seconds is not None
+                        else None
+                    ),
+                }
+            )
+
+    unknown_retention = (
+        tables is None
+        or table_collection_partial
+        or not table_retention
+        or any(
+            item["effective_query_retention_days"] is None
+            or item["effective_total_retention_days"] is None
+            or bool(item["retention_conflicts"])
+            for item in table_retention
+        )
+    )
+    lookback_gaps = [
+        item["name"]
+        for item in table_retention
+        if item["scan_lookback_queryable"] is False
+    ]
+    advisory_gaps = [
+        item["name"]
+        for item in table_retention
+        if item["meets_cis_8_10_advisory_90_days"] is False
+    ]
+    alert_lookback_gaps = [
+        item["name"]
+        for item in table_retention
+        if item["supports_maximum_alert_lookback"] is False
+    ]
+    if unknown_retention:
+        status = ControlStatus.UNKNOWN
+    elif lookback_gaps or alert_lookback_gaps or advisory_gaps:
+        status = ControlStatus.REVIEW
+    else:
+        status = ControlStatus.PASS
     return [
         Finding(
             finding_id=_id("workspace-retention", workspace_id),
             control="Sentinel retention",
             title=f"Security table plan and retention: {_resource_name(workspace_id)}",
             status=status,
-            severity=Severity.MEDIUM if status != ControlStatus.PASS else Severity.INFO,
+            severity=(
+                Severity.MEDIUM
+                if lookback_gaps or alert_lookback_gaps
+                else Severity.LOW
+                if status != ControlStatus.PASS
+                else Severity.INFO
+            ),
             scope=workspace_id,
             subscription_id=_subscription_id(workspace_id),
             resource_id=workspace_id,
             recommendation=(
-                "Ensure required security tables use a supported plan and retain data for the "
-                "detection, investigation, and regulatory lookback. A shorter retention period "
-                "makes older evidence unavailable and must be reported as a coverage limit."
+                "Set each security table's analytics/query and total retention from the approved "
+                "investigation, regulatory, cost, and data-minimization policy. The scanner "
+                "lookback must be queryable for this run to investigate it directly. CIS "
+                "Safeguard 8.10's 90-day audit-log retention is shown as an advisory benchmark, "
+                "not as a universal customer requirement; Microsoft Cloud Security Benchmark "
+                "LT-6 remains risk-based. Long-term retained data can require search jobs and is "
+                "not equivalent to immediately queryable analytics data."
             ),
             evidence=[
                 _obs(
                     snapshot,
-                    "Workspace table plan and retention metadata was inspected.",
+                    "Workspace default and table-specific retention metadata was inspected.",
                     "Microsoft.OperationalInsights/workspaces/tables",
                     {
                         "readable": tables is not None,
-                        "tables_shorter_than_scan_lookback": short_tables,
+                        "workspace_default_analytics_retention_days": workspace_default,
+                        "workspace_default_retention_state": workspace_default_state,
+                        "table_collection_partial": table_collection_partial,
+                        "immediate_purge_data_on_30_days": immediate_purge,
+                        "requested_query_lookback_days": lookback,
+                        "maximum_alert_lookback_seconds": alert_lookback_seconds,
+                        "advisory_audit_log_retention_days": 90,
+                        "table_retention": table_retention,
+                        "tables_not_queryable_for_scan_lookback": lookback_gaps,
+                        "tables_not_queryable_for_alert_lookback": alert_lookback_gaps,
+                        "tables_below_advisory_total_retention": advisory_gaps,
                     },
                 )
             ],
             tags=["sentinel", "retention", "table-plan"],
+            references=[
+                "https://learn.microsoft.com/azure/azure-monitor/logs/data-retention-configure",
+                "https://learn.microsoft.com/security/benchmark/azure/mcsb-logging-threat-detection#lt-6-configure-log-storage-retention",
+                "https://cas.docs.cisecurity.org/en/latest/source/Controls8/",
+            ],
         )
     ]
+
+
+def _evaluate_workspace_data_exports(
+    snapshot: dict[str, Any],
+    workspace_id: str,
+) -> list[Finding]:
+    sentinel = snapshot.get("sentinel", {}) or {}
+    exports = _mapping_value(sentinel.get("data_exports", {}) or {}, workspace_id)
+    workspace_metrics = _mapping_value(
+        sentinel.get("export_metrics", {}) or {},
+        workspace_id,
+    )
+    list_partial = _has_gap(snapshot, "Log Analytics Data Exports", workspace_id)
+    references = [
+        "https://learn.microsoft.com/azure/azure-monitor/logs/logs-data-export",
+        "https://learn.microsoft.com/rest/api/loganalytics/data-exports/list-by-workspace?view=rest-loganalytics-2025-07-01",
+        "https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-operationalinsights-workspaces-metrics",
+    ]
+    if exports is None:
+        return [
+            Finding(
+                finding_id=_id("workspace-data-export-unreadable", workspace_id),
+                control="Log Analytics data export",
+                title=f"Downstream log export unreadable: {_resource_name(workspace_id)}",
+                status=ControlStatus.UNKNOWN,
+                severity=Severity.MEDIUM,
+                scope=workspace_id,
+                subscription_id=_subscription_id(workspace_id),
+                resource_id=workspace_id,
+                recommendation=(
+                    "Grant the scanner read access to Log Analytics data export rule metadata and "
+                    "Azure Monitor workspace metrics, then rerun. Do not treat unreadable rules or "
+                    "metrics as absent, disabled, successful, or failed."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "Log Analytics data export rule collection was unavailable.",
+                        "Microsoft.OperationalInsights/workspaces/dataExports",
+                        {
+                            "rules_readable": False,
+                            "collection_partial": list_partial,
+                        },
+                    )
+                ],
+                references=references,
+                tags=["monitoring", "retention", "data-export", "coverage"],
+            )
+        ]
+    if not exports:
+        status = ControlStatus.UNKNOWN if list_partial else ControlStatus.REVIEW
+        return [
+            Finding(
+                finding_id=_id("workspace-data-export-empty", workspace_id),
+                control="Log Analytics data export",
+                title=f"No downstream data export rule observed: {_resource_name(workspace_id)}",
+                status=status,
+                severity=Severity.LOW,
+                scope=workspace_id,
+                subscription_id=_subscription_id(workspace_id),
+                resource_id=workspace_id,
+                recommendation=(
+                    "Decide from the approved retention, tamper-protection, continuity, and "
+                    "integration policy whether continuous export is required. AIxSec does not "
+                    "assume every workspace needs an export rule."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "No data export rule was retained from the readable collection.",
+                        "Microsoft.OperationalInsights/workspaces/dataExports",
+                        {
+                            "rules_readable": True,
+                            "collection_partial": list_partial,
+                            "rule_count": 0,
+                            "export_requirement_assumed": False,
+                        },
+                    )
+                ],
+                references=references,
+                tags=["monitoring", "retention", "data-export"],
+            )
+        ]
+
+    findings: list[Finding] = []
+    relevant_tables = MONITORED_SECURITY_TABLES
+    workspace_tables = _mapping_value(
+        sentinel.get("tables", {}) or {},
+        workspace_id,
+    )
+    table_plans = {
+        str(table.get("name") or ""): str(
+            (table.get("properties", {}) or {}).get("plan") or "Unreported"
+        )
+        for table in workspace_tables or []
+        if table.get("name")
+    }
+    for rule in exports:
+        properties = rule.get("properties", {}) or {}
+        rule_id = str(rule.get("id") or "")
+        rule_name = str(rule.get("name") or _resource_name(rule_id))
+        enabled = properties.get("enable")
+        table_names = [
+            str(name)
+            for name in properties.get("tableNames", []) or []
+            if name
+        ]
+        covered_tables = sorted(set(table_names).intersection(relevant_tables))
+        unsupported_export_tables = sorted(
+            name
+            for name in covered_tables
+            if table_plans.get(name, "").lower() == "auxiliary"
+        )
+        unknown_plan_tables = sorted(
+            name
+            for name in covered_tables
+            if table_plans.get(name, "").lower()
+            not in {"analytics", "basic", "auxiliary"}
+        )
+        destination = properties.get("destination", {}) or {}
+        metrics = (
+            _mapping_value(workspace_metrics or {}, rule_id)
+            if isinstance(workspace_metrics, dict)
+            else None
+        )
+        metric_values = metrics.get("metrics", {}) if isinstance(metrics, dict) else {}
+        records = _metric_total(metric_values, "RecordsExported")
+        bytes_exported = _metric_total(metric_values, "BytesExported")
+        failures = _metric_total(metric_values, "ExportFailed")
+        failure_summary = _metric_summary(metric_values, "ExportFailed")
+        failure_metric_present = bool(
+            failure_summary
+            and failure_summary.get("data_present")
+            and isinstance(failures, (int, float))
+        )
+        metric_data_present = (
+            bool(metrics.get("metric_data_present"))
+            if isinstance(metrics, dict)
+            else False
+        )
+        required_metric_names = {
+            "RecordsExported",
+            "BytesExported",
+            "ExportFailed",
+        }
+        missing_metric_names = sorted(
+            name
+            for name in required_metric_names
+            if _metric_summary(metric_values, name) is None
+        )
+        metric_summary_errors = sorted(
+            {
+                str(summary.get("error_code") or "METRIC_ERROR_MESSAGE")
+                for summary in metric_values.values()
+                if isinstance(summary, dict)
+                and (
+                    (
+                        summary.get("error_code")
+                        and str(summary.get("error_code")).lower()
+                        != "success"
+                    )
+                    or summary.get("error_message")
+                )
+            }
+        )
+        missing_sample_metrics = sorted(
+            name
+            for name in required_metric_names
+            if (
+                (summary := _metric_summary(metric_values, name)) is None
+                or not summary.get("data_present")
+                or not _is_finite_metric_number(summary.get("total"))
+            )
+        )
+        derived_metrics_complete = isinstance(metrics, dict) and not (
+            metrics.get("error_code")
+            or metrics.get("error_message")
+            or metrics.get("metric_errors")
+            or metrics.get("malformed")
+            or missing_metric_names
+            or metric_summary_errors
+            or missing_sample_metrics
+        )
+        if not isinstance(metrics, dict):
+            metrics_complete = False
+        elif "complete" in metrics:
+            metrics_complete = bool(
+                metrics.get("complete")
+            ) and derived_metrics_complete
+        else:
+            metrics_complete = not (
+                metrics.get("error_code")
+                or metrics.get("error_message")
+                or metrics.get("metric_errors")
+                or metrics.get("malformed")
+                or missing_metric_names
+                or metric_summary_errors
+                or missing_sample_metrics
+            )
+        if list_partial:
+            status = ControlStatus.UNKNOWN
+        elif enabled is not True:
+            status = ControlStatus.REVIEW
+        elif not covered_tables:
+            status = ControlStatus.REVIEW
+        elif unknown_plan_tables:
+            status = ControlStatus.UNKNOWN
+        elif unsupported_export_tables:
+            status = ControlStatus.REVIEW
+        elif metrics is None:
+            status = ControlStatus.UNKNOWN
+        elif isinstance(failures, (int, float)) and failures > 0:
+            status = ControlStatus.FAIL
+        elif not metrics_complete:
+            status = ControlStatus.UNKNOWN
+        elif not failure_metric_present:
+            status = ControlStatus.UNKNOWN
+        elif missing_sample_metrics:
+            status = ControlStatus.REVIEW
+        elif (
+            isinstance(records, (int, float))
+            and records > 0
+            or isinstance(bytes_exported, (int, float))
+            and bytes_exported > 0
+        ):
+            status = ControlStatus.PASS
+        else:
+            status = ControlStatus.REVIEW
+        findings.append(
+            Finding(
+                finding_id=_id("workspace-data-export", rule_id or rule_name),
+                control="Log Analytics data export",
+                title=f"Downstream log export rule: {rule_name}",
+                status=status,
+                severity=(
+                    Severity.HIGH
+                    if status == ControlStatus.FAIL
+                    else Severity.MEDIUM
+                    if status == ControlStatus.UNKNOWN
+                    else Severity.LOW
+                    if status == ControlStatus.REVIEW
+                    else Severity.INFO
+                ),
+                scope=workspace_id,
+                subscription_id=_subscription_id(workspace_id),
+                resource_id=rule_id or workspace_id,
+                recommendation=(
+                    "Keep only policy-required tables and destinations enabled, monitor each rule's "
+                    "RecordsExported, BytesExported, and ExportFailed metrics, and alert on failures. "
+                    "A configured rule does not prove recent delivery; absent metric samples are "
+                    "not zero, and ExportFailed counts failed attempts rather than proving "
+                    "permanent loss. Workspace-wide export metrics are aggregate evidence and cannot "
+                    "prove delivery for a specific diagnostic source, downstream retention, "
+                    "immutability, or permanent recovery."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "Data export configuration and rule-specific Azure Monitor metric summaries were inspected.",
+                        "Microsoft.OperationalInsights/workspaces/dataExports",
+                        {
+                            "rule_id": rule_id,
+                            "rule_name": rule_name,
+                            "enabled": enabled,
+                            "configured_tables": table_names,
+                            "security_tables_in_rule": covered_tables,
+                            "unsupported_auxiliary_tables_in_rule": (
+                                unsupported_export_tables
+                            ),
+                            "tables_with_unreported_export_plan": unknown_plan_tables,
+                            "destination_type": destination.get("type"),
+                            "destination_resource_id": destination.get("resourceId"),
+                            "destination_event_hub_name": destination.get(
+                                "eventHubName"
+                            ),
+                            "created_date": properties.get("createdDate"),
+                            "last_modified_date": properties.get(
+                                "lastModifiedDate"
+                            ),
+                            "metrics_readable": metrics is not None,
+                            "metric_data_present": metric_data_present,
+                            "metrics_complete": metrics_complete,
+                            "metrics_error_code": (
+                                metrics.get("error_code")
+                                if isinstance(metrics, dict)
+                                else None
+                            ),
+                            "metric_errors": (
+                                metrics.get("metric_errors", [])
+                                if isinstance(metrics, dict)
+                                else []
+                            ),
+                            "missing_metrics": (
+                                metrics.get("missing_metrics", [])
+                                if isinstance(metrics, dict)
+                                else []
+                            ),
+                            "metrics_malformed": (
+                                metrics.get("malformed")
+                                if isinstance(metrics, dict)
+                                else None
+                            ),
+                            "derived_missing_metric_names": missing_metric_names,
+                            "derived_metric_summary_errors": metric_summary_errors,
+                            "derived_missing_sample_metrics": (
+                                missing_sample_metrics
+                            ),
+                            "records_exported": records,
+                            "bytes_exported": bytes_exported,
+                            "export_failed": failures,
+                            "export_failure_metric_present": failure_metric_present,
+                            "metric_lookback_days": snapshot.get(
+                                "metadata", {}
+                            ).get("lookback_days"),
+                            "collection_partial": list_partial,
+                            "source_specific_delivery_proven": False,
+                            "downstream_retention_proven": False,
+                        },
+                    )
+                ],
+                references=references,
+                tags=["monitoring", "retention", "data-export"],
+            )
+        )
+    return findings
 
 
 def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
@@ -3776,8 +4627,10 @@ def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
         }:
             continue
         resource_id = str(resource.get("id"))
+        normalized_resource_id = resource_id.strip().rstrip("/").lower()
         properties = resource.get("properties", {}) or {}
         signals: list[str] = []
+        unscored_logging_context: list[str] = []
         if (
             str(properties.get("publicNetworkAccess", "")).lower() == "enabled"
             and str(
@@ -3788,7 +4641,22 @@ def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
             signals.append("public network access is enabled without a deny default")
         if properties.get("disableLocalAuth") is False:
             signals.append("local/key authentication is allowed")
-        if not _enabled_log_destinations(diagnostics.get(resource_id) or []):
+        diagnostic_settings = _mapping_value(diagnostics, resource_id)
+        diagnostic_partial = _has_gap(
+            snapshot,
+            "AI Resource Diagnostic Settings",
+            resource_id,
+        )
+        enabled_destinations = (
+            _enabled_log_destinations(diagnostic_settings)
+            if isinstance(diagnostic_settings, list)
+            else []
+        )
+        if diagnostic_settings is None or diagnostic_partial:
+            unscored_logging_context.append(
+                "diagnostic settings were unreadable or partial"
+            )
+        elif not enabled_destinations:
             signals.append("no enabled diagnostic log destination was observed")
         if any(
             _assessment_resource_id(item).lower() == resource_id.lower()
@@ -3800,18 +4668,40 @@ def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
         ):
             signals.append("Defender reported an unhealthy assessment")
         resource_routes = [
-            item for item in routes if str(item.get("source_id", "")).lower() == resource_id.lower()
+            item
+            for item in routes
+            if str(item.get("source_id", "")).strip().rstrip("/").lower()
+            == normalized_resource_id
         ]
-        if not resource_routes:
-            signals.append("no Log Analytics diagnostic route was observed")
-        elif not any(
-            _matching_ingestion_rows(
-                resource_id,
-                ingestion.get(str(route.get("workspace_id"))) or [],
+        if enabled_destinations and not resource_routes:
+            unscored_logging_context.append(
+                "an enabled alternate sink exists without a Log Analytics route"
             )
-            for route in resource_routes
-        ):
-            signals.append("configured workspace routes had no source-specific recent ingestion")
+        for route in resource_routes:
+            workspace_id = str(route.get("workspace_id") or "")
+            if route.get("destination_status") != "INCLUDED":
+                unscored_logging_context.append(
+                    "a configured workspace route was excluded or unreadable"
+                )
+                continue
+            workspace_rows = _mapping_value(ingestion, workspace_id)
+            if workspace_rows is None or _has_gap(
+                snapshot,
+                "Log Analytics Aggregate Ingestion",
+                workspace_id,
+            ):
+                unscored_logging_context.append(
+                    "workspace ingestion evidence was unavailable or partial"
+                )
+                continue
+            if not _matching_ingestion_rows(
+                resource_id,
+                workspace_rows,
+                route=route,
+            ):
+                unscored_logging_context.append(
+                    "no recent exact source/category row was observed; quiet workload remains possible"
+                )
         key_assignments = _key_permission_assignments(snapshot, resource_id, resource_type)
         if key_assignments and properties.get("disableLocalAuth") is not True:
             signals.append("an inherited role may permit key read or regeneration")
@@ -3839,7 +4729,13 @@ def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
                         snapshot,
                         "Multiple independently collected signals apply to the same AI resource.",
                         "AIxSec cross-control correlation",
-                        {"signals": signals},
+                        {
+                            "signals": signals,
+                            "unscored_logging_context": list(
+                                dict.fromkeys(unscored_logging_context)
+                            ),
+                            "unknown_logging_evidence_scored": False,
+                        },
                     ),
                     _inf(
                         snapshot,
@@ -3883,7 +4779,10 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         "Cost Management": "Budget, scheduled action, cost alert, and referenced action-group read operations.",
         "Monitoring": "Diagnostic settings/categories, Activity Log, alert rule, and action-group reads.",
         "Defender for Cloud": "Microsoft.Security/pricings and assessments read operations.",
-        "Microsoft Sentinel": "Workspace/table and Microsoft.SecurityInsights read; Log Analytics Reader for aggregate queries.",
+        "Microsoft Sentinel": (
+            "Workspace/table/query reads for independent Log Analytics checks; "
+            "separate Microsoft.SecurityInsights read only for Sentinel configuration."
+        ),
         "Microsoft Graph": "Only the documented Graph scopes for the requested identity checks.",
     }
     sources = snapshot.get("sources", []) or []
@@ -4293,6 +5192,70 @@ def _number(value: Any) -> float | None:
         return None
 
 
+def _positive_days(value: Any) -> int | None:
+    number = _number(value)
+    if number is None or number <= 0:
+        return None
+    return int(number)
+
+
+def _retention_setting(
+    properties: dict[str, Any],
+    key: str,
+) -> tuple[str, int | None]:
+    if key not in properties:
+        return "not_reported", None
+    number = _number(properties.get(key))
+    if number is None:
+        return "invalid", None
+    if number == -1:
+        return "inherit", None
+    if number > 0 and number.is_integer():
+        return "configured", int(number)
+    return "invalid", None
+
+
+def _nonnegative_days(value: Any) -> int | None:
+    number = _number(value)
+    if number is None or number < 0:
+        return None
+    return int(number)
+
+
+def _mapping_value(mapping: dict[str, Any], key: str) -> Any:
+    normalized_key = str(key).strip().rstrip("/").lower()
+    for candidate, value in mapping.items():
+        if str(candidate).strip().rstrip("/").lower() == normalized_key:
+            return value
+    return None
+
+
+def _metric_total(metrics: dict[str, Any], metric_name: str) -> int | float | None:
+    summary = _metric_summary(metrics, metric_name)
+    if summary is not None:
+        value = summary.get("total")
+        return value if _is_finite_metric_number(value) else None
+    return None
+
+
+def _is_finite_metric_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _metric_summary(
+    metrics: dict[str, Any],
+    metric_name: str,
+) -> dict[str, Any] | None:
+    for name, summary in metrics.items():
+        if str(name).lower() == metric_name.lower() and isinstance(summary, dict):
+            return summary
+    return None
+
+
 def _integer(value: Any) -> int | None:
     if isinstance(value, bool):
         return None
@@ -4346,7 +5309,7 @@ def _diagnostic_category_comparison(
     enabled_groups: set[str] = set()
     for setting in settings or []:
         for log in setting.get("properties", {}).get("logs", []) or []:
-            if not log.get("enabled"):
+            if log.get("enabled") is not True:
                 continue
             if log.get("category"):
                 enabled_categories.add(str(log["category"]))
@@ -4371,6 +5334,8 @@ def _diagnostic_category_comparison(
 def _matching_ingestion_rows(
     source_id: str,
     rows: list[dict[str, Any]],
+    *,
+    route: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     source_lower = source_id.lower().rstrip("/")
     subscription_id = _subscription_id(source_id)
@@ -4381,24 +5346,98 @@ def _matching_ingestion_rows(
     matches = []
     for row in rows:
         row_source = str(row.get("SourceResourceId", "")).lower().rstrip("/")
-        table = str(row.get("SourceTable", ""))
-        if row_source == source_lower:
+        row_subscription_id = str(
+            row.get("SourceSubscriptionId")
+            or row.get("SubscriptionId")
+            or ""
+        ).lower()
+        table = str(row.get("SourceTable", "")).lower()
+        if (
+            row_source
+            and row_source == source_lower
+            and table != "azureactivity"
+            and _row_matches_route_category(row, route)
+        ):
             matches.append(row)
         elif (
             is_subscription_scope
-            and table == "AzureActivity"
-            and (not row_source or f"/subscriptions/{subscription_id}".lower() in row_source)
+            and table == "azureactivity"
+            and row_subscription_id
+            and row_subscription_id == subscription_id.lower()
+            and _row_matches_route_category(row, route)
         ):
             matches.append(row)
     return matches
 
 
+def _row_matches_route_category(
+    row: dict[str, Any],
+    route: dict[str, Any] | None,
+) -> bool:
+    if not route:
+        return True
+    categories = {
+        str(value).lower()
+        for value in route.get("enabled_categories", []) or []
+        if value
+    }
+    if not categories:
+        return True
+    return any(_row_matches_category(row, category) for category in categories)
+
+
+def _row_matches_category(row: dict[str, Any], category: str) -> bool:
+    normalized_category = str(category).lower()
+    event_category = str(row.get("EventCategory") or "").lower()
+    source_table = str(row.get("SourceTable") or "").lower()
+    if event_category and event_category == normalized_category:
+        return True
+    return (
+        DIAGNOSTIC_CATEGORY_TABLES.get(normalized_category)
+        == source_table
+    )
+
+
 def _ingestion_lag_seconds(row: dict[str, Any]) -> float | None:
+    raw_value = row.get("MaximumEventIngestionLagSeconds")
+    if raw_value is None:
+        raw_value = row.get("MaxEventIngestionLagSeconds")
+    value = _number(raw_value)
+    if value is not None:
+        return max(0.0, value)
+    return None
+
+
+def _latest_timestamp_difference_seconds(row: dict[str, Any]) -> float | None:
     event_time = _parse_datetime(row.get("LastEvent"))
     arrival_time = _parse_datetime(row.get("LastArrival"))
     if event_time is None or arrival_time is None:
         return None
     return max(0.0, (arrival_time - event_time).total_seconds())
+
+
+def _latest_observed_time(
+    snapshot: dict[str, Any],
+    rows: list[dict[str, Any]],
+    field: str,
+) -> tuple[str | None, float | None]:
+    candidates = [
+        (parsed, str(row.get(field)))
+        for row in rows
+        if (parsed := _parse_datetime(row.get(field))) is not None
+    ]
+    if not candidates:
+        return None, None
+    latest, value = max(candidates, key=lambda item: item[0])
+    generated_at = _parse_datetime(
+        snapshot.get("metadata", {}).get("generated_at")
+    )
+    age_seconds = (
+        max(0.0, (generated_at - latest).total_seconds())
+        if generated_at is not None
+        else None
+    )
+    return value, age_seconds
 
 
 def _matching_sentinel_health(
@@ -4912,23 +5951,35 @@ def _enabled_log_destinations(settings: list[dict[str, Any]]) -> list[dict[str, 
     enabled: list[dict[str, Any]] = []
     for setting in settings:
         properties = setting.get("properties", {}) or {}
-        logs_enabled = any(log.get("enabled") for log in properties.get("logs", []) or [])
-        destination = (
-            properties.get("workspaceId")
-            or properties.get("storageAccountId")
-            or properties.get("eventHubAuthorizationRuleId")
-            or properties.get("marketplacePartnerId")
+        logs_enabled = any(
+            log.get("enabled") is True
+            for log in properties.get("logs", []) or []
         )
-        if logs_enabled and destination:
+        if not logs_enabled:
+            continue
+        categories = [
+            log.get("category") or log.get("categoryGroup")
+            for log in properties.get("logs", []) or []
+            if log.get("enabled") is True
+        ]
+        destinations = (
+            ("Log Analytics workspace", properties.get("workspaceId")),
+            ("Storage account", properties.get("storageAccountId")),
+            (
+                "Event Hub authorization rule",
+                properties.get("eventHubAuthorizationRuleId"),
+            ),
+            ("Marketplace partner", properties.get("marketplacePartnerId")),
+        )
+        for destination_type, destination in destinations:
+            if not destination:
+                continue
             enabled.append(
                 {
                     "setting_id": setting.get("id"),
                     "destination": destination,
-                    "categories": [
-                        log.get("category") or log.get("categoryGroup")
-                        for log in properties.get("logs", []) or []
-                        if log.get("enabled")
-                    ],
+                    "destination_type": destination_type,
+                    "categories": categories,
                 }
             )
     return enabled
@@ -5035,10 +6086,16 @@ def _privileged_user_ids(snapshot: dict[str, Any]) -> set[str]:
 
 
 def _has_gap(snapshot: dict[str, Any], component: str, scope: str | None = None) -> bool:
+    normalized_scope = (
+        str(scope).strip().rstrip("/").lower()
+        if scope is not None
+        else None
+    )
     for gap in snapshot.get("coverage_gaps", []) or []:
         if component.lower() not in str(gap.get("component", "")).lower():
             continue
-        if scope is None or scope.lower() in str(gap.get("scope", "")).lower():
+        gap_scope = str(gap.get("scope", "")).strip().rstrip("/").lower()
+        if normalized_scope is None or normalized_scope == gap_scope:
             return True
     return False
 

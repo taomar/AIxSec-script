@@ -54,6 +54,94 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, len(matches))
         self.assertEqual(ControlStatus.FAIL, matches[0].status)
 
+    def test_unknown_or_alternate_logging_does_not_create_correlated_failure(self) -> None:
+        resource_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/only-public"
+        )
+
+        def snapshot():
+            value = load_fixture(FIXTURE)
+            value = copy.deepcopy(value)
+            value["resources"] = [
+                {
+                    "id": resource_id,
+                    "name": "only-public",
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "kind": "OpenAI",
+                    "subscriptionId": "11111111-1111-1111-1111-111111111111",
+                    "resourceGroup": "rg",
+                    "properties": {
+                        "publicNetworkAccess": "Enabled",
+                        "networkAcls": {"defaultAction": "Allow"},
+                        "disableLocalAuth": True,
+                    },
+                }
+            ]
+            value["role_assignments"] = []
+            value["role_definitions"] = {}
+            value["defender"]["assessments"] = {}
+            value["monitor"]["diagnostic_settings"] = {resource_id: None}
+            value["sentinel"]["routes"] = []
+            value["sentinel"]["ingestion"] = {}
+            return value
+
+        unreadable = evaluate_snapshot(snapshot())
+        self.assertFalse(
+            any(finding.control == "Correlated AI risk" for finding in unreadable.findings)
+        )
+
+        alternate = snapshot()
+        alternate["monitor"]["diagnostic_settings"][resource_id] = [
+            {
+                "id": "storage-setting",
+                "properties": {
+                    "storageAccountId": (
+                        "/subscriptions/11111111-1111-1111-1111-111111111111/"
+                        "resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/archive"
+                    ),
+                    "logs": [{"category": "Audit", "enabled": True}],
+                },
+            }
+        ]
+        alternate_report = evaluate_snapshot(alternate)
+        self.assertFalse(
+            any(
+                finding.control == "Correlated AI risk"
+                for finding in alternate_report.findings
+            )
+        )
+
+        quiet = snapshot()
+        workspace_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/logs"
+        )
+        quiet["monitor"]["diagnostic_settings"][resource_id] = [
+            {
+                "id": "workspace-setting",
+                "properties": {
+                    "workspaceId": workspace_id,
+                    "logs": [{"category": "Audit", "enabled": True}],
+                },
+            }
+        ]
+        quiet["sentinel"]["routes"] = [
+            {
+                "source_id": resource_id.upper(),
+                "workspace_id": workspace_id.upper(),
+                "setting_id": "workspace-setting",
+                "enabled_categories": ["Audit"],
+                "enabled_category_groups": [],
+                "destination_status": "INCLUDED",
+            }
+        ]
+        quiet["sentinel"]["ingestion"] = {workspace_id: []}
+        quiet_report = evaluate_snapshot(quiet)
+        self.assertFalse(
+            any(finding.control == "Correlated AI risk" for finding in quiet_report.findings)
+        )
+
     def test_apim_gateway_ingress_and_relationships_stay_separate(self) -> None:
         payload = self.report.to_dict()
         public_id = (

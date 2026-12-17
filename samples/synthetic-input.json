@@ -1,17 +1,24 @@
 {
   "metadata": {
-    "scanner_version": "0.3.0",
+    "scanner_version": "0.4.0",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "cloud": "AzureCloud",
     "synthetic": true,
     "live_scan": false,
     "lookback_days": 30,
+    "collection_workers": 8,
     "active_subscription_preserved": true,
     "scan_state": "PARTIAL",
     "scope": {
       "mode": "all-accessible-enabled",
       "requested_selectors": [],
+      "requested_subscription_ids": [
+        "11111111-1111-1111-1111-111111111111",
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "automatically_included_subscriptions": [],
+      "automatically_included_subscription_ids": [],
       "cli_visible_subscription_count": 2,
       "cli_enabled_subscription_count": 2,
       "arm_visible_subscription_count": 2,
@@ -1568,22 +1575,52 @@
       {
         "source_id": "/subscriptions/11111111-1111-1111-1111-111111111111",
         "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-        "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Insights/diagnosticSettings/activity-export"
+        "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Insights/diagnosticSettings/activity-export",
+        "enabled_categories": [
+          "Administrative",
+          "Policy"
+        ],
+        "enabled_category_groups": [],
+        "destination_status": "INCLUDED",
+        "destination_reason": "Destination subscription is in the assessed scope.",
+        "external_destination": false
       },
       {
         "source_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
         "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-        "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/providers/Microsoft.Insights/diagnosticSettings/security"
+        "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/providers/Microsoft.Insights/diagnosticSettings/security",
+        "enabled_categories": [
+          "Audit",
+          "AzureOpenAIRequestUsage"
+        ],
+        "enabled_category_groups": [],
+        "destination_status": "INCLUDED",
+        "destination_reason": "Destination subscription is in the assessed scope.",
+        "external_destination": false
       },
       {
         "source_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
         "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-        "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint/providers/Microsoft.Insights/diagnosticSettings/security"
+        "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint/providers/Microsoft.Insights/diagnosticSettings/security",
+        "enabled_categories": [
+          "OperationLogs"
+        ],
+        "enabled_category_groups": [],
+        "destination_status": "INCLUDED",
+        "destination_reason": "Destination subscription is in the assessed scope.",
+        "external_destination": false
       },
       {
         "source_id": "/subscriptions/22222222-2222-2222-2222-222222222222",
         "workspace_id": "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-central/providers/Microsoft.OperationalInsights/workspaces/inaccessible-central",
-        "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Insights/diagnosticSettings/central-siem"
+        "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Insights/diagnosticSettings/central-siem",
+        "enabled_categories": [],
+        "enabled_category_groups": [
+          "audit"
+        ],
+        "destination_status": "UNREADABLE",
+        "destination_reason": "The synthetic destination subscription is intentionally unreadable.",
+        "external_destination": true
       }
     ],
     "onboarding": {
@@ -1687,42 +1724,81 @@
           "name": "AzureDiagnostics",
           "properties": {
             "plan": "Analytics",
-            "retentionInDays": 30
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
           }
         },
         {
           "name": "AzureActivity",
           "properties": {
             "plan": "Analytics",
-            "retentionInDays": 90
+            "retentionInDays": 90,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 0
           }
         },
         {
           "name": "SigninLogs",
           "properties": {
             "plan": "Analytics",
-            "retentionInDays": 30
+            "retentionInDays": 30,
+            "totalRetentionInDays": 30,
+            "archiveRetentionInDays": 0
           }
         },
         {
           "name": "AuditLogs",
           "properties": {
-            "plan": "Basic",
-            "retentionInDays": 7
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 30,
+            "archiveRetentionInDays": 0
           }
         },
         {
           "name": "SentinelHealth",
           "properties": {
             "plan": "Analytics",
-            "retentionInDays": 30
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
           }
         },
         {
           "name": "SecurityAlert",
           "properties": {
             "plan": "Analytics",
-            "retentionInDays": 90
+            "retentionInDays": 90,
+            "totalRetentionInDays": 180,
+            "archiveRetentionInDays": 90
+          }
+        },
+        {
+          "name": "ApiManagementGatewayLlmLog",
+          "properties": {
+            "plan": "Auxiliary",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "ApiManagementGatewayLogs",
+          "properties": {
+            "plan": "Basic",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "AmlOnlineEndpointTrafficLog",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
           }
         }
       ]
@@ -1735,15 +1811,18 @@
           "EventCategory": "Audit",
           "EventCount": 120,
           "LastEvent": "2026-12-16T18:35:00Z",
-          "LastArrival": "2026-12-16T18:37:00Z"
+          "LastArrival": "2026-12-16T18:37:00Z",
+          "MaximumEventIngestionLagSeconds": 145
         },
         {
           "SourceTable": "AzureActivity",
           "SourceResourceId": "",
+          "SourceSubscriptionId": "11111111-1111-1111-1111-111111111111",
           "EventCategory": "Administrative",
           "EventCount": 85,
           "LastEvent": "2026-12-16T18:39:00Z",
-          "LastArrival": "2026-12-16T18:40:00Z"
+          "LastArrival": "2026-12-16T18:40:00Z",
+          "MaximumEventIngestionLagSeconds": 75
         },
         {
           "SourceTable": "SigninLogs",
@@ -1751,7 +1830,22 @@
           "EventCategory": "",
           "EventCount": 40,
           "LastEvent": "2026-12-16T18:38:00Z",
-          "LastArrival": "2026-12-16T18:41:00Z"
+          "LastArrival": "2026-12-16T18:41:00Z",
+          "MaximumEventIngestionLagSeconds": 205
+        }
+      ]
+    },
+    "ingestion_skipped_tables": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "name": "ApiManagementGatewayLogs",
+          "plan": "Basic",
+          "reason": "SYNTHETIC: billed /search query was not issued."
+        },
+        {
+          "name": "ApiManagementGatewayLlmLog",
+          "plan": "Auxiliary",
+          "reason": "SYNTHETIC: billed /search query was not issued."
         }
       ]
     },
@@ -1791,6 +1885,76 @@
           "LastFailure": null
         }
       ]
+    },
+    "data_exports": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-security-export",
+          "name": "synthetic-security-export",
+          "type": "Microsoft.OperationalInsights/workspaces/dataExports",
+          "properties": {
+            "createdDate": "Mon, 01 Dec 2025 09:00:00 GMT",
+            "lastModifiedDate": "Mon, 01 Dec 2025 09:00:00 GMT",
+            "enable": true,
+            "tableNames": [
+              "AzureActivity",
+              "AuditLogs",
+              "ApiManagementGatewayLogs"
+            ],
+            "destination": {
+              "type": "StorageAccount",
+              "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-archive/providers/Microsoft.Storage/storageAccounts/syntheticsecurityarchive",
+              "eventHubName": null
+            }
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-disabled-export",
+          "name": "synthetic-disabled-export",
+          "type": "Microsoft.OperationalInsights/workspaces/dataExports",
+          "properties": {
+            "createdDate": "Tue, 02 Dec 2025 09:00:00 GMT",
+            "lastModifiedDate": "Tue, 02 Dec 2025 09:00:00 GMT",
+            "enable": false,
+            "tableNames": [
+              "SigninLogs"
+            ],
+            "destination": {
+              "type": "EventHub",
+              "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-stream/providers/Microsoft.EventHub/namespaces/synthetic-security-stream",
+              "eventHubName": "synthetic-events"
+            }
+          }
+        }
+      ]
+    },
+    "export_metrics": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": {
+        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-security-export": {
+          "metrics": {
+            "RecordsExported": {
+              "data_present": true,
+              "total": 4200,
+              "latest_timestamp": "2026-12-16T18:00:00Z"
+            },
+            "BytesExported": {
+              "data_present": true,
+              "total": 5242880,
+              "latest_timestamp": "2026-12-16T18:00:00Z"
+            },
+            "ExportFailed": {
+              "data_present": true,
+              "total": 0,
+              "latest_timestamp": "2026-12-16T18:00:00Z"
+            }
+          },
+          "metric_data_present": true
+        },
+        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-disabled-export": {
+          "metrics": {},
+          "metric_data_present": false
+        }
+      }
     }
   },
   "ai_details": {

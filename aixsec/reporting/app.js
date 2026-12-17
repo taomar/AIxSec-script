@@ -82,6 +82,14 @@
   const attr = escapeHtml;
   const normalizeArmId = (value) =>
     String(value ?? "").trim().replace(/\/+$/, "").toLowerCase();
+  const distinctSubscriptions = [
+    ...new Map(
+      report.subscriptions.map((item, index) => [
+        normalizeArmId(item.subscriptionId || item.id || `missing-${index}`),
+        item,
+      ]),
+    ).values(),
+  ];
   const reviewKey = (kind, id) =>
     `${kind}:${kind === "inventory" ? normalizeArmId(id) : id}`;
   const reviewCount = () => state.review.size;
@@ -90,13 +98,26 @@
     return text.length > 46 ? `${text.slice(0, 21)}…${text.slice(-18)}` : text;
   };
   const subscriptionLabel = (id) =>
-    report.subscriptions.find((item) => item.subscriptionId === id)?.displayLabel ||
+    distinctSubscriptions.find((item) => item.subscriptionId === id)?.displayLabel ||
     id ||
     "Tenant/shared";
   const singleSubscription = () =>
-    report.subscriptions.length === 1
-      ? report.subscriptions.find(() => true)
+    distinctSubscriptions.length === 1
+      ? distinctSubscriptions.find(() => true)
       : null;
+  const scopeLabel = () => {
+    if (distinctSubscriptions.length === 1) return singleSubscription()?.displayLabel;
+    const scope = report.metadata?.scope || {};
+    const requested = Array.isArray(scope.requested_subscription_ids)
+      ? scope.requested_subscription_ids.length
+      : 0;
+    const linked = Array.isArray(scope.automatically_included_subscription_ids)
+      ? scope.automatically_included_subscription_ids.length
+      : 0;
+    return linked
+      ? `${distinctSubscriptions.length} assessed subscriptions (${requested} requested + ${linked} linked log destinations)`
+      : `${distinctSubscriptions.length} assessed subscriptions`;
+  };
   const subscriptionFromResourceId = (value) =>
     String(value ?? "").match(/\/subscriptions\/([^/?]+)/i)?.[1] || null;
 
@@ -289,6 +310,7 @@
       "Sentinel ingestion",
       "Sentinel analytics",
       "Sentinel retention",
+      "Log Analytics data export",
     ]);
     return report.findings.filter((finding) => controls.has(finding.control));
   }
@@ -388,10 +410,7 @@
         } incomplete · ${item.coverage_gap_count} gaps</td></tr>`,
       )
       .join("");
-    const scopeSummary =
-      report.subscriptions.length === 1
-        ? singleSubscription()?.displayLabel
-        : `${report.subscriptions.length} assessed subscriptions`;
+    const scopeSummary = scopeLabel();
     const resourceRows = inventorySummaryRows()
       .map(
         (item) => `<tr><td><button class="copy-id" data-inventory-family="${attr(
@@ -556,7 +575,7 @@
 
   function scopeOptionsHtml() {
     const query = state.scopeQuery.toLowerCase();
-    const subscriptions = report.subscriptions.filter((subscription) =>
+    const subscriptions = distinctSubscriptions.filter((subscription) =>
       `${subscription.displayName} ${subscription.subscriptionId}`.toLowerCase().includes(query),
     );
     return subscriptions
@@ -842,7 +861,7 @@
               )}</option>`,
           )
           .join("")}</select></div>
-        <div class="field"><label for="policy-scope">Subscription</label><select id="policy-scope"><option value="">All subscriptions</option>${report.subscriptions
+        <div class="field"><label for="policy-scope">Subscription</label><select id="policy-scope"><option value="">All subscriptions</option>${distinctSubscriptions
           .map(
             (subscription) =>
               `<option value="${attr(subscription.subscriptionId)}" ${
@@ -1046,7 +1065,7 @@
               )}</option>`,
           )
           .join("")}</select></div>
-        <div class="field"><label for="blocked-scope">Subscription</label><select id="blocked-scope"><option value="">All scopes</option>${report.subscriptions
+        <div class="field"><label for="blocked-scope">Subscription</label><select id="blocked-scope"><option value="">All scopes</option>${distinctSubscriptions
           .map(
             (subscription) =>
               `<option value="${attr(subscription.subscriptionId)}" ${
@@ -1264,7 +1283,14 @@
           <td>${
             record.destinations.length
               ? record.destinations
-                  .map((destination) => `<code>${escapeHtml(shortId(destination.destination))}</code>`)
+                  .map(
+                    (destination) =>
+                      `<span class="micro">${escapeHtml(
+                        destination.destination_type || "Destination",
+                      )}</span><br><code>${escapeHtml(
+                        shortId(destination.destination),
+                      )}</code>`,
+                  )
                   .join("<br>")
               : "No destination"
           }</td>
@@ -1288,23 +1314,83 @@
           }</td></tr>`,
         )
         .join("") || '<tr><td colspan="4">No aggregate Log Analytics query source.</td></tr>';
+    const routeDecisions =
+      report.findings
+        .filter((finding) => finding.control === "Sentinel ingestion")
+        .map((finding) => {
+          const data = finding.evidence?.[0]?.data || {};
+          const workspaceId = data.workspace_id || finding.scope;
+          const rowsMeasured = Array.isArray(data.matching_rows);
+          const matched = rowsMeasured ? data.matching_rows.length : null;
+          const matchLabel = !rowsMeasured
+            ? "not measured"
+            : data.query_partial
+            ? `${matched} partial row(s)`
+            : data.diagnostic_settings_partial
+            ? `${matched} observed row(s); route partial`
+            : `${matched} exact row(s)`;
+          return `<tr><td>${badge(finding.status)}</td><td><strong>${escapeHtml(
+            finding.title.replace(/^Diagnostic route ingestion:\s*/, ""),
+          )}</strong><br><code>${escapeHtml(finding.scope)}</code></td><td><code>${escapeHtml(
+            shortId(workspaceId),
+          )}</code><br>${data.external_destination ? badge("EXTERNAL") : badge("IN-SCOPE")}</td><td>${escapeHtml(
+            data.destination_status || "Unresolved",
+          )}<br><span class="micro">${escapeHtml(
+            data.destination_reason || "No destination decision was exported.",
+          )}</span></td><td>${escapeHtml(matchLabel)}<br><span class="micro">event ${escapeHtml(
+            data.latest_event_timestamp || "not observed",
+          )}<br>arrival ${escapeHtml(
+            data.latest_arrival_timestamp || "not observed",
+          )}</span></td><td><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+            finding.finding_id,
+          )}">Evidence</button></td></tr>`;
+        })
+        .join("") ||
+      '<tr><td colspan="6">No configured Log Analytics route decision was exported.</td></tr>';
     const other = monitoringFindings()
       .filter((finding) => finding.control !== "Security logging")
-      .map(
-        (finding) => `<article class="item-card"><div>${badge(
+      .map((finding) => {
+        const data = finding.evidence?.[0]?.data || {};
+        let evidenceSummary = "";
+        if (finding.control === "Sentinel retention") {
+          evidenceSummary = (data.table_retention || [])
+            .map(
+              (table) =>
+                escapeHtml(
+                `${table.name}: query ${
+                  table.effective_query_retention_days ?? "unknown"
+                }d · total ${table.effective_total_retention_days ?? "unknown"}d`,
+                ),
+            )
+            .join("<br>");
+        } else if (finding.control === "Log Analytics data export") {
+          evidenceSummary = [
+            `Enabled: ${data.enabled === undefined ? "unknown" : data.enabled}`,
+            `Tables: ${(data.configured_tables || []).join(", ") || "none observed"}`,
+            `Target: ${data.destination_type || "unknown"} · ${shortId(
+              data.destination_resource_id || "not reported",
+            )}`,
+            `Recent metrics: records ${data.records_exported ?? "no data"}, bytes ${
+              data.bytes_exported ?? "no data"
+            }, failures ${data.export_failed ?? "no data"}`,
+          ]
+            .map(escapeHtml)
+            .join("<br>");
+        }
+        return `<article class="item-card"><div>${badge(
           finding.status,
         )} <span class="${attr(finding.severity)}">${escapeHtml(
           finding.severity,
-        )}</span></div><h3>${escapeHtml(finding.title)}</h3><p>${escapeHtml(
-          finding.recommendation,
-        )}</p><p class="micro">${escapeHtml(
+        )}</span></div><h3>${escapeHtml(finding.title)}</h3>${
+          evidenceSummary ? `<p class="micro">${evidenceSummary}</p>` : ""
+        }<p>${escapeHtml(finding.recommendation)}</p><p class="micro">${escapeHtml(
           finding.scope,
         )}</p><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
           finding.finding_id,
         )}">Details</button><button class="btn small" data-review-kind="finding" data-review-id="${attr(
           finding.finding_id,
-        )}">Add to review</button></article>`,
-      )
+        )}">Add to review</button></article>`;
+      })
       .join("");
     document.getElementById("view-monitoring").innerHTML =
       viewHeader(
@@ -1319,6 +1405,7 @@
       <div class="panel" style="margin-top:1rem"><div class="panel-head"><h2>Per-source diagnostic posture</h2><span>${
         records.length
       } resources</span></div><div class="table-wrap" style="border:0"><table><thead><tr><th>Status</th><th>Source/account/project</th><th>Enabled categories/groups</th><th>Missing security categories</th><th>Destination</th><th>Actions</th></tr></thead><tbody>${diagnosticRows}</tbody></table></div></div>
+      <div class="panel" style="margin-top:1rem"><div class="panel-head"><h2>Linked workspace decisions and source evidence</h2></div><div class="table-wrap" style="border:0"><table><thead><tr><th>Assessment</th><th>Source</th><th>Workspace</th><th>Destination decision</th><th>Recent source match</th><th>Action</th></tr></thead><tbody>${routeDecisions}</tbody></table></div></div>
       <div class="split" style="margin-top:1rem"><div class="panel"><div class="panel-head"><h2>Aggregate workspace evidence</h2></div><div class="table-wrap" style="border:0"><table><thead><tr><th>Subscription</th><th>Workspace</th><th>Rows</th><th>State</th></tr></thead><tbody>${manifest}</tbody></table></div></div><div class="panel"><div class="panel-head"><h2>Monitoring decisions</h2></div><div class="panel-body cards">${other}</div></div></div>`;
     bindCommon(document.getElementById("view-monitoring"));
   }
@@ -1786,7 +1873,7 @@
             }>${escapeHtml(item.label)}</option>`,
         )
         .join("")}</select></div>
-        <div class="field"><label for="inventory-scope">Subscription</label><select id="inventory-scope"><option value="">All subscriptions</option>${report.subscriptions
+        <div class="field"><label for="inventory-scope">Subscription</label><select id="inventory-scope"><option value="">All subscriptions</option>${distinctSubscriptions
         .map(
           (subscription) =>
             `<option value="${attr(subscription.subscriptionId)}" ${
@@ -2455,10 +2542,7 @@
   }
 
   function init() {
-    const scope =
-      report.subscriptions.length === 1
-        ? singleSubscription()?.displayLabel
-        : `${report.subscriptions.length} assessed subscriptions`;
+    const scope = scopeLabel();
     document.getElementById(
       "scope-line",
     ).textContent = `${scope} · ${report.metadata.generated_at} · ${report.metadata.scan_state}`;

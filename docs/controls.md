@@ -41,23 +41,55 @@ AIxSec correlates:
 
 ```text
 supported diagnostic categories
-  -> enabled category/categoryGroup and destination
-  -> readable workspace and table plan/retention
-  -> source-specific aggregate ingestion
+  -> every enabled-log destination (workspace, storage, Event Hub, partner)
+  -> exact workspace ARM ID and requested/linked subscription decision
+  -> readable workspace and table plan/query/total retention
+  -> source- and category-filtered aggregate ingestion
   -> connector/rule configuration
   -> SentinelHealth aggregate execution evidence
 ```
 
 Important states:
 
+- explicit scans automatically include accessible, enabled, same-active-tenant destination subscriptions through a fixed-point expansion; unrelated subscriptions remain out of scope;
+- malformed, query-bearing, fragment-bearing, foreign-tenant, disabled, or unreadable workspace references are retained as `UNKNOWN`, not followed;
+- only enabled log categories/category groups create routes; metrics-only and disabled-log settings do not expand scope;
+- resource routes never receive Azure Activity rows, and subscription Activity rows require an exact subscription ID;
+- separate settings/categories remain separate route IDs; shared-workspace or different-category traffic is not cross-credited;
 - enabled diagnostics + no recent data = `REVIEW`, not automatic failure;
 - shared workspace has data but not from the source = no ingestion credit;
 - destination workspace is inaccessible = `UNKNOWN`;
+- HTTP 200 `PartialError` query results and partial table pages retain disclosed rows but cannot pass affected routes, rules, or retention;
+- event freshness, arrival freshness, and per-event ingestion lag are separate values; AIxSec does not invent a freshness threshold;
+- AIxSec queries Analytics-plan tables through the normal aggregate endpoint and does not issue billed Basic/Auxiliary `/search` queries;
 - rule enabled but no health telemetry = `UNKNOWN` or `REVIEW`, not healthy/broken;
 - scheduled query period shorter than frequency = `FAIL`;
 - query period lacks a five-minute ingestion buffer = `REVIEW`;
 - NRT and non-scheduled rules are not judged by scheduled frequency/lookback checks;
 - disabled rule or recorded health failure = `FAIL`.
+
+Correlated AI risk counts one underlying logging weakness once. Unreadable/partial diagnostics, excluded workspaces, quiet workloads, and a valid alternate sink are disclosed as unscored context rather than converted into confirmed weaknesses.
+
+### Retention
+
+For each relevant table, AIxSec reports the plan, API-provided effective values, `retentionInDaysAsDefault` and `totalRetentionInDaysAsDefault`, analytics/query retention, total retention, archive/long-term days, and the evidence source for inheritance. `-1` is interpreted only through the documented inheritance semantics. Missing, invalid, conflicting, or partial values remain `UNKNOWN`.
+
+The report separately asks whether:
+
+- the requested AIxSec lookback is directly queryable;
+- the maximum readable Sentinel alert lookback fits inside query retention;
+- older data remains retrievable only through long-term/search-job behavior;
+- total audit-log retention meets the advisory CIS Safeguard 8.10 90-day benchmark.
+
+The 90-day value is an advisory comparison, not a universal customer or regulatory policy. Microsoft Cloud Security Benchmark LT-6 remains risk-based. Native Azure Activity Log retention, Log Analytics retention, long-term retention, and downstream archive retention are different controls.
+
+### Export
+
+Direct resource/subscription diagnostic destinations and downstream Log Analytics data export rules are reported separately.
+
+For each data export rule, AIxSec reports enabled state, configured tables, destination type/resource, and rule-specific `RecordsExported`, `BytesExported`, and `ExportFailed` metrics when readable. Positive records without a readable failure metric are not a pass. Missing metric samples are not converted to zero, and observed failures are attempts—not proof of permanent loss.
+
+Configuration and aggregate workspace metrics cannot prove that a specific source was delivered, that the destination retained the data, that storage is immutable, or that recovery is possible. No export requirement is assumed when customer policy is absent.
 
 ## Key access
 

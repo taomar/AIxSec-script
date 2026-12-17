@@ -1,18 +1,25 @@
 {
   "schema_version": "2.0",
   "metadata": {
-    "scanner_version": "0.3.0",
+    "scanner_version": "0.4.0",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "cloud": "AzureCloud",
     "synthetic": true,
     "live_scan": false,
     "lookback_days": 30,
+    "collection_workers": 8,
     "active_subscription_preserved": true,
     "scan_state": "PARTIAL",
     "scope": {
       "mode": "all-accessible-enabled",
       "requested_selectors": [],
+      "requested_subscription_ids": [
+        "11111111-1111-1111-1111-111111111111",
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "automatically_included_subscriptions": [],
+      "automatically_included_subscription_ids": [],
       "cli_visible_subscription_count": 2,
       "cli_enabled_subscription_count": 2,
       "arm_visible_subscription_count": 2,
@@ -56,33 +63,33 @@
     "subscription_count": 2,
     "inventory_count": 15,
     "resource_group_count": 5,
-    "finding_count": 95,
+    "finding_count": 97,
     "coverage_gap_count": 4,
-    "affected_asset_count": 24,
+    "affected_asset_count": 26,
     "unique_principal_count": 3,
     "access_event_count": 8,
     "explicit_denial_count": 5,
     "policy_decision_count": 30,
     "decision_counts": {
       "confirmed_failures": 21,
-      "needs_review": 48,
+      "needs_review": 51,
       "unknown_due_to_coverage": 6,
-      "passing_observations": 19,
+      "passing_observations": 18,
       "not_applicable": 1
     },
     "status_counts": {
-      "PASS": 19,
+      "PASS": 18,
       "FAIL": 21,
-      "REVIEW": 48,
+      "REVIEW": 51,
       "UNKNOWN": 6,
       "NOT_APPLICABLE": 1
     },
     "severity_counts": {
-      "CRITICAL": 7,
-      "HIGH": 26,
-      "MEDIUM": 24,
-      "LOW": 18,
-      "INFO": 20
+      "CRITICAL": 6,
+      "HIGH": 27,
+      "MEDIUM": 25,
+      "LOW": 20,
+      "INFO": 19
     }
   },
   "priorities": [
@@ -125,16 +132,13 @@
       "control": "Correlated AI risk",
       "action": "Prioritize this resource as a combined exposure: restrict network access, disable local authentication, remove unnecessary key permissions, enable targeted diagnostics, verify source-specific Sentinel ingestion/rules, and address Defender recommendations. Validate each change independently.",
       "finding_ids": [
-        "correlated-risk-8a47cd256461",
-        "correlated-risk-d70704108b9c"
+        "correlated-risk-8a47cd256461"
       ],
       "affected_assets": [
-        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
-        "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint"
+        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public"
       ],
       "subscription_labels": [
-        "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
-        "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+        "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
       ]
     },
     {
@@ -182,6 +186,21 @@
       ],
       "subscription_labels": [
         "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+        "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      ]
+    },
+    {
+      "status": "FAIL",
+      "severity": "HIGH",
+      "control": "Correlated AI risk",
+      "action": "Prioritize this resource as a combined exposure: restrict network access, disable local authentication, remove unnecessary key permissions, enable targeted diagnostics, verify source-specific Sentinel ingestion/rules, and address Defender recommendations. Validate each change independently.",
+      "finding_ids": [
+        "correlated-risk-d70704108b9c"
+      ],
+      "affected_assets": [
+        "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint"
+      ],
+      "subscription_labels": [
         "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
       ]
     },
@@ -406,9 +425,9 @@
       "status": "UNKNOWN",
       "severity": "HIGH",
       "control": "Sentinel ingestion",
-      "action": "Confirm the cross-subscription or centralized workspace ID, access, tenant, Sentinel onboarding, table plan, and ingestion. A configured destination that cannot be read is not credited as working.",
+      "action": "Review the recorded destination decision, then confirm the exact workspace ID, subscription state, active tenant, access, Sentinel onboarding, table plan, and ingestion. A configured destination that cannot be assessed is not credited as working.",
       "finding_ids": [
-        "sentinel-route-workspace-unavailable-39ecd351d4d2"
+        "sentinel-route-workspace-unavailable-a4dcca9a33dd"
       ],
       "affected_assets": [
         "/subscriptions/22222222-2222-2222-2222-222222222222"
@@ -498,7 +517,7 @@
       "control": "Sentinel ingestion",
       "action": "Generate a safe, expected management-plane event or wait for normal workload activity, then verify the source-specific aggregate count, last event, arrival time, workspace route, table plan, and retention. Do not enable sensitive request/response logging solely to make this check pass.",
       "finding_ids": [
-        "sentinel-route-a054ad20e22a"
+        "sentinel-route-529fb82f5f0c"
       ],
       "affected_assets": [
         "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint"
@@ -514,12 +533,12 @@
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "inventory_count": 5,
-      "finding_count": 48,
+      "finding_count": 50,
       "coverage_gap_count": 0,
       "status_counts": {
-        "PASS": 14,
+        "PASS": 13,
         "FAIL": 11,
-        "REVIEW": 21,
+        "REVIEW": 24,
         "UNKNOWN": 1,
         "NOT_APPLICABLE": 1
       }
@@ -707,6 +726,17 @@
       }
     },
     {
+      "control": "Log Analytics data export",
+      "finding_count": 2,
+      "status_counts": {
+        "PASS": 1,
+        "FAIL": 0,
+        "REVIEW": 1,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
       "control": "MFA and Conditional Access",
       "finding_count": 1,
       "status_counts": {
@@ -787,9 +817,9 @@
       "control": "Sentinel ingestion",
       "finding_count": 4,
       "status_counts": {
-        "PASS": 2,
+        "PASS": 0,
         "FAIL": 0,
-        "REVIEW": 1,
+        "REVIEW": 3,
         "UNKNOWN": 1,
         "NOT_APPLICABLE": 0
       }
@@ -811,11 +841,11 @@
       "resource_family": "Related infrastructure",
       "resource_count": 4,
       "resources_with_findings": 2,
-      "direct_finding_count": 7,
+      "direct_finding_count": 9,
       "status_counts": {
-        "PASS": 2,
+        "PASS": 3,
         "FAIL": 4,
-        "REVIEW": 1,
+        "REVIEW": 2,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
       }
@@ -917,9 +947,9 @@
       "resources_with_findings": 1,
       "direct_finding_count": 7,
       "status_counts": {
-        "PASS": 3,
+        "PASS": 2,
         "FAIL": 0,
-        "REVIEW": 3,
+        "REVIEW": 4,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 1
       }
@@ -1004,18 +1034,18 @@
       "identity_ai_resource_ids": [],
       "related_finding_ids": [
         "diagnostics-cd085c1dfb0c",
+        "sentinel-route-a5d3107b65f5",
         "key-access-cd085c1dfb0c",
         "cmk-cd085c1dfb0c",
-        "sentinel-route-d6faed099fd3",
         "local-auth-cd085c1dfb0c",
         "network-cd085c1dfb0c",
         "models-none-cd085c1dfb0c"
       ],
       "related_finding_count": 7,
       "related_status_counts": {
-        "PASS": 3,
+        "PASS": 2,
         "FAIL": 0,
-        "REVIEW": 3,
+        "REVIEW": 4,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 1
       },
@@ -1144,15 +1174,17 @@
         "sentinel-rule-64ed3d1f3ae9",
         "sentinel-rule-b1c407422d02",
         "sentinel-rule-02feb1dfdecd",
+        "workspace-data-export-85d2c47481b8",
         "workspace-retention-a5c6b7d5f46a",
+        "workspace-data-export-10e2656fdbd6",
         "sentinel-rule-39aee8eab7e1",
         "sentinel-connectors-a5c6b7d5f46a"
       ],
-      "related_finding_count": 6,
+      "related_finding_count": 8,
       "related_status_counts": {
-        "PASS": 2,
+        "PASS": 3,
         "FAIL": 3,
-        "REVIEW": 1,
+        "REVIEW": 2,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
       },
@@ -1387,10 +1419,10 @@
       "identity_ai_resource_ids": [],
       "related_finding_ids": [
         "key-access-d70704108b9c",
-        "correlated-risk-d70704108b9c",
         "local-auth-d70704108b9c",
+        "correlated-risk-d70704108b9c",
         "network-d70704108b9c",
-        "sentinel-route-a054ad20e22a",
+        "sentinel-route-529fb82f5f0c",
         "cmk-d70704108b9c",
         "diagnostics-d70704108b9c"
       ],
@@ -1724,9 +1756,10 @@
               "local/key authentication is allowed",
               "no enabled diagnostic log destination was observed",
               "Defender reported an unhealthy assessment",
-              "no Log Analytics diagnostic route was observed",
               "an inherited role may permit key read or regeneration"
-            ]
+            ],
+            "unscored_logging_context": [],
+            "unknown_logging_evidence_scored": false
           }
         },
         {
@@ -1747,50 +1780,6 @@
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
-    },
-    {
-      "finding_id": "correlated-risk-d70704108b9c",
-      "control": "Correlated AI risk",
-      "title": "Multiple control weaknesses converge on search-with-private-endpoint",
-      "status": "FAIL",
-      "severity": "CRITICAL",
-      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-      "subscription_id": "22222222-2222-2222-2222-222222222222",
-      "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-      "recommendation": "Prioritize this resource as a combined exposure: restrict network access, disable local authentication, remove unnecessary key permissions, enable targeted diagnostics, verify source-specific Sentinel ingestion/rules, and address Defender recommendations. Validate each change independently.",
-      "evidence": [
-        {
-          "kind": "OBSERVED",
-          "summary": "Multiple independently collected signals apply to the same AI resource.",
-          "source": "AIxSec cross-control correlation",
-          "collected_at": "2026-12-16T18:45:00Z",
-          "data": {
-            "signals": [
-              "public network access is enabled without a deny default",
-              "local/key authentication is allowed",
-              "configured workspace routes had no source-specific recent ingestion",
-              "an inherited role may permit key read or regeneration"
-            ]
-          }
-        },
-        {
-          "kind": "INFERRED",
-          "summary": "Combined weaknesses increase investigation priority; they do not prove exploitation.",
-          "source": "AIxSec risk correlation",
-          "collected_at": "2026-12-16T18:45:00Z",
-          "data": {}
-        }
-      ],
-      "references": [
-        "https://learn.microsoft.com/azure/cloud-adoption-framework/ai/platform/security"
-      ],
-      "tags": [
-        "correlation",
-        "priority",
-        "ai-security"
-      ],
-      "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
       "finding_id": "rbac-3095096762fb",
@@ -2349,6 +2338,53 @@
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
+      "finding_id": "correlated-risk-d70704108b9c",
+      "control": "Correlated AI risk",
+      "title": "Multiple control weaknesses converge on search-with-private-endpoint",
+      "status": "FAIL",
+      "severity": "HIGH",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+      "recommendation": "Prioritize this resource as a combined exposure: restrict network access, disable local authentication, remove unnecessary key permissions, enable targeted diagnostics, verify source-specific Sentinel ingestion/rules, and address Defender recommendations. Validate each change independently.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Multiple independently collected signals apply to the same AI resource.",
+          "source": "AIxSec cross-control correlation",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "signals": [
+              "public network access is enabled without a deny default",
+              "local/key authentication is allowed",
+              "an inherited role may permit key read or regeneration"
+            ],
+            "unscored_logging_context": [
+              "no recent exact source/category row was observed; quiet workload remains possible"
+            ],
+            "unknown_logging_evidence_scored": false
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "Combined weaknesses increase investigation priority; they do not prove exploitation.",
+          "source": "AIxSec risk correlation",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/cloud-adoption-framework/ai/platform/security"
+      ],
+      "tags": [
+        "correlation",
+        "priority",
+        "ai-security"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
       "finding_id": "network-8a47cd256461",
       "control": "AI network exposure",
       "title": "Network exposure: aoai-public",
@@ -2508,6 +2544,9 @@
             ],
             "health_failure_count": 2,
             "workspace_has_recent_relevant_ingestion": true,
+            "ingestion_query_partial": false,
+            "rule_collection_partial": false,
+            "health_query_partial": false,
             "evaluation_reasons": [
               "SentinelHealth reported one or more failures."
             ],
@@ -2657,6 +2696,9 @@
             "matching_health_rows": [],
             "health_failure_count": 0,
             "workspace_has_recent_relevant_ingestion": true,
+            "ingestion_query_partial": false,
+            "rule_collection_partial": false,
+            "health_query_partial": false,
             "evaluation_reasons": [
               "Rule is disabled.",
               "No matching SentinelHealth row was observed in the lookback window."
@@ -2708,6 +2750,9 @@
             "matching_health_rows": [],
             "health_failure_count": 0,
             "workspace_has_recent_relevant_ingestion": true,
+            "ingestion_query_partial": false,
+            "rule_collection_partial": false,
+            "health_query_partial": false,
             "evaluation_reasons": [
               "Query period is shorter than query frequency and creates a schedule gap.",
               "No matching SentinelHealth row was observed in the lookback window."
@@ -2729,15 +2774,15 @@
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
-      "finding_id": "sentinel-route-workspace-unavailable-39ecd351d4d2",
+      "finding_id": "sentinel-route-workspace-unavailable-a4dcca9a33dd",
       "control": "Sentinel ingestion",
-      "title": "Configured diagnostic workspace is inaccessible: inaccessible-central",
+      "title": "Configured diagnostic workspace was not assessed: inaccessible-central",
       "status": "UNKNOWN",
       "severity": "HIGH",
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222",
-      "recommendation": "Confirm the cross-subscription or centralized workspace ID, access, tenant, Sentinel onboarding, table plan, and ingestion. A configured destination that cannot be read is not credited as working.",
+      "recommendation": "Review the recorded destination decision, then confirm the exact workspace ID, subscription state, active tenant, access, Sentinel onboarding, table plan, and ingestion. A configured destination that cannot be assessed is not credited as working.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -2746,7 +2791,14 @@
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
             "workspace_id": "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-central/providers/Microsoft.OperationalInsights/workspaces/inaccessible-central",
-            "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Insights/diagnosticSettings/central-siem"
+            "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Insights/diagnosticSettings/central-siem",
+            "destination_status": "UNREADABLE",
+            "destination_reason": "The synthetic destination subscription is intentionally unreadable.",
+            "external_destination": true,
+            "enabled_categories": [],
+            "enabled_category_groups": [
+              "audit"
+            ]
           }
         }
       ],
@@ -2993,7 +3045,7 @@
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
-      "finding_id": "sentinel-route-a054ad20e22a",
+      "finding_id": "sentinel-route-529fb82f5f0c",
       "control": "Sentinel ingestion",
       "title": "Diagnostic route ingestion: search-with-private-endpoint",
       "status": "REVIEW",
@@ -3013,7 +3065,43 @@
             "diagnostic_setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint/providers/Microsoft.Insights/diagnosticSettings/security",
             "matching_rows": [],
             "workspace_has_any_relevant_data": true,
-            "maximum_observed_ingestion_lag_seconds": null,
+            "source_route_count": 1,
+            "exact_category_evidence": false,
+            "route_attribution_ambiguous": true,
+            "matched_enabled_categories": [],
+            "unverified_enabled_categories": [
+              "OperationLogs"
+            ],
+            "unverified_category_groups": [],
+            "maximum_event_ingestion_lag_seconds": null,
+            "latest_arrival_minus_latest_event_seconds": null,
+            "latest_event_timestamp": null,
+            "latest_event_age_seconds": null,
+            "latest_arrival_timestamp": null,
+            "latest_arrival_age_seconds": null,
+            "query_partial": false,
+            "diagnostic_settings_partial": false,
+            "workspace_tables_not_queried": [
+              {
+                "name": "ApiManagementGatewayLogs",
+                "plan": "Basic",
+                "reason": "SYNTHETIC: billed /search query was not issued."
+              },
+              {
+                "name": "ApiManagementGatewayLlmLog",
+                "plan": "Auxiliary",
+                "reason": "SYNTHETIC: billed /search query was not issued."
+              }
+            ],
+            "route_tables_not_queried": [],
+            "billed_search_query_executed": false,
+            "destination_status": "INCLUDED",
+            "destination_reason": "Destination subscription is in the assessed scope.",
+            "external_destination": false,
+            "enabled_categories": [
+              "OperationLogs"
+            ],
+            "enabled_category_groups": [],
             "telemetry_payload_collected": false
           }
         }
@@ -3143,7 +3231,7 @@
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
-      "recommendation": "Review the retained relationship evidence and the APIM API/backend configuration in the portal. Confirm authentication, authorization, rate/token limits, content safety, observability, and backend network privacy without exporting policy bodies, credentials, or request data.",
+      "recommendation": "Review the retained relationship evidence and the APIM API/backend configuration in the portal. Confirm authentication, authorization, rate/token limits, content safety, observability, and backend network privacy without exporting APIM policy bodies, credentials, or request data.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -3352,6 +3440,7 @@
               {
                 "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/providers/Microsoft.Insights/diagnosticSettings/security",
                 "destination": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+                "destination_type": "Log Analytics workspace",
                 "categories": [
                   "Audit",
                   "AzureOpenAIRequestUsage"
@@ -3380,6 +3469,179 @@
       ],
       "tags": [
         "monitoring",
+        "diagnostics"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
+      "finding_id": "sentinel-route-1bf5fb97b87b",
+      "control": "Sentinel ingestion",
+      "title": "Diagnostic route ingestion: 11111111-1111-1111-1111-111111111111",
+      "status": "REVIEW",
+      "severity": "MEDIUM",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+      "recommendation": "Generate a safe, expected management-plane event or wait for normal workload activity, then verify the source-specific aggregate count, last event, arrival time, workspace route, table plan, and retention. Do not enable sensitive request/response logging solely to make this check pass.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Aggregate telemetry matched the exact source, but setting/category attribution is not unique. It is not credited as proof that this specific diagnostic route delivered the row.",
+          "source": "Aggregate-only Log Analytics query",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+            "diagnostic_setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Insights/diagnosticSettings/activity-export",
+            "matching_rows": [
+              {
+                "SourceTable": "AzureActivity",
+                "SourceResourceId": "",
+                "SourceSubscriptionId": "11111111-1111-1111-1111-111111111111",
+                "EventCategory": "Administrative",
+                "EventCount": 85,
+                "LastEvent": "2026-12-16T18:39:00Z",
+                "LastArrival": "2026-12-16T18:40:00Z",
+                "MaximumEventIngestionLagSeconds": 75
+              }
+            ],
+            "workspace_has_any_relevant_data": true,
+            "source_route_count": 1,
+            "exact_category_evidence": false,
+            "route_attribution_ambiguous": true,
+            "matched_enabled_categories": [
+              "Administrative"
+            ],
+            "unverified_enabled_categories": [
+              "Policy"
+            ],
+            "unverified_category_groups": [],
+            "maximum_event_ingestion_lag_seconds": 75.0,
+            "latest_arrival_minus_latest_event_seconds": 60.0,
+            "latest_event_timestamp": "2026-12-16T18:39:00Z",
+            "latest_event_age_seconds": 360.0,
+            "latest_arrival_timestamp": "2026-12-16T18:40:00Z",
+            "latest_arrival_age_seconds": 300.0,
+            "query_partial": false,
+            "diagnostic_settings_partial": false,
+            "workspace_tables_not_queried": [
+              {
+                "name": "ApiManagementGatewayLogs",
+                "plan": "Basic",
+                "reason": "SYNTHETIC: billed /search query was not issued."
+              },
+              {
+                "name": "ApiManagementGatewayLlmLog",
+                "plan": "Auxiliary",
+                "reason": "SYNTHETIC: billed /search query was not issued."
+              }
+            ],
+            "route_tables_not_queried": [],
+            "billed_search_query_executed": false,
+            "destination_status": "INCLUDED",
+            "destination_reason": "Destination subscription is in the assessed scope.",
+            "external_destination": false,
+            "enabled_categories": [
+              "Administrative",
+              "Policy"
+            ],
+            "enabled_category_groups": [],
+            "telemetry_payload_collected": false
+          }
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/sentinel/ingestion-delay"
+      ],
+      "tags": [
+        "sentinel",
+        "ingestion",
+        "diagnostics"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
+      "finding_id": "sentinel-route-a5d3107b65f5",
+      "control": "Sentinel ingestion",
+      "title": "Diagnostic route ingestion: foundry-private",
+      "status": "REVIEW",
+      "severity": "MEDIUM",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+      "recommendation": "Generate a safe, expected management-plane event or wait for normal workload activity, then verify the source-specific aggregate count, last event, arrival time, workspace route, table plan, and retention. Do not enable sensitive request/response logging solely to make this check pass.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Aggregate telemetry matched the exact source, but setting/category attribution is not unique. It is not credited as proof that this specific diagnostic route delivered the row.",
+          "source": "Aggregate-only Log Analytics query",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+            "diagnostic_setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/providers/Microsoft.Insights/diagnosticSettings/security",
+            "matching_rows": [
+              {
+                "SourceTable": "AzureDiagnostics",
+                "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+                "EventCategory": "Audit",
+                "EventCount": 120,
+                "LastEvent": "2026-12-16T18:35:00Z",
+                "LastArrival": "2026-12-16T18:37:00Z",
+                "MaximumEventIngestionLagSeconds": 145
+              }
+            ],
+            "workspace_has_any_relevant_data": true,
+            "source_route_count": 1,
+            "exact_category_evidence": false,
+            "route_attribution_ambiguous": true,
+            "matched_enabled_categories": [
+              "Audit"
+            ],
+            "unverified_enabled_categories": [
+              "AzureOpenAIRequestUsage"
+            ],
+            "unverified_category_groups": [],
+            "maximum_event_ingestion_lag_seconds": 145.0,
+            "latest_arrival_minus_latest_event_seconds": 120.0,
+            "latest_event_timestamp": "2026-12-16T18:35:00Z",
+            "latest_event_age_seconds": 600.0,
+            "latest_arrival_timestamp": "2026-12-16T18:37:00Z",
+            "latest_arrival_age_seconds": 480.0,
+            "query_partial": false,
+            "diagnostic_settings_partial": false,
+            "workspace_tables_not_queried": [
+              {
+                "name": "ApiManagementGatewayLogs",
+                "plan": "Basic",
+                "reason": "SYNTHETIC: billed /search query was not issued."
+              },
+              {
+                "name": "ApiManagementGatewayLlmLog",
+                "plan": "Auxiliary",
+                "reason": "SYNTHETIC: billed /search query was not issued."
+              }
+            ],
+            "route_tables_not_queried": [],
+            "billed_search_query_executed": false,
+            "destination_status": "INCLUDED",
+            "destination_reason": "Destination subscription is in the assessed scope.",
+            "external_destination": false,
+            "enabled_categories": [
+              "Audit",
+              "AzureOpenAIRequestUsage"
+            ],
+            "enabled_category_groups": [],
+            "telemetry_payload_collected": false
+          }
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/sentinel/ingestion-delay"
+      ],
+      "tags": [
+        "sentinel",
+        "ingestion",
         "diagnostics"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
@@ -3639,43 +3901,6 @@
         "models",
         "rai",
         "content-filter"
-      ],
-      "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
-    },
-    {
-      "finding_id": "workspace-retention-a5c6b7d5f46a",
-      "control": "Sentinel retention",
-      "title": "Security table plan and retention: security",
-      "status": "REVIEW",
-      "severity": "MEDIUM",
-      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-      "subscription_id": "11111111-1111-1111-1111-111111111111",
-      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-      "recommendation": "Ensure required security tables use a supported plan and retain data for the detection, investigation, and regulatory lookback. A shorter retention period makes older evidence unavailable and must be reported as a coverage limit.",
-      "evidence": [
-        {
-          "kind": "OBSERVED",
-          "summary": "Workspace table plan and retention metadata was inspected.",
-          "source": "Microsoft.OperationalInsights/workspaces/tables",
-          "collected_at": "2026-12-16T18:45:00Z",
-          "data": {
-            "readable": true,
-            "tables_shorter_than_scan_lookback": [
-              {
-                "name": "AuditLogs",
-                "plan": "Basic",
-                "retention_days": 7
-              }
-            ]
-          }
-        }
-      ],
-      "references": [],
-      "tags": [
-        "sentinel",
-        "retention",
-        "table-plan"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
@@ -4763,7 +4988,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
-      "recommendation": "Review the retained relationship evidence and the APIM API/backend configuration in the portal. Confirm authentication, authorization, rate/token limits, content safety, observability, and backend network privacy without exporting policy bodies, credentials, or request data.",
+      "recommendation": "Review the retained relationship evidence and the APIM API/backend configuration in the portal. Confirm authentication, authorization, rate/token limits, content safety, observability, and backend network privacy without exporting APIM policy bodies, credentials, or request data.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -4816,7 +5041,7 @@
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
-      "recommendation": "Review the retained relationship evidence and the APIM API/backend configuration in the portal. Confirm authentication, authorization, rate/token limits, content safety, observability, and backend network privacy without exporting policy bodies, credentials, or request data.",
+      "recommendation": "Review the retained relationship evidence and the APIM API/backend configuration in the portal. Confirm authentication, authorization, rate/token limits, content safety, observability, and backend network privacy without exporting APIM policy bodies, credentials, or request data.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -5108,6 +5333,81 @@
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
+      "finding_id": "workspace-data-export-85d2c47481b8",
+      "control": "Log Analytics data export",
+      "title": "Downstream log export rule: synthetic-disabled-export",
+      "status": "REVIEW",
+      "severity": "LOW",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-disabled-export",
+      "recommendation": "Keep only policy-required tables and destinations enabled, monitor each rule's RecordsExported, BytesExported, and ExportFailed metrics, and alert on failures. A configured rule does not prove recent delivery; absent metric samples are not zero, and ExportFailed counts failed attempts rather than proving permanent loss. Workspace-wide export metrics are aggregate evidence and cannot prove delivery for a specific diagnostic source, downstream retention, immutability, or permanent recovery.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Data export configuration and rule-specific Azure Monitor metric summaries were inspected.",
+          "source": "Microsoft.OperationalInsights/workspaces/dataExports",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "rule_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-disabled-export",
+            "rule_name": "synthetic-disabled-export",
+            "enabled": false,
+            "configured_tables": [
+              "SigninLogs"
+            ],
+            "security_tables_in_rule": [
+              "SigninLogs"
+            ],
+            "unsupported_auxiliary_tables_in_rule": [],
+            "tables_with_unreported_export_plan": [],
+            "destination_type": "EventHub",
+            "destination_resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-stream/providers/Microsoft.EventHub/namespaces/synthetic-security-stream",
+            "destination_event_hub_name": "synthetic-events",
+            "created_date": "Tue, 02 Dec 2025 09:00:00 GMT",
+            "last_modified_date": "Tue, 02 Dec 2025 09:00:00 GMT",
+            "metrics_readable": true,
+            "metric_data_present": false,
+            "metrics_complete": false,
+            "metrics_error_code": null,
+            "metric_errors": [],
+            "missing_metrics": [],
+            "metrics_malformed": null,
+            "derived_missing_metric_names": [
+              "BytesExported",
+              "ExportFailed",
+              "RecordsExported"
+            ],
+            "derived_metric_summary_errors": [],
+            "derived_missing_sample_metrics": [
+              "BytesExported",
+              "ExportFailed",
+              "RecordsExported"
+            ],
+            "records_exported": null,
+            "bytes_exported": null,
+            "export_failed": null,
+            "export_failure_metric_present": false,
+            "metric_lookback_days": 30,
+            "collection_partial": false,
+            "source_specific_delivery_proven": false,
+            "downstream_retention_proven": false
+          }
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/azure-monitor/logs/logs-data-export",
+        "https://learn.microsoft.com/rest/api/loganalytics/data-exports/list-by-workspace?view=rest-loganalytics-2025-07-01",
+        "https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-operationalinsights-workspaces-metrics"
+      ],
+      "tags": [
+        "monitoring",
+        "retention",
+        "data-export"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
       "finding_id": "policy-9a641926d3cd",
       "control": "AI policy guardrails",
       "title": "Is a diagnostics deployment/audit policy configured?",
@@ -5304,6 +5604,244 @@
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
+      "finding_id": "workspace-retention-a5c6b7d5f46a",
+      "control": "Sentinel retention",
+      "title": "Security table plan and retention: security",
+      "status": "REVIEW",
+      "severity": "LOW",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "recommendation": "Set each security table's analytics/query and total retention from the approved investigation, regulatory, cost, and data-minimization policy. The scanner lookback must be queryable for this run to investigate it directly. CIS Safeguard 8.10's 90-day audit-log retention is shown as an advisory benchmark, not as a universal customer requirement; Microsoft Cloud Security Benchmark LT-6 remains risk-based. Long-term retained data can require search jobs and is not equivalent to immediately queryable analytics data.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Workspace default and table-specific retention metadata was inspected.",
+          "source": "Microsoft.OperationalInsights/workspaces/tables",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "readable": true,
+            "workspace_default_analytics_retention_days": 30,
+            "workspace_default_retention_state": "configured",
+            "table_collection_partial": false,
+            "immediate_purge_data_on_30_days": null,
+            "requested_query_lookback_days": 30,
+            "maximum_alert_lookback_seconds": 1200,
+            "advisory_audit_log_retention_days": 90,
+            "table_retention": [
+              {
+                "name": "AzureDiagnostics",
+                "plan": "Analytics",
+                "analytics_retention_setting_state": "configured",
+                "retention_in_days_as_default": null,
+                "configured_analytics_retention_days": 30,
+                "total_retention_setting_state": "configured",
+                "total_retention_in_days_as_default": null,
+                "configured_total_retention_days": 90,
+                "configured_archive_retention_days": 60,
+                "effective_query_retention_days": 30,
+                "query_retention_source": "table retentionInDays",
+                "effective_total_retention_days": 90,
+                "total_retention_source": "table totalRetentionInDays",
+                "long_term_retention_days": 60,
+                "retention_conflicts": [],
+                "scan_lookback_queryable": true,
+                "scan_lookback_retrievable": true,
+                "meets_cis_8_10_advisory_90_days": true,
+                "supports_maximum_alert_lookback": true
+              },
+              {
+                "name": "AzureActivity",
+                "plan": "Analytics",
+                "analytics_retention_setting_state": "configured",
+                "retention_in_days_as_default": null,
+                "configured_analytics_retention_days": 90,
+                "total_retention_setting_state": "configured",
+                "total_retention_in_days_as_default": null,
+                "configured_total_retention_days": 90,
+                "configured_archive_retention_days": 0,
+                "effective_query_retention_days": 90,
+                "query_retention_source": "table retentionInDays",
+                "effective_total_retention_days": 90,
+                "total_retention_source": "table totalRetentionInDays",
+                "long_term_retention_days": 0,
+                "retention_conflicts": [],
+                "scan_lookback_queryable": true,
+                "scan_lookback_retrievable": true,
+                "meets_cis_8_10_advisory_90_days": true,
+                "supports_maximum_alert_lookback": true
+              },
+              {
+                "name": "SigninLogs",
+                "plan": "Analytics",
+                "analytics_retention_setting_state": "configured",
+                "retention_in_days_as_default": null,
+                "configured_analytics_retention_days": 30,
+                "total_retention_setting_state": "configured",
+                "total_retention_in_days_as_default": null,
+                "configured_total_retention_days": 30,
+                "configured_archive_retention_days": 0,
+                "effective_query_retention_days": 30,
+                "query_retention_source": "table retentionInDays",
+                "effective_total_retention_days": 30,
+                "total_retention_source": "table totalRetentionInDays",
+                "long_term_retention_days": 0,
+                "retention_conflicts": [],
+                "scan_lookback_queryable": true,
+                "scan_lookback_retrievable": true,
+                "meets_cis_8_10_advisory_90_days": false,
+                "supports_maximum_alert_lookback": true
+              },
+              {
+                "name": "AuditLogs",
+                "plan": "Analytics",
+                "analytics_retention_setting_state": "configured",
+                "retention_in_days_as_default": null,
+                "configured_analytics_retention_days": 30,
+                "total_retention_setting_state": "configured",
+                "total_retention_in_days_as_default": null,
+                "configured_total_retention_days": 30,
+                "configured_archive_retention_days": 0,
+                "effective_query_retention_days": 30,
+                "query_retention_source": "table retentionInDays",
+                "effective_total_retention_days": 30,
+                "total_retention_source": "table totalRetentionInDays",
+                "long_term_retention_days": 0,
+                "retention_conflicts": [],
+                "scan_lookback_queryable": true,
+                "scan_lookback_retrievable": true,
+                "meets_cis_8_10_advisory_90_days": false,
+                "supports_maximum_alert_lookback": true
+              },
+              {
+                "name": "SentinelHealth",
+                "plan": "Analytics",
+                "analytics_retention_setting_state": "configured",
+                "retention_in_days_as_default": null,
+                "configured_analytics_retention_days": 30,
+                "total_retention_setting_state": "configured",
+                "total_retention_in_days_as_default": null,
+                "configured_total_retention_days": 90,
+                "configured_archive_retention_days": 60,
+                "effective_query_retention_days": 30,
+                "query_retention_source": "table retentionInDays",
+                "effective_total_retention_days": 90,
+                "total_retention_source": "table totalRetentionInDays",
+                "long_term_retention_days": 60,
+                "retention_conflicts": [],
+                "scan_lookback_queryable": true,
+                "scan_lookback_retrievable": true,
+                "meets_cis_8_10_advisory_90_days": true,
+                "supports_maximum_alert_lookback": true
+              },
+              {
+                "name": "SecurityAlert",
+                "plan": "Analytics",
+                "analytics_retention_setting_state": "configured",
+                "retention_in_days_as_default": null,
+                "configured_analytics_retention_days": 90,
+                "total_retention_setting_state": "configured",
+                "total_retention_in_days_as_default": null,
+                "configured_total_retention_days": 180,
+                "configured_archive_retention_days": 90,
+                "effective_query_retention_days": 90,
+                "query_retention_source": "table retentionInDays",
+                "effective_total_retention_days": 180,
+                "total_retention_source": "table totalRetentionInDays",
+                "long_term_retention_days": 90,
+                "retention_conflicts": [],
+                "scan_lookback_queryable": true,
+                "scan_lookback_retrievable": true,
+                "meets_cis_8_10_advisory_90_days": true,
+                "supports_maximum_alert_lookback": true
+              },
+              {
+                "name": "ApiManagementGatewayLlmLog",
+                "plan": "Auxiliary",
+                "analytics_retention_setting_state": "configured",
+                "retention_in_days_as_default": null,
+                "configured_analytics_retention_days": 30,
+                "total_retention_setting_state": "configured",
+                "total_retention_in_days_as_default": null,
+                "configured_total_retention_days": 90,
+                "configured_archive_retention_days": 60,
+                "effective_query_retention_days": 90,
+                "query_retention_source": "Auxiliary plan total retention",
+                "effective_total_retention_days": 90,
+                "total_retention_source": "table totalRetentionInDays",
+                "long_term_retention_days": 60,
+                "retention_conflicts": [],
+                "scan_lookback_queryable": true,
+                "scan_lookback_retrievable": true,
+                "meets_cis_8_10_advisory_90_days": true,
+                "supports_maximum_alert_lookback": true
+              },
+              {
+                "name": "ApiManagementGatewayLogs",
+                "plan": "Basic",
+                "analytics_retention_setting_state": "configured",
+                "retention_in_days_as_default": null,
+                "configured_analytics_retention_days": 30,
+                "total_retention_setting_state": "configured",
+                "total_retention_in_days_as_default": null,
+                "configured_total_retention_days": 90,
+                "configured_archive_retention_days": 60,
+                "effective_query_retention_days": 30,
+                "query_retention_source": "documented Basic plan fixed query window",
+                "effective_total_retention_days": 90,
+                "total_retention_source": "table totalRetentionInDays",
+                "long_term_retention_days": 60,
+                "retention_conflicts": [],
+                "scan_lookback_queryable": true,
+                "scan_lookback_retrievable": true,
+                "meets_cis_8_10_advisory_90_days": true,
+                "supports_maximum_alert_lookback": true
+              },
+              {
+                "name": "AmlOnlineEndpointTrafficLog",
+                "plan": "Analytics",
+                "analytics_retention_setting_state": "configured",
+                "retention_in_days_as_default": null,
+                "configured_analytics_retention_days": 30,
+                "total_retention_setting_state": "configured",
+                "total_retention_in_days_as_default": null,
+                "configured_total_retention_days": 90,
+                "configured_archive_retention_days": 60,
+                "effective_query_retention_days": 30,
+                "query_retention_source": "table retentionInDays",
+                "effective_total_retention_days": 90,
+                "total_retention_source": "table totalRetentionInDays",
+                "long_term_retention_days": 60,
+                "retention_conflicts": [],
+                "scan_lookback_queryable": true,
+                "scan_lookback_retrievable": true,
+                "meets_cis_8_10_advisory_90_days": true,
+                "supports_maximum_alert_lookback": true
+              }
+            ],
+            "tables_not_queryable_for_scan_lookback": [],
+            "tables_not_queryable_for_alert_lookback": [],
+            "tables_below_advisory_total_retention": [
+              "SigninLogs",
+              "AuditLogs"
+            ]
+          }
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/azure-monitor/logs/data-retention-configure",
+        "https://learn.microsoft.com/security/benchmark/azure/mcsb-logging-threat-detection#lt-6-configure-log-storage-retention",
+        "https://cas.docs.cisecurity.org/en/latest/source/Controls8/"
+      ],
+      "tags": [
+        "sentinel",
+        "retention",
+        "table-plan"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
       "finding_id": "policy-82b817084f42",
@@ -5666,6 +6204,7 @@
               {
                 "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Insights/diagnosticSettings/activity-export",
                 "destination": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+                "destination_type": "Log Analytics workspace",
                 "categories": [
                   "allLogs"
                 ]
@@ -5711,6 +6250,7 @@
               {
                 "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Insights/diagnosticSettings/central-siem",
                 "destination": "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-central/providers/Microsoft.OperationalInsights/workspaces/inaccessible-central",
+                "destination_type": "Log Analytics workspace",
                 "categories": [
                   "audit"
                 ]
@@ -5994,6 +6534,7 @@
               {
                 "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private/providers/Microsoft.Insights/diagnosticSettings/security",
                 "destination": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-monitor/providers/Microsoft.Storage/storageAccounts/syntheticarchive",
+                "destination_type": "Storage account",
                 "categories": [
                   "audit"
                 ]
@@ -6040,6 +6581,7 @@
               {
                 "setting_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint/providers/Microsoft.Insights/diagnosticSettings/security",
                 "destination": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+                "destination_type": "Log Analytics workspace",
                 "categories": [
                   "OperationLogs"
                 ]
@@ -6066,93 +6608,72 @@
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
-      "finding_id": "sentinel-route-b989c2693588",
-      "control": "Sentinel ingestion",
-      "title": "Diagnostic route ingestion: 11111111-1111-1111-1111-111111111111",
+      "finding_id": "workspace-data-export-10e2656fdbd6",
+      "control": "Log Analytics data export",
+      "title": "Downstream log export rule: synthetic-security-export",
       "status": "PASS",
       "severity": "INFO",
-      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
-      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111",
-      "recommendation": "Generate a safe, expected management-plane event or wait for normal workload activity, then verify the source-specific aggregate count, last event, arrival time, workspace route, table plan, and retention. Do not enable sensitive request/response logging solely to make this check pass.",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-security-export",
+      "recommendation": "Keep only policy-required tables and destinations enabled, monitor each rule's RecordsExported, BytesExported, and ExportFailed metrics, and alert on failures. A configured rule does not prove recent delivery; absent metric samples are not zero, and ExportFailed counts failed attempts rather than proving permanent loss. Workspace-wide export metrics are aggregate evidence and cannot prove delivery for a specific diagnostic source, downstream retention, immutability, or permanent recovery.",
       "evidence": [
         {
           "kind": "OBSERVED",
-          "summary": "Recent aggregate telemetry was attributed to the configured source.",
-          "source": "Aggregate-only Log Analytics query",
+          "summary": "Data export configuration and rule-specific Azure Monitor metric summaries were inspected.",
+          "source": "Microsoft.OperationalInsights/workspaces/dataExports",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
-            "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-            "diagnostic_setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Insights/diagnosticSettings/activity-export",
-            "matching_rows": [
-              {
-                "SourceTable": "AzureActivity",
-                "SourceResourceId": "",
-                "EventCategory": "Administrative",
-                "EventCount": 85,
-                "LastEvent": "2026-12-16T18:39:00Z",
-                "LastArrival": "2026-12-16T18:40:00Z"
-              }
+            "rule_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-security-export",
+            "rule_name": "synthetic-security-export",
+            "enabled": true,
+            "configured_tables": [
+              "AzureActivity",
+              "AuditLogs",
+              "ApiManagementGatewayLogs"
             ],
-            "workspace_has_any_relevant_data": true,
-            "maximum_observed_ingestion_lag_seconds": 60.0,
-            "telemetry_payload_collected": false
+            "security_tables_in_rule": [
+              "ApiManagementGatewayLogs",
+              "AuditLogs",
+              "AzureActivity"
+            ],
+            "unsupported_auxiliary_tables_in_rule": [],
+            "tables_with_unreported_export_plan": [],
+            "destination_type": "StorageAccount",
+            "destination_resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-archive/providers/Microsoft.Storage/storageAccounts/syntheticsecurityarchive",
+            "destination_event_hub_name": null,
+            "created_date": "Mon, 01 Dec 2025 09:00:00 GMT",
+            "last_modified_date": "Mon, 01 Dec 2025 09:00:00 GMT",
+            "metrics_readable": true,
+            "metric_data_present": true,
+            "metrics_complete": true,
+            "metrics_error_code": null,
+            "metric_errors": [],
+            "missing_metrics": [],
+            "metrics_malformed": null,
+            "derived_missing_metric_names": [],
+            "derived_metric_summary_errors": [],
+            "derived_missing_sample_metrics": [],
+            "records_exported": 4200,
+            "bytes_exported": 5242880,
+            "export_failed": 0,
+            "export_failure_metric_present": true,
+            "metric_lookback_days": 30,
+            "collection_partial": false,
+            "source_specific_delivery_proven": false,
+            "downstream_retention_proven": false
           }
         }
       ],
       "references": [
-        "https://learn.microsoft.com/azure/sentinel/ingestion-delay"
+        "https://learn.microsoft.com/azure/azure-monitor/logs/logs-data-export",
+        "https://learn.microsoft.com/rest/api/loganalytics/data-exports/list-by-workspace?view=rest-loganalytics-2025-07-01",
+        "https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-operationalinsights-workspaces-metrics"
       ],
       "tags": [
-        "sentinel",
-        "ingestion",
-        "diagnostics"
-      ],
-      "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
-    },
-    {
-      "finding_id": "sentinel-route-d6faed099fd3",
-      "control": "Sentinel ingestion",
-      "title": "Diagnostic route ingestion: foundry-private",
-      "status": "PASS",
-      "severity": "INFO",
-      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
-      "subscription_id": "11111111-1111-1111-1111-111111111111",
-      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
-      "recommendation": "Generate a safe, expected management-plane event or wait for normal workload activity, then verify the source-specific aggregate count, last event, arrival time, workspace route, table plan, and retention. Do not enable sensitive request/response logging solely to make this check pass.",
-      "evidence": [
-        {
-          "kind": "OBSERVED",
-          "summary": "Recent aggregate telemetry was attributed to the configured source.",
-          "source": "Aggregate-only Log Analytics query",
-          "collected_at": "2026-12-16T18:45:00Z",
-          "data": {
-            "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-            "diagnostic_setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/providers/Microsoft.Insights/diagnosticSettings/security",
-            "matching_rows": [
-              {
-                "SourceTable": "AzureDiagnostics",
-                "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
-                "EventCategory": "Audit",
-                "EventCount": 120,
-                "LastEvent": "2026-12-16T18:35:00Z",
-                "LastArrival": "2026-12-16T18:37:00Z"
-              }
-            ],
-            "workspace_has_any_relevant_data": true,
-            "maximum_observed_ingestion_lag_seconds": 120.0,
-            "telemetry_payload_collected": false
-          }
-        }
-      ],
-      "references": [
-        "https://learn.microsoft.com/azure/sentinel/ingestion-delay"
-      ],
-      "tags": [
-        "sentinel",
-        "ingestion",
-        "diagnostics"
+        "monitoring",
+        "retention",
+        "data-export"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
@@ -6316,6 +6837,9 @@
             ],
             "health_failure_count": 0,
             "workspace_has_recent_relevant_ingestion": true,
+            "ingestion_query_partial": false,
+            "rule_collection_partial": false,
+            "health_query_partial": false,
             "evaluation_reasons": [],
             "saved_rule_query_collected": false
           }
@@ -6358,6 +6882,8 @@
             "health_readable": true,
             "health_row_count": 1,
             "health_failure_count": 0,
+            "connector_collection_partial": false,
+            "health_query_partial": false,
             "connector_secrets_collected": false
           }
         }
@@ -9190,9 +9716,9 @@
       "not_verified": "Recovery, SLOs, alert delivery, operator response, backup restoration, and payload-level detection quality.",
       "finding_count": 20,
       "status_counts": {
-        "PASS": 8,
+        "PASS": 6,
         "FAIL": 5,
-        "REVIEW": 5,
+        "REVIEW": 7,
         "UNKNOWN": 2,
         "NOT_APPLICABLE": 0
       },
@@ -9325,7 +9851,7 @@
       "incomplete_source_count": 0,
       "coverage_gap_count": 0,
       "reasons": [],
-      "least_privilege_read": "Workspace/table and Microsoft.SecurityInsights read; Log Analytics Reader for aggregate queries.",
+      "least_privilege_read": "Workspace/table/query reads for independent Log Analytics checks; separate Microsoft.SecurityInsights read only for Sentinel configuration.",
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
@@ -9435,7 +9961,7 @@
       "incomplete_source_count": 0,
       "coverage_gap_count": 0,
       "reasons": [],
-      "least_privilege_read": "Workspace/table and Microsoft.SecurityInsights read; Log Analytics Reader for aggregate queries.",
+      "least_privilege_read": "Workspace/table/query reads for independent Log Analytics checks; separate Microsoft.SecurityInsights read only for Sentinel configuration.",
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
@@ -9539,7 +10065,7 @@
       "incomplete_source_count": 0,
       "coverage_gap_count": 0,
       "reasons": [],
-      "least_privilege_read": "Workspace/table and Microsoft.SecurityInsights read; Log Analytics Reader for aggregate queries.",
+      "least_privilege_read": "Workspace/table/query reads for independent Log Analytics checks; separate Microsoft.SecurityInsights read only for Sentinel configuration.",
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope"
     },

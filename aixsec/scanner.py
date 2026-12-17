@@ -32,7 +32,21 @@ def load_fixture(path: Path) -> dict[str, Any]:
     payload.setdefault("defender", {})
     payload.setdefault("ai_details", {})
     payload.setdefault("apim", {})
-    payload.setdefault("sentinel", {})
+    sentinel = payload.setdefault("sentinel", {})
+    for key, default in (
+        ("workspaces", {}),
+        ("routes", []),
+        ("onboarding", {}),
+        ("data_connectors", {}),
+        ("alert_rules", {}),
+        ("tables", {}),
+        ("ingestion", {}),
+        ("ingestion_skipped_tables", {}),
+        ("health", {}),
+        ("data_exports", {}),
+        ("export_metrics", {}),
+    ):
+        sentinel.setdefault(key, default)
     payload.setdefault("graph", {})
     return payload
 
@@ -63,12 +77,14 @@ def run_live_scan(
     include_graph: bool,
     create_zip: bool,
     progress: ProgressReporter,
+    workers: int = 8,
 ) -> dict[str, Path]:
     collector = LiveAzureCollector(
         progress=progress,
         request_timeout=request_timeout,
         max_retries=max_retries,
         lookback_days=lookback_days,
+        workers=workers,
         include_graph=include_graph,
     )
     snapshot = collector.collect(

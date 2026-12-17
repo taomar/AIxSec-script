@@ -27,11 +27,17 @@ class PackageLayoutTests(unittest.TestCase):
         root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertTrue(package_readme.exists())
         self.assertIn("aixsec/README.md", root_readme)
+        self.assertIn(
+            "https://github.com/taomar/AIxSec-script/raw/refs/heads/main/",
+            root_readme,
+        )
         text = package_readme.read_text(encoding="utf-8")
         self.assertIn("python3 -m aixsec", text)
         self.assertIn("python3 __main__.py", text)
         self.assertIn("--subscription", text)
         self.assertIn("--skip-graph", text)
+        self.assertIn("--workers", text)
+        self.assertIn("starting scope", text)
         self.assertIn("run.sh", text)
         self.assertIn("run.ps1", text)
         self.assertIn("winget install --id Python.Python.3.13 --exact", text)

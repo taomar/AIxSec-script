@@ -1,3 +1,4 @@
+import copy
 import json
 import tempfile
 import unittest
@@ -15,6 +16,16 @@ FIXTURE = ROOT / "samples" / "synthetic-input.json"
 
 
 class ReportingTests(unittest.TestCase):
+    def test_summary_counts_distinct_subscription_ids(self) -> None:
+        snapshot = load_fixture(FIXTURE)
+        snapshot = copy.deepcopy(snapshot)
+        duplicate = copy.deepcopy(snapshot["subscriptions"][0])
+        duplicate["subscriptionId"] = duplicate["subscriptionId"].upper()
+        duplicate["displayName"] = "Duplicate spelling"
+        snapshot["subscriptions"].append(duplicate)
+        payload = evaluate_snapshot(snapshot).to_dict()
+        self.assertEqual(2, payload["summary"]["subscription_count"])
+
     def test_renderer_has_one_lazy_implementation_per_view(self) -> None:
         application = (ROOT / "aixsec" / "reporting" / "app.js").read_text(
             encoding="utf-8"
@@ -33,6 +44,12 @@ class ReportingTests(unittest.TestCase):
                 function_name,
             )
         self.assertNotIn("subscriptions[0]", application)
+        self.assertIn("const distinctSubscriptions", application)
+        self.assertIn('\"not measured\"', application)
+        self.assertIn(
+            "`${subscription.displayName} ${subscription.subscriptionId}`",
+            application,
+        )
         init_body = application.split("function init()", 1)[1]
         self.assertNotIn("renderFindings();", init_body)
         self.assertIn('setView("overview")', init_body)
@@ -104,7 +121,7 @@ class ReportingTests(unittest.TestCase):
                 for item in payload["inventory"]
                 for finding_id in item.get("related_finding_ids", [])
             }
-            self.assertEqual(38, len(linked_finding_ids))
+            self.assertEqual(40, len(linked_finding_ids))
             self.assertEqual(
                 57,
                 len(payload["findings"]) - len(linked_finding_ids),

@@ -1,4 +1,6 @@
+import io
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 from aixsec.transport import AzCli, AzureHttpClient, AzureRequestError, CloudProfile
@@ -12,6 +14,20 @@ class _TokenProvider:
         return None
 
 
+class _Response:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return False
+
+    def read(self):
+        return self.payload
+
+
 class _SequenceClient(AzureHttpClient):
     def __init__(self, payloads):
         super().__init__(
@@ -20,6 +36,8 @@ class _SequenceClient(AzureHttpClient):
                 resource_manager="https://management.azure.com",
                 graph_endpoint="https://graph.microsoft.com",
                 graph_resource="https://graph.microsoft.com",
+                log_analytics_endpoint="https://api.loganalytics.io",
+                log_analytics_resource="https://api.loganalytics.io",
             ),
             _TokenProvider(),
             sleep=lambda _: None,
@@ -34,6 +52,155 @@ class _SequenceClient(AzureHttpClient):
 
 
 class TransportTests(unittest.TestCase):
+    def test_request_retry_honors_retry_after(self) -> None:
+        calls = 0
+        sleeps = []
+
+        def opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise urllib.error.HTTPError(
+                    request.full_url,
+                    429,
+                    "Too Many Requests",
+                    {"Retry-After": "3"},
+                    io.BytesIO(
+                        b'{"error":{"code":"TooManyRequests","message":"slow"}}'
+                    ),
+                )
+            return _Response(b'{"value":[]}')
+
+        client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            _TokenProvider(),
+            max_retries=1,
+            sleep=sleeps.append,
+            opener=opener,
+        )
+        result = client.request_json(
+            "GET",
+            "https://management.azure.com/subscriptions?api-version=1",
+            "tenant",
+        )
+        self.assertEqual({"value": []}, result)
+        self.assertEqual([3.0], sleeps)
+
+    def test_log_query_preserves_rows_but_marks_http_200_partial_error(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "tables": [
+                        {
+                            "columns": [{"name": "Count", "type": "long"}],
+                            "rows": [[3]],
+                        }
+                    ],
+                    "error": {
+                        "code": "PartialError",
+                        "message": "One source shard was unavailable.",
+                    },
+                }
+            ]
+        )
+        result = client.query_log_analytics(
+            "workspace",
+            "tenant",
+            "AzureActivity | take 1",
+        )
+        self.assertTrue(result.partial)
+        self.assertEqual([{"Count": 3}], result.rows)
+        self.assertEqual("PartialError", result.error_code)
+
+    def test_log_query_accepts_valid_empty_rows_with_schema(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "tables": [
+                        {
+                            "columns": [{"name": "Count", "type": "long"}],
+                            "rows": [],
+                        }
+                    ]
+                }
+            ]
+        )
+        result = client.query_log_analytics(
+            "workspace",
+            "tenant",
+            "AzureActivity | take 1",
+        )
+        self.assertEqual([], result.rows)
+        self.assertFalse(result.partial)
+
+    def test_log_query_rejects_malformed_schema_and_rows(self) -> None:
+        malformed_payloads = [
+            {},
+            {"tables": []},
+            {"tables": ["not-an-object"]},
+            {"tables": [{"columns": [], "rows": []}]},
+            {
+                "tables": [
+                    {
+                        "columns": [{"name": "One"}, {"name": "Two"}],
+                        "rows": [[1]],
+                    }
+                ]
+            },
+            {
+                "tables": [
+                    {
+                        "columns": [{"name": "One"}],
+                        "rows": "not-a-list",
+                    }
+                ]
+            },
+        ]
+        for payload in malformed_payloads:
+            with self.subTest(payload=payload):
+                client = _SequenceClient([payload])
+                with self.assertRaises(AzureRequestError) as raised:
+                    client.query_log_analytics(
+                        "workspace",
+                        "tenant",
+                        "AzureActivity | take 1",
+                    )
+                self.assertEqual(
+                    "INVALID_RESPONSE_SHAPE",
+                    raised.exception.code,
+                )
+
+    def test_log_query_rejects_non_partial_http_200_error_envelope(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "tables": [
+                        {
+                            "columns": [{"name": "Count"}],
+                            "rows": [[3]],
+                        }
+                    ],
+                    "error": {
+                        "code": "BadArgumentError",
+                        "message": "Synthetic query error",
+                    },
+                }
+            ]
+        )
+        with self.assertRaises(AzureRequestError) as raised:
+            client.query_log_analytics(
+                "workspace",
+                "tenant",
+                "AzureActivity | take 1",
+            )
+        self.assertEqual("BadArgumentError", raised.exception.code)
+        self.assertEqual(200, raised.exception.status)
+
     def test_resource_graph_uses_every_skip_token(self) -> None:
         client = _SequenceClient(
             [

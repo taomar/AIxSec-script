@@ -12,7 +12,7 @@ It does not own Azure remediation, identity governance, SIEM operations, inciden
 |---|---|
 | `aixsec.collection.safety` | Allowlist Azure CLI commands, HTTP methods/paths, trusted hosts, pagination hosts, and aggregate KQL |
 | `aixsec.collection.transport` | Azure CLI token acquisition, cloud endpoints, timeouts, Retry-After-aware retries, ARM/Graph paging, Resource Graph skip tokens, Log Analytics aggregate query decoding |
-| `aixsec.collection.azure` | Subscription/resource/RBAC/PIM/Policy/cost/Monitor/Defender/AI/Sentinel/Graph collection with per-scope errors and source manifests |
+| `aixsec.collection.azure` | Subscription/resource/RBAC/PIM/Policy/cost/Monitor/Defender/AI/Sentinel/Graph collection with bounded independent I/O, deterministic aggregation, per-scope errors, and source manifests |
 | `aixsec.assessment.evaluate` | Evidence-labeled control states, cross-control correlation, explicit automation boundaries, and advice-only recommendations |
 | `aixsec.assessment.models` | Evidence, finding, coverage, and report contracts |
 | `aixsec.reporting` | Interactive offline HTML plus JSON, CSV, and ZIP output |
@@ -53,7 +53,9 @@ The report remains useful when some collectors fail, but absent findings must no
 
 Successful earlier pages are retained when a later page is denied, throttled, malformed, repeated, or unsafe. The source and coverage manifests mark the collection partial; first-page failures remain distinct errors.
 
-Explicit subscription selection is enforced inside the collector. It skips tenant-wide management-group reads, blocks external workspace queries, and continues every accessible selected scope independently. Default discovery compares Azure CLI and ARM visibility; no visible subscriptions produces a coverage-only report rather than a false empty-tenant success.
+Explicit subscription selection is enforced inside the collector. It skips tenant-wide management-group reads, then automatically includes each readable, enabled, same-active-tenant destination subscription reached through an enabled diagnostic-log workspace route. Expansion runs to a normalized fixed point, handles cycles, and never includes unrelated, foreign-tenant, disabled, malformed, or unverified destinations. Default discovery compares Azure CLI and ARM visibility; no visible subscriptions produces a coverage-only report rather than a false empty-tenant success.
+
+Independent live reads use a bounded worker pool (8 by default, configurable with `--workers`; `1` is serial). Resource Graph remains grouped, each `nextLink`/skip-token chain remains serial, and no dataset is truncated to enable concurrency. Token refresh and progress output are single-writer/thread-safe. Results are merged in input order and source/gap manifests are normalized before reporting. Per-request timeouts, retries, and `Retry-After` behavior remain owned by the transport.
 
 ## Architectural decisions
 

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import math
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, TypeVar
 from urllib.parse import quote, urlencode, urlsplit
 
 from ..assessment.models import ControlStatus, __version__, utc_now
@@ -12,9 +15,13 @@ from .transport import (
     AzCli,
     AzureHttpClient,
     AzureRequestError,
+    LogAnalyticsQueryResult,
     PagedResult,
     TokenProvider,
 )
+
+T = TypeVar("T")
+R = TypeVar("R")
 
 RESOURCE_GRAPH_API = "2022-10-01"
 AUTHORIZATION_API = "2022-04-01"
@@ -28,6 +35,8 @@ SENTINEL_API = "2024-03-01"
 WORKSPACE_API = "2023-09-01"
 TABLES_API = "2025-02-01"
 APIM_API = "2024-05-01"
+DATA_EXPORT_API = "2025-07-01"
+METRICS_API = "2023-10-01"
 
 AI_PRIMARY_TYPES = {
     "microsoft.cognitiveservices/accounts",
@@ -41,6 +50,26 @@ AI_PRIMARY_TYPES = {
 
 AI_GATEWAY_TYPES = {
     "microsoft.apimanagement/service",
+}
+
+MONITORED_SECURITY_TABLES = {
+    "AzureDiagnostics",
+    "AzureActivity",
+    "SigninLogs",
+    "AADNonInteractiveUserSignInLogs",
+    "AADServicePrincipalSignInLogs",
+    "AuditLogs",
+    "SentinelHealth",
+    "SecurityAlert",
+    "SecurityIncident",
+    "APIMDevPortalAuditDiagnosticLog",
+    "ApiManagementGatewayLlmLog",
+    "ApiManagementGatewayLogs",
+    "ApiManagementGatewayMCPLog",
+    "ApiManagementWebSocketConnectionLogs",
+    "AmlOnlineEndpointConsoleLog",
+    "AmlOnlineEndpointEventLog",
+    "AmlOnlineEndpointTrafficLog",
 }
 
 INVENTORY_QUERY = r"""
@@ -142,17 +171,22 @@ class LiveAzureCollector:
         max_retries: int = 5,
         lookback_days: int = 30,
         include_graph: bool = True,
+        workers: int = 8,
         cli: AzCli | None = None,
     ) -> None:
         if lookback_days <= 0:
             raise ValueError("lookback_days must be positive")
+        if workers <= 0:
+            raise ValueError("workers must be positive")
         self.progress = progress
         self.request_timeout = request_timeout
         self.max_retries = max_retries
         self.lookback_days = lookback_days
         self.include_graph = include_graph
+        self.workers = workers
         self.cli = cli or AzCli(default_timeout=request_timeout)
         self.snapshot: dict[str, Any] = {}
+        self._telemetry_lock = threading.RLock()
         self.client: AzureHttpClient
         self.tenant_id: str
 
@@ -210,6 +244,19 @@ class LiveAzureCollector:
             )
 
         subscriptions = self._confirm_subscriptions(subscriptions)
+        for subscription in subscriptions:
+            subscription["selectionReason"] = (
+                "requested"
+                if self.explicit_subscription_scope
+                else "all-accessible-enabled"
+            )
+        self.snapshot["metadata"]["scope"][
+            "requested_subscription_ids"
+        ] = [
+            str(item.get("subscriptionId"))
+            for item in subscriptions
+            if item.get("subscriptionId")
+        ]
         self.snapshot["subscriptions"] = subscriptions
         self.selected_subscription_ids = {
             str(item["subscriptionId"]).lower() for item in subscriptions
@@ -229,14 +276,36 @@ class LiveAzureCollector:
                 "NO_ASSESSABLE_SUBSCRIPTIONS",
             )
             self.snapshot["metadata"]["scan_state"] = "PARTIAL"
+            self._finalize_snapshot_order()
             return self.snapshot
 
+        inventory_precollected = False
+        if self.explicit_subscription_scope:
+            subscriptions = self._expand_linked_subscriptions(subscriptions)
+            self.snapshot["subscriptions"] = subscriptions
+            self.selected_subscription_ids = {
+                str(item["subscriptionId"]).lower()
+                for item in subscriptions
+            }
+            self.snapshot["metadata"]["scope"][
+                "assessed_subscription_count"
+            ] = len(subscriptions)
+            inventory_precollected = True
+
         subscription_ids = [item["subscriptionId"] for item in subscriptions]
+        base_scope_count = sum(
+            item.get("selectionReason")
+            in {"requested", "all-accessible-enabled"}
+            for item in subscriptions
+        )
         self.progress.emit(
-            f"Scanning {len(subscription_ids)} accessible enabled subscription(s)"
+            f"Scanning {len(subscription_ids)} accessible enabled subscription(s) "
+            f"({base_scope_count} {'requested' if self.explicit_subscription_scope else 'discovered'}, "
+            f"{sum(item.get('selectionReason') == 'linked-diagnostic-destination' for item in subscriptions)} linked)"
         )
         self._collect_management_groups()
-        self._collect_inventory(subscription_ids)
+        if not inventory_precollected:
+            self._collect_inventory(subscription_ids)
         self._collect_rbac()
         self._collect_pim()
         self._collect_policy()
@@ -266,7 +335,28 @@ class LiveAzureCollector:
         self.snapshot["metadata"]["scan_state"] = (
             "PARTIAL" if self.snapshot["coverage_gaps"] else "COMPLETE"
         )
+        self._finalize_snapshot_order()
         return self.snapshot
+
+    def _finalize_snapshot_order(self) -> None:
+        self.snapshot["sources"] = sorted(
+            self.snapshot.get("sources", []),
+            key=lambda item: (
+                str(item.get("component", "")).lower(),
+                str(item.get("scope", "")).lower(),
+                str(item.get("method", "")).lower(),
+                str(item.get("url", "")).lower(),
+            ),
+        )
+        self.snapshot["coverage_gaps"] = sorted(
+            self.snapshot.get("coverage_gaps", []),
+            key=lambda item: (
+                str(item.get("component", "")).lower(),
+                str(item.get("scope", "")).lower(),
+                str(item.get("error_code", "")).lower(),
+                str(item.get("reason", "")).lower(),
+            ),
+        )
 
     def _select_subscriptions(
         self,
@@ -357,10 +447,17 @@ class LiveAzureCollector:
                 "synthetic": False,
                 "live_scan": True,
                 "lookback_days": self.lookback_days,
+                "collection_workers": self.workers,
                 "active_subscription_preserved": True,
                 "scope": {
                     "mode": "explicit" if selectors else "all-accessible-enabled",
                     "requested_selectors": selectors,
+                    "requested_subscription_ids": [
+                        str(item.get("subscriptionId"))
+                        for item in subscriptions
+                        if item.get("subscriptionId")
+                    ],
+                    "automatically_included_subscriptions": [],
                     "cli_visible_subscription_count": len(same_tenant_candidates),
                     "cli_enabled_subscription_count": sum(
                         str(item.get("state", "")).lower() == "enabled"
@@ -421,8 +518,12 @@ class LiveAzureCollector:
                 "alert_rules": {},
                 "tables": {},
                 "ingestion": {},
+                "ingestion_skipped_tables": {},
                 "health": {},
+                "data_exports": {},
+                "export_metrics": {},
             },
+            "linked_workspace_decisions": {},
             "graph": {
                 "conditional_access": [],
                 "risky_users": [],
@@ -652,7 +753,12 @@ class LiveAzureCollector:
         )
         self.snapshot["management_groups"] = result.items if result else []
 
-    def _collect_inventory(self, subscriptions: list[str]) -> None:
+    def _collect_inventory(
+        self,
+        subscriptions: list[str],
+        *,
+        merge: bool = False,
+    ) -> None:
         self.progress.emit(
             "Querying Azure Resource Graph for selected subscription containers and management-group ancestry"
         )
@@ -662,10 +768,17 @@ class LiveAzureCollector:
             SUBSCRIPTION_QUERY,
         )
         if subscription_containers:
-            self.snapshot["subscription_containers"] = subscription_containers.items
+            self.snapshot["subscription_containers"] = (
+                _merge_resource_records(
+                    self.snapshot["subscription_containers"],
+                    subscription_containers.items,
+                )
+                if merge
+                else subscription_containers.items
+            )
             containers_by_id = {
                 str(item.get("subscriptionId") or item.get("name", "")).lower(): item
-                for item in subscription_containers.items
+                for item in self.snapshot["subscription_containers"]
             }
             for subscription in self.snapshot["subscriptions"]:
                 container = containers_by_id.get(
@@ -686,7 +799,14 @@ class LiveAzureCollector:
             INVENTORY_QUERY,
         )
         if inventory:
-            self.snapshot["resources"] = inventory.items
+            self.snapshot["resources"] = (
+                _merge_resource_records(
+                    self.snapshot["resources"],
+                    inventory.items,
+                )
+                if merge
+                else inventory.items
+            )
 
         self.progress.emit("Querying Azure Resource Graph for every accessible resource group")
         resource_groups = self._resource_graph(
@@ -695,7 +815,14 @@ class LiveAzureCollector:
             RESOURCE_GROUP_QUERY,
         )
         if resource_groups:
-            self.snapshot["resource_groups"] = resource_groups.items
+            self.snapshot["resource_groups"] = (
+                _merge_resource_records(
+                    self.snapshot["resource_groups"],
+                    resource_groups.items,
+                )
+                if merge
+                else resource_groups.items
+            )
 
         self.progress.emit(
             "Querying Azure Resource Graph for monitoring and linked-service dependencies"
@@ -706,7 +833,522 @@ class LiveAzureCollector:
             DEPENDENCY_QUERY,
         )
         if dependencies:
-            self.snapshot["dependencies"] = dependencies.items
+            self.snapshot["dependencies"] = (
+                _merge_resource_records(
+                    self.snapshot["dependencies"],
+                    dependencies.items,
+                )
+                if merge
+                else dependencies.items
+            )
+
+    def _expand_linked_subscriptions(
+        self,
+        subscriptions: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        requested_ids = {
+            str(item.get("subscriptionId", "")).lower()
+            for item in subscriptions
+            if item.get("subscriptionId")
+        }
+        self.snapshot["metadata"]["scope"][
+            "requested_subscription_ids"
+        ] = sorted(requested_ids)
+        included_by_id = {
+            str(item["subscriptionId"]).lower(): item
+            for item in subscriptions
+        }
+        attempted_destination_ids = set(included_by_id)
+        destination_outcomes: dict[str, tuple[str, str]] = {}
+        processed_ids: set[str] = set()
+        while True:
+            batch_ids = [
+                str(item["subscriptionId"])
+                for key, item in included_by_id.items()
+                if key not in processed_ids
+            ]
+            if not batch_ids:
+                break
+            self.progress.emit(
+                f"Discovering linked diagnostic destinations from {len(batch_ids)} newly included subscription(s)"
+            )
+            self.snapshot["subscriptions"] = sorted(
+                included_by_id.values(),
+                key=lambda item: (
+                    str(item.get("displayName", "")).lower(),
+                    str(item.get("subscriptionId", "")).lower(),
+                ),
+            )
+            self.selected_subscription_ids = set(included_by_id)
+            self._collect_inventory(
+                batch_ids,
+                merge=bool(processed_ids),
+            )
+            self._collect_linked_route_diagnostics(batch_ids)
+            processed_ids.update(
+                subscription_id.lower() for subscription_id in batch_ids
+            )
+
+            route_groups: dict[str, dict[str, Any]] = {}
+            for route in self._enabled_diagnostic_routes():
+                workspace_id = str(route.get("workspace_id", ""))
+                parsed_workspace = _parse_workspace_resource_id(
+                    workspace_id
+                )
+                if parsed_workspace is None:
+                    self._record_linked_workspace_decision(
+                        workspace_id,
+                        route,
+                        "MALFORMED",
+                        "The diagnostic destination is not an exact Log Analytics workspace ARM ID.",
+                    )
+                    self._gap(
+                        "Cross-subscription Log Analytics Route",
+                        str(route.get("source_id", "")),
+                        "The enabled diagnostic route has a malformed Log Analytics workspace ARM ID.",
+                        "MALFORMED_WORKSPACE_ID",
+                    )
+                    continue
+                canonical_workspace_id, destination_subscription_id = (
+                    parsed_workspace
+                )
+                route["workspace_id"] = canonical_workspace_id
+                route["destination_subscription_id"] = (
+                    destination_subscription_id
+                )
+                route["external_destination"] = (
+                    destination_subscription_id.lower()
+                    not in requested_ids
+                )
+                if (
+                    destination_subscription_id.lower()
+                    in included_by_id
+                ):
+                    self._record_linked_workspace_decision(
+                        canonical_workspace_id,
+                        route,
+                        "INCLUDED",
+                        (
+                            "Destination subscription was requested."
+                            if destination_subscription_id.lower()
+                            in requested_ids
+                            else "Destination subscription was automatically included from an enabled diagnostic log route."
+                        ),
+                    )
+                    continue
+                group = route_groups.setdefault(
+                    destination_subscription_id.lower(),
+                    {
+                        "subscription_id": destination_subscription_id,
+                        "workspace_ids": set(),
+                        "source_ids": set(),
+                        "routes": [],
+                    },
+                )
+                group["workspace_ids"].add(canonical_workspace_id)
+                group["source_ids"].add(
+                    str(route.get("source_id", ""))
+                )
+                group["routes"].append(route)
+
+            additions: list[dict[str, Any]] = []
+            for destination_id, group in sorted(route_groups.items()):
+                if destination_id in attempted_destination_ids:
+                    prior = destination_outcomes.get(destination_id)
+                    if prior:
+                        self._record_group_linked_workspace_decision(
+                            group,
+                            prior[0],
+                            prior[1],
+                        )
+                    continue
+                attempted_destination_ids.add(destination_id)
+                subscription = self._confirm_linked_subscription(group)
+                first_workspace_id = next(
+                    iter(group["workspace_ids"]),
+                    "",
+                )
+                decision = self.snapshot[
+                    "linked_workspace_decisions"
+                ].get(
+                    _normalized_resource_id(first_workspace_id),
+                    {},
+                )
+                destination_outcomes[destination_id] = (
+                    str(decision.get("status") or "UNRESOLVED"),
+                    str(
+                        decision.get("reason")
+                        or "The linked destination decision was unavailable."
+                    ),
+                )
+                if subscription is None:
+                    continue
+                included_by_id[destination_id] = subscription
+                additions.append(subscription)
+                self.progress.emit(
+                    "Automatically including linked diagnostic destination "
+                    f"subscription {subscription['subscriptionId']} from "
+                    f"{len(group['workspace_ids'])} workspace route(s)"
+                )
+            if not additions:
+                break
+
+        included = sorted(
+            included_by_id.values(),
+            key=lambda item: (
+                str(item.get("displayName", "")).lower(),
+                str(item.get("subscriptionId", "")).lower(),
+            ),
+        )
+        self.snapshot["metadata"]["scope"][
+            "automatically_included_subscriptions"
+        ] = [
+            {
+                "subscription_id": item.get("subscriptionId"),
+                "subscription_name": item.get("displayName"),
+                "linked_workspace_ids": item.get(
+                    "linkedWorkspaceIds",
+                    [],
+                ),
+                "linked_source_ids": item.get("linkedSourceIds", []),
+            }
+            for item in included
+            if item.get("selectionReason")
+            == "linked-diagnostic-destination"
+        ]
+        self.snapshot["metadata"]["scope"][
+            "automatically_included_subscription_ids"
+        ] = [
+            str(item.get("subscriptionId"))
+            for item in included
+            if item.get("selectionReason")
+            == "linked-diagnostic-destination"
+            and item.get("subscriptionId")
+        ]
+        self.snapshot["metadata"]["scope"]["assessed_subscription_count"] = len(
+            included
+        )
+        return included
+
+    def _collect_linked_route_diagnostics(
+        self,
+        subscription_ids: list[str],
+    ) -> None:
+        diagnostics = self.snapshot["monitor"]["diagnostic_settings"]
+        subscription_jobs: list[tuple[str, str]] = []
+        for subscription_id in subscription_ids:
+            scope = f"/subscriptions/{subscription_id}"
+            if scope in diagnostics:
+                continue
+            subscription_jobs.append(
+                (
+                    scope,
+                    self._arm_url(
+                    f"{scope}/providers/Microsoft.Insights/diagnosticSettings",
+                    {"api-version": DIAGNOSTIC_API},
+                ),
+                )
+            )
+            self.snapshot["monitor"]["diagnostic_categories"][scope] = []
+
+        def collect_subscription_route(
+            job: tuple[str, str],
+        ) -> tuple[str, PagedResult | None]:
+            scope, url = job
+            return scope, self._paged(
+                "Subscription Activity Log Diagnostic Settings",
+                scope,
+                url,
+            )
+
+        for scope, result in self._parallel_map(
+            "Linked subscription diagnostic discovery",
+            subscription_jobs,
+            collect_subscription_route,
+            succeeded=lambda item: item[1] is not None and item[1].complete,
+        ):
+            diagnostics[scope] = result.items if result else None
+
+        batch_ids = {
+            subscription_id.lower()
+            for subscription_id in subscription_ids
+        }
+        linked_dependencies = self._linked_dependency_ids()
+        targets = {
+            str(item.get("id"))
+            for item in self.snapshot.get("resources", [])
+            if item.get("id")
+            and str(item.get("subscriptionId", "")).lower()
+            in batch_ids
+            and (
+                self._is_primary_ai_resource(item)
+                or str(item.get("type", "")).lower()
+                in AI_GATEWAY_TYPES
+            )
+        }
+        targets.update(
+            resource_id
+            for resource_id in linked_dependencies
+            if (_resource_subscription_id(resource_id) or "").lower()
+            in batch_ids
+        )
+        target_jobs = [
+            (
+                resource_id,
+                self._arm_url(
+                    f"{resource_id}/providers/Microsoft.Insights/diagnosticSettings",
+                    {"api-version": DIAGNOSTIC_API},
+                ),
+            )
+            for resource_id in sorted(targets, key=str.lower)
+            if resource_id not in diagnostics
+        ]
+
+        def collect_resource_route(
+            job: tuple[str, str],
+        ) -> tuple[str, PagedResult | None]:
+            resource_id, url = job
+            return resource_id, self._paged(
+                "AI Resource Diagnostic Settings",
+                resource_id,
+                url,
+            )
+
+        for resource_id, result in self._parallel_map(
+            "Linked resource diagnostic discovery",
+            target_jobs,
+            collect_resource_route,
+            succeeded=lambda item: item[1] is not None and item[1].complete,
+        ):
+            diagnostics[resource_id] = result.items if result else None
+
+    def _enabled_diagnostic_routes(self) -> list[dict[str, Any]]:
+        routes: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for source_id, settings in (
+            self.snapshot.get("monitor", {}).get(
+                "diagnostic_settings",
+                {},
+            )
+            or {}
+        ).items():
+            for setting_index, setting in enumerate(settings or []):
+                properties = (
+                    setting.get("properties", {})
+                    if isinstance(setting, dict)
+                    else {}
+                ) or {}
+                enabled_logs = [
+                    log
+                    for log in properties.get("logs", []) or []
+                    if log.get("enabled") is True
+                    and (
+                        log.get("category")
+                        or log.get("categoryGroup")
+                    )
+                ]
+                workspace_id = properties.get("workspaceId")
+                if not enabled_logs or not workspace_id:
+                    continue
+                setting_id = (
+                    setting.get("id")
+                    or setting.get("name")
+                    or f"unidentified-setting-{setting_index + 1}"
+                )
+                route = {
+                    "source_id": str(source_id),
+                    "workspace_id": str(workspace_id),
+                    "setting_id": str(setting_id),
+                    "enabled_categories": sorted(
+                        {
+                            str(log.get("category"))
+                            for log in enabled_logs
+                            if log.get("category")
+                        }
+                    ),
+                    "enabled_category_groups": sorted(
+                        {
+                            str(log.get("categoryGroup"))
+                            for log in enabled_logs
+                            if log.get("categoryGroup")
+                        }
+                    ),
+                }
+                key = (
+                    _normalized_resource_id(source_id),
+                    _normalized_resource_id(workspace_id),
+                    _normalized_resource_id(setting_id),
+                )
+                routes[key] = route
+        return list(routes.values())
+
+    def _confirm_linked_subscription(
+        self,
+        group: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        subscription_id = str(group["subscription_id"])
+        scope = f"/subscriptions/{subscription_id}"
+        payload = self._get(
+            "Linked Subscription Visibility",
+            scope,
+            self._arm_url(
+                scope,
+                {"api-version": "2022-12-01"},
+            ),
+        )
+        if not isinstance(payload, dict):
+            reason = (
+                "The linked workspace subscription could not be read, so it was not "
+                "added to the assessment scope."
+            )
+            self._record_group_linked_workspace_decision(
+                group,
+                "UNREADABLE",
+                reason,
+            )
+            return None
+        reported_tenant = str(payload.get("tenantId") or "").strip()
+        if not reported_tenant:
+            reason = (
+                "The linked subscription response omitted tenantId; same-tenant "
+                "ownership could not be verified."
+            )
+            self._record_group_linked_workspace_decision(
+                group,
+                "TENANT_UNVERIFIED",
+                reason,
+            )
+            self._gap(
+                "Cross-subscription Log Analytics Route",
+                scope,
+                reason,
+                "LINKED_SUBSCRIPTION_TENANT_UNVERIFIED",
+            )
+            return None
+        if reported_tenant.lower() != self.tenant_id.lower():
+            reason = (
+                f"The linked subscription belongs to tenant {reported_tenant}, "
+                f"not the active tenant {self.tenant_id}."
+            )
+            self._record_group_linked_workspace_decision(
+                group,
+                "FOREIGN_TENANT",
+                reason,
+            )
+            self._gap(
+                "Cross-subscription Log Analytics Route",
+                scope,
+                reason,
+                "LINKED_SUBSCRIPTION_FOREIGN_TENANT",
+            )
+            return None
+        normalized = self._normalize_subscription(
+            {
+                **payload,
+                "visibilitySource": (
+                    "Azure Resource Manager (linked diagnostic destination)"
+                ),
+            }
+        )
+        if (
+            str(normalized.get("subscriptionId", "")).lower()
+            != subscription_id.lower()
+        ):
+            reason = (
+                "The linked subscription response did not match the workspace "
+                "subscription ID."
+            )
+            self._record_group_linked_workspace_decision(
+                group,
+                "ID_MISMATCH",
+                reason,
+            )
+            self._gap(
+                "Cross-subscription Log Analytics Route",
+                scope,
+                reason,
+                "LINKED_SUBSCRIPTION_ID_MISMATCH",
+            )
+            return None
+        if str(normalized.get("state", "")).lower() != "enabled":
+            reason = (
+                "The linked workspace subscription is visible but is not enabled."
+            )
+            self._record_group_linked_workspace_decision(
+                group,
+                "DISABLED",
+                reason,
+            )
+            self._gap(
+                "Cross-subscription Log Analytics Route",
+                scope,
+                reason,
+                "LINKED_SUBSCRIPTION_NOT_ENABLED",
+            )
+            return None
+        normalized["selectionReason"] = (
+            "linked-diagnostic-destination"
+        )
+        normalized["linkedWorkspaceIds"] = sorted(
+            group["workspace_ids"],
+            key=str.lower,
+        )
+        normalized["linkedSourceIds"] = sorted(
+            group["source_ids"],
+            key=str.lower,
+        )
+        self._record_group_linked_workspace_decision(
+            group,
+            "INCLUDED",
+            "The same-tenant enabled destination subscription was automatically included.",
+        )
+        return normalized
+
+    def _record_group_linked_workspace_decision(
+        self,
+        group: dict[str, Any],
+        status: str,
+        reason: str,
+    ) -> None:
+        for route in group["routes"]:
+            self._record_linked_workspace_decision(
+                str(route.get("workspace_id", "")),
+                route,
+                status,
+                reason,
+            )
+
+    def _record_linked_workspace_decision(
+        self,
+        workspace_id: str,
+        route: dict[str, Any],
+        status: str,
+        reason: str,
+    ) -> None:
+        key = _normalized_resource_id(workspace_id)
+        existing = self.snapshot["linked_workspace_decisions"].setdefault(
+            key,
+            {
+                "workspace_id": workspace_id,
+                "destination_subscription_id": route.get(
+                    "destination_subscription_id"
+                ),
+                "status": status,
+                "reason": reason,
+                "source_ids": [],
+                "setting_ids": [],
+            },
+        )
+        existing["status"] = status
+        existing["reason"] = reason
+        existing["destination_subscription_id"] = route.get(
+            "destination_subscription_id"
+        )
+        source_id = str(route.get("source_id", ""))
+        setting_id = str(route.get("setting_id", ""))
+        if source_id and source_id not in existing["source_ids"]:
+            existing["source_ids"].append(source_id)
+        if setting_id and setting_id not in existing["setting_ids"]:
+            existing["setting_ids"].append(setting_id)
 
     def _collect_rbac(self) -> None:
         scopes = self._rbac_scopes()
@@ -714,8 +1356,8 @@ class LiveAzureCollector:
             f"Collecting effective RBAC assignments across {len(scopes)} scope(s)"
         )
         assignments: dict[str, dict[str, Any]] = {}
-        for index, scope in enumerate(scopes, start=1):
-            self.progress.emit(f"RBAC scope {index}/{len(scopes)}: {scope}")
+
+        def collect_scope(scope: str) -> tuple[str, PagedResult | None]:
             url = self._arm_url(
                 f"{scope}/providers/Microsoft.Authorization/roleAssignments",
                 {
@@ -723,7 +1365,15 @@ class LiveAzureCollector:
                     "$filter": "atScope()",
                 },
             )
-            result = self._paged("RBAC Assignments", scope, url)
+            return scope, self._paged("RBAC Assignments", scope, url)
+
+        scope_results = self._parallel_map(
+            "RBAC scope reads",
+            scopes,
+            collect_scope,
+            succeeded=lambda item: item[1] is not None and item[1].complete,
+        )
+        for scope, result in scope_results:
             if not result:
                 continue
             for assignment in result.items:
@@ -748,12 +1398,23 @@ class LiveAzureCollector:
         )
         self.progress.emit(f"Resolving {len(definition_ids)} referenced role definition(s)")
         definitions: dict[str, dict[str, Any]] = {}
-        for definition_id in definition_ids:
+
+        def collect_definition(
+            definition_id: str,
+        ) -> tuple[str, dict[str, Any] | None]:
             url = self._arm_url(
                 definition_id,
                 {"api-version": AUTHORIZATION_API},
             )
             payload = self._get("RBAC Role Definitions", definition_id, url)
+            return definition_id, payload if isinstance(payload, dict) else None
+
+        for definition_id, payload in self._parallel_map(
+            "RBAC role definition reads",
+            definition_ids,
+            collect_definition,
+            succeeded=lambda item: item[1] is not None,
+        ):
             if isinstance(payload, dict):
                 definitions[definition_id.lower()] = payload
         self.snapshot["role_definitions"] = definitions
@@ -907,74 +1568,72 @@ class LiveAzureCollector:
         ai_resource_ids = [
             item["id"]
             for item in self.snapshot["resources"]
-            if self._is_primary_ai_resource(item) and item.get("id")
+            if (
+                self._is_primary_ai_resource(item)
+                or str(item.get("type", "")).lower()
+                in AI_GATEWAY_TYPES
+            )
+            and item.get("id")
         ]
         dependency_ids = sorted(self._linked_dependency_ids())
         diagnostic_targets = sorted(set(ai_resource_ids).union(dependency_ids))
 
+        endpoint_jobs: list[tuple[str, str, str, str, str]] = []
+        subscription_diagnostic_jobs: list[tuple[str, str, str]] = []
         for subscription in self.snapshot["subscriptions"]:
             subscription_id = subscription["subscriptionId"]
             scope = f"/subscriptions/{subscription_id}"
-            self.progress.emit(
-                f"Collecting cost, monitoring, activity, and Defender configuration for {subscription_id}"
-            )
             endpoints = (
                 (
-                    "budgets",
+                    "cost.budgets",
                     "Cost Budgets",
                     self._arm_url(
                         f"{scope}/providers/Microsoft.Consumption/budgets",
                         {"api-version": "2024-08-01"},
                     ),
-                    self.snapshot["cost"]["budgets"],
                 ),
                 (
-                    "scheduled_actions",
+                    "cost.scheduled_actions",
                     "Cost Anomaly Scheduled Actions",
                     self._arm_url(
                         f"{scope}/providers/Microsoft.CostManagement/scheduledActions",
                         {"api-version": "2024-08-01"},
                     ),
-                    self.snapshot["cost"]["scheduled_actions"],
                 ),
                 (
-                    "alerts",
+                    "cost.alerts",
                     "Cost Management Alerts",
                     self._arm_url(
                         f"{scope}/providers/Microsoft.CostManagement/alerts",
                         {"api-version": "2025-03-01"},
                     ),
-                    self.snapshot["cost"]["alerts"],
                 ),
                 (
-                    "action_groups",
+                    "monitor.action_groups",
                     "Monitor Action Groups",
                     self._arm_url(
                         f"{scope}/providers/Microsoft.Insights/actionGroups",
                         {"api-version": "2021-09-01"},
                     ),
-                    self.snapshot["monitor"]["action_groups"],
                 ),
                 (
-                    "activity_log_alerts",
+                    "monitor.activity_log_alerts",
                     "Activity Log Alerts",
                     self._arm_url(
                         f"{scope}/providers/Microsoft.Insights/activityLogAlerts",
                         {"api-version": "2020-10-01"},
                     ),
-                    self.snapshot["monitor"]["activity_log_alerts"],
                 ),
                 (
-                    "scheduled_query_rules",
+                    "monitor.scheduled_query_rules",
                     "Scheduled Query Rules",
                     self._arm_url(
                         f"{scope}/providers/Microsoft.Insights/scheduledQueryRules",
                         {"api-version": "2023-12-01"},
                     ),
-                    self.snapshot["monitor"]["scheduled_query_rules"],
                 ),
                 (
-                    "activity_events",
+                    "monitor.activity_events",
                     "Azure Activity Log",
                     self._arm_url(
                         (
@@ -992,69 +1651,135 @@ class LiveAzureCollector:
                             ),
                         },
                     ),
-                    self.snapshot["monitor"]["activity_events"],
                 ),
                 (
-                    "assessments",
+                    "defender.assessments",
                     "Defender for Cloud Assessments",
                     self._arm_url(
                         f"{scope}/providers/Microsoft.Security/assessments",
                         {"api-version": "2020-01-01"},
                     ),
-                    self.snapshot["defender"]["assessments"],
                 ),
                 (
-                    "pricings",
+                    "defender.pricings",
                     "Defender for Cloud Plans",
                     self._arm_url(
                         f"{scope}/providers/Microsoft.Security/pricings",
                         {"api-version": "2024-01-01"},
                     ),
-                    self.snapshot["defender"]["pricings"],
                 ),
             )
-            for _, component, url, target in endpoints:
-                result = self._paged(component, scope, url)
-                target[subscription_id] = result.items if result else None
-
-            subscription_diagnostics = self._arm_url(
-                f"{scope}/providers/Microsoft.Insights/diagnosticSettings",
-                {"api-version": DIAGNOSTIC_API},
+            endpoint_jobs.extend(
+                (target, subscription_id, component, scope, url)
+                for target, component, url in endpoints
             )
-            result = self._paged(
+
+            if scope not in self.snapshot["monitor"]["diagnostic_settings"]:
+                subscription_diagnostics = self._arm_url(
+                    f"{scope}/providers/Microsoft.Insights/diagnosticSettings",
+                    {"api-version": DIAGNOSTIC_API},
+                )
+                subscription_diagnostic_jobs.append(
+                    (subscription_id, scope, subscription_diagnostics)
+                )
+            self.snapshot["monitor"]["diagnostic_categories"].setdefault(
+                scope,
+                [],
+            )
+
+        def collect_endpoint(
+            job: tuple[str, str, str, str, str],
+        ) -> tuple[str, str, PagedResult | None]:
+            target, subscription_id, component, scope, url = job
+            return target, subscription_id, self._paged(component, scope, url)
+
+        for target, subscription_id, result in self._parallel_map(
+            "Subscription monitoring and security reads",
+            endpoint_jobs,
+            collect_endpoint,
+            succeeded=lambda item: item[2] is not None and item[2].complete,
+        ):
+            section, name = target.split(".", 1)
+            self.snapshot[section][name][subscription_id] = (
+                result.items if result else None
+            )
+
+        def collect_subscription_diagnostics(
+            job: tuple[str, str, str],
+        ) -> tuple[str, PagedResult | None]:
+            _, scope, url = job
+            return scope, self._paged(
                 "Subscription Activity Log Diagnostic Settings",
                 scope,
-                subscription_diagnostics,
+                url,
             )
+
+        for scope, result in self._parallel_map(
+            "Subscription diagnostic setting reads",
+            subscription_diagnostic_jobs,
+            collect_subscription_diagnostics,
+            succeeded=lambda item: item[1] is not None and item[1].complete,
+        ):
             self.snapshot["monitor"]["diagnostic_settings"][scope] = (
                 result.items if result else None
             )
-            self.snapshot["monitor"]["diagnostic_categories"][scope] = []
 
         self.progress.emit(
             f"Inspecting diagnostic settings and supported categories on {len(diagnostic_targets)} AI/dependency resource(s)"
         )
+        resource_diagnostic_jobs: list[tuple[str, str, str, str]] = []
         for resource_id in diagnostic_targets:
-            url = self._arm_url(
-                f"{resource_id}/providers/Microsoft.Insights/diagnosticSettings",
-                {"api-version": DIAGNOSTIC_API},
-            )
-            result = self._paged("AI Resource Diagnostic Settings", resource_id, url)
-            self.snapshot["monitor"]["diagnostic_settings"][resource_id] = (
-                result.items if result else None
-            )
-            category_url = self._arm_url(
-                f"{resource_id}/providers/Microsoft.Insights/diagnosticSettingsCategories",
-                {"api-version": DIAGNOSTIC_API},
-            )
-            categories = self._paged(
-                "Diagnostic Settings Categories",
+            if not resource_id:
+                continue
+            if resource_id not in self.snapshot["monitor"]["diagnostic_settings"]:
+                resource_diagnostic_jobs.append(
+                    (
+                        resource_id,
+                        "settings",
+                        "AI Resource Diagnostic Settings",
+                        self._arm_url(
+                            f"{resource_id}/providers/Microsoft.Insights/diagnosticSettings",
+                            {"api-version": DIAGNOSTIC_API},
+                        ),
+                    )
+                )
+            if resource_id not in self.snapshot["monitor"]["diagnostic_categories"]:
+                resource_diagnostic_jobs.append(
+                    (
+                        resource_id,
+                        "categories",
+                        "Diagnostic Settings Categories",
+                        self._arm_url(
+                            f"{resource_id}/providers/Microsoft.Insights/diagnosticSettingsCategories",
+                            {"api-version": DIAGNOSTIC_API},
+                        ),
+                    )
+                )
+
+        def collect_resource_diagnostics(
+            job: tuple[str, str, str, str],
+        ) -> tuple[str, str, PagedResult | None]:
+            resource_id, kind, component, url = job
+            return resource_id, kind, self._paged(
+                component,
                 resource_id,
-                category_url,
+                url,
             )
-            self.snapshot["monitor"]["diagnostic_categories"][resource_id] = (
-                categories.items if categories else None
-            )
+
+        for resource_id, kind, result in self._parallel_map(
+            "AI and dependency diagnostic reads",
+            resource_diagnostic_jobs,
+            collect_resource_diagnostics,
+            succeeded=lambda item: item[2] is not None and item[2].complete,
+        ):
+            if kind == "settings":
+                self.snapshot["monitor"]["diagnostic_settings"][
+                    resource_id
+                ] = result.items if result else None
+            else:
+                self.snapshot["monitor"]["diagnostic_categories"][
+                    resource_id
+                ] = result.items if result else None
 
         self.snapshot["defender"]["resource_pricings"] = {}
 
@@ -1063,54 +1788,91 @@ class LiveAzureCollector:
             "Discovering Log Analytics workspaces, Microsoft Sentinel onboarding, connectors, and analytics rules"
         )
         sentinel = self.snapshot["sentinel"]
-        workspace_resources = {
+        dependency_workspaces = {
             str(item.get("id", "")).lower(): item
             for item in self.snapshot.get("dependencies", [])
             if str(item.get("type", "")).lower()
             == "microsoft.operationalinsights/workspaces"
             and item.get("id")
         }
+        workspace_resources: dict[str, dict[str, Any]] = {}
+        decisions = self.snapshot.get("linked_workspace_decisions", {})
+        requested_ids = {
+            str(item).lower()
+            for item in self.snapshot.get("metadata", {})
+            .get("scope", {})
+            .get("requested_subscription_ids", [])
+        }
         routes = []
-        for source_id, settings in (
-            self.snapshot.get("monitor", {}).get("diagnostic_settings", {}) or {}
-        ).items():
-            for setting in settings or []:
-                workspace_id = (
-                    setting.get("properties", {}).get("workspaceId")
-                    if isinstance(setting, dict)
-                    else None
+        for route in self._enabled_diagnostic_routes():
+            parsed_workspace = _parse_workspace_resource_id(
+                str(route.get("workspace_id", ""))
+            )
+            if parsed_workspace is None:
+                route["destination_status"] = "MALFORMED"
+                route["destination_reason"] = (
+                    "Destination is not an exact Log Analytics workspace ARM ID."
                 )
-                if workspace_id:
-                    routes.append(
-                        {
-                            "source_id": source_id,
-                            "workspace_id": str(workspace_id),
-                            "setting_id": setting.get("id"),
-                        }
+                routes.append(route)
+                continue
+            workspace_id, destination_subscription_id = parsed_workspace
+            route["workspace_id"] = workspace_id
+            route["destination_subscription_id"] = (
+                destination_subscription_id
+            )
+            route["external_destination"] = (
+                destination_subscription_id.lower() not in requested_ids
+            )
+            decision = decisions.get(
+                _normalized_resource_id(workspace_id),
+                {},
+            )
+            if self._resource_id_is_selected(workspace_id):
+                route["destination_status"] = "INCLUDED"
+                route["destination_reason"] = (
+                    str(decision.get("reason"))
+                    if decision
+                    else "Destination subscription is in the assessed scope."
+                )
+                workspace_resources[
+                    _normalized_resource_id(workspace_id)
+                ] = dependency_workspaces.get(
+                    _normalized_resource_id(workspace_id),
+                    {},
+                )
+            else:
+                reason = str(
+                    decision.get("reason")
+                    or (
+                        "The diagnostic destination subscription was not readable, "
+                        "enabled, and verified in the active tenant; the route is retained "
+                        "without querying or crediting the workspace."
                     )
-                    if self._resource_id_is_selected(str(workspace_id)):
-                        workspace_resources.setdefault(str(workspace_id).lower(), {})
-                    else:
-                        reason = (
-                            "The diagnostic setting targets a workspace outside the assessed "
-                            "subscription set. The route is reported, but the external workspace "
-                            "is not queried or credited as working."
-                        )
-                        self._source(
-                            "Cross-subscription Log Analytics Route",
-                            str(source_id),
-                            "SKIP",
-                            str(workspace_id),
-                            utc_now(),
-                            complete=False,
-                            error=reason,
-                        )
-                        self._gap(
-                            "Cross-subscription Log Analytics Route",
-                            str(source_id),
-                            reason,
-                            "SCOPE_RESTRICTED",
-                        )
+                )
+                route["destination_status"] = str(
+                    decision.get("status") or "SKIPPED"
+                )
+                route["destination_reason"] = reason
+                if not any(
+                    gap.get("component")
+                    == "Cross-subscription Log Analytics Route"
+                    and _normalized_resource_id(gap.get("scope"))
+                    in {
+                        _normalized_resource_id(route.get("source_id")),
+                        _normalized_resource_id(workspace_id),
+                        _normalized_resource_id(
+                            f"/subscriptions/{destination_subscription_id}"
+                        ),
+                    }
+                    for gap in self.snapshot["coverage_gaps"]
+                ):
+                    self._gap(
+                        "Cross-subscription Log Analytics Route",
+                        str(route.get("source_id", "")),
+                        reason,
+                        "LINKED_DESTINATION_NOT_INCLUDED",
+                    )
+            routes.append(route)
         sentinel["routes"] = routes
 
         for workspace_id_lower, discovered in sorted(workspace_resources.items()):
@@ -1154,6 +1916,57 @@ class LiveAzureCollector:
                 ),
             )
             sentinel["tables"][workspace_id] = tables.items if tables else None
+
+            exports = self._paged(
+                "Log Analytics Data Exports",
+                workspace_id,
+                self._arm_url(
+                    f"{workspace_id}/dataExports",
+                    {"api-version": DATA_EXPORT_API},
+                ),
+            )
+            sanitized_exports = (
+                [_sanitize_data_export_rule(item) for item in exports.items]
+                if exports
+                else None
+            )
+            sentinel["data_exports"][workspace_id] = sanitized_exports
+            sentinel["export_metrics"][workspace_id] = {}
+            for export_rule in sanitized_exports or []:
+                rule_id = str(export_rule.get("id") or "")
+                rule_name = str(export_rule.get("name") or "")
+                if not rule_id or not rule_name:
+                    continue
+                metrics_end = datetime.now(timezone.utc)
+                metrics_filter = (
+                    "LogAnalyticsDataExportRuleName eq "
+                    f"'{rule_name.replace(chr(39), chr(39) * 2)}'"
+                )
+                metric_payload = self._get(
+                    "Log Analytics Data Export Metrics",
+                    rule_id,
+                    self._arm_url(
+                        f"{workspace_id}/providers/Microsoft.Insights/metrics",
+                        {
+                            "api-version": METRICS_API,
+                            "metricnames": (
+                                "RecordsExported,BytesExported,ExportFailed"
+                            ),
+                            "timespan": (
+                                f"{(metrics_end - timedelta(days=self.lookback_days)).isoformat()}/"
+                                f"{metrics_end.isoformat()}"
+                            ),
+                            "interval": "PT1H",
+                            "aggregation": "Total",
+                            "$filter": metrics_filter,
+                        },
+                    ),
+                )
+                sentinel["export_metrics"][workspace_id][rule_id] = (
+                    _summarize_export_metrics(metric_payload)
+                    if metric_payload is not None
+                    else None
+                )
 
             if onboarding and onboarding.items:
                 connectors = self._paged(
@@ -1206,36 +2019,89 @@ class LiveAzureCollector:
                 sentinel["health"][workspace_id] = None
                 continue
 
-            table_names = {
-                str(item.get("name"))
+            if tables is None or not tables.complete:
+                sentinel["ingestion"][workspace_id] = None
+                sentinel["ingestion_skipped_tables"][workspace_id] = []
+                sentinel["health"][workspace_id] = None
+                self._gap(
+                    "Log Analytics Aggregate Ingestion",
+                    workspace_id,
+                    (
+                        "Workspace table inventory was unavailable or partial; AIxSec did "
+                        "not issue an aggregate query from an incomplete table set."
+                    ),
+                    "TABLE_INVENTORY_INCOMPLETE",
+                )
+                continue
+
+            table_plan_by_name = {
+                str(item.get("name")): str(
+                    (item.get("properties", {}) or {}).get("plan")
+                    or "Unreported"
+                )
                 for item in sentinel["tables"].get(workspace_id) or []
                 if item.get("name")
             }
+            table_names = set(table_plan_by_name)
             ingestion_tables = sorted(
-                table_names.intersection(
-                    {
-                        "AzureDiagnostics",
-                        "AzureActivity",
-                        "SigninLogs",
-                        "AADNonInteractiveUserSignInLogs",
-                        "AADServicePrincipalSignInLogs",
-                        "AuditLogs",
-                        "SecurityAlert",
-                        "SecurityIncident",
-                    }
-                )
+                name
+                for name in table_names.intersection(MONITORED_SECURITY_TABLES)
+                if table_plan_by_name.get(name, "").lower() == "analytics"
             )
+            sentinel["ingestion_skipped_tables"][workspace_id] = [
+                {
+                    "name": name,
+                    "plan": table_plan_by_name.get(name),
+                    "reason": (
+                        "AIxSec does not issue billed Log Analytics /search queries for "
+                        "Basic or Auxiliary tables, and an unreported plan is not assumed "
+                        "to support the normal query endpoint."
+                    ),
+                }
+                for name in sorted(
+                    table_names.intersection(MONITORED_SECURITY_TABLES)
+                    - set(ingestion_tables)
+                )
+            ]
+            workspace_source_ids = [
+                str(route.get("source_id"))
+                for route in routes
+                if _normalized_resource_id(
+                    route.get("workspace_id")
+                )
+                == _normalized_resource_id(workspace_id)
+                and route.get("destination_status") == "INCLUDED"
+                and route.get("source_id")
+            ]
             if ingestion_tables:
                 sentinel["ingestion"][workspace_id] = self._log_query(
                     "Log Analytics Aggregate Ingestion",
                     workspace_id,
                     customer_id,
-                    _ingestion_query(ingestion_tables, self.lookback_days),
+                    _ingestion_query(
+                        ingestion_tables,
+                        self.lookback_days,
+                        workspace_source_ids,
+                    ),
                 )
             else:
-                sentinel["ingestion"][workspace_id] = []
+                sentinel["ingestion"][workspace_id] = None
+                self._gap(
+                    "Log Analytics Aggregate Ingestion",
+                    workspace_id,
+                    (
+                        "No relevant Analytics-plan table was eligible for the normal "
+                        "aggregate query endpoint. AIxSec did not issue a billed Basic/"
+                        "Auxiliary /search query."
+                    ),
+                    "NO_ELIGIBLE_ANALYTICS_TABLES",
+                )
 
-            if "SentinelHealth" in table_names:
+            if (
+                "SentinelHealth" in table_names
+                and table_plan_by_name.get("SentinelHealth", "").lower()
+                == "analytics"
+            ):
                 sentinel["health"][workspace_id] = self._log_query(
                     "Microsoft Sentinel Health",
                     workspace_id,
@@ -1248,7 +2114,11 @@ class LiveAzureCollector:
                     self._gap(
                         "Microsoft Sentinel Health",
                         workspace_id,
-                        "SentinelHealth table was not present; connector and analytics rule execution health is unverified.",
+                        (
+                            "SentinelHealth was absent or not on the Analytics plan; "
+                            "AIxSec did not issue a billed Basic/Auxiliary /search query, so "
+                            "connector and analytics rule execution health is unverified."
+                        ),
                         "SENTINEL_HEALTH_UNAVAILABLE",
                     )
 
@@ -1262,22 +2132,37 @@ class LiveAzureCollector:
         self.progress.emit(
             f"Inspecting model deployments and RAI policies for {len(accounts)} AI Services account(s)"
         )
-        for account in accounts:
-            resource_id = account["id"]
+
+        def collect_account(
+            account: dict[str, Any],
+        ) -> tuple[str, PagedResult | None, PagedResult | None]:
+            resource_id = str(account["id"])
             deployments_url = self._arm_url(
                 f"{resource_id}/deployments",
                 {"api-version": COGNITIVE_API},
             )
             deployments = self._paged("AI Model Deployments", resource_id, deployments_url)
-            self.snapshot["ai_details"]["deployments"][resource_id] = (
-                deployments.items if deployments else None
-            )
-
             rai_url = self._arm_url(
                 f"{resource_id}/raiPolicies",
                 {"api-version": COGNITIVE_API},
             )
             rai_policies = self._paged("AI RAI Policies", resource_id, rai_url)
+            return resource_id, deployments, rai_policies
+
+        for resource_id, deployments, rai_policies in self._parallel_map(
+            "AI account configuration reads",
+            accounts,
+            collect_account,
+            succeeded=lambda item: (
+                item[1] is not None
+                and item[1].complete
+                and item[2] is not None
+                and item[2].complete
+            ),
+        ):
+            self.snapshot["ai_details"]["deployments"][resource_id] = (
+                deployments.items if deployments else None
+            )
             self.snapshot["ai_details"]["rai_policies"][resource_id] = (
                 rai_policies.items if rai_policies else None
             )
@@ -1817,6 +2702,48 @@ class LiveAzureCollector:
             + urlencode(parameters)
         )
 
+    def _parallel_map(
+        self,
+        label: str,
+        items: Iterable[T],
+        function: Callable[[T], R],
+        *,
+        succeeded: Callable[[R], bool] | None = None,
+    ) -> list[R]:
+        ordered_items = list(items)
+        if not ordered_items:
+            return []
+        is_success = succeeded or (lambda result: result is not None)
+        self.progress.start_batch(label, len(ordered_items))
+        results: list[R | None] = [None] * len(ordered_items)
+        aborted = False
+        try:
+            if self.workers == 1 or len(ordered_items) == 1:
+                for index, item in enumerate(ordered_items):
+                    result = function(item)
+                    results[index] = result
+                    self.progress.advance_batch(succeeded=is_success(result))
+            else:
+                with ThreadPoolExecutor(
+                    max_workers=self.workers,
+                    thread_name_prefix="aixsec-collect",
+                ) as executor:
+                    future_indexes = {
+                        executor.submit(function, item): index
+                        for index, item in enumerate(ordered_items)
+                    }
+                    for future in as_completed(future_indexes):
+                        index = future_indexes[future]
+                        result = future.result()
+                        results[index] = result
+                        self.progress.advance_batch(succeeded=is_success(result))
+        except BaseException:
+            aborted = True
+            raise
+        finally:
+            self.progress.finish_batch(aborted=aborted)
+        return [result for result in results]  # type: ignore[misc]
+
     def _gap(
         self,
         component: str,
@@ -1826,17 +2753,18 @@ class LiveAzureCollector:
         *,
         http_status: int | None = None,
     ) -> None:
-        self.snapshot["coverage_gaps"].append(
-            {
-                "component": component,
-                "scope": scope,
-                "reason": reason,
-                "error_code": error_code,
-                "http_status": http_status,
-                "status": ControlStatus.UNKNOWN.value,
-                "collected_at": utc_now(),
-            }
-        )
+        with self._telemetry_lock:
+            self.snapshot["coverage_gaps"].append(
+                {
+                    "component": component,
+                    "scope": scope,
+                    "reason": reason,
+                    "error_code": error_code,
+                    "http_status": http_status,
+                    "status": ControlStatus.UNKNOWN.value,
+                    "collected_at": utc_now(),
+                }
+            )
 
     def _source(
         self,
@@ -1851,19 +2779,20 @@ class LiveAzureCollector:
         page_count: int = 1,
         error: str | None = None,
     ) -> None:
-        self.snapshot["sources"].append(
-            {
-                "component": component,
-                "scope": scope,
-                "method": method,
-                "url": redact_url(url),
-                "collected_at": collected_at,
-                "complete": complete,
-                "item_count": item_count,
-                "page_count": page_count,
-                "error": error,
-            }
-        )
+        with self._telemetry_lock:
+            self.snapshot["sources"].append(
+                {
+                    "component": component,
+                    "scope": scope,
+                    "method": method,
+                    "url": redact_url(url),
+                    "collected_at": collected_at,
+                    "complete": complete,
+                    "item_count": item_count,
+                    "page_count": page_count,
+                    "error": error,
+                }
+            )
 
     def _log_query(
         self,
@@ -1880,7 +2809,7 @@ class LiveAzureCollector:
             else "unsupported://log-analytics"
         )
         try:
-            rows = self.client.query_log_analytics(
+            query_result = self.client.query_log_analytics(
                 customer_id,
                 self.tenant_id,
                 query,
@@ -1903,15 +2832,33 @@ class LiveAzureCollector:
                 http_status=exc.status,
             )
             return None
+        if isinstance(query_result, LogAnalyticsQueryResult):
+            rows = query_result.rows
+            partial = query_result.partial
+            partial_error = query_result.error_message or query_result.error_code
+        else:
+            rows = query_result
+            partial = False
+            partial_error = None
         self._source(
             component,
             workspace_id,
             "POST",
             url,
             collected_at,
-            complete=True,
+            complete=not partial,
             item_count=len(rows),
+            error=partial_error,
         )
+        if partial:
+            self._gap(
+                component,
+                workspace_id,
+                partial_error
+                or "Log Analytics returned HTTP 200 with a PartialError result.",
+                query_result.error_code or "LOG_ANALYTICS_PARTIAL_ERROR",
+                http_status=200,
+            )
         return rows
 
 
@@ -1924,6 +2871,59 @@ def _resource_group_scope(resource_id: str) -> str | None:
     if index + 1 >= len(parts):
         return None
     return "/" + "/".join(parts[: index + 2])
+
+
+def _merge_resource_records(
+    existing: list[dict[str, Any]],
+    additions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    for index, item in enumerate([*existing, *additions]):
+        key = (
+            _normalized_resource_id(item.get("id"))
+            or str(item.get("subscriptionId") or "").lower()
+            or f"record:{index}"
+        )
+        merged[key] = item
+    return list(merged.values())
+
+
+def _parse_workspace_resource_id(
+    resource_id: str,
+) -> tuple[str, str] | None:
+    raw_resource_id = str(resource_id).strip()
+    if "?" in raw_resource_id or "#" in raw_resource_id:
+        return None
+    try:
+        parsed = urlsplit(raw_resource_id)
+    except ValueError:
+        return None
+    if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
+        return None
+    match = re.fullmatch(
+        r"/subscriptions/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/"
+        r"resourceGroups/([^/?#]+)/"
+        r"providers/Microsoft\.OperationalInsights/workspaces/([^/?#]+)",
+        parsed.path.rstrip("/"),
+        flags=re.IGNORECASE,
+    )
+    if match is None:
+        return None
+    subscription_id, resource_group, workspace_name = match.groups()
+    return (
+        f"/subscriptions/{subscription_id}/resourceGroups/{resource_group}/"
+        f"providers/Microsoft.OperationalInsights/workspaces/{workspace_name}",
+        subscription_id,
+    )
+
+
+def _resource_subscription_id(resource_id: str) -> str | None:
+    match = re.search(
+        r"/subscriptions/([^/?]+)",
+        str(resource_id),
+        flags=re.IGNORECASE,
+    )
+    return match.group(1) if match else None
 
 
 def _normalized_resource_id(value: Any) -> str:
@@ -2021,17 +3021,241 @@ def _sanitize_sentinel_rule(rule: dict[str, Any]) -> dict[str, Any]:
     return sanitized
 
 
-def _ingestion_query(tables: list[str], lookback_days: int) -> str:
+def _sanitize_data_export_rule(rule: dict[str, Any]) -> dict[str, Any]:
+    properties = rule.get("properties", {}) or {}
+    destination = properties.get("destination", {}) or {}
+    return {
+        "id": rule.get("id"),
+        "name": rule.get("name"),
+        "type": rule.get("type"),
+        "properties": {
+            "createdDate": properties.get("createdDate"),
+            "lastModifiedDate": properties.get("lastModifiedDate"),
+            "enable": properties.get("enable"),
+            "tableNames": [
+                str(name)
+                for name in properties.get("tableNames", []) or []
+                if name
+            ],
+            "destination": {
+                "type": destination.get("type"),
+                "resourceId": destination.get("resourceId"),
+                "eventHubName": (destination.get("metaData", {}) or {}).get(
+                    "eventHubName"
+                ),
+            },
+        },
+    }
+
+
+def _summarize_export_metrics(payload: Any) -> dict[str, Any]:
+    expected_names = {
+        "recordsexported": "RecordsExported",
+        "bytesexported": "BytesExported",
+        "exportfailed": "ExportFailed",
+    }
+    summaries: dict[str, dict[str, Any]] = {}
+    metric_errors: list[dict[str, str]] = []
+    malformed = False
+    if not isinstance(payload, dict):
+        return {
+            "metrics": {},
+            "metric_data_present": False,
+            "complete": False,
+            "error_code": "INVALID_METRIC_RESPONSE_SHAPE",
+            "error_message": "Metric response was not a JSON object.",
+            "metric_errors": [],
+            "missing_metrics": sorted(expected_names.values()),
+            "missing_sample_metrics": sorted(expected_names.values()),
+            "malformed": True,
+        }
+    raw_metrics = payload.get("value")
+    if not isinstance(raw_metrics, list):
+        raw_metrics = []
+        malformed = True
+    for metric in raw_metrics:
+        if not isinstance(metric, dict):
+            malformed = True
+            continue
+        name_data = metric.get("name", {}) or {}
+        if not isinstance(name_data, dict):
+            malformed = True
+            continue
+        name = str(name_data.get("value") or "")
+        normalized_name = name.lower()
+        if normalized_name not in expected_names:
+            continue
+        canonical_name = expected_names[normalized_name]
+        metric_error_code = str(metric.get("errorCode") or "")
+        metric_error_message = str(metric.get("errorMessage") or "")
+        metric_error = bool(
+            (
+                metric_error_code
+                and metric_error_code.lower() != "success"
+            )
+            or (
+                metric_error_message
+                and not metric_error_code
+            )
+        )
+        if metric_error:
+            metric_errors.append(
+                {
+                    "metric": canonical_name,
+                    "error_code": (
+                        metric_error_code or "METRIC_ERROR_MESSAGE"
+                    ),
+                    "error_message": metric_error_message,
+                }
+            )
+        values: list[float] = []
+        latest_timestamp: str | None = None
+        timeseries = metric.get("timeseries", [])
+        if not isinstance(timeseries, list):
+            timeseries = []
+            malformed = True
+        for series in timeseries:
+            if not isinstance(series, dict):
+                malformed = True
+                continue
+            data_points = series.get("data", [])
+            if not isinstance(data_points, list):
+                malformed = True
+                continue
+            for point in data_points:
+                if not isinstance(point, dict):
+                    malformed = True
+                    continue
+                total = point.get("total")
+                if (
+                    isinstance(total, (int, float))
+                    and not isinstance(total, bool)
+                    and math.isfinite(float(total))
+                ):
+                    values.append(float(total))
+                    timestamp = point.get("timeStamp")
+                    if timestamp and (
+                        latest_timestamp is None
+                        or str(timestamp) > latest_timestamp
+                    ):
+                        latest_timestamp = str(timestamp)
+        total_value: int | float | None = None
+        if values:
+            total_value = sum(values)
+            if total_value.is_integer():
+                total_value = int(total_value)
+        summaries[canonical_name] = {
+            "data_present": bool(values),
+            "total": total_value,
+            "latest_timestamp": latest_timestamp,
+            "complete": not metric_error,
+            "error_code": (
+                metric_error_code
+                or "METRIC_ERROR_MESSAGE"
+                if metric_error
+                else None
+            ),
+            "error_message": metric_error_message or None,
+        }
+    error = payload.get("error", {}) or {}
+    if error and not isinstance(error, dict):
+        malformed = True
+        error = {}
+    error_code = str(error.get("code") or "") if error else ""
+    error_message = str(error.get("message") or "") if error else ""
+    top_level_error = bool(error_code or error_message)
+    missing_metrics = sorted(
+        canonical
+        for normalized, canonical in expected_names.items()
+        if canonical not in summaries
+    )
+    missing_sample_metrics = sorted(
+        canonical
+        for canonical in expected_names.values()
+        if canonical not in summaries
+        or not summaries[canonical].get("data_present")
+        or not isinstance(summaries[canonical].get("total"), (int, float))
+    )
+    complete = not (
+        top_level_error
+        or metric_errors
+        or malformed
+        or missing_metrics
+        or missing_sample_metrics
+    )
+    return {
+        "metrics": summaries,
+        "metric_data_present": any(
+            item.get("data_present") for item in summaries.values()
+        ),
+        "complete": complete,
+        "error_code": (
+            error_code
+            or ("METRIC_ERROR_MESSAGE" if error_message else "")
+            or ("METRIC_RESULT_INCOMPLETE" if not complete else "")
+            or None
+        ),
+        "error_message": error_message or None,
+        "metric_errors": metric_errors,
+        "missing_metrics": missing_metrics,
+        "missing_sample_metrics": missing_sample_metrics,
+        "malformed": malformed,
+    }
+
+
+def _ingestion_query(
+    tables: list[str],
+    lookback_days: int,
+    source_ids: list[str],
+) -> str:
     table_list = ", ".join(tables)
+    resource_ids = []
+    subscription_ids = []
+    for source_id in source_ids:
+        normalized = str(source_id).strip().rstrip("/")
+        subscription_id = _resource_subscription_id(normalized)
+        if (
+            subscription_id
+            and normalized.lower()
+            == f"/subscriptions/{subscription_id}".lower()
+        ):
+            subscription_ids.append(subscription_id)
+        elif normalized.startswith("/"):
+            resource_ids.append(normalized)
+    clauses = []
+    if resource_ids:
+        values = ", ".join(
+            f"'{value.replace(chr(39), chr(39) * 2)}'"
+            for value in sorted(set(resource_ids), key=str.lower)
+        )
+        clauses.append(
+            f"(SourceTable !~ 'AzureActivity' and SourceResourceId in~ ({values}))"
+        )
+    if subscription_ids:
+        values = ", ".join(
+            f"'{value.replace(chr(39), chr(39) * 2)}'"
+            for value in sorted(set(subscription_ids), key=str.lower)
+        )
+        clauses.append(
+            "(SourceTable =~ 'AzureActivity' "
+            f"and SourceSubscriptionId in~ ({values}))"
+        )
+    source_filter = " or ".join(clauses) if clauses else "false"
     return f"""
 union isfuzzy=true withsource=SourceTable {table_list}
 | where TimeGenerated >= ago({lookback_days}d)
 | extend SourceResourceId = tostring(column_ifexists("_ResourceId", "")),
-         EventCategory = tostring(column_ifexists("Category", column_ifexists("CategoryValue", "")))
+         SourceSubscriptionId = tostring(column_ifexists("SubscriptionId", "")),
+         CategoryValueText = tostring(column_ifexists("CategoryValue", "")),
+         CategoryText = tostring(column_ifexists("Category", "")),
+         EventIngestionLagSeconds = datetime_diff('second', ingestion_time(), TimeGenerated)
+| extend EventCategory = iff(isnotempty(CategoryValueText), CategoryValueText, CategoryText)
+| where {source_filter}
 | summarize EventCount=count(),
             LastEvent=max(TimeGenerated),
-            LastArrival=max(ingestion_time())
-  by SourceTable, SourceResourceId, EventCategory
+            LastArrival=max(ingestion_time()),
+            MaximumEventIngestionLagSeconds=max(EventIngestionLagSeconds)
+  by SourceTable, SourceResourceId, SourceSubscriptionId, EventCategory
 | order by SourceTable asc, SourceResourceId asc
 """.strip()
 

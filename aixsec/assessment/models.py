@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 
 def utc_now() -> str:
@@ -310,7 +310,25 @@ def _report_summary(
         for severity in Severity
     }
     return {
-        "subscription_count": len(subscriptions),
+        "subscription_count": len(
+            {
+                str(
+                    item.get("subscriptionId")
+                    or item.get("subscription_id")
+                    or item.get("id")
+                    or ""
+                )
+                .strip()
+                .rstrip("/")
+                .lower()
+                for item in subscriptions
+                if (
+                    item.get("subscriptionId")
+                    or item.get("subscription_id")
+                    or item.get("id")
+                )
+            }
+        ),
         "inventory_count": len(inventory),
         "resource_group_count": len(
             {

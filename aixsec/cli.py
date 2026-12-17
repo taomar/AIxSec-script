@@ -26,6 +26,12 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="""Prerequisites
   Offline help/demo: Python 3.9 or newer only; no pip packages or Azure login.
   Live scan: Python 3.9+ and Azure CLI signed in to the intended tenant.
+          Typical live baseline: Reader (or narrower equivalent reads) on assessed
+          starting and automatically linked subscriptions.
+          Workspace evidence: Log Analytics Data Reader plus approved workspace/table/
+          export/metrics metadata reads. Broader Log Analytics Reader is optional.
+          Microsoft Graph identity evidence is separate and optional; use --skip-graph.
+          Owner, Contributor, and Global Administrator are not prerequisites.
   Azure Cloud Shell normally already includes Python and Azure CLI.
 
 Windows PowerShell setup with WinGet (then reopen the terminal)
@@ -56,7 +62,9 @@ Cloud Shell, redirected/CI/noninteractive runs, failures, and --no-open never au
         default=[],
         help=(
             "Subscription ID or display name to scan. Repeat or use comma-separated "
-            "values. Omit to scan all accessible enabled subscriptions in the active tenant."
+            "values. Omit to scan all accessible enabled subscriptions in the active tenant. "
+            "Explicit scans automatically include accessible enabled same-tenant subscriptions "
+            "reached by enabled diagnostic-log workspace routes."
         ),
     )
     parser.add_argument(
@@ -75,7 +83,10 @@ Cloud Shell, redirected/CI/noninteractive runs, failures, and --no-open never au
         "--lookback-days",
         type=int,
         default=30,
-        help="Telemetry lookback in days for Activity Log and privileged sign-ins (default: 30).",
+        help=(
+            "Telemetry and export-metric lookback in days for Activity Log, aggregate "
+            "workspace evidence, and privileged sign-ins (default: 30)."
+        ),
     )
     parser.add_argument(
         "--request-timeout",
@@ -88,6 +99,15 @@ Cloud Shell, redirected/CI/noninteractive runs, failures, and --no-open never au
         type=int,
         default=5,
         help="Retries for HTTP 429/5xx/network failures; Retry-After is honored (default: 5).",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=8,
+        help=(
+            "Concurrent live-collection workers for independent Azure reads "
+            "(default: 8; use 1 for serial collection)."
+        ),
     )
     parser.add_argument(
         "--skip-graph",
@@ -120,6 +140,11 @@ Cloud Shell, redirected/CI/noninteractive runs, failures, and --no-open never au
             "Windows PowerShell run."
         ),
     )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Suppress stderr progress checkpoints and interactive progress bars.",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -135,12 +160,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--request-timeout must be positive")
     if args.max_retries < 0:
         parser.error("--max-retries cannot be negative")
+    if args.workers <= 0:
+        parser.error("--workers must be positive")
 
     output = args.output or Path(
         "aixsec-output-"
         + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
     )
-    progress = ProgressReporter()
+    progress = ProgressReporter(enabled=not args.quiet)
     subscriptions = _split_subscriptions(args.subscription)
     if args.subscription and not subscriptions:
         parser.error(
@@ -176,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
                 lookback_days=args.lookback_days,
                 request_timeout=args.request_timeout,
                 max_retries=args.max_retries,
+                workers=args.workers,
                 include_graph=not args.skip_graph,
                 create_zip=not args.no_zip,
                 progress=progress,

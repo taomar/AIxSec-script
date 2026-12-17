@@ -5,8 +5,27 @@ def least_privilege_read(component: str) -> str:
     lowered = component.lower()
     if "graph" in lowered:
         return "The specific Microsoft Graph read scope documented for the requested check."
-    if "log analytics" in lowered or "sentinel" in lowered:
-        return "Log Analytics Reader and Microsoft.SecurityInsights read at the named workspace."
+    if "linked subscription visibility" in lowered:
+        return "Microsoft.Resources/subscriptions/read for the exact referenced destination subscription."
+    if "log analytics data export metrics" in lowered:
+        return "Microsoft.Insights/metrics/read on the named Log Analytics workspace."
+    if "log analytics data export" in lowered:
+        return "Microsoft.OperationalInsights/workspaces/dataExports/read on the named workspace."
+    if "log analytics tables" in lowered:
+        return "Microsoft.OperationalInsights/workspaces/read and workspaces/tables/read on the named workspace."
+    if (
+        "log analytics aggregate ingestion" in lowered
+        or "log analytics query" in lowered
+        or "sentinel health" in lowered
+    ):
+        return (
+            "Log Analytics Data Reader or equivalent workspaces/query/read plus "
+            "permitted table data access on the named workspace."
+        )
+    if "log analytics workspaces" in lowered:
+        return "Microsoft.OperationalInsights/workspaces/read on the named workspace."
+    if "sentinel" in lowered:
+        return "The specific Microsoft.SecurityInsights read operation at the named workspace."
     if "pim" in lowered or "rbac" in lowered or "role" in lowered:
         return "Microsoft.Authorization role/PIM read operations at the named scope."
     if "policy" in lowered:
@@ -63,7 +82,21 @@ def access_guidance(component: str, category: str) -> dict[str, str]:
             "portal_path": "Azure portal > named API Management service > APIs; service > Network",
             "safe_next_step": "Grant only Microsoft.ApiManagement/service/apis/read at the named instance, rerun, and verify gateway ingress separately from backend privacy.",
         }
-    if "sentinel" in lowered or "log analytics" in lowered or "diagnostic" in lowered:
+    if "log analytics" in lowered or "sentinel health" in lowered:
+        return {
+            "portal_path": "Azure portal > named Log Analytics workspace > Access control / Tables / Logs",
+            "safe_next_step": (
+                "Verify the exact workspace metadata, query, table-data, export-rule, "
+                "or metrics read named by the gap; Sentinel access is not required for "
+                "independent workspace checks."
+            ),
+        }
+    if "sentinel" in lowered:
+        return {
+            "portal_path": "Azure portal > named Microsoft Sentinel workspace > Access control",
+            "safe_next_step": "Verify only the named Microsoft.SecurityInsights read operation.",
+        }
+    if "diagnostic" in lowered:
         return {
             "portal_path": "Azure portal > named workspace/resource > Access control / Diagnostic settings / Logs",
             "safe_next_step": "Verify workspace/resource read access and source-specific routing without enabling sensitive payload logging.",

@@ -1,18 +1,771 @@
 import io
 import json
+import os
+import threading
+import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from aixsec import __version__
 from aixsec.collectors import LiveAzureCollector
+from aixsec.collection.azure import (
+    _parse_workspace_resource_id,
+    _summarize_export_metrics,
+)
 from aixsec.progress import ProgressReporter
 from aixsec.transport import AzureRequestError
-from aixsec.collection.transport import PagedResult
+from aixsec.collection.transport import PagedResult, TokenProvider
 
 
 class _NotFoundClient:
     def get_paginated(self, url, tenant_id):
         raise AzureRequestError("not found", status=404, code="NotFound")
+
+
+class _TokenCli:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.lock = threading.Lock()
+
+    def run_json(self, arguments):
+        with self.lock:
+            self.calls += 1
+        time.sleep(0.02)
+        return {
+            "accessToken": "synthetic-token",
+            "expires_on": time.time() + 3600,
+        }
+
+
+class _TtyStream(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class _LinkedCollector(LiveAzureCollector):
+    def __init__(self, routes, subscription_payloads):
+        super().__init__(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+            workers=4,
+        )
+        self.tenant_id = "tenant"
+        self.routes = routes
+        self.subscription_payloads = subscription_payloads
+        self.subscription_reads = []
+        self.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com",
+            )
+        )
+
+    def _collect_inventory(self, subscriptions, *, merge=False):
+        resources = []
+        dependencies = []
+        for subscription_id in subscriptions:
+            resources.append(
+                {
+                    "id": (
+                        f"/subscriptions/{subscription_id}/resourceGroups/rg/"
+                        "providers/Microsoft.CognitiveServices/accounts/ai"
+                    ),
+                    "name": "ai",
+                    "type": "Microsoft.CognitiveServices/accounts",
+                    "kind": "OpenAI",
+                    "subscriptionId": subscription_id,
+                    "resourceGroup": "rg",
+                }
+            )
+            dependencies.append(
+                {
+                    "id": (
+                        f"/subscriptions/{subscription_id}/resourceGroups/rg-monitor/"
+                        "providers/Microsoft.OperationalInsights/workspaces/security"
+                    ),
+                    "name": "security",
+                    "type": "Microsoft.OperationalInsights/workspaces",
+                    "subscriptionId": subscription_id,
+                    "resourceGroup": "rg-monitor",
+                    "properties": {"customerId": f"customer-{subscription_id}"},
+                }
+            )
+        if merge:
+            self.snapshot["resources"].extend(resources)
+            self.snapshot["dependencies"].extend(dependencies)
+        else:
+            self.snapshot["resources"] = resources
+            self.snapshot["dependencies"] = dependencies
+
+    def _collect_linked_route_diagnostics(self, subscription_ids):
+        diagnostics = self.snapshot["monitor"]["diagnostic_settings"]
+        for route in self.routes:
+            if route["source_subscription"] not in subscription_ids:
+                continue
+            source_id = (
+                f"/subscriptions/{route['source_subscription']}/resourceGroups/rg/"
+                "providers/Microsoft.CognitiveServices/accounts/ai"
+            )
+            diagnostics.setdefault(source_id, []).append(
+                {
+                    "id": f"{source_id}/providers/Microsoft.Insights/diagnosticSettings/{route['name']}",
+                    "properties": {
+                        "workspaceId": route["workspace_id"],
+                        "logs": route.get(
+                            "logs",
+                            [{"category": "Audit", "enabled": True}],
+                        ),
+                        "metrics": route.get("metrics", []),
+                    },
+                }
+            )
+
+    def _get(self, component, scope, url):
+        if component != "Linked Subscription Visibility":
+            raise AssertionError(component)
+        subscription_id = scope.rsplit("/", 1)[-1]
+        self.subscription_reads.append(subscription_id)
+        return self.subscription_payloads.get(subscription_id)
+
+
+class _SentinelCollector(LiveAzureCollector):
+    def __init__(
+        self,
+        *,
+        tables_complete=True,
+        onboarded=False,
+        sentinel_health_plan=None,
+        include_analytics=True,
+    ):
+        super().__init__(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        self.tenant_id = "tenant"
+        self.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com",
+            )
+        )
+        self.queries = []
+        self.tables_complete = tables_complete
+        self.onboarded = onboarded
+        self.sentinel_health_plan = sentinel_health_plan
+        self.include_analytics = include_analytics
+
+    def _paged(self, component, scope, url, **kwargs):
+        if component == "Microsoft Sentinel Onboarding":
+            return PagedResult(
+                items=[{"name": "default"}] if self.onboarded else [],
+                pages=1,
+                complete=True,
+            )
+        if component == "Log Analytics Tables":
+            items = [
+                {
+                    "name": "AuditLogs",
+                    "properties": {
+                        "plan": "Basic",
+                        "retentionInDays": 30,
+                        "totalRetentionInDays": 90,
+                    },
+                },
+                {
+                    "name": "AmlOnlineEndpointTrafficLog",
+                    "properties": {
+                        "plan": "Auxiliary",
+                        "retentionInDays": 30,
+                        "totalRetentionInDays": 90,
+                    },
+                },
+            ]
+            if self.include_analytics:
+                items.insert(
+                    0,
+                    {
+                        "name": "AzureDiagnostics",
+                        "properties": {
+                            "plan": "Analytics",
+                            "retentionInDays": 30,
+                            "totalRetentionInDays": 30,
+                        },
+                    },
+                )
+            if self.sentinel_health_plan:
+                items.append(
+                    {
+                        "name": "SentinelHealth",
+                        "properties": {
+                            "plan": self.sentinel_health_plan,
+                            "retentionInDays": 30,
+                            "totalRetentionInDays": 30,
+                        },
+                    }
+                )
+            return PagedResult(
+                items=items,
+                pages=1,
+                complete=self.tables_complete,
+            )
+        if component == "Log Analytics Data Exports":
+            return PagedResult(
+                items=[
+                    {
+                        "id": f"{scope}/dataExports/export-one",
+                        "name": "export-one",
+                        "type": "Microsoft.OperationalInsights/workspaces/dataExports",
+                        "properties": {
+                            "enable": True,
+                            "tableNames": ["AzureDiagnostics", "AuditLogs"],
+                            "destination": {
+                                "type": "StorageAccount",
+                                "resourceId": (
+                                    "/subscriptions/11111111-1111-1111-1111-111111111111/"
+                                    "resourceGroups/rg/providers/Microsoft.Storage/"
+                                    "storageAccounts/archive"
+                                ),
+                            },
+                        },
+                    }
+                ],
+                pages=1,
+                complete=True,
+            )
+        if component in {
+            "Microsoft Sentinel Data Connectors",
+            "Microsoft Sentinel Analytics Rules",
+        }:
+            return PagedResult(items=[], pages=1, complete=True)
+        raise AssertionError(component)
+
+    def _get(self, component, scope, url):
+        if component == "Log Analytics Data Export Metrics":
+            return {
+                "value": [
+                    {
+                        "name": {"value": "RecordsExported"},
+                        "timeseries": [
+                            {
+                                "data": [
+                                    {
+                                        "timeStamp": "2026-12-17T00:00:00Z",
+                                        "total": 12,
+                                    }
+                                ]
+                            }
+                        ],
+                    },
+                    {
+                        "name": {"value": "ExportFailed"},
+                        "timeseries": [
+                            {
+                                "data": [
+                                    {
+                                        "timeStamp": "2026-12-17T00:00:00Z",
+                                        "total": 0,
+                                    }
+                                ]
+                            }
+                        ],
+                    },
+                ]
+            }
+        raise AssertionError(component)
+
+    def _log_query(self, component, workspace_id, customer_id, query):
+        self.queries.append((component, query))
+        return []
+
+
+class _CostCollector(LiveAzureCollector):
+    def __init__(self, stream, *, deny_categories):
+        super().__init__(
+            progress=ProgressReporter(stream=stream),
+            include_graph=False,
+            workers=4,
+        )
+        self.tenant_id = "tenant"
+        self.deny_categories = deny_categories
+        self.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com",
+            )
+        )
+
+    def _paged(self, component, scope, url, **kwargs):
+        if (
+            component == "Diagnostic Settings Categories"
+            and self.deny_categories
+        ):
+            return None
+        return PagedResult(items=[], pages=1, complete=True)
+
+
+class _ConcurrentPathCollector(LiveAzureCollector):
+    def __init__(self, workers):
+        super().__init__(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+            workers=workers,
+        )
+        self.tenant_id = "tenant"
+        self.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com",
+            )
+        )
+        self._active_lock = threading.Lock()
+        self.active = 0
+        self.maximum_active = 0
+
+    def _paged(self, component, scope, url, **kwargs):
+        with self._active_lock:
+            self.active += 1
+            self.maximum_active = max(self.maximum_active, self.active)
+        try:
+            time.sleep(0.002 * (1 + sum(ord(char) for char in component) % 3))
+            collected_at = "2026-12-17T00:00:00Z"
+            source_url = (
+                "https://management.azure.com/synthetic?"
+                f"component={component.replace(' ', '+')}"
+            )
+            if (
+                component == "Cost Management Alerts"
+                and scope.endswith("33333333-3333-3333-3333-333333333333")
+            ):
+                self._source(
+                    component,
+                    scope,
+                    "GET",
+                    source_url,
+                    collected_at,
+                    complete=False,
+                    error="Synthetic denial",
+                )
+                self._gap(
+                    component,
+                    scope,
+                    "Synthetic denial",
+                    "AuthorizationFailed",
+                    http_status=403,
+                )
+                return None
+            if (
+                component == "Scheduled Query Rules"
+                and scope.endswith("22222222-2222-2222-2222-222222222222")
+            ):
+                result = PagedResult(
+                    items=[{"id": f"{scope}/partial-rule"}],
+                    pages=2,
+                    complete=False,
+                    error="Synthetic page two denial",
+                    error_code="AuthorizationFailed",
+                    error_status=403,
+                )
+                self._source(
+                    component,
+                    scope,
+                    "GET",
+                    source_url,
+                    collected_at,
+                    complete=False,
+                    item_count=1,
+                    page_count=2,
+                    error=result.error,
+                )
+                self._gap(
+                    component,
+                    scope,
+                    result.error,
+                    result.error_code,
+                    http_status=403,
+                )
+                return result
+            pages = 2 if component == "Cost Budgets" else 1
+            items = [
+                {"id": f"{scope}/{component.replace(' ', '-').lower()}-{index}"}
+                for index in range(pages)
+            ]
+            result = PagedResult(
+                items=items,
+                pages=pages,
+                complete=True,
+            )
+            self._source(
+                component,
+                scope,
+                "GET",
+                source_url,
+                collected_at,
+                complete=True,
+                item_count=len(items),
+                page_count=pages,
+            )
+            return result
+        finally:
+            with self._active_lock:
+                self.active -= 1
+
+
+class ConcurrencyTests(unittest.TestCase):
+    def _collector(self, workers: int, stream=None) -> LiveAzureCollector:
+        return LiveAzureCollector(
+            progress=ProgressReporter(stream=stream or io.StringIO()),
+            workers=workers,
+        )
+
+    def _cost_collector(self, *, cached_categories: bool, deny_categories: bool):
+        stream = io.StringIO()
+        collector = _CostCollector(
+            stream,
+            deny_categories=deny_categories,
+        )
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        resource_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/ai"
+        )
+        subscription = {
+            "subscriptionId": subscription_id,
+            "displayName": "Synthetic",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[subscription],
+            selectors=[subscription_id],
+            cli_candidates=[subscription],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": resource_id,
+                "name": "ai",
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "OpenAI",
+                "subscriptionId": subscription_id,
+            }
+        ]
+        collector.snapshot["monitor"]["diagnostic_settings"][
+            resource_id
+        ] = []
+        if cached_categories:
+            collector.snapshot["monitor"]["diagnostic_categories"][
+                resource_id
+            ] = []
+        return collector, stream, resource_id
+
+    def _run_real_collector_paths(self, workers: int):
+        subscriptions = [
+            {
+                "subscriptionId": f"{index}{index}{index}{index}{index}{index}{index}{index}-{index}{index}{index}{index}-{index}{index}{index}{index}-{index}{index}{index}{index}-{index}{index}{index}{index}{index}{index}{index}{index}{index}{index}{index}{index}",
+                "displayName": f"Synthetic {index}",
+                "state": "Enabled",
+                "tenantId": "tenant",
+            }
+            for index in (1, 2, 3)
+        ]
+        collector = _ConcurrentPathCollector(workers)
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=subscriptions,
+            selectors=[],
+            cli_candidates=subscriptions,
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": (
+                    f"/subscriptions/{subscription['subscriptionId']}/"
+                    f"resourceGroups/rg/providers/Microsoft.CognitiveServices/"
+                    f"accounts/ai-{index}"
+                ),
+                "name": f"ai-{index}",
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "OpenAI",
+                "subscriptionId": subscription["subscriptionId"],
+            }
+            for index, subscription in enumerate(
+                subscriptions * 2,
+                start=1,
+            )
+        ]
+        started = time.perf_counter()
+        collector._collect_cost_monitor_defender()
+        elapsed = time.perf_counter() - started
+        collector._finalize_snapshot_order()
+        evidence = {
+            "cost": collector.snapshot["cost"],
+            "monitor": collector.snapshot["monitor"],
+            "defender": collector.snapshot["defender"],
+            "sources": [
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key != "collected_at"
+                }
+                for item in collector.snapshot["sources"]
+            ],
+            "coverage_gaps": [
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key != "collected_at"
+                }
+                for item in collector.snapshot["coverage_gaps"]
+            ],
+        }
+        return evidence, collector.maximum_active, elapsed
+
+    def test_parallel_collection_overlaps_and_preserves_input_order(self) -> None:
+        items = list(range(12))
+
+        def run(workers: int):
+            collector = self._collector(workers)
+            lock = threading.Lock()
+            active = 0
+            maximum = 0
+
+            def delayed(value: int) -> int:
+                nonlocal active, maximum
+                with lock:
+                    active += 1
+                    maximum = max(maximum, active)
+                try:
+                    time.sleep(0.025)
+                    return value * value
+                finally:
+                    with lock:
+                        active -= 1
+
+            started = time.perf_counter()
+            result = collector._parallel_map("synthetic reads", items, delayed)
+            return result, maximum, time.perf_counter() - started
+
+        serial, serial_active, serial_elapsed = run(1)
+        parallel, parallel_active, parallel_elapsed = run(4)
+        self.assertEqual(serial, parallel)
+        self.assertEqual([item * item for item in items], parallel)
+        self.assertEqual(1, serial_active)
+        self.assertGreaterEqual(parallel_active, 2)
+        self.assertLess(parallel_elapsed, serial_elapsed * 0.75)
+
+    def test_rate_constrained_batch_remains_bounded_and_complete(self) -> None:
+        collector = self._collector(16)
+        limiter = threading.Semaphore(4)
+        lock = threading.Lock()
+        active = 0
+        maximum = 0
+
+        def constrained(value: int) -> tuple[int, str]:
+            nonlocal active, maximum
+            with limiter:
+                with lock:
+                    active += 1
+                    maximum = max(maximum, active)
+                try:
+                    time.sleep(0.015)
+                    state = (
+                        "denied"
+                        if value == 3
+                        else "partial"
+                        if value == 7
+                        else "complete"
+                    )
+                    return value, state
+                finally:
+                    with lock:
+                        active -= 1
+
+        result = collector._parallel_map(
+            "rate constrained reads",
+            range(20),
+            constrained,
+            succeeded=lambda item: item[1] == "complete",
+        )
+        self.assertEqual(list(range(20)), [item[0] for item in result])
+        self.assertEqual(4, maximum)
+        self.assertEqual("denied", result[3][1])
+        self.assertEqual("partial", result[7][1])
+
+    def test_serial_and_concurrent_mixed_outcomes_are_equivalent(self) -> None:
+        items = list(range(16))
+
+        def collect(value: int) -> dict[str, object]:
+            time.sleep(0.002 * (value % 3))
+            state = {
+                2: "denied",
+                5: "partial",
+                9: "throttled-then-complete",
+            }.get(value, "complete")
+            return {"id": value, "state": state, "items": [value, value + 1]}
+
+        serial = self._collector(1)._parallel_map(
+            "mixed",
+            items,
+            collect,
+            succeeded=lambda item: item["state"]
+            in {"complete", "throttled-then-complete"},
+        )
+        concurrent = self._collector(8)._parallel_map(
+            "mixed",
+            items,
+            collect,
+            succeeded=lambda item: item["state"]
+            in {"complete", "throttled-then-complete"},
+        )
+        self.assertEqual(serial, concurrent)
+
+    def test_real_collector_paths_are_equivalent_across_worker_counts(self):
+        serial, serial_active, _ = self._run_real_collector_paths(1)
+        self.assertEqual(1, serial_active)
+        for workers in (4, 8, 16):
+            with self.subTest(workers=workers):
+                concurrent, maximum_active, _ = (
+                    self._run_real_collector_paths(workers)
+                )
+                self.assertEqual(serial, concurrent)
+                self.assertGreater(maximum_active, 1)
+        error_codes = {
+            gap["error_code"] for gap in serial["coverage_gaps"]
+        }
+        self.assertIn("AuthorizationFailed", error_codes)
+        self.assertTrue(
+            any(
+                source["page_count"] == 2
+                for source in serial["sources"]
+            )
+        )
+
+    def test_token_refresh_is_shared_across_worker_threads(self) -> None:
+        cli = _TokenCli()
+        provider = TokenProvider(cli)
+        tokens: list[str] = []
+        lock = threading.Lock()
+
+        def read_token() -> None:
+            token = provider.get_token(
+                "https://management.azure.com",
+                "tenant",
+            )
+            with lock:
+                tokens.append(token)
+
+        threads = [threading.Thread(target=read_token) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(["synthetic-token"] * 8, tokens)
+        self.assertEqual(1, cli.calls)
+
+    def test_redirected_progress_counts_completions_and_failures(self) -> None:
+        stream = io.StringIO()
+        collector = self._collector(4, stream)
+        collector._parallel_map(
+            "batch",
+            [True, False, True],
+            lambda value: value,
+            succeeded=bool,
+        )
+        output = stream.getvalue()
+        self.assertIn("3/3 completed", output)
+        self.assertIn("2 succeeded, 1 failed/partial", output)
+        self.assertIn("finished at 3/3", output)
+
+    def test_quiet_progress_emits_nothing(self) -> None:
+        stream = io.StringIO()
+        progress = ProgressReporter(stream=stream, enabled=False)
+        progress.emit("hidden")
+        progress.start_batch("hidden batch", 2)
+        progress.advance_batch(succeeded=False)
+        progress.finish_batch(aborted=True)
+        self.assertEqual("", stream.getvalue())
+
+    def test_tty_progress_preserves_counts_at_normal_and_narrow_widths(self):
+        for width in (80, 30, 18):
+            with self.subTest(width=width):
+                stream = _TtyStream()
+                progress = ProgressReporter(stream=stream)
+                with patch(
+                    "aixsec.progress.shutil.get_terminal_size",
+                    return_value=os.terminal_size((width, 24)),
+                ):
+                    progress.start_batch("diagnostic reads", 12)
+                    progress.advance_batch(succeeded=False)
+                rendered = stream.getvalue().split("\r")[-1]
+                self.assertEqual(width - 1, len(rendered))
+                self.assertIn("1/12", rendered)
+                self.assertTrue(
+                    "fail=1" in rendered or "f=1" in rendered
+                )
+
+    def test_tty_progress_clears_stale_digits_and_marks_abort(self):
+        stream = _TtyStream()
+        progress = ProgressReporter(stream=stream)
+        with patch(
+            "aixsec.progress.shutil.get_terminal_size",
+            return_value=os.terminal_size((40, 24)),
+        ):
+            progress.start_batch("large", 100)
+            for _ in range(10):
+                progress.advance_batch(succeeded=True)
+            progress.start_batch("small", 2)
+            latest = stream.getvalue().split("\r")[-1]
+            self.assertIn("0/2", latest)
+            self.assertNotIn("10/100", latest)
+            progress.advance_batch(succeeded=True)
+            progress.finish_batch(aborted=True)
+        self.assertIn("aborted at 1/2", stream.getvalue())
+
+        completed_stream = _TtyStream()
+        completed = ProgressReporter(stream=completed_stream)
+        with patch(
+            "aixsec.progress.shutil.get_terminal_size",
+            return_value=os.terminal_size((40, 24)),
+        ):
+            completed.start_batch("complete", 1)
+            completed.advance_batch(succeeded=True)
+            completed.finish_batch()
+        self.assertNotIn("aborted", completed_stream.getvalue())
+        self.assertIn("1/1", completed_stream.getvalue())
+
+    def test_diagnostic_progress_distinguishes_cached_and_failed_reads(self):
+        denied, denied_stream, resource_id = self._cost_collector(
+            cached_categories=False,
+            deny_categories=True,
+        )
+        denied._collect_cost_monitor_defender()
+        denied_output = denied_stream.getvalue()
+        self.assertIn(
+            "AI and dependency diagnostic reads: starting 1 item(s)",
+            denied_output,
+        )
+        self.assertIn(
+            "0 succeeded, 1 failed/partial",
+            denied_output,
+        )
+        self.assertEqual(
+            [],
+            denied.snapshot["monitor"]["diagnostic_settings"][resource_id],
+        )
+        self.assertIsNone(
+            denied.snapshot["monitor"]["diagnostic_categories"][resource_id]
+        )
+
+        cached, cached_stream, _ = self._cost_collector(
+            cached_categories=True,
+            deny_categories=False,
+        )
+        cached._collect_cost_monitor_defender()
+        self.assertNotIn(
+            "AI and dependency diagnostic reads:",
+            cached_stream.getvalue(),
+        )
 
 
 class CollectorScopeTests(unittest.TestCase):
@@ -22,6 +775,544 @@ class CollectorScopeTests(unittest.TestCase):
             include_graph=False,
         )
         self.collector.tenant_id = "tenant"
+
+    def _linked_snapshot(self, collector, initial_subscription):
+        collector.explicit_subscription_scope = True
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[initial_subscription],
+            selectors=[initial_subscription["subscriptionId"]],
+            cli_candidates=[initial_subscription],
+        )
+        return collector._expand_linked_subscriptions([initial_subscription])
+
+    def _prepared_sentinel_collector(self, **kwargs):
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        source_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/ai"
+        )
+        workspace_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/security"
+        )
+        collector = _SentinelCollector(**kwargs)
+        subscription = {
+            "subscriptionId": subscription_id,
+            "displayName": "Synthetic",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[subscription],
+            selectors=[subscription_id],
+            cli_candidates=[subscription],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": source_id,
+                "name": "ai",
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "OpenAI",
+                "subscriptionId": subscription_id,
+            }
+        ]
+        collector.snapshot["dependencies"] = [
+            {
+                "id": workspace_id,
+                "name": "security",
+                "type": "Microsoft.OperationalInsights/workspaces",
+                "subscriptionId": subscription_id,
+                "properties": {"customerId": "customer"},
+            }
+        ]
+        collector.snapshot["monitor"]["diagnostic_settings"][source_id] = [
+            {
+                "id": f"{source_id}/providers/Microsoft.Insights/diagnosticSettings/logs",
+                "properties": {
+                    "workspaceId": workspace_id,
+                    "logs": [{"category": "Audit", "enabled": True}],
+                },
+            }
+        ]
+        collector.selected_subscription_ids = {subscription_id}
+        return collector, workspace_id
+
+    def test_workspace_resource_id_parser_rejects_non_uuid_and_url_suffixes(self):
+        valid = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws"
+        )
+        self.assertIsNotNone(_parse_workspace_resource_id(valid))
+        self.assertIsNone(
+            _parse_workspace_resource_id(
+                valid.replace(
+                    "11111111-1111-1111-1111-111111111111",
+                    "11111111-1111-1111-1111-not-a-valid-uuid",
+                )
+            )
+        )
+        self.assertIsNone(_parse_workspace_resource_id(valid + "?api-version=1"))
+        self.assertIsNone(_parse_workspace_resource_id(valid + "#fragment"))
+        self.assertIsNone(_parse_workspace_resource_id(valid + "?"))
+        self.assertIsNone(_parse_workspace_resource_id(valid + "#"))
+        self.assertIsNone(_parse_workspace_resource_id("//[invalid-authority"))
+        self.assertIsNone(
+            _parse_workspace_resource_id(
+                "https://management.azure.com" + valid
+            )
+        )
+
+    def test_export_metric_summary_keeps_missing_data_distinct_from_zero(self):
+        summary = _summarize_export_metrics(
+            {
+                "value": [
+                    {
+                        "name": {"value": "RecordsExported"},
+                        "timeseries": [{"data": []}],
+                    },
+                    {
+                        "name": {"value": "ExportFailed"},
+                        "timeseries": [
+                            {
+                                "data": [
+                                    {
+                                        "timeStamp": "2026-12-17T00:00:00Z",
+                                        "total": 0,
+                                    }
+                                ]
+                            }
+                        ],
+                    },
+                ]
+            }
+        )
+        self.assertIsNone(summary["metrics"]["RecordsExported"]["total"])
+        self.assertFalse(summary["metrics"]["RecordsExported"]["data_present"])
+        self.assertEqual(0, summary["metrics"]["ExportFailed"]["total"])
+        self.assertTrue(summary["metrics"]["ExportFailed"]["data_present"])
+        self.assertFalse(summary["complete"])
+        self.assertEqual(["BytesExported"], summary["missing_metrics"])
+        partial = _summarize_export_metrics(
+            {
+                "value": [],
+                "error": {"code": "PartialError", "message": "partial"},
+            }
+        )
+        self.assertFalse(partial["complete"])
+        self.assertEqual("PartialError", partial["error_code"])
+        metric_error = _summarize_export_metrics(
+            {
+                "value": [
+                    {
+                        "name": {"value": "RecordsExported"},
+                        "errorCode": "Success",
+                        "timeseries": [{"data": [{"total": 10}]}],
+                    },
+                    {
+                        "name": {"value": "BytesExported"},
+                        "errorCode": "SamplingTypeNotFound",
+                        "errorMessage": "Synthetic metric error",
+                        "timeseries": [],
+                    },
+                    {
+                        "name": {"value": "ExportFailed"},
+                        "errorCode": "Success",
+                        "timeseries": [{"data": [{"total": 0}]}],
+                    },
+                ]
+            }
+        )
+        self.assertFalse(metric_error["complete"])
+        self.assertEqual(
+            "SamplingTypeNotFound",
+            metric_error["metric_errors"][0]["error_code"],
+        )
+        message_only_error = _summarize_export_metrics(
+            {
+                "value": [
+                    {
+                        "name": {"value": "RecordsExported"},
+                        "timeseries": [{"data": [{"total": 10}]}],
+                    },
+                    {
+                        "name": {"value": "BytesExported"},
+                        "errorMessage": "Synthetic metric error",
+                        "timeseries": [],
+                    },
+                    {
+                        "name": {"value": "ExportFailed"},
+                        "timeseries": [{"data": [{"total": 0}]}],
+                    },
+                ]
+            }
+        )
+        self.assertFalse(message_only_error["complete"])
+        self.assertEqual(
+            "METRIC_ERROR_MESSAGE",
+            message_only_error["metric_errors"][0]["error_code"],
+        )
+        invalid_shape = _summarize_export_metrics(["not-an-object"])
+        self.assertFalse(invalid_shape["complete"])
+        self.assertEqual(
+            "INVALID_METRIC_RESPONSE_SHAPE",
+            invalid_shape["error_code"],
+        )
+        complete = _summarize_export_metrics(
+            {
+                "value": [
+                    {
+                        "name": {"value": name},
+                        "errorCode": "Success",
+                        "timeseries": [{"data": [{"total": total}]}],
+                    }
+                    for name, total in (
+                        ("RecordsExported", 10),
+                        ("BytesExported", 100),
+                        ("ExportFailed", 0),
+                    )
+                ]
+            }
+        )
+        self.assertTrue(complete["complete"])
+        invalid_totals = _summarize_export_metrics(
+            {
+                "value": [
+                    {
+                        "name": {"value": name},
+                        "timeseries": [{"data": [{"total": total}]}],
+                    }
+                    for name, total in (
+                        ("RecordsExported", True),
+                        ("BytesExported", float("nan")),
+                        ("ExportFailed", float("inf")),
+                    )
+                ]
+            }
+        )
+        self.assertFalse(invalid_totals["complete"])
+        self.assertEqual(
+            [
+                "BytesExported",
+                "ExportFailed",
+                "RecordsExported",
+            ],
+            invalid_totals["missing_sample_metrics"],
+        )
+
+    def test_sentinel_collection_uses_normal_queries_only_for_analytics_tables(self):
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        source_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/ai"
+        )
+        workspace_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/security"
+        )
+        collector = _SentinelCollector()
+        subscription = {
+            "subscriptionId": subscription_id,
+            "displayName": "Synthetic",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[subscription],
+            selectors=[subscription_id],
+            cli_candidates=[subscription],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": source_id,
+                "name": "ai",
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "OpenAI",
+                "subscriptionId": subscription_id,
+            }
+        ]
+        collector.snapshot["dependencies"] = [
+            {
+                "id": workspace_id,
+                "name": "security",
+                "type": "Microsoft.OperationalInsights/workspaces",
+                "subscriptionId": subscription_id,
+                "properties": {"customerId": "customer"},
+            }
+        ]
+        collector.snapshot["monitor"]["diagnostic_settings"][source_id] = [
+            {
+                "id": f"{source_id}/providers/Microsoft.Insights/diagnosticSettings/logs",
+                "properties": {
+                    "workspaceId": workspace_id,
+                    "logs": [{"category": "Audit", "enabled": True}],
+                },
+            }
+        ]
+        collector.selected_subscription_ids = {subscription_id}
+        collector._collect_sentinel()
+
+        self.assertEqual(1, len(collector.queries))
+        query = collector.queries[0][1]
+        self.assertIn("AzureDiagnostics", query)
+        self.assertNotIn("AuditLogs", query)
+        self.assertNotIn("AmlOnlineEndpointTrafficLog", query)
+        self.assertNotIn("/search", query)
+        skipped = collector.snapshot["sentinel"]["ingestion_skipped_tables"][
+            workspace_id
+        ]
+        self.assertEqual(
+            {"AuditLogs", "AmlOnlineEndpointTrafficLog"},
+            {item["name"] for item in skipped},
+        )
+        metrics = collector.snapshot["sentinel"]["export_metrics"][workspace_id]
+        rule_metrics = next(iter(metrics.values()))
+        self.assertEqual(
+            12,
+            rule_metrics["metrics"]["RecordsExported"]["total"],
+        )
+
+    def test_partial_table_inventory_suppresses_workspace_queries(self):
+        collector, workspace_id = self._prepared_sentinel_collector(
+            tables_complete=False,
+        )
+        collector._collect_sentinel()
+        self.assertEqual([], collector.queries)
+        self.assertIsNone(
+            collector.snapshot["sentinel"]["ingestion"][workspace_id]
+        )
+        self.assertTrue(
+            any(
+                gap["error_code"] == "TABLE_INVENTORY_INCOMPLETE"
+                for gap in collector.snapshot["coverage_gaps"]
+            )
+        )
+
+    def test_auxiliary_sentinel_health_does_not_trigger_billed_search(self):
+        collector, workspace_id = self._prepared_sentinel_collector(
+            onboarded=True,
+            sentinel_health_plan="Auxiliary",
+        )
+        collector._collect_sentinel()
+        self.assertEqual(1, len(collector.queries))
+        self.assertEqual(
+            "Log Analytics Aggregate Ingestion",
+            collector.queries[0][0],
+        )
+        self.assertIsNone(collector.snapshot["sentinel"]["health"][workspace_id])
+        self.assertTrue(
+            any(
+                gap["component"] == "Microsoft Sentinel Health"
+                and gap["error_code"] == "SENTINEL_HEALTH_UNAVAILABLE"
+                for gap in collector.snapshot["coverage_gaps"]
+            )
+        )
+
+    def test_no_eligible_analytics_table_is_not_a_measured_empty_query(self):
+        collector, workspace_id = self._prepared_sentinel_collector(
+            include_analytics=False,
+        )
+        collector._collect_sentinel()
+        self.assertEqual([], collector.queries)
+        self.assertIsNone(
+            collector.snapshot["sentinel"]["ingestion"][workspace_id]
+        )
+        self.assertTrue(
+            any(
+                gap["error_code"] == "NO_ELIGIBLE_ANALYTICS_TABLES"
+                for gap in collector.snapshot["coverage_gaps"]
+            )
+        )
+
+    def test_explicit_scope_expands_linked_subscriptions_to_fixed_point(self):
+        one = "11111111-1111-1111-1111-111111111111"
+        two = "22222222-2222-2222-2222-222222222222"
+        three = "33333333-3333-3333-3333-333333333333"
+        workspace = lambda subscription_id: (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-monitor/"
+            "providers/Microsoft.OperationalInsights/workspaces/security"
+        )
+        collector = _LinkedCollector(
+            [
+                {
+                    "name": "one-to-two",
+                    "source_subscription": one,
+                    "workspace_id": workspace(two),
+                },
+                {
+                    "name": "one-to-two-shared",
+                    "source_subscription": one,
+                    "workspace_id": (
+                        f"/subscriptions/{two}/resourceGroups/rg-monitor/"
+                        "providers/Microsoft.OperationalInsights/workspaces/shared"
+                    ),
+                },
+                {
+                    "name": "two-to-three",
+                    "source_subscription": two,
+                    "workspace_id": workspace(three),
+                },
+                {
+                    "name": "three-to-one",
+                    "source_subscription": three,
+                    "workspace_id": workspace(one),
+                },
+            ],
+            {
+                two: {
+                    "subscriptionId": two,
+                    "displayName": "Linked Two",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                },
+                three: {
+                    "subscriptionId": three,
+                    "displayName": "Linked Three",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                },
+            },
+        )
+        initial = {
+            "subscriptionId": one,
+            "displayName": "Requested One",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        included = self._linked_snapshot(collector, initial)
+        self.assertEqual({one, two, three}, {item["subscriptionId"] for item in included})
+        self.assertEqual([two, three], collector.subscription_reads)
+        self.assertEqual(
+            {two, three},
+            set(
+                collector.snapshot["metadata"]["scope"][
+                    "automatically_included_subscription_ids"
+                ]
+            ),
+        )
+        self.assertTrue(
+            all(
+                decision["status"] == "INCLUDED"
+                for decision in collector.snapshot[
+                    "linked_workspace_decisions"
+                ].values()
+            )
+        )
+
+    def test_linked_scope_excludes_unreadable_foreign_disabled_and_unrelated(self):
+        one = "11111111-1111-1111-1111-111111111111"
+        destinations = {
+            "unreadable": "22222222-2222-2222-2222-222222222222",
+            "foreign": "33333333-3333-3333-3333-333333333333",
+            "disabled": "44444444-4444-4444-4444-444444444444",
+        }
+        routes = [
+            {
+                "name": name,
+                "source_subscription": one,
+                "workspace_id": (
+                    f"/subscriptions/{subscription_id}/resourceGroups/rg-monitor/"
+                    "providers/Microsoft.OperationalInsights/workspaces/security"
+                ),
+            }
+            for name, subscription_id in destinations.items()
+        ]
+        collector = _LinkedCollector(
+            routes,
+            {
+                destinations["foreign"]: {
+                    "subscriptionId": destinations["foreign"],
+                    "displayName": "Foreign",
+                    "state": "Enabled",
+                    "tenantId": "other-tenant",
+                },
+                destinations["disabled"]: {
+                    "subscriptionId": destinations["disabled"],
+                    "displayName": "Disabled",
+                    "state": "Disabled",
+                    "tenantId": "tenant",
+                },
+                "55555555-5555-5555-5555-555555555555": {
+                    "subscriptionId": "55555555-5555-5555-5555-555555555555",
+                    "displayName": "Unrelated",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                },
+            },
+        )
+        initial = {
+            "subscriptionId": one,
+            "displayName": "Requested",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        included = self._linked_snapshot(collector, initial)
+        self.assertEqual([one], [item["subscriptionId"] for item in included])
+        statuses = {
+            decision["status"]
+            for decision in collector.snapshot["linked_workspace_decisions"].values()
+        }
+        self.assertEqual({"UNREADABLE", "FOREIGN_TENANT", "DISABLED"}, statuses)
+        self.assertNotIn(
+            "55555555-5555-5555-5555-555555555555",
+            collector.subscription_reads,
+        )
+
+    def test_disabled_logs_and_metrics_only_do_not_expand_scope(self):
+        one = "11111111-1111-1111-1111-111111111111"
+        two = "22222222-2222-2222-2222-222222222222"
+        workspace = (
+            f"/subscriptions/{two}/resourceGroups/rg-monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/security"
+        )
+        collector = _LinkedCollector(
+            [
+                {
+                    "name": "disabled",
+                    "source_subscription": one,
+                    "workspace_id": workspace,
+                    "logs": [{"category": "Audit", "enabled": False}],
+                },
+                {
+                    "name": "metrics-only",
+                    "source_subscription": one,
+                    "workspace_id": workspace,
+                    "logs": [],
+                    "metrics": [{"category": "AllMetrics", "enabled": True}],
+                },
+                {
+                    "name": "string-false",
+                    "source_subscription": one,
+                    "workspace_id": workspace,
+                    "logs": [{"category": "Audit", "enabled": "false"}],
+                },
+            ],
+            {
+                two: {
+                    "subscriptionId": two,
+                    "displayName": "Should Not Be Read",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            },
+        )
+        initial = {
+            "subscriptionId": one,
+            "displayName": "Requested",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        included = self._linked_snapshot(collector, initial)
+        self.assertEqual([one], [item["subscriptionId"] for item in included])
+        self.assertEqual([], collector.subscription_reads)
 
     def test_explicit_selection_keeps_accessible_and_reports_missing(self) -> None:
         candidates = [

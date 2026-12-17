@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -186,32 +187,38 @@ class TokenProvider:
     def __init__(self, cli: AzCli) -> None:
         self._cli = cli
         self._cache: dict[tuple[str, str], _CachedToken] = {}
+        self._lock = threading.RLock()
 
     def clear(self, resource: str, tenant_id: str) -> None:
-        self._cache.pop((resource, tenant_id), None)
+        with self._lock:
+            self._cache.pop((resource, tenant_id), None)
 
     def get_token(self, resource: str, tenant_id: str) -> str:
-        key = (resource, tenant_id)
-        cached = self._cache.get(key)
-        if cached and cached.expires_epoch - time.time() > 300:
-            return cached.token
+        with self._lock:
+            key = (resource, tenant_id)
+            cached = self._cache.get(key)
+            if cached and cached.expires_epoch - time.time() > 300:
+                return cached.token
 
-        payload = self._cli.run_json(
-            [
-                "account",
-                "get-access-token",
-                "--resource",
-                resource,
-                "--tenant",
-                tenant_id,
-            ]
-        )
-        token = payload.get("accessToken")
-        if not token:
-            raise AzureCliError("Azure CLI did not return an access token")
-        expires_epoch = _parse_expiry(payload)
-        self._cache[key] = _CachedToken(token=token, expires_epoch=expires_epoch)
-        return token
+            payload = self._cli.run_json(
+                [
+                    "account",
+                    "get-access-token",
+                    "--resource",
+                    resource,
+                    "--tenant",
+                    tenant_id,
+                ]
+            )
+            token = payload.get("accessToken")
+            if not token:
+                raise AzureCliError("Azure CLI did not return an access token")
+            expires_epoch = _parse_expiry(payload)
+            self._cache[key] = _CachedToken(
+                token=token,
+                expires_epoch=expires_epoch,
+            )
+            return token
 
 
 def _parse_expiry(payload: dict[str, Any]) -> float:
@@ -247,6 +254,14 @@ class PagedResult:
     error: str | None = None
     error_code: str | None = None
     error_status: int | None = None
+
+
+@dataclass
+class LogAnalyticsQueryResult:
+    rows: list[dict[str, Any]]
+    partial: bool = False
+    error_code: str | None = None
+    error_message: str | None = None
 
 
 class AzureHttpClient:
@@ -526,7 +541,7 @@ class AzureHttpClient:
         workspace_customer_id: str,
         tenant_id: str,
         query: str,
-    ) -> list[dict[str, Any]]:
+    ) -> LogAnalyticsQueryResult:
         if not self.profile.log_analytics_endpoint:
             raise AzureRequestError(
                 f"Log Analytics endpoint is unavailable for cloud {self.profile.name}",
@@ -548,26 +563,74 @@ class AzureHttpClient:
                 "Log Analytics response was not a JSON object",
                 code="INVALID_RESPONSE_SHAPE",
             )
-        tables = payload.get("tables", [])
+        error = payload.get("error", {}) or {}
+        if error and not isinstance(error, dict):
+            raise AzureRequestError(
+                "Log Analytics error envelope was not a JSON object",
+                status=200,
+                code="INVALID_RESPONSE_SHAPE",
+            )
+        error_code = str(error.get("code") or "") if error else ""
+        error_message = str(error.get("message") or "") if error else ""
+        partial = error_code.lower() == "partialerror"
+        if error and not partial:
+            raise AzureRequestError(
+                error_message or "Log Analytics returned an error envelope",
+                status=200,
+                code=error_code or "LOG_ANALYTICS_ERROR_ENVELOPE",
+            )
+
+        tables = payload.get("tables")
         if not isinstance(tables, list) or not tables:
-            return []
+            raise AzureRequestError(
+                "Log Analytics response did not contain a result table",
+                code="INVALID_RESPONSE_SHAPE",
+            )
         table = tables[0]
-        columns = [
-            str(item.get("name"))
-            for item in table.get("columns", [])
-            if isinstance(item, dict)
-        ]
-        rows = table.get("rows", [])
-        if not isinstance(rows, list):
+        if not isinstance(table, dict):
+            raise AzureRequestError(
+                "Log Analytics result table was not a JSON object",
+                code="INVALID_RESPONSE_SHAPE",
+            )
+        raw_columns = table.get("columns")
+        if not isinstance(raw_columns, list) or not raw_columns:
+            raise AzureRequestError(
+                "Log Analytics result table did not contain a valid column schema",
+                code="INVALID_RESPONSE_SHAPE",
+            )
+        columns: list[str] = []
+        for item in raw_columns:
+            if not isinstance(item, dict) or not item.get("name"):
+                raise AzureRequestError(
+                    "Log Analytics column metadata was malformed",
+                    code="INVALID_RESPONSE_SHAPE",
+                )
+            columns.append(str(item["name"]))
+        if len(set(columns)) != len(columns):
+            raise AzureRequestError(
+                "Log Analytics result contained duplicate column names",
+                code="INVALID_RESPONSE_SHAPE",
+            )
+        raw_rows = table.get("rows")
+        if not isinstance(raw_rows, list):
             raise AzureRequestError(
                 "Log Analytics response rows were not a list",
                 code="INVALID_RESPONSE_SHAPE",
             )
-        return [
-            {name: value for name, value in zip(columns, row)}
-            for row in rows
-            if isinstance(row, list)
-        ]
+        rows: list[dict[str, Any]] = []
+        for row in raw_rows:
+            if not isinstance(row, list) or len(row) != len(columns):
+                raise AzureRequestError(
+                    "Log Analytics row length did not match the column schema",
+                    code="INVALID_RESPONSE_SHAPE",
+                )
+            rows.append({name: value for name, value in zip(columns, row)})
+        return LogAnalyticsQueryResult(
+            rows=rows,
+            partial=partial,
+            error_code=error_code or None,
+            error_message=error_message or None,
+        )
 
 
 def _extract_error(payload: str, fallback: object) -> tuple[str | None, str]:

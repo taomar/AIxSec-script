@@ -1,4 +1,5 @@
 import contextlib
+import inspect
 import io
 import json
 import tempfile
@@ -6,10 +7,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aixsec.cli import _open_report, _should_auto_open_report, main
+from aixsec.cli import _open_report, _should_auto_open_report, build_parser, main
 from aixsec.collection.azure import LiveAzureCollector
 from aixsec.collection.transport import CloudProfile, PagedResult
 from aixsec.progress import ProgressReporter
+from aixsec.scanner import run_live_scan
 
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
@@ -102,6 +104,21 @@ class _SubscriptionOnlyCollector(LiveAzureCollector):
 
 
 class CliScopeTests(unittest.TestCase):
+    def test_worker_count_is_positive_and_documented(self):
+        help_text = build_parser().format_help()
+        self.assertIn("--workers WORKERS", help_text)
+        self.assertIn("use 1 for serial collection", help_text)
+        self.assertIn("Typical live baseline: Reader", help_text)
+        self.assertIn("Log Analytics Data Reader", help_text)
+        self.assertIn("Microsoft Graph identity evidence is separate", help_text)
+        with self.assertRaises(SystemExit) as raised:
+            main(["--workers", "0"])
+        self.assertEqual(2, raised.exception.code)
+        self.assertEqual(
+            8,
+            inspect.signature(run_live_scan).parameters["workers"].default,
+        )
+
     def test_no_selector_flows_to_collector_as_all_enabled_subscriptions(self):
         collector = _SubscriptionOnlyCollector(
             cli=_FakeCli(),

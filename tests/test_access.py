@@ -1,6 +1,7 @@
 import unittest
 
 from aixsec.assessment.access import build_access_events
+from aixsec.assessment.guidance import least_privilege_read
 
 
 SUBSCRIPTION_ID = "11111111-1111-1111-1111-111111111111"
@@ -25,6 +26,51 @@ def _activity(status, *, sub_status=None, operation="Contoso/widgets/write"):
 
 
 class AccessEvidenceTests(unittest.TestCase):
+    def test_workspace_guidance_does_not_require_sentinel(self):
+        query = least_privilege_read("Log Analytics Aggregate Ingestion")
+        export = least_privilege_read("Log Analytics Data Exports")
+        metrics = least_privilege_read("Log Analytics Data Export Metrics")
+        sentinel = least_privilege_read("Microsoft Sentinel Analytics Rules")
+        self.assertIn("Log Analytics Data Reader", query)
+        self.assertNotIn("SecurityInsights", query)
+        self.assertIn("dataExports/read", export)
+        self.assertIn("Microsoft.Insights/metrics/read", metrics)
+        self.assertIn("Microsoft.SecurityInsights", sentinel)
+        events = build_access_events(
+            {
+                "coverage_gaps": [
+                    {
+                        "component": "Log Analytics Data Export Metrics",
+                        "scope": "/subscriptions/one/workspaces/logs",
+                        "error_code": "AuthorizationFailed",
+                        "reason": "denied",
+                    },
+                    {
+                        "component": "Log Analytics Tables",
+                        "scope": "/subscriptions/one/workspaces/logs",
+                        "error_code": "AuthorizationFailed",
+                        "reason": "denied",
+                    },
+                ]
+            }
+        )
+        advice = {
+            event["source"]: event["least_privilege_read"]
+            for event in events
+        }
+        self.assertIn(
+            "Microsoft.Insights/metrics/read",
+            advice["Log Analytics Data Export Metrics"],
+        )
+        self.assertIn(
+            "workspaces/tables/read",
+            advice["Log Analytics Tables"],
+        )
+        self.assertNotIn(
+            "SecurityInsights",
+            advice["Log Analytics Tables"],
+        )
+
     def test_coverage_failures_are_classified_without_blanket_permission_advice(self):
         snapshot = {
             "coverage_gaps": [
