@@ -1,6 +1,6 @@
-# Official Microsoft references
+# Implementation references
 
-API shapes, versions, permissions, and recommendations were grounded against Microsoft Learn at implementation time (2026-12-16), including the Microsoft Learn MCP.
+API shapes, versions, permissions, and recommendations were grounded against current Microsoft Learn and REST specifications at implementation time. The Cyphora article is included as external operational context and cross-checked against the official sources below.
 
 - [Azure Resource Graph REST query](https://learn.microsoft.com/azure/governance/resource-graph/first-query-rest-api)
 - [Resource Graph pagination](https://learn.microsoft.com/azure/governance/resource-graph/concepts/paging-results)
@@ -12,11 +12,15 @@ API shapes, versions, permissions, and recommendations were grounded against Mic
 - [Sign-ins](https://learn.microsoft.com/graph/api/signin-list)
 - [Risky users](https://learn.microsoft.com/graph/api/riskyuser-list)
 - [Authentication registration details](https://learn.microsoft.com/graph/api/authenticationmethodsroot-list-userregistrationdetails)
+- [Authentication registration resource fields](https://learn.microsoft.com/graph/api/resources/userregistrationdetails?view=graph-rest-1.0)
+- [Authentication registration direct item read](https://learn.microsoft.com/graph/api/userregistrationdetails-get?view=graph-rest-1.0)
+- [Azure Cloud Shell features and preinstalled modules](https://learn.microsoft.com/azure/cloud-shell/features)
 - [Azure AI Services policy reference](https://learn.microsoft.com/azure/ai-services/policy-reference)
 - [Foundry model deployment policy](https://learn.microsoft.com/azure/foundry/how-to/model-deployment-policy)
 - [Azure AI Search policy reference](https://learn.microsoft.com/azure/search/policy-reference)
 - [Azure Machine Learning policy reference](https://learn.microsoft.com/azure/machine-learning/policy-reference)
 - [Azure Policy assignment structure](https://learn.microsoft.com/azure/governance/policy/concepts/assignment-structure)
+- [Azure Policy effect evaluation order](https://learn.microsoft.com/azure/governance/policy/concepts/effect-basics#order-of-evaluation)
 - [Azure Policy exemption structure](https://learn.microsoft.com/azure/governance/policy/concepts/exemption-structure)
 - [Azure Activity Log schema](https://learn.microsoft.com/azure/azure-monitor/fundamentals/activity-log-schema)
 - [API Management virtual networking](https://learn.microsoft.com/azure/api-management/virtual-network-concepts)
@@ -43,6 +47,17 @@ API shapes, versions, permissions, and recommendations were grounded against Mic
 - [API Management supported log tables](https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-apimanagement-service-logs)
 - [Azure ML online endpoint supported log tables](https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-machinelearningservices-workspaces-onlineendpoints-logs)
 - [Azure AI Services diagnostic logging](https://learn.microsoft.com/azure/ai-services/diagnostic-logging)
+- [Microsoft Foundry logging overview (external operational context)](https://cyphora.io/blog/microsoft-foundry/microsoft-foundry-logging-overview/)
+- [Foundry account supported log categories](https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-cognitiveservices-accounts-logs)
+- [Foundry project supported log categories](https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-cognitiveservices-accounts-projects-logs)
+- [Foundry diagnostic logging](https://learn.microsoft.com/azure/foundry/how-to/diagnostic-logging)
+- [Foundry agent tracing setup](https://learn.microsoft.com/azure/foundry/observability/how-to/trace-agent-setup)
+- [Protect generative AI content in Azure Monitor](https://learn.microsoft.com/azure/azure-monitor/app/protect-sensitive-content)
+- [Microsoft Entra diagnostic log options](https://learn.microsoft.com/entra/identity/monitoring-health/concept-diagnostic-settings-logs-options)
+- [Microsoft Aadiam diagnostic settings REST specification](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/azureactivedirectory/resource-manager/Microsoft.Aadiam/AzureActiveDirectory/stable/2017-04-01/azureactivedirectory.json)
+- [Microsoft Aadiam RBAC read operations](https://learn.microsoft.com/azure/role-based-access-control/permissions/identity#microsoftaadiam)
+- [Foundry standard agent setup sample](https://github.com/microsoft-foundry/foundry-samples/tree/main/infrastructure/infrastructure-setup-bicep/41-standard-agent-setup)
+- [Extend Sentinel across workspaces and tenants](https://learn.microsoft.com/azure/sentinel/extend-sentinel-across-workspaces-tenants)
 - [Microsoft Sentinel REST API versions](https://learn.microsoft.com/azure/sentinel/api-versions)
 - [Microsoft Sentinel analytics rule health](https://learn.microsoft.com/azure/sentinel/monitor-analytics-rule-integrity)
 - [Microsoft Sentinel connector health](https://learn.microsoft.com/azure/sentinel/monitor-data-connector-health)

@@ -28,9 +28,17 @@ def load_fixture(path: Path) -> dict[str, Any]:
     payload.setdefault("pim", {})
     payload.setdefault("policy", {})
     payload.setdefault("cost", {})
-    payload.setdefault("monitor", {})
+    monitor = payload.setdefault("monitor", {})
+    monitor.setdefault("entra_diagnostic_settings", None)
+    monitor.setdefault("entra_diagnostic_categories", None)
+    monitor.setdefault("entra_routes", [])
     payload.setdefault("defender", {})
-    payload.setdefault("ai_details", {})
+    ai_details = payload.setdefault("ai_details", {})
+    ai_details.setdefault("account_connections", {})
+    ai_details.setdefault("project_connections", {})
+    ai_details.setdefault("app_insights_components", {})
+    ai_details.setdefault("app_insights_links", [])
+    ai_details.setdefault("app_insights_connection_issues", [])
     payload.setdefault("apim", {})
     sentinel = payload.setdefault("sentinel", {})
     for key, default in (
@@ -41,13 +49,16 @@ def load_fixture(path: Path) -> dict[str, Any]:
         ("alert_rules", {}),
         ("tables", {}),
         ("ingestion", {}),
+        ("entra_ingestion", {}),
+        ("app_insights_ingestion", {}),
         ("ingestion_skipped_tables", {}),
         ("health", {}),
         ("data_exports", {}),
         ("export_metrics", {}),
     ):
         sentinel.setdefault(key, default)
-    payload.setdefault("graph", {})
+    graph = payload.setdefault("graph", {})
+    graph.setdefault("registration_report", None)
     return payload
 
 

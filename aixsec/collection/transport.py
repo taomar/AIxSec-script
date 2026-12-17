@@ -210,6 +210,10 @@ class TokenProvider:
                     tenant_id,
                 ]
             )
+            if not isinstance(payload, dict):
+                raise AzureCliError(
+                    "Azure CLI did not return a usable access-token response"
+                )
             token = payload.get("accessToken")
             if not token:
                 raise AzureCliError("Azure CLI did not return an access token")
@@ -327,7 +331,14 @@ class AzureHttpClient:
                 retry_after = _retry_after_seconds(exc.headers.get("Retry-After"))
                 if exc.code == 401 and attempt == 0:
                     self.token_provider.clear(audience, tenant_id)
-                    continue
+                    if attempt < self.max_retries:
+                        continue
+                    raise AzureRequestError(
+                        message,
+                        status=exc.code,
+                        code=code,
+                        retry_after=retry_after,
+                    ) from exc
                 if exc.code == 429 or 500 <= exc.code <= 599:
                     if attempt < self.max_retries:
                         self._sleep(
@@ -370,6 +381,10 @@ class AzureHttpClient:
         tenant_id: str,
         *,
         item_key: str = "value",
+        item_filter: Callable[[dict[str, Any]], bool] | None = None,
+        require_item_key: bool = False,
+        strict_items: bool = False,
+        strict_next_link: bool = False,
     ) -> PagedResult:
         initial_host = urlparse(url).hostname
         if initial_host is None:
@@ -417,21 +432,133 @@ class AzureHttpClient:
                     error_code=exc.code or "PAGINATION_REQUEST_FAILED",
                     error_status=exc.status,
                 )
+            except AzureCliError:
+                if pages == 0:
+                    raise
+                requests.append(current_url)
+                graph_host = urlparse(
+                    self.profile.graph_endpoint
+                ).hostname
+                current_host = urlparse(current_url).hostname
+                graph_token = bool(
+                    graph_host
+                    and current_host
+                    and graph_host.lower() == current_host.lower()
+                )
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=(
+                        f"Page {pages + 1} token acquisition failed after "
+                        f"preserving {len(items)} earlier item(s)"
+                    ),
+                    error_code=(
+                        "GRAPH_TOKEN_UNAVAILABLE"
+                        if graph_token
+                        else "AZURE_CLI_TOKEN_UNAVAILABLE"
+                    ),
+                    error_status=None,
+                )
             requests.append(current_url)
             pages += 1
             if not isinstance(payload, dict):
-                raise AzureRequestError(
-                    "Paginated Azure response was not a JSON object",
-                    code="INVALID_RESPONSE_SHAPE",
+                error = "Paginated Azure response was not a JSON object"
+                if pages == 1:
+                    raise AzureRequestError(
+                        error,
+                        code="INVALID_RESPONSE_SHAPE",
+                    )
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=error,
+                    error_code="INVALID_RESPONSE_SHAPE",
+                )
+            if require_item_key and item_key not in payload:
+                error = (
+                    f"Paginated Azure response omitted required field "
+                    f"{item_key!r}"
+                )
+                if pages == 1:
+                    raise AzureRequestError(
+                        error,
+                        code="INVALID_RESPONSE_SHAPE",
+                    )
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=error,
+                    error_code="INVALID_RESPONSE_SHAPE",
                 )
             page_items = payload.get(item_key, [])
             if not isinstance(page_items, list):
-                raise AzureRequestError(
-                    f"Paginated Azure response field {item_key!r} was not a list",
-                    code="INVALID_RESPONSE_SHAPE",
+                error = (
+                    f"Paginated Azure response field {item_key!r} was not a list"
                 )
-            items.extend(item for item in page_items if isinstance(item, dict))
-            next_link = payload.get("nextLink") or payload.get("@odata.nextLink")
+                if pages == 1:
+                    raise AzureRequestError(
+                        error,
+                        code="INVALID_RESPONSE_SHAPE",
+                    )
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=error,
+                    error_code="INVALID_RESPONSE_SHAPE",
+                )
+            if strict_items and any(
+                not isinstance(item, dict) for item in page_items
+            ):
+                error = (
+                    f"Paginated Azure response field {item_key!r} contained "
+                    "a non-object item"
+                )
+                if pages == 1:
+                    raise AzureRequestError(
+                        error,
+                        code="INVALID_RESPONSE_SHAPE",
+                    )
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=error,
+                    error_code="INVALID_RESPONSE_SHAPE",
+                )
+            for item in page_items:
+                if not isinstance(item, dict):
+                    continue
+                if item_filter is None or item_filter(item):
+                    items.append(item)
+            raw_next_link = (
+                payload.get("nextLink")
+                if "nextLink" in payload
+                else payload.get("@odata.nextLink")
+            )
+            if (
+                strict_next_link
+                and raw_next_link is not None
+                and not isinstance(raw_next_link, str)
+            ):
+                error = "Pagination nextLink was not a string"
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=error,
+                    error_code="INVALID_RESPONSE_SHAPE",
+                )
+            next_link = raw_next_link
             current_url = next_link if isinstance(next_link, str) and next_link else None
 
         return PagedResult(

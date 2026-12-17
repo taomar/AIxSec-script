@@ -13,7 +13,7 @@ It does not own Azure remediation, identity governance, SIEM operations, inciden
 | `aixsec.collection.safety` | Allowlist Azure CLI commands, HTTP methods/paths, trusted hosts, pagination hosts, and aggregate KQL |
 | `aixsec.collection.transport` | Azure CLI token acquisition, cloud endpoints, timeouts, Retry-After-aware retries, ARM/Graph paging, Resource Graph skip tokens, Log Analytics aggregate query decoding |
 | `aixsec.collection.azure` | Subscription/resource/RBAC/PIM/Policy/cost/Monitor/Defender/AI/Sentinel/Graph collection with bounded independent I/O, deterministic aggregation, per-scope errors, and source manifests |
-| `aixsec.assessment.evaluate` | Evidence-labeled control states, cross-control correlation, explicit automation boundaries, and advice-only recommendations |
+| `aixsec.assessment.evaluate` | Evidence-labeled control states, cross-control correlation, explicit automation boundaries, and structured status/control-specific operator guidance |
 | `aixsec.assessment.models` | Evidence, finding, coverage, and report contracts |
 | `aixsec.reporting` | Interactive offline HTML plus JSON, CSV, and ZIP output |
 | `aixsec.cli` | Minimal-input Cloud Shell UX and offline fixture/demo mode |
@@ -44,6 +44,8 @@ Azure CLI context
 10. A healthy Sentinel rule does not imply useful detection if relevant source data is absent.
 11. Saved Sentinel KQL is excluded; only aggregate built-in queries run.
 12. Linked resources are associations, not proof of exclusive ownership or use.
+13. Authentication registration is collected once per tenant report, but only targeted privileged-user fields are retained; registration never substitutes for Conditional Access enforcement.
+14. Scanner coverage gaps, historical Activity Log operations, and historical sign-in denials retain distinct origins even when their safe classification is the same.
 
 ## Failure and partial-result behavior
 
@@ -56,6 +58,16 @@ Successful earlier pages are retained when a later page is denied, throttled, ma
 Explicit subscription selection is enforced inside the collector. It skips tenant-wide management-group reads, then automatically includes each readable, enabled, same-active-tenant destination subscription reached through an enabled diagnostic-log workspace route. Expansion runs to a normalized fixed point, handles cycles, and never includes unrelated, foreign-tenant, disabled, malformed, or unverified destinations. Default discovery compares Azure CLI and ARM visibility; no visible subscriptions produces a coverage-only report rather than a false empty-tenant success.
 
 Independent live reads use a bounded worker pool (8 by default, configurable with `--workers`; `1` is serial). Resource Graph remains grouped, each `nextLink`/skip-token chain remains serial, and no dataset is truncated to enable concurrency. Token refresh and progress output are single-writer/thread-safe. Results are merged in input order and source/gap manifests are normalized before reporting. Per-request timeouts, retries, and `Retry-After` behavior remain owned by the transport.
+
+Foundry logging collection preserves ownership boundaries: paged ARM project discovery is merged with Resource Graph before diagnostic-route expansion; account and project diagnostics remain separate; tenant Microsoft Entra settings never broaden subscription scope; and Application Insights connections are collected only through a safe Resource Graph projection that excludes targets and credentials. Aggregate workspace queries retain only counts and timestamps with exact resource or `AADTenantId` filters.
+
+Optional Microsoft Graph collection reuses the active Azure CLI cloud, tenant,
+and identity. When privileged user targets exist, the authentication
+registration list is paged once with validated same-host next links and an
+in-memory target predicate. Non-target rows are not accumulated in the
+snapshot; earlier target matches survive later page failures. A failed/partial
+report creates one safe tenant-scoped gap, and Azure CLI token acquisition
+failure cannot abort already collected Azure evidence.
 
 ## Architectural decisions
 

@@ -31,11 +31,21 @@ class AccessEvidenceTests(unittest.TestCase):
         export = least_privilege_read("Log Analytics Data Exports")
         metrics = least_privilege_read("Log Analytics Data Export Metrics")
         sentinel = least_privilege_read("Microsoft Sentinel Analytics Rules")
+        entra = least_privilege_read("Microsoft Entra Diagnostic Settings")
+        projects = least_privilege_read("Foundry Projects")
+        app_query = least_privilege_read(
+            "Application Insights Aggregate Ingestion"
+        )
         self.assertIn("Log Analytics Data Reader", query)
         self.assertNotIn("SecurityInsights", query)
         self.assertIn("dataExports/read", export)
         self.assertIn("Microsoft.Insights/metrics/read", metrics)
         self.assertIn("Microsoft.SecurityInsights", sentinel)
+        self.assertIn("microsoft.aadiam/diagnosticsettings/read", entra)
+        self.assertNotIn("write", entra.lower())
+        self.assertIn("accounts/projects/read", projects)
+        self.assertIn("Log Analytics Data Reader", app_query)
+        self.assertNotIn("SecurityInsights", app_query)
         events = build_access_events(
             {
                 "coverage_gaps": [
@@ -190,6 +200,40 @@ class AccessEvidenceTests(unittest.TestCase):
             }
         }
         self.assertEqual([], build_access_events(snapshot))
+
+    def test_same_forbidden_category_retains_distinct_origins(self):
+        snapshot = {
+            "coverage_gaps": [
+                {
+                    "component": "Graph Authentication Registration",
+                    "scope": "/tenants/current",
+                    "error_code": "Forbidden",
+                    "http_status": 403,
+                    "reason": "safe registration report failure",
+                }
+            ],
+            "monitor": {
+                "activity_events": {
+                    SUBSCRIPTION_ID: [
+                        _activity("Forbidden"),
+                    ]
+                }
+            },
+        }
+        events = build_access_events(snapshot)
+        forbidden = [
+            item
+            for item in events
+            if item["category"] == "FORBIDDEN_AMBIGUOUS"
+        ]
+        self.assertEqual(2, len(forbidden))
+        self.assertEqual(
+            {
+                "SCANNER_COVERAGE_GAP",
+                "HISTORICAL_ACTIVITY_LOG",
+            },
+            {item["origin"] for item in forbidden},
+        )
 
     def test_conditional_access_requires_53003_and_enforced_failure(self):
         base = {

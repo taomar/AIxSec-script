@@ -11,11 +11,16 @@ from unittest.mock import patch
 from aixsec import __version__
 from aixsec.collectors import LiveAzureCollector
 from aixsec.collection.azure import (
+    FOUNDRY_CONNECTION_QUERY,
+    _app_insights_ingestion_query,
+    _entra_ingestion_query,
     _parse_workspace_resource_id,
+    _sanitize_app_insights_component,
+    _sanitize_foundry_app_insights_connection,
     _summarize_export_metrics,
 )
 from aixsec.progress import ProgressReporter
-from aixsec.transport import AzureRequestError
+from aixsec.transport import AzureCliError, AzureRequestError
 from aixsec.collection.transport import PagedResult, TokenProvider
 
 
@@ -279,7 +284,13 @@ class _SentinelCollector(LiveAzureCollector):
 
 
 class _CostCollector(LiveAzureCollector):
-    def __init__(self, stream, *, deny_categories):
+    def __init__(
+        self,
+        stream,
+        *,
+        deny_categories,
+        deny_subscription_categories=False,
+    ):
         super().__init__(
             progress=ProgressReporter(stream=stream),
             include_graph=False,
@@ -287,6 +298,10 @@ class _CostCollector(LiveAzureCollector):
         )
         self.tenant_id = "tenant"
         self.deny_categories = deny_categories
+        self.deny_subscription_categories = (
+            deny_subscription_categories
+        )
+        self.paged_calls = []
         self.client = SimpleNamespace(
             profile=SimpleNamespace(
                 resource_manager="https://management.azure.com",
@@ -294,9 +309,15 @@ class _CostCollector(LiveAzureCollector):
         )
 
     def _paged(self, component, scope, url, **kwargs):
+        self.paged_calls.append((component, scope, url))
         if (
             component == "Diagnostic Settings Categories"
             and self.deny_categories
+        ):
+            return None
+        if (
+            component == "Subscription Diagnostic Settings Categories"
+            and self.deny_subscription_categories
         ):
             return None
         return PagedResult(items=[], pages=1, complete=True)
@@ -415,11 +436,20 @@ class ConcurrencyTests(unittest.TestCase):
             workers=workers,
         )
 
-    def _cost_collector(self, *, cached_categories: bool, deny_categories: bool):
+    def _cost_collector(
+        self,
+        *,
+        cached_categories: bool,
+        deny_categories: bool,
+        deny_subscription_categories: bool = False,
+    ):
         stream = io.StringIO()
         collector = _CostCollector(
             stream,
             deny_categories=deny_categories,
+            deny_subscription_categories=(
+                deny_subscription_categories
+            ),
         )
         subscription_id = "11111111-1111-1111-1111-111111111111"
         resource_id = (
@@ -756,6 +786,35 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertIsNone(
             denied.snapshot["monitor"]["diagnostic_categories"][resource_id]
         )
+        subscription_scope = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111"
+        )
+        self.assertIn(
+            "Subscription Diagnostic Settings Categories",
+            [
+                component
+                for component, scope, _ in denied.paged_calls
+                if scope == subscription_scope
+            ],
+        )
+        self.assertEqual(
+            [],
+            denied.snapshot["monitor"]["diagnostic_categories"][
+                subscription_scope
+            ],
+        )
+
+        subscription_denied, _, _ = self._cost_collector(
+            cached_categories=True,
+            deny_categories=False,
+            deny_subscription_categories=True,
+        )
+        subscription_denied._collect_cost_monitor_defender()
+        self.assertIsNone(
+            subscription_denied.snapshot["monitor"][
+                "diagnostic_categories"
+            ][subscription_scope]
+        )
 
         cached, cached_stream, _ = self._cost_collector(
             cached_categories=True,
@@ -866,6 +925,469 @@ class CollectorScopeTests(unittest.TestCase):
             _parse_workspace_resource_id(
                 "https://management.azure.com" + valid
             )
+        )
+
+    def test_foundry_project_list_merges_with_arg_without_duplicates(self):
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        account_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/foundry"
+        )
+        existing_project_id = f"{account_id}/projects/existing"
+        new_project_id = f"{account_id}/projects/new"
+        collector = LiveAzureCollector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+            workers=4,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com",
+            )
+        )
+        subscription = {
+            "subscriptionId": subscription_id,
+            "displayName": "Synthetic",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[subscription],
+            selectors=[subscription_id],
+            cli_candidates=[subscription],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": account_id,
+                "name": "foundry",
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "AIServices",
+                "subscriptionId": subscription_id,
+                "resourceGroup": "rg",
+            },
+            {
+                "id": existing_project_id,
+                "name": "existing",
+                "type": "Microsoft.CognitiveServices/accounts/projects",
+                "subscriptionId": subscription_id,
+                "resourceGroup": "rg",
+            },
+        ]
+
+        def fake_paged(component, scope, url, **kwargs):
+            self.assertEqual("Foundry Projects", component)
+            self.assertEqual(account_id, scope)
+            return PagedResult(
+                items=[
+                    {
+                        "id": existing_project_id,
+                        "name": "existing",
+                        "type": "Microsoft.CognitiveServices/accounts/projects",
+                    },
+                    {
+                        "id": new_project_id,
+                        "name": "new",
+                        "type": "Microsoft.CognitiveServices/accounts/projects",
+                    },
+                ],
+                pages=2,
+                complete=True,
+            )
+
+        collector._paged = fake_paged
+        collector._collect_account_projects([subscription_id])
+        project_ids = [
+            item["id"]
+            for item in collector.snapshot["resources"]
+            if str(item.get("type", "")).lower().endswith(
+                "/accounts/projects"
+            )
+        ]
+        self.assertEqual(
+            {existing_project_id, new_project_id},
+            set(project_ids),
+        )
+        new_project = next(
+            item
+            for item in collector.snapshot["resources"]
+            if item.get("id") == new_project_id
+        )
+        self.assertEqual(subscription_id, new_project["subscriptionId"])
+        self.assertEqual(account_id, new_project["parentAccountId"])
+
+    def test_foundry_connection_projection_excludes_targets_and_credentials(self):
+        self.assertNotIn("properties.target", FOUNDRY_CONNECTION_QUERY)
+        self.assertNotIn("properties.credentials", FOUNDRY_CONNECTION_QUERY)
+        sanitized = _sanitize_foundry_app_insights_connection(
+            {
+                "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/a/connections/app",
+                "name": "app",
+                "type": "Microsoft.CognitiveServices/accounts/connections",
+                "subscriptionId": "11111111-1111-1111-1111-111111111111",
+                "category": "AppInsights",
+                "isSharedToAll": True,
+                "appInsightsResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/Microsoft.Insights/components/app",
+                "apiType": "Azure",
+                "target": "https://sensitive.example",
+                "credentials": {"key": "secret"},
+                "connectionString": "secret",
+            }
+        )
+        serialized = json.dumps(sanitized)
+        self.assertIn("ResourceId", serialized)
+        self.assertNotIn("sensitive.example", serialized)
+        self.assertNotIn("secret", serialized)
+        self.assertNotIn("target", serialized.lower())
+        self.assertNotIn("credentials", serialized.lower())
+        self.assertNotIn("ApiType", serialized)
+        self.assertIsNone(
+            _sanitize_foundry_app_insights_connection(
+                {
+                    "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/a/connections/bad",
+                    "type": "Microsoft.CognitiveServices/accounts/connections",
+                    "category": "AppInsights",
+                    "appInsightsResourceId": "https://example.invalid/component",
+                }
+            )
+        )
+        self.assertIsNone(
+            _sanitize_foundry_app_insights_connection(
+                {
+                    "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/a/connections/wrong-shape",
+                    "type": "Microsoft.CognitiveServices/accounts/projects/connections",
+                    "subscriptionId": "11111111-1111-1111-1111-111111111111",
+                    "category": "AppInsights",
+                    "appInsightsResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/Microsoft.Insights/components/app",
+                }
+            )
+        )
+        self.assertIsNone(
+            _sanitize_foundry_app_insights_connection(
+                {
+                    "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/a/connections/wrong-subscription",
+                    "type": "Microsoft.CognitiveServices/accounts/connections",
+                    "subscriptionId": "22222222-2222-2222-2222-222222222222",
+                    "category": "AppInsights",
+                    "appInsightsResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/Microsoft.Insights/components/app",
+                }
+            )
+        )
+
+    def test_foundry_connection_collection_uses_cognitive_resources_and_scope(self):
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        other_subscription_id = (
+            "22222222-2222-2222-2222-222222222222"
+        )
+        account_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/foundry"
+        )
+        component_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/providers/"
+            "Microsoft.Insights/components/app"
+        )
+        workspace_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/providers/"
+            "Microsoft.OperationalInsights/workspaces/logs"
+        )
+        calls = []
+
+        class FakeClient:
+            profile = SimpleNamespace(
+                resource_manager="https://management.azure.com",
+            )
+
+            def query_resource_graph(
+                self,
+                tenant_id,
+                subscriptions,
+                query,
+            ):
+                calls.append((list(subscriptions), query))
+                if query.startswith("CognitiveServicesResources"):
+                    return PagedResult(
+                        items=[
+                            {
+                                "id": f"{account_id}/connections/app",
+                                "name": "app",
+                                "type": "Microsoft.CognitiveServices/accounts/connections",
+                                "subscriptionId": subscription_id,
+                                "resourceGroup": "rg",
+                                "category": "AppInsights",
+                                "isSharedToAll": True,
+                                "appInsightsResourceId": component_id,
+                            },
+                            {
+                                "id": f"{account_id}/connections/bad",
+                                "name": "bad",
+                                "type": "Microsoft.CognitiveServices/accounts/connections",
+                                "subscriptionId": subscription_id,
+                                "resourceGroup": "rg",
+                                "category": "AppInsights",
+                                "isSharedToAll": True,
+                                "appInsightsResourceId": "not-an-arm-id",
+                                "target": "https://sensitive.example",
+                                "credentials": {"key": "secret"},
+                            },
+                            {
+                                "id": (
+                                    f"{account_id}/projects/project-one/"
+                                    "connections/app"
+                                ),
+                                "name": "project-app",
+                                "type": (
+                                    "Microsoft.CognitiveServices/accounts/"
+                                    "projects/connections"
+                                ),
+                                "subscriptionId": subscription_id,
+                                "resourceGroup": "rg",
+                                "category": "AppInsights",
+                                "isSharedToAll": False,
+                                "appInsightsResourceId": component_id,
+                            },
+                            {
+                                "id": (
+                                    f"{account_id}/projects/project-one/"
+                                    "connections/bad"
+                                ),
+                                "name": "project-bad",
+                                "type": (
+                                    "Microsoft.CognitiveServices/accounts/"
+                                    "projects/connections"
+                                ),
+                                "subscriptionId": subscription_id,
+                                "resourceGroup": "rg",
+                                "category": "AppInsights",
+                                "isSharedToAll": False,
+                                "appInsightsResourceId": (
+                                    "not-a-project-component-id"
+                                ),
+                                "target": "https://project-sensitive.example",
+                                "credentials": {"key": "project-secret"},
+                            },
+                            {
+                                "id": (
+                                    f"/subscriptions/{other_subscription_id}/"
+                                    "resourceGroups/rg/providers/"
+                                    "Microsoft.CognitiveServices/accounts/other/"
+                                    "connections/app"
+                                ),
+                                "name": "other",
+                                "type": "Microsoft.CognitiveServices/accounts/connections",
+                                "subscriptionId": other_subscription_id,
+                                "resourceGroup": "rg",
+                                "category": "AppInsights",
+                                "isSharedToAll": True,
+                                "appInsightsResourceId": (
+                                    f"/subscriptions/{other_subscription_id}/"
+                                    "resourceGroups/rg/providers/"
+                                    "Microsoft.Insights/components/other"
+                                ),
+                            },
+                        ],
+                        pages=2,
+                        complete=True,
+                    )
+                assert query.startswith("Resources")
+                return PagedResult(
+                    items=[
+                        {
+                            "id": component_id,
+                            "name": "app",
+                            "type": "Microsoft.Insights/components",
+                            "subscriptionId": subscription_id,
+                            "resourceGroup": "rg",
+                            "workspaceResourceId": workspace_id,
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+
+        collector = LiveAzureCollector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = FakeClient()
+        subscription = {
+            "subscriptionId": subscription_id,
+            "displayName": "Synthetic",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[subscription],
+            selectors=[subscription_id],
+            cli_candidates=[subscription],
+        )
+        collector.selected_subscription_ids = {subscription_id}
+        collector._collect_foundry_observability([subscription_id])
+
+        self.assertEqual(2, len(calls))
+        self.assertEqual([subscription_id], calls[0][0])
+        self.assertTrue(
+            calls[0][1].startswith("CognitiveServicesResources")
+        )
+        self.assertTrue(calls[1][1].startswith("Resources"))
+        links = collector.snapshot["ai_details"][
+            "app_insights_links"
+        ]
+        self.assertEqual(2, len(links))
+        self.assertEqual(
+            {component_id},
+            {link["component_id"] for link in links},
+        )
+        issues = collector.snapshot["ai_details"][
+            "app_insights_connection_issues"
+        ]
+        self.assertEqual(2, len(issues))
+        project_issue = next(
+            item
+            for item in issues
+            if item["connection_scope"] == "project"
+        )
+        self.assertEqual(
+            f"{account_id}/projects/project-one",
+            project_issue["scope_id"],
+        )
+        self.assertEqual(
+            "INVALID_APP_INSIGHTS_COMPONENT_RESOURCE_ID",
+            project_issue["reason"],
+        )
+        self.assertFalse(project_issue["invalid_component_id_retained"])
+        serialized = json.dumps(collector.snapshot["ai_details"])
+        self.assertNotIn("sensitive.example", serialized)
+        self.assertNotIn("secret", serialized)
+        self.assertNotIn("not-an-arm-id", serialized)
+        self.assertNotIn("not-a-project-component-id", serialized)
+        self.assertNotIn("project-sensitive.example", serialized)
+        self.assertNotIn("project-secret", serialized)
+
+    def test_app_insights_component_drops_malformed_workspace_id(self):
+        component = _sanitize_app_insights_component(
+            {
+                "id": (
+                    "/subscriptions/11111111-1111-1111-1111-111111111111/"
+                    "resourceGroups/rg/providers/Microsoft.Insights/"
+                    "components/app"
+                ),
+                "workspaceResourceId": "not-a-workspace-resource-id",
+                "connectionString": "secret",
+            }
+        )
+        self.assertIsNone(
+            component["properties"]["WorkspaceResourceId"]
+        )
+        serialized = json.dumps(component)
+        self.assertNotIn("not-a-workspace-resource-id", serialized)
+        self.assertNotIn("secret", serialized)
+
+    def test_identity_and_application_queries_are_exact_and_content_free(self):
+        tenant_id = "00000000-0000-0000-0000-000000000001"
+        component_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.Insights/components/app"
+        )
+        entra_query = _entra_ingestion_query(
+            ["AuditLogs", "SigninLogs"],
+            30,
+            tenant_id,
+        )
+        app_query = _app_insights_ingestion_query(
+            ["AppDependencies", "AppTraces"],
+            30,
+            [component_id],
+        )
+        self.assertIn('column_ifexists("AADTenantId"', entra_query)
+        self.assertNotIn('column_ifexists("TenantId"', entra_query)
+        self.assertIn(tenant_id, entra_query)
+        self.assertIn(component_id, app_query)
+        self.assertNotIn("AppGenAIContent", app_query)
+        self.assertNotIn("customDimensions", app_query)
+        self.assertNotIn("prompt", app_query.lower())
+
+    def test_entra_diagnostic_routes_do_not_expand_subscription_scope(self):
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        external_id = "22222222-2222-2222-2222-222222222222"
+        workspace_id = (
+            f"/subscriptions/{external_id}/resourceGroups/rg/providers/"
+            "Microsoft.OperationalInsights/workspaces/identity"
+        )
+        collector = LiveAzureCollector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com",
+            )
+        )
+        subscription = {
+            "subscriptionId": subscription_id,
+            "displayName": "Synthetic",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[subscription],
+            selectors=[subscription_id],
+            cli_candidates=[subscription],
+        )
+        collector.selected_subscription_ids = {subscription_id}
+
+        def fake_paged(component, scope, url, **kwargs):
+            if component == "Microsoft Entra Diagnostic Settings":
+                return PagedResult(
+                    items=[
+                        {
+                            "id": "/providers/Microsoft.Aadiam/diagnosticSettings/identity",
+                            "properties": {
+                                "workspaceId": workspace_id,
+                                "logs": [
+                                    {
+                                        "category": "AuditLogs",
+                                        "enabled": True,
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            if component == "Microsoft Entra Diagnostic Categories":
+                return PagedResult(
+                    items=[
+                        {
+                            "name": "AuditLogs",
+                            "properties": {"categoryType": "Logs"},
+                        }
+                    ],
+                    pages=1,
+                    complete=True,
+                )
+            raise AssertionError(component)
+
+        collector._paged = fake_paged
+        collector._collect_entra_diagnostics()
+        self.assertEqual({subscription_id}, collector.selected_subscription_ids)
+        self.assertEqual(
+            "OUT_OF_SCOPE",
+            collector.snapshot["monitor"]["entra_routes"][0][
+                "destination_status"
+            ],
         )
 
     def test_export_metric_summary_keeps_missing_data_distinct_from_zero(self):
@@ -2000,6 +2522,351 @@ class CollectorScopeTests(unittest.TestCase):
                 "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws"
             )
         )
+
+    def test_graph_registration_report_retains_only_targeted_minimum_evidence(self) -> None:
+        target_one = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        target_two = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        unrelated = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        records = [
+            {
+                "id": target_one,
+                "userPrincipalName": "target@example.invalid",
+                "userDisplayName": "Target One",
+                "isMfaRegistered": False,
+                "isMfaCapable": True,
+                "methodsRegistered": [],
+                "lastUpdatedDateTime": "2026-12-17T00:00:00Z",
+            },
+            {
+                "id": unrelated,
+                "userPrincipalName": "unrelated@example.invalid",
+                "userDisplayName": "Unrelated User",
+                "isMfaRegistered": True,
+                "isMfaCapable": True,
+                "methodsRegistered": ["mobilePhone"],
+            },
+            {
+                "id": target_two,
+                "isMfaRegistered": "false",
+                "isMfaCapable": True,
+                "methodsRegistered": "mobilePhone",
+            },
+        ]
+        calls = []
+
+        class Client:
+            profile = SimpleNamespace(
+                graph_endpoint="https://graph.microsoft.com",
+            )
+
+            def get_paginated(self, url, tenant_id, **kwargs):
+                calls.append((url, tenant_id, kwargs))
+                retained = [
+                    item
+                    for item in records
+                    if kwargs["item_filter"](item)
+                ]
+                return PagedResult(
+                    items=retained,
+                    pages=2,
+                    complete=True,
+                    requests=[url, f"{url}?page=2"],
+                )
+
+        self.collector.client = Client()
+        self.collector.snapshot = self.collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        result = self.collector._collect_graph_registration_report(
+            "https://graph.microsoft.com",
+            "/tenants/tenant",
+            [target_one, target_two],
+        )
+
+        self.assertTrue(result)
+        self.assertEqual(1, len(calls))
+        self.assertNotIn("$filter", calls[0][0])
+        self.assertTrue(calls[0][2]["require_item_key"])
+        self.assertTrue(calls[0][2]["strict_next_link"])
+        registrations = self.collector.snapshot["graph"][
+            "registrations"
+        ]
+        self.assertEqual(
+            {target_one, target_two},
+            {item["id"] for item in registrations},
+        )
+        serialized = json.dumps(registrations)
+        self.assertNotIn("unrelated", serialized.lower())
+        self.assertNotIn("userPrincipalName", serialized)
+        self.assertNotIn("userDisplayName", serialized)
+        report = self.collector.snapshot["graph"][
+            "registration_report"
+        ]
+        self.assertEqual([target_one], report["valid_target_user_ids"])
+        self.assertEqual(
+            [target_two],
+            report["invalid_target_user_ids"],
+        )
+        self.assertEqual([], report["unreturned_target_user_ids"])
+
+    def test_graph_registration_partial_preserves_match_and_records_one_safe_gap(self) -> None:
+        target_one = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        target_two = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+
+        class Client:
+            profile = SimpleNamespace(
+                graph_endpoint="https://graph.microsoft.com",
+            )
+
+            def get_paginated(self, url, tenant_id, **kwargs):
+                return PagedResult(
+                    items=[
+                        {
+                            "id": target_one,
+                            "isMfaRegistered": True,
+                            "isMfaCapable": True,
+                            "methodsRegistered": ["mobilePhone"],
+                        }
+                    ],
+                    pages=2,
+                    complete=False,
+                    requests=[url, f"{url}?page=2"],
+                    error="sensitive raw Graph response",
+                    error_code="UnknownError",
+                    error_status=403,
+                )
+
+        self.collector.client = Client()
+        self.collector.snapshot = self.collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        result = self.collector._collect_graph_registration_report(
+            "https://graph.microsoft.com",
+            "/tenants/tenant",
+            [target_one, target_two],
+        )
+
+        self.assertTrue(result)
+        self.assertEqual(
+            [target_one],
+            [
+                item["id"]
+                for item in self.collector.snapshot["graph"][
+                    "registrations"
+                ]
+            ],
+        )
+        gaps = [
+            gap
+            for gap in self.collector.snapshot["coverage_gaps"]
+            if gap["component"] == "Graph Authentication Registration"
+        ]
+        self.assertEqual(1, len(gaps))
+        self.assertEqual("UnknownError", gaps[0]["error_code"])
+        self.assertNotIn("sensitive raw", gaps[0]["reason"])
+        report = self.collector.snapshot["graph"][
+            "registration_report"
+        ]
+        self.assertEqual("PARTIAL", report["state"])
+        self.assertEqual(
+            [target_two],
+            report["unreturned_target_user_ids"],
+        )
+
+    def test_graph_registration_failure_is_one_tenant_gap(self) -> None:
+        target = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+
+        class Client:
+            profile = SimpleNamespace(
+                graph_endpoint="https://graph.microsoft.com",
+            )
+
+            def get_paginated(self, url, tenant_id, **kwargs):
+                raise AzureRequestError(
+                    "sensitive Graph response",
+                    status=403,
+                    code="UnknownError",
+                )
+
+        self.collector.client = Client()
+        self.collector.snapshot = self.collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        result = self.collector._collect_graph_registration_report(
+            "https://graph.microsoft.com",
+            "/tenants/tenant",
+            [target],
+        )
+
+        self.assertTrue(result)
+        self.assertIsNone(
+            self.collector.snapshot["graph"]["registrations"]
+        )
+        gaps = [
+            gap
+            for gap in self.collector.snapshot["coverage_gaps"]
+            if gap["component"] == "Graph Authentication Registration"
+        ]
+        self.assertEqual(1, len(gaps))
+        self.assertEqual("/tenants/tenant", gaps[0]["scope"])
+        self.assertEqual("UnknownError", gaps[0]["error_code"])
+        self.assertNotIn("sensitive Graph response", gaps[0]["reason"])
+
+    def test_graph_registration_cli_failure_marks_signins_unavailable(self) -> None:
+        target = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+
+        class Client:
+            def get_paginated(self, url, tenant_id, **kwargs):
+                raise AzureCliError("private CLI text")
+
+        self.collector.client = Client()
+        self.collector.snapshot = self.collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        result = self.collector._collect_graph_registration_report(
+            "https://graph.microsoft.com",
+            "/tenants/tenant",
+            [target],
+        )
+        self.assertFalse(result)
+        self.assertIsNone(self.collector.snapshot["graph"]["sign_ins"])
+        gaps = self.collector.snapshot["coverage_gaps"]
+        self.assertEqual(1, len(gaps))
+        self.assertNotIn("private CLI text", gaps[0]["reason"])
+
+    def test_graph_registration_skips_when_no_privileged_targets(self) -> None:
+        class Client:
+            def get_paginated(self, *args, **kwargs):
+                raise AssertionError("registration report should not run")
+
+        self.collector.client = Client()
+        self.collector.snapshot = self.collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        result = self.collector._collect_graph_registration_report(
+            "https://graph.microsoft.com",
+            "/tenants/tenant",
+            [],
+        )
+        self.assertTrue(result)
+        self.assertEqual([], self.collector.snapshot["sources"])
+        self.assertEqual([], self.collector.snapshot["coverage_gaps"])
+
+    def test_graph_cli_token_failure_does_not_abort_azure_snapshot(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        subscription = {
+            "id": subscription_id,
+            "name": "Synthetic",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+
+        class Cli:
+            def run_json(self, args):
+                if args == ["account", "show"]:
+                    return {"tenantId": "tenant", "id": subscription_id}
+                if args == ["account", "list", "--all"]:
+                    return [subscription]
+                raise AssertionError(args)
+
+            def active_cloud(self):
+                return SimpleNamespace(
+                    name="AzureCloud",
+                    resource_manager="https://management.azure.com",
+                    graph_endpoint="https://graph.microsoft.com",
+                    graph_resource="https://graph.microsoft.com",
+                    log_analytics_endpoint="https://api.loganalytics.io",
+                    log_analytics_resource="https://api.loganalytics.io",
+                    allowed_hosts={
+                        "management.azure.com",
+                        "graph.microsoft.com",
+                        "api.loganalytics.io",
+                    },
+                    audience_for_url=lambda url: "https://graph.microsoft.com",
+                )
+
+        class Collector(LiveAzureCollector):
+            def _confirm_subscriptions(self, subscriptions):
+                return subscriptions
+
+            def _collect_management_groups(self):
+                return None
+
+            def _collect_inventory(self, subscription_ids):
+                return None
+
+            def _collect_foundry_observability(self, subscription_ids):
+                return None
+
+            def _collect_entra_diagnostics(self):
+                return None
+
+            def _collect_rbac(self):
+                return None
+
+            def _collect_pim(self):
+                return None
+
+            def _collect_policy(self):
+                return None
+
+            def _collect_cost_monitor_defender(self):
+                return None
+
+            def _collect_sentinel(self):
+                return None
+
+            def _collect_ai_details(self):
+                return None
+
+            def _collect_graph(self):
+                raise AzureCliError("sensitive CLI detail")
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            cli=Cli(),
+            include_graph=True,
+        )
+        snapshot = collector.collect()
+
+        self.assertEqual(1, len(snapshot["subscriptions"]))
+        gaps = [
+            gap
+            for gap in snapshot["coverage_gaps"]
+            if gap["component"] == "Microsoft Graph Session"
+        ]
+        self.assertEqual(1, len(gaps))
+        self.assertEqual(
+            "GRAPH_TOKEN_UNAVAILABLE",
+            gaps[0]["error_code"],
+        )
+        self.assertNotIn("sensitive CLI detail", gaps[0]["reason"])
+        self.assertEqual("PARTIAL", snapshot["metadata"]["scan_state"])
 
 
 if __name__ == "__main__":

@@ -208,6 +208,7 @@ With no `--subscription`, AIxSec scans all accessible subscriptions whose state 
 | Evidence scope | Usual starting access |
 |---|---|
 | Starting and automatically linked subscriptions | Azure `Reader`, or equivalent narrower reads |
+| Optional tenant Microsoft Entra diagnostic configuration | Tenant-scoped `microsoft.aadiam/diagnosticsettings/read` and `microsoft.aadiam/diagnosticsettingscategories/read`; separate from Microsoft Graph |
 | Log Analytics query/data | `Log Analytics Data Reader`, plus approved workspace/table/export/metric metadata reads; broader `Log Analytics Reader` is optional |
 | Optional Sentinel configuration | `Microsoft Sentinel Reader`, or equivalent `Microsoft.SecurityInsights/*/read` |
 | Optional Defender evidence | `Security Reader`, or equivalent `Microsoft.Security/*/read` |
@@ -227,6 +228,17 @@ Microsoft Graph checks are optional and separate from Azure RBAC:
 Graph also depends on supported Entra roles, commonly `Reports Reader` and/or `Security Reader`, plus licensing and tenant consent. Use `--skip-graph` when Graph evidence is intentionally excluded.
 
 `Owner`, `Contributor`, and Microsoft Entra `Global Administrator` are not prerequisites. AIxSec does not elevate or grant access. Missing evidence remains `UNKNOWN` or `PARTIAL`.
+
+AIxSec uses the current Azure CLI cloud and tenant for Graph on Cloud Shell
+Bash, Cloud Shell PowerShell, and Windows PowerShell. When privileged user
+targets exist, it reads the paged tenant
+`/reports/authenticationMethods/userRegistrationDetails` collection once and
+retains only targeted IDs and minimum MFA registration evidence. It does not
+use an undocumented per-user `$filter=id`, start another sign-in, request
+consent, or expand scan scope. A tenant-wide administrator is a common operator
+context, not a requirement or proof that this report succeeded. Failed,
+partial, malformed, invalid, or unreturned registration evidence is explicitly
+`UNKNOWN`; Conditional Access enforcement and sign-in findings remain separate.
 
 See the [full permission matrix](../docs/permissions.md).
 
@@ -302,12 +314,18 @@ Explicit scope is fail-closed: it never falls back to all subscriptions, and an 
 - Successful pages remain usable when a later page is denied or throttled.
 - Missing permissions, licenses, tables, providers, or partial results remain visible.
 - Shared-workspace data is credited only to exact source/category evidence.
+- Foundry account and project diagnostics are checked independently; tenant Entra routing and safe Application Insights aggregates are separate evidence.
 - Basic/Auxiliary billed `/search` queries are not issued.
 - No prompts, responses, documents, secret values, model inference, endpoint probing, APIM policy bodies, or telemetry payloads are collected.
 
 Live reports are sensitive. Git ignores default `aixsec-output*/` and `reports/` directories, but a custom `--output` path is not automatically ignored.
 
 `PASS`, `FAIL`, `REVIEW`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
+
+Every finding includes a task/no-change disposition, responsible role, ordered
+next steps, where to work, closure evidence, and what to do if the outcome is
+unmet. Manual AI items are standard owner checklists—not detected incidents or
+proof that an application exists.
 
 ## Troubleshooting
 
@@ -323,6 +341,30 @@ Refresh the intended login and run `az account show`. `--tenant-id` only asserts
 
 Open **Governance & evidence** in the HTML report or inspect `coverage.csv`. The exact source, scope, error, and least-privilege read are recorded where known.
 
+### Authentication registration shows UnknownError
+
+Keep the current intended Azure CLI tenant and rerun. AIxSec uses one tenant
+registration report, retains successful targeted rows if a later page fails,
+and records one tenant-scoped coverage gap. `UnknownError` does not prove that
+the operator lacks privilege; check report availability, licensing, access
+policy, and whether the user is disabled. Do not grant roles or start another
+interactive consent flow solely to clear the finding.
+
+Optional independent verification is separate from AIxSec. If an approved
+administrative workstation already has `Microsoft.Graph.Reports`, an authorized
+operator can connect explicitly to the intended tenant with delegated
+`AuditLog.Read.All` and run:
+
+```powershell
+Connect-MgGraph -TenantId (az account show --query tenantId -o tsv) `
+  -Scopes AuditLog.Read.All -NoWelcome
+Get-MgReportAuthenticationMethodUserRegistrationDetail -All
+Disconnect-MgGraph
+```
+
+Cloud Shell does not include `Microsoft.Graph.Reports` in its default module
+set. AIxSec does not install it, depend on it, or invoke `Connect-MgGraph`.
+
 ### PowerShell script is blocked
 
 Do not change policy. Use `python -m aixsec` from the repository root.
@@ -334,5 +376,5 @@ Do not change policy. Use `python -m aixsec` from the repository root.
 - [Control semantics](../docs/controls.md)
 - [Architecture and safety](../docs/architecture.md)
 - [Synthetic sample HTML](../samples/synthetic-report/index.html)
-- [Official references](../docs/references.md)
+- [Implementation references](../docs/references.md)
 - [Security policy](../SECURITY.md)

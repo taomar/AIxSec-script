@@ -3,7 +3,14 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-from aixsec.transport import AzCli, AzureHttpClient, AzureRequestError, CloudProfile
+from aixsec.transport import (
+    AzCli,
+    AzureCliError,
+    AzureHttpClient,
+    AzureRequestError,
+    CloudProfile,
+    TokenProvider,
+)
 
 
 class _TokenProvider:
@@ -90,6 +97,201 @@ class TransportTests(unittest.TestCase):
         )
         self.assertEqual({"value": []}, result)
         self.assertEqual([3.0], sleeps)
+
+    def test_first_401_with_zero_retries_returns_azure_error(self) -> None:
+        clears = []
+
+        class Tokens(_TokenProvider):
+            def clear(self, resource, tenant_id):
+                clears.append((resource, tenant_id))
+
+        def opener(request, timeout):
+            raise urllib.error.HTTPError(
+                request.full_url,
+                401,
+                "Unauthorized",
+                {},
+                io.BytesIO(
+                    b'{"error":{"code":"InvalidAuthenticationToken",'
+                    b'"message":"expired"}}'
+                ),
+            )
+
+        client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            Tokens(),
+            max_retries=0,
+            sleep=lambda _: None,
+            opener=opener,
+        )
+        with self.assertRaises(AzureRequestError) as context:
+            client.request_json(
+                "GET",
+                (
+                    "https://management.azure.com/subscriptions"
+                    "?api-version=1"
+                ),
+                "tenant",
+            )
+        self.assertEqual(401, context.exception.status)
+        self.assertEqual(
+            "InvalidAuthenticationToken",
+            context.exception.code,
+        )
+        self.assertEqual(1, len(clears))
+
+    def test_empty_cli_token_response_is_safe_azure_cli_error(self) -> None:
+        class EmptyCli:
+            def run_json(self, args):
+                return None
+
+        provider = TokenProvider(EmptyCli())
+        with self.assertRaises(AzureCliError) as context:
+            provider.get_token(
+                "https://graph.microsoft.com",
+                "tenant",
+            )
+        self.assertIn("usable access-token response", str(context.exception))
+
+    def test_paginated_later_cli_token_error_preserves_first_page(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "value": [{"id": "target-one"}],
+                    "@odata.nextLink": (
+                        "https://graph.microsoft.com/v1.0/next"
+                    ),
+                },
+                AzureCliError("sensitive CLI detail"),
+            ]
+        )
+        result = client.get_paginated(
+            (
+                "https://graph.microsoft.com/v1.0/reports/"
+                "authenticationMethods/userRegistrationDetails"
+            ),
+            "tenant",
+            item_filter=lambda item: item.get("id") == "target-one",
+            require_item_key=True,
+        )
+        self.assertFalse(result.complete)
+        self.assertEqual(
+            "GRAPH_TOKEN_UNAVAILABLE",
+            result.error_code,
+        )
+        self.assertEqual(["target-one"], [item["id"] for item in result.items])
+        self.assertNotIn("sensitive CLI detail", result.error)
+
+        arm_client = _SequenceClient(
+            [
+                {
+                    "value": [{"id": "subscription-one"}],
+                    "nextLink": (
+                        "https://management.azure.com/subscriptions?page=2"
+                    ),
+                },
+                AzureCliError("private ARM CLI detail"),
+            ]
+        )
+        arm_result = arm_client.get_paginated(
+            (
+                "https://management.azure.com/subscriptions"
+                "?api-version=1"
+            ),
+            "tenant",
+            require_item_key=True,
+        )
+        self.assertEqual(
+            "AZURE_CLI_TOKEN_UNAVAILABLE",
+            arm_result.error_code,
+        )
+        self.assertNotIn("private ARM CLI detail", arm_result.error)
+
+    def test_paginated_filter_retains_only_targets_across_pages(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "value": [
+                        {"id": "target-one", "value": 1},
+                        {"id": "other-user", "value": 2},
+                    ],
+                    "@odata.nextLink": (
+                        "https://graph.microsoft.com/v1.0/next"
+                    ),
+                },
+                {
+                    "value": [
+                        {"id": "target-two", "value": 3},
+                    ]
+                },
+            ]
+        )
+        result = client.get_paginated(
+            (
+                "https://graph.microsoft.com/v1.0/reports/"
+                "authenticationMethods/userRegistrationDetails"
+            ),
+            "tenant",
+            item_filter=lambda item: item.get("id")
+            in {"target-one", "target-two"},
+            require_item_key=True,
+            strict_items=True,
+            strict_next_link=True,
+        )
+        self.assertTrue(result.complete)
+        self.assertEqual(2, result.pages)
+        self.assertEqual(
+            ["target-one", "target-two"],
+            [item["id"] for item in result.items],
+        )
+
+    def test_paginated_filter_preserves_target_on_malformed_later_page(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "value": [{"id": "target-one"}],
+                    "@odata.nextLink": (
+                        "https://graph.microsoft.com/v1.0/next"
+                    ),
+                },
+                {"value": {"id": "malformed"}},
+            ]
+        )
+        result = client.get_paginated(
+            (
+                "https://graph.microsoft.com/v1.0/reports/"
+                "authenticationMethods/userRegistrationDetails"
+            ),
+            "tenant",
+            item_filter=lambda item: item.get("id") == "target-one",
+            require_item_key=True,
+            strict_items=True,
+            strict_next_link=True,
+        )
+        self.assertFalse(result.complete)
+        self.assertEqual("INVALID_RESPONSE_SHAPE", result.error_code)
+        self.assertEqual(["target-one"], [item["id"] for item in result.items])
+
+    def test_paginated_required_list_rejects_missing_first_page(self) -> None:
+        client = _SequenceClient([{}])
+        with self.assertRaises(AzureRequestError) as context:
+            client.get_paginated(
+                (
+                    "https://graph.microsoft.com/v1.0/reports/"
+                    "authenticationMethods/userRegistrationDetails"
+                ),
+                "tenant",
+                require_item_key=True,
+            )
+        self.assertEqual(
+            "INVALID_RESPONSE_SHAPE",
+            context.exception.code,
+        )
 
     def test_log_query_preserves_rows_but_marks_http_200_partial_error(self) -> None:
         client = _SequenceClient(

@@ -1,4 +1,5 @@
 import copy
+import json
 import unittest
 from pathlib import Path
 
@@ -62,10 +63,21 @@ class SentinelTests(unittest.TestCase):
         self.assertIn("no aggregate row matched this source ID", finding.evidence[0].summary)
 
     def test_multi_category_route_reports_unverified_categories(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            row
+            for row in self.snapshot["sentinel"]["ingestion"][
+                WORKSPACE_ID
+            ]
+            if row.get("EventCategory") != "AzureOpenAIRequestUsage"
+        ]
         finding = self._find("Diagnostic route ingestion: foundry-private")
         self.assertEqual(ControlStatus.REVIEW, finding.status)
         evidence = finding.evidence[0].data
-        self.assertEqual(["Audit"], evidence["matched_enabled_categories"])
+        self.assertEqual(
+            ["Audit", "RequestResponse"],
+            evidence["matched_enabled_categories"],
+        )
         self.assertEqual(
             ["AzureOpenAIRequestUsage"],
             evidence["unverified_enabled_categories"],
@@ -264,6 +276,1023 @@ class SentinelTests(unittest.TestCase):
         self.assertEqual("Analytics", plans["AmlOnlineEndpointTrafficLog"])
         self.assertEqual("Basic", plans["ApiManagementGatewayLogs"])
         self.assertEqual("Auxiliary", plans["ApiManagementGatewayLlmLog"])
+
+    def test_foundry_account_and_project_logging_are_independent(self) -> None:
+        account = self._find(
+            "Foundry account diagnostic logging: foundry-private"
+        )
+        project = self._find(
+            "Foundry project diagnostic logging: assistant-project"
+        )
+        self.assertEqual(ControlStatus.PASS, account.status)
+        self.assertEqual(ControlStatus.PASS, project.status)
+        self.assertIn(
+            "RequestResponse",
+            account.evidence[0].data["routed_categories"],
+        )
+        self.assertNotIn(
+            "RequestResponse",
+            project.evidence[0].data[
+                "recommended_security_categories"
+            ],
+        )
+        self.assertFalse(
+            project.evidence[0].data[
+                "diagnostic_settings_inherit_to_projects"
+            ]
+        )
+
+    def test_resource_diagnostic_group_evidence_is_exported(self) -> None:
+        finding = self._find("Diagnostic logging: ml-private")
+        evidence = finding.evidence[0].data
+        self.assertIn("audit", evidence["enabled_category_groups"])
+        self.assertIn("audit", evidence["routed_category_groups"])
+        self.assertIn(
+            "AmlComputeClusterEvent",
+            evidence["supported_log_categories"],
+        )
+        self.assertEqual([], evidence["missing_security_categories"])
+        self.assertTrue(evidence["source_evidence_complete"])
+
+    def test_malformed_resource_category_record_cannot_imply_complete_evidence(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        project_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-private/projects/assistant-project"
+        )
+        self.snapshot["monitor"]["diagnostic_categories"][
+            project_id
+        ].append({})
+        finding = self._find(
+            "Foundry project diagnostic logging: assistant-project"
+        )
+        evidence = finding.evidence[0].data
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertFalse(evidence["category_inventory_well_formed"])
+        self.assertFalse(evidence["source_evidence_complete"])
+        self.assertEqual([], evidence["missing_security_categories"])
+
+    def test_activity_recording_is_distinct_from_administrative_export(self) -> None:
+        automatic = self._find(
+            "Automatic Activity Log recording: SYNTHETIC-AI-Production"
+        )
+        exported = self._find(
+            "Activity Log export: SYNTHETIC-AI-Production"
+        )
+        research = self._find(
+            "Activity Log export: SYNTHETIC-AI-Research"
+        )
+        self.assertEqual(ControlStatus.PASS, automatic.status)
+        self.assertFalse(
+            automatic.evidence[0].data[
+                "diagnostic_export_required_for_recording"
+            ]
+        )
+        self.assertEqual(ControlStatus.PASS, exported.status)
+        self.assertTrue(
+            exported.evidence[0].data[
+                "administrative_export_destinations"
+            ]
+        )
+        self.assertIn(
+            "Administrative",
+            exported.evidence[0].data[
+                "supported_security_categories"
+            ],
+        )
+        self.assertIn(
+            "alllogs",
+            [
+                item.lower()
+                for item in exported.evidence[0].data[
+                    "enabled_category_groups"
+                ]
+            ],
+        )
+        self.assertEqual(ControlStatus.PASS, research.status)
+
+    def test_foundry_audit_requires_destination_on_the_same_setting(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        project_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-private/projects/assistant-project"
+        )
+        self.snapshot["monitor"]["diagnostic_settings"][project_id] = [
+            {
+                "id": "audit-without-destination",
+                "properties": {
+                    "logs": [{"category": "Audit", "enabled": True}],
+                },
+            },
+            {
+                "id": "trace-destination",
+                "properties": {
+                    "workspaceId": WORKSPACE_ID,
+                    "logs": [{"category": "Trace", "enabled": True}],
+                },
+            },
+        ]
+        finding = self._find(
+            "Foundry project diagnostic logging: assistant-project"
+        )
+        self.assertEqual(ControlStatus.FAIL, finding.status)
+        self.assertIn(
+            "Audit",
+            finding.evidence[0].data["enabled_unrouted_categories"],
+        )
+
+    def test_unsupported_foundry_category_is_review_not_pass(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        account_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-private"
+        )
+        self.snapshot["monitor"]["diagnostic_categories"][
+            account_id
+        ] = [
+            item
+            for item in self.snapshot["monitor"]["diagnostic_categories"][
+                account_id
+            ]
+            if item["name"] != "RequestResponse"
+        ]
+        finding = self._find(
+            "Foundry account diagnostic logging: foundry-private"
+        )
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertIn(
+            "RequestResponse",
+            finding.evidence[0].data[
+                "configured_unsupported_categories"
+            ],
+        )
+
+    def test_trace_only_foundry_project_without_advertised_audit_is_unknown(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        project_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-private/projects/assistant-project"
+        )
+        self.snapshot["monitor"]["diagnostic_categories"][
+            project_id
+        ] = [
+            {
+                "name": "Trace",
+                "properties": {"categoryType": "Logs"},
+            }
+        ]
+        self.snapshot["monitor"]["diagnostic_settings"][
+            project_id
+        ] = [
+            {
+                "id": "trace-only",
+                "properties": {
+                    "workspaceId": WORKSPACE_ID,
+                    "logs": [{"category": "Trace", "enabled": True}],
+                },
+            }
+        ]
+        finding = self._find(
+            "Foundry project diagnostic logging: assistant-project"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertEqual(
+            ["Audit"],
+            finding.evidence[0].data[
+                "required_categories_not_advertised"
+            ],
+        )
+        self.assertEqual(
+            [],
+            finding.evidence[0].data[
+                "advertised_required_categories"
+            ],
+        )
+        self.assertEqual(
+            [],
+            finding.evidence[0].data[
+                "missing_security_categories"
+            ],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["monitor"]["diagnostic_settings"][
+            project_id
+        ] = [
+            {
+                "id": "trace-only",
+                "properties": {
+                    "workspaceId": WORKSPACE_ID,
+                    "logs": [
+                        {"category": "Trace", "enabled": True}
+                    ],
+                },
+            }
+        ]
+        self.snapshot["coverage_gaps"].append(
+            {
+                "component": "Diagnostic Settings Categories",
+                "scope": project_id,
+                "reason": "page 2 denied",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        partial = self._find(
+            "Foundry project diagnostic logging: assistant-project"
+        )
+        partial_evidence = partial.evidence[0].data
+        self.assertEqual(ControlStatus.UNKNOWN, partial.status)
+        self.assertIn(
+            "Audit",
+            partial_evidence["advertised_required_categories"],
+        )
+        self.assertEqual(
+            [],
+            partial_evidence["missing_security_categories"],
+        )
+        self.assertIn(
+            "Audit",
+            partial_evidence["unresolved_required_categories"],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["monitor"]["diagnostic_settings"][project_id] = None
+        denied = self._find(
+            "Foundry project diagnostic logging: assistant-project"
+        )
+        denied_evidence = denied.evidence[0].data
+        self.assertEqual(ControlStatus.UNKNOWN, denied.status)
+        self.assertEqual(
+            [],
+            denied_evidence["missing_security_categories"],
+        )
+        self.assertIn(
+            "Audit",
+            denied_evidence["unresolved_required_categories"],
+        )
+
+    def test_nonempty_partial_subscription_diagnostics_are_unknown(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["coverage_gaps"].append(
+            {
+                "component": "Subscription Activity Log Diagnostic Settings",
+                "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+                "reason": "page 2 denied",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        finding = self._find(
+            "Activity Log export: SYNTHETIC-AI-Production"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertTrue(finding.evidence[0].data["settings_partial"])
+
+    def test_partial_subscription_category_inventory_is_unknown(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        subscription_scope = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111"
+        )
+        self.snapshot["coverage_gaps"].append(
+            {
+                "component": "Subscription Diagnostic Settings Categories",
+                "scope": subscription_scope,
+                "reason": "page 2 denied",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        finding = self._find(
+            "Activity Log export: SYNTHETIC-AI-Production"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertTrue(
+            finding.evidence[0].data["categories_partial"]
+        )
+
+    def test_entra_routing_and_exact_tenant_ingestion_are_separate_from_graph(self) -> None:
+        routing = self._find(
+            "Microsoft Entra audit and workload sign-in routing"
+        )
+        ingestion = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.PASS, routing.status)
+        self.assertEqual(ControlStatus.PASS, ingestion.status)
+        self.assertTrue(routing.evidence[0].data["graph_evidence_separate"])
+        self.assertTrue(
+            ingestion.evidence[0].data["aad_tenant_id_filter_used"]
+        )
+        self.assertFalse(
+            ingestion.evidence[0].data[
+                "workspace_tenant_id_filter_used"
+            ]
+        )
+
+    def test_entra_disabled_partial_and_wrong_source_stay_explicit(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        settings = self.snapshot["monitor"]["entra_diagnostic_settings"]
+        for log in settings[0]["properties"]["logs"]:
+            if log["category"] == "ManagedIdentitySignInLogs":
+                log["enabled"] = False
+        missing = self._find(
+            "Microsoft Entra audit and workload sign-in routing"
+        )
+        self.assertEqual(ControlStatus.FAIL, missing.status)
+        self.assertIn(
+            "ManagedIdentitySignInLogs",
+            missing.evidence[0].data["missing_categories"],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["coverage_gaps"].append(
+            {
+                "component": "Microsoft Entra Diagnostic Settings",
+                "scope": "/tenants/00000000-0000-0000-0000-000000000001",
+                "reason": "page 2 denied",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        partial = self._find(
+            "Microsoft Entra audit and workload sign-in routing"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, partial.status)
+
+        self.snapshot = load_fixture(FIXTURE)
+        for row in self.snapshot["sentinel"]["entra_ingestion"][
+            WORKSPACE_ID
+        ]:
+            row["SourceTenantId"] = (
+                "99999999-9999-9999-9999-999999999999"
+            )
+        wrong_source = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.REVIEW, wrong_source.status)
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["sentinel"]["entra_ingestion"][
+            WORKSPACE_ID
+        ] = [
+            row
+            for row in self.snapshot["sentinel"][
+                "entra_ingestion"
+            ][WORKSPACE_ID]
+            if row["SourceTable"] != "AADManagedIdentitySignInLogs"
+        ]
+        unrelated_workspace = (
+            "/subscriptions/22222222-2222-2222-2222-222222222222/"
+            "resourceGroups/rg/providers/"
+            "Microsoft.OperationalInsights/workspaces/unrelated"
+        )
+        self.snapshot["sentinel"]["entra_ingestion"][
+            unrelated_workspace
+        ] = [
+            {
+                "SourceTable": "AADManagedIdentitySignInLogs",
+                "SourceTenantId": (
+                    "00000000-0000-0000-0000-000000000001"
+                ),
+                "EventCount": 99,
+            }
+        ]
+        wrong_workspace = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.REVIEW, wrong_workspace.status)
+        self.assertEqual(
+            "NO_RECENT_EXACT_ROWS",
+            wrong_workspace.evidence[0].data[
+                "category_ingestion"
+            ]["ManagedIdentitySignInLogs"]["status"],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        for log in self.snapshot["monitor"][
+            "entra_diagnostic_settings"
+        ][0]["properties"]["logs"]:
+            log["enabled"] = False
+        no_routes = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, no_routes.status)
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["monitor"]["entra_diagnostic_settings"][0][
+            "properties"
+        ]["workspaceId"] = (
+            "/subscriptions/22222222-2222-2222-2222-222222222222/"
+            "resourceGroups/rg-monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/identity"
+        )
+        split = self._find(
+            "Microsoft Entra audit and workload sign-in routing"
+        )
+        self.assertEqual(ControlStatus.REVIEW, split.status)
+        self.assertFalse(split.evidence[0].data["aligned_workspace_ids"])
+
+    def test_entra_ingestion_is_attributed_to_each_configured_destination(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        second_workspace = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/identity-secondary"
+        )
+        second_setting = copy.deepcopy(
+            self.snapshot["monitor"]["entra_diagnostic_settings"][0]
+        )
+        second_setting["id"] = (
+            "/providers/Microsoft.Aadiam/diagnosticSettings/"
+            "synthetic-identity-secondary"
+        )
+        second_setting["name"] = "synthetic-identity-secondary"
+        second_setting["properties"]["workspaceId"] = second_workspace
+        self.snapshot["monitor"]["entra_diagnostic_settings"].append(
+            second_setting
+        )
+        self.snapshot["monitor"]["entra_routes"].append(
+            {
+                "setting_id": second_setting["id"],
+                "setting_name": second_setting["name"],
+                "workspace_id": second_workspace,
+                "enabled_categories": [
+                    item["category"]
+                    for item in second_setting["properties"]["logs"]
+                    if item.get("enabled") is True
+                ],
+                "destination_status": "INCLUDED",
+                "destination_reason": (
+                    "Workspace subscription is already in scope."
+                ),
+            }
+        )
+        self.snapshot["sentinel"]["tables"][second_workspace] = (
+            copy.deepcopy(
+                self.snapshot["sentinel"]["tables"][WORKSPACE_ID]
+            )
+        )
+        self.snapshot["sentinel"]["entra_ingestion"][second_workspace] = []
+
+        finding = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        audit = finding.evidence[0].data["category_ingestion"][
+            "AuditLogs"
+        ]
+        self.assertEqual("PARTIALLY_VERIFIED", audit["status"])
+        self.assertEqual(
+            ["VERIFIED", "NO_RECENT_EXACT_ROWS"],
+            [item["status"] for item in audit["destinations"]],
+        )
+
+        self.snapshot["monitor"]["entra_routes"][-1][
+            "destination_status"
+        ] = "OUT_OF_SCOPE"
+        out_of_scope = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, out_of_scope.status)
+        audit = out_of_scope.evidence[0].data[
+            "category_ingestion"
+        ]["AuditLogs"]
+        self.assertEqual("UNKNOWN", audit["status"])
+        self.assertIn(
+            "OUT_OF_SCOPE",
+            [item["status"] for item in audit["destinations"]],
+        )
+
+    def test_entra_duplicate_settings_cannot_share_one_aggregate_proof(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        duplicate_setting = copy.deepcopy(
+            self.snapshot["monitor"]["entra_diagnostic_settings"][0]
+        )
+        duplicate_setting["id"] = (
+            "/providers/Microsoft.Aadiam/diagnosticSettings/"
+            "synthetic-identity-duplicate"
+        )
+        duplicate_setting["name"] = "synthetic-identity-duplicate"
+        self.snapshot["monitor"]["entra_diagnostic_settings"].append(
+            duplicate_setting
+        )
+        duplicate_route = copy.deepcopy(
+            self.snapshot["monitor"]["entra_routes"][0]
+        )
+        duplicate_route["setting_id"] = duplicate_setting["id"]
+        duplicate_route["setting_name"] = duplicate_setting["name"]
+        self.snapshot["monitor"]["entra_routes"].append(
+            duplicate_route
+        )
+
+        finding = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        audit = finding.evidence[0].data["category_ingestion"][
+            "AuditLogs"
+        ]
+        self.assertEqual(
+            "AMBIGUOUS_ROUTE_ATTRIBUTION",
+            audit["status"],
+        )
+        self.assertEqual(
+            {
+                "AMBIGUOUS_ROUTE_ATTRIBUTION",
+            },
+            {item["status"] for item in audit["destinations"]},
+        )
+        self.assertEqual([], audit["matching_rows"])
+
+    def test_entra_empty_category_inventory_and_nonanalytics_table_do_not_pass(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["monitor"]["entra_diagnostic_categories"] = []
+        routing = self._find(
+            "Microsoft Entra audit and workload sign-in routing"
+        )
+        ingestion = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, routing.status)
+        self.assertEqual(
+            [],
+            routing.evidence[0].data["missing_categories"],
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, ingestion.status)
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["monitor"]["entra_diagnostic_categories"] = [
+            "malformed"
+        ]
+        malformed_categories = self._find(
+            "Microsoft Entra audit and workload sign-in routing"
+        )
+        self.assertEqual(
+            ControlStatus.UNKNOWN,
+            malformed_categories.status,
+        )
+        self.assertEqual(
+            [],
+            malformed_categories.evidence[0].data[
+                "missing_categories"
+            ],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["monitor"]["entra_diagnostic_categories"].append(
+            {}
+        )
+        mixed_categories = self._find(
+            "Microsoft Entra audit and workload sign-in routing"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, mixed_categories.status)
+        self.assertFalse(
+            mixed_categories.evidence[0].data[
+                "category_inventory_well_formed"
+            ]
+        )
+        self.assertEqual(
+            [],
+            mixed_categories.evidence[0].data[
+                "missing_categories"
+            ],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["monitor"]["entra_diagnostic_settings"] = None
+        denied_settings = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, denied_settings.status)
+        self.assertEqual(
+            {
+                "ROUTING_EVIDENCE_UNAVAILABLE_OR_PARTIAL",
+            },
+            {
+                value["status"]
+                for value in denied_settings.evidence[0].data[
+                    "category_ingestion"
+                ].values()
+            },
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        audit_table = next(
+            item
+            for item in self.snapshot["sentinel"]["tables"][
+                WORKSPACE_ID
+            ]
+            if item["name"] == "AuditLogs"
+        )
+        audit_table["properties"]["plan"] = "Basic"
+        nonanalytics = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.REVIEW, nonanalytics.status)
+        audit = nonanalytics.evidence[0].data[
+            "category_ingestion"
+        ]["AuditLogs"]
+        self.assertEqual(
+            "QUERY_NOT_ATTEMPTED_FOR_TABLE_PLAN",
+            audit["status"],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["sentinel"]["tables"][WORKSPACE_ID] = {
+            "malformed": True
+        }
+        malformed_tables = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, malformed_tables.status)
+        audit = malformed_tables.evidence[0].data[
+            "category_ingestion"
+        ]["AuditLogs"]
+        self.assertEqual("UNKNOWN", audit["status"])
+        self.assertEqual(
+            "TABLE_INVENTORY_UNREADABLE_OR_PARTIAL",
+            audit["destinations"][0]["status"],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["sentinel"]["tables"][WORKSPACE_ID].append(
+            {"malformed": True}
+        )
+        mixed_tables = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, mixed_tables.status)
+        audit = mixed_tables.evidence[0].data[
+            "category_ingestion"
+        ]["AuditLogs"]
+        self.assertEqual(
+            "TABLE_INVENTORY_UNREADABLE_OR_PARTIAL",
+            audit["destinations"][0]["status"],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["metadata"]["tenant_id"] = ""
+        for row in self.snapshot["sentinel"]["entra_ingestion"][
+            WORKSPACE_ID
+        ]:
+            row["SourceTenantId"] = ""
+        missing_tenant = self._find(
+            "Microsoft Entra source-specific aggregate ingestion"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, missing_tenant.status)
+        audit = missing_tenant.evidence[0].data[
+            "category_ingestion"
+        ]["AuditLogs"]
+        self.assertEqual(
+            "TENANT_ID_UNAVAILABLE",
+            audit["destinations"][0]["status"],
+        )
+
+    def test_foundry_app_insights_connection_and_privacy_boundaries(self) -> None:
+        account = self._find(
+            "Foundry account Application Insights connection"
+        )
+        project = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.PASS, account.status)
+        self.assertEqual(ControlStatus.PASS, project.status)
+        evidence = project.evidence[0].data
+        self.assertTrue(evidence["app_gen_ai_content_table_present"])
+        self.assertEqual(
+            "Protected",
+            evidence["app_gen_ai_content_protection_level"],
+        )
+        self.assertFalse(evidence["app_gen_ai_content_queried"])
+        self.assertFalse(evidence["project_trace_use_proven"])
+        self.assertFalse(evidence["prompt_or_response_collected"])
+        self.assertFalse(evidence["custom_dimensions_collected"])
+        serialized = json.dumps(evidence).lower()
+        self.assertNotIn("connectionstring", serialized)
+        self.assertNotIn("secret", serialized)
+        for connection in evidence["direct_project_connections"]:
+            self.assertNotIn("target", connection)
+            self.assertNotIn("credentials", connection)
+
+    def test_shared_app_insights_candidate_and_wrong_source_are_not_project_pass(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        project_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-private/projects/assistant-project"
+        )
+        self.snapshot["ai_details"]["app_insights_links"] = [
+            link
+            for link in self.snapshot["ai_details"][
+                "app_insights_links"
+            ]
+            if link.get("project_id") != project_id
+        ]
+        shared = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.REVIEW, shared.status)
+        self.assertTrue(
+            shared.evidence[0].data["shared_account_candidates"]
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        for row in self.snapshot["sentinel"][
+            "app_insights_ingestion"
+        ][WORKSPACE_ID]:
+            row["SourceResourceId"] = (
+                "/subscriptions/11111111-1111-1111-1111-111111111111/"
+                "resourceGroups/rg-monitor/providers/Microsoft.Insights/"
+                "components/unrelated"
+            )
+        wrong_source = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.REVIEW, wrong_source.status)
+
+    def test_split_app_insights_workspace_is_correlation_review(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        split_workspace = (
+            "/subscriptions/22222222-2222-2222-2222-222222222222/"
+            "resourceGroups/rg-monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/app-observability"
+        )
+        project_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-private/projects/assistant-project"
+        )
+        for link in self.snapshot["ai_details"]["app_insights_links"]:
+            if link.get("project_id") == project_id:
+                link["workspace_id"] = split_workspace
+                link["workspace_status"] = "INCLUDED"
+        self.snapshot["sentinel"]["app_insights_ingestion"][
+            split_workspace
+        ] = []
+        self.snapshot["sentinel"]["tables"][split_workspace] = []
+        finding = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertTrue(finding.evidence[0].data["split_workspace"])
+
+    def test_conflicting_project_app_insights_links_do_not_pass(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        project_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-private/projects/assistant-project"
+        )
+        conflicting_component = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-monitor/providers/Microsoft.Insights/"
+            "components/conflicting"
+        )
+        conflicting_workspace = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/conflicting"
+        )
+        self.snapshot["ai_details"]["app_insights_links"].append(
+            {
+                "connection_id": f"{project_id}/connections/conflicting",
+                "connection_name": "conflicting",
+                "connection_scope": "project",
+                "account_id": project_id.split("/projects/")[0],
+                "project_id": project_id,
+                "is_shared_to_all": False,
+                "component_id": conflicting_component,
+                "component_readable": True,
+                "component_in_scope": True,
+                "workspace_id": conflicting_workspace,
+                "workspace_in_scope": True,
+                "workspace_status": "INCLUDED",
+                "metadata_only": True,
+                "target_collected": False,
+                "credentials_collected": False,
+            }
+        )
+        self.snapshot["ai_details"]["app_insights_components"][
+            conflicting_component
+        ] = {
+            "id": conflicting_component,
+            "properties": {
+                "WorkspaceResourceId": conflicting_workspace,
+            },
+        }
+        finding = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertTrue(
+            finding.evidence[0].data[
+                "ambiguous_or_conflicting_links"
+            ]
+        )
+        self.assertIsNone(
+            finding.evidence[0].data["selected_component_id"]
+        )
+
+    def test_duplicate_app_insights_links_and_unqueryable_tables_do_not_pass(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        project_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-private/projects/assistant-project"
+        )
+        direct = next(
+            link
+            for link in self.snapshot["ai_details"][
+                "app_insights_links"
+            ]
+            if link.get("project_id") == project_id
+        )
+        duplicate = copy.deepcopy(direct)
+        duplicate["connection_id"] = (
+            f"{project_id}/connections/duplicate-appinsights"
+        )
+        duplicate["connection_name"] = "duplicate-appinsights"
+        self.snapshot["ai_details"]["app_insights_links"].append(
+            duplicate
+        )
+        duplicate_finding = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.REVIEW, duplicate_finding.status)
+        self.assertTrue(
+            duplicate_finding.evidence[0].data[
+                "ambiguous_or_conflicting_links"
+            ]
+        )
+        self.assertIsNone(
+            duplicate_finding.evidence[0].data[
+                "selected_component_id"
+            ]
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        for table in self.snapshot["sentinel"]["tables"][WORKSPACE_ID]:
+            if table["name"].lower().startswith("app"):
+                table["properties"]["plan"] = "Basic"
+        not_queried = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.REVIEW, not_queried.status)
+        self.assertEqual(
+            "NOT_ATTEMPTED_NO_ELIGIBLE_ANALYTICS_TABLES",
+            not_queried.evidence[0].data[
+                "aggregate_query_state"
+            ],
+        )
+        self.assertEqual(
+            [],
+            not_queried.evidence[0].data[
+                "matching_component_rows"
+            ],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        project_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/"
+            "accounts/foundry-private/projects/assistant-project"
+        )
+        self.snapshot["ai_details"][
+            "app_insights_connection_issues"
+        ] = [
+            {
+                "connection_id": (
+                    f"{project_id}/connections/invalid-appinsights"
+                ),
+                "connection_scope": "project",
+                "scope_id": project_id,
+                "account_id": project_id.split("/projects/")[0],
+                "project_id": project_id,
+                "reason": (
+                    "INVALID_APP_INSIGHTS_COMPONENT_RESOURCE_ID"
+                ),
+                "invalid_component_id_retained": False,
+                "workspace_id_retained": False,
+                "target_collected": False,
+                "credentials_collected": False,
+            }
+        ]
+        unresolved = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.REVIEW, unresolved.status)
+        self.assertTrue(
+            unresolved.evidence[0].data[
+                "ambiguous_or_conflicting_links"
+            ]
+        )
+        self.assertIsNone(
+            unresolved.evidence[0].data[
+                "selected_component_id"
+            ]
+        )
+        self.assertEqual(
+            1,
+            len(
+                unresolved.evidence[0].data[
+                    "unresolved_connection_records"
+                ]
+            ),
+        )
+
+        unrelated = self._find(
+            "Foundry account Application Insights connection: foundry-private"
+        )
+        self.assertEqual(ControlStatus.PASS, unrelated.status)
+
+    def test_app_insights_partial_table_metadata_is_unknown_without_absence_claim(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["coverage_gaps"].append(
+            {
+                "component": "Log Analytics Tables",
+                "scope": WORKSPACE_ID,
+                "reason": "page 2 denied",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        finding = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertIsNone(
+            finding.evidence[0].data[
+                "app_gen_ai_content_table_present"
+            ]
+        )
+        self.assertEqual(
+            "TABLE_METADATA_UNREADABLE_OR_PARTIAL",
+            finding.evidence[0].data["aggregate_query_state"],
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["sentinel"]["tables"][WORKSPACE_ID] = {
+            "malformed": True
+        }
+        malformed = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, malformed.status)
+        self.assertIsNone(
+            malformed.evidence[0].data[
+                "app_gen_ai_content_table_present"
+            ]
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["sentinel"]["tables"][WORKSPACE_ID].append(
+            {"malformed": True}
+        )
+        mixed = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, mixed.status)
+        self.assertIsNone(
+            mixed.evidence[0].data[
+                "app_gen_ai_content_table_present"
+            ]
+        )
+
+        self.snapshot = load_fixture(FIXTURE)
+        self.snapshot["sentinel"]["app_insights_ingestion"][
+            WORKSPACE_ID
+        ].append({"SourceTable": "AppRequests"})
+        malformed_rows = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, malformed_rows.status)
+        self.assertEqual(
+            "UNAVAILABLE_OR_PARTIAL",
+            malformed_rows.evidence[0].data[
+                "aggregate_query_state"
+            ],
+        )
+
+    def test_denied_foundry_connection_inventory_is_unknown(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["coverage_gaps"].append(
+            {
+                "component": "Foundry App Insights Connections",
+                "scope": "11111111-1111-1111-1111-111111111111",
+                "reason": "denied",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        finding = self._find(
+            "Foundry project Application Insights: assistant-project"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
 
     def test_missing_table_retention_fields_are_unknown_not_inferred(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)

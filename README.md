@@ -182,6 +182,7 @@ Open the path printed after `html:`, or [download the committed synthetic ZIP di
 | Evidence scope | Usual starting access |
 |---|---|
 | Starting and automatically linked subscriptions | Azure `Reader`, or equivalent narrower reads |
+| Optional tenant Microsoft Entra diagnostic configuration | Tenant-scoped `microsoft.aadiam/diagnosticsettings/read` and `microsoft.aadiam/diagnosticsettingscategories/read`; separate from Microsoft Graph |
 | Log Analytics query/data | `Log Analytics Data Reader`, plus approved workspace/table/export/metric metadata reads; broader `Log Analytics Reader` is optional |
 | Optional Sentinel configuration | `Microsoft Sentinel Reader`, or equivalent `Microsoft.SecurityInsights/*/read` |
 | Optional Defender evidence | `Security Reader`, or equivalent `Microsoft.Security/*/read` |
@@ -195,6 +196,21 @@ Open the path printed after `html:`, or [download the committed synthetic ZIP di
 Microsoft Graph checks also depend on supported Entra roles, commonly `Reports Reader` and/or `Security Reader`, plus licensing and tenant consent. Use `--skip-graph` when Graph evidence is intentionally excluded.
 
 `Owner`, `Contributor`, and Microsoft Entra `Global Administrator` are not prerequisites. Missing or denied evidence remains `UNKNOWN` or `PARTIAL`.
+
+For privileged identities, AIxSec reads the tenant
+`userRegistrationDetails` report once per scan, follows validated pages, and
+retains only targeted user IDs plus MFA registration/capability fields. It uses
+the current Azure CLI cloud and tenant on Cloud Shell Bash, Cloud Shell
+PowerShell, and Windows PowerShell; it does not start another sign-in or request
+consent. A tenant-wide administrator is a common operator, but the role is
+neither required nor proof that Graph returned evidence. `UnknownError`, an
+unreturned user, or a partial report remains `UNKNOWN` and does not imply
+missing privilege or missing MFA registration.
+
+If authentication registration is `UNKNOWN`, keep the same intended
+Cloud Shell or Windows Azure CLI context and rerun. Do not install a module,
+start another consent prompt, or grant roles solely to clear the finding. See
+the [detailed troubleshooting steps](aixsec/README.md#authentication-registration-shows-unknownerror).
 
 See the [full permission matrix](docs/permissions.md).
 
@@ -241,12 +257,18 @@ A custom `--output` path is not automatically ignored by Git.
 | Area | Automated evidence | What it does not prove |
 |---|---|---|
 | Identity | RBAC, PIM, risk, sign-in, and Conditional Access metadata where readable | MFA registration does not prove enforcement. |
+| Foundry logging | Automatic Activity Log recording, account/project diagnostics, Entra routing, and Application Insights metadata/aggregates | A shared connection or component traffic does not prove project or agent trace delivery. |
 | Shared logs | Exact routes, linked scope, retention, aggregate source evidence, and export metrics | Other workspace traffic or an export rule does not prove delivery for this source. |
 | Network | Public settings, firewall metadata, private endpoints, and APIM ingress | A private endpoint does not prove isolation. |
 | Cost | Budgets, thresholds, recipients, and alert metadata | A budget is not a spending cap. |
 | Application AI security | Prompt, agent/tool, RAG, provenance, and supply-chain checklists | Metadata scanning is not a penetration test. |
 
 `PASS`, `FAIL`, `REVIEW`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
+
+Every finding also includes an operator disposition, responsible role, ordered
+next steps, where to work, closure evidence, and an unmet-outcome path. Manual
+AI items are explicitly standard checklists—not detected incidents or proof
+that an application exists.
 
 ## More help
 
@@ -255,5 +277,5 @@ A custom `--output` path is not automatically ignored by Git.
 - [Control semantics](docs/controls.md)
 - [Architecture and read-only safety](docs/architecture.md)
 - [Synthetic sample HTML](samples/synthetic-report/index.html)
-- [Official Microsoft references](docs/references.md)
+- [Implementation references](docs/references.md)
 - [Security policy](SECURITY.md)

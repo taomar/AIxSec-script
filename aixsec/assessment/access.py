@@ -44,6 +44,7 @@ def _gap_event(gap: dict[str, Any]) -> dict[str, Any]:
     guidance = access_guidance(str(gap.get("component", "")), category)
     return {
         "event_id": _id("gap", gap.get("component"), gap.get("scope"), code),
+        "origin": "SCANNER_COVERAGE_GAP",
         "category": category,
         "evidence_kind": "OBSERVED",
         "subscription_id": _subscription_id(str(gap.get("scope", ""))),
@@ -132,6 +133,7 @@ def _activity_event(
         reason = "Activity Log reports failure without structured denial evidence."
     return {
         "event_id": str(item.get("eventDataId") or _id("activity", item.get("correlationId"), operation)),
+        "origin": "HISTORICAL_ACTIVITY_LOG",
         "category": event_category,
         "evidence_kind": "OBSERVED",
         "subscription_id": subscription_id,
@@ -170,6 +172,7 @@ def _conditional_access_event(item: dict[str, Any]) -> dict[str, Any] | None:
         return None
     return {
         "event_id": str(item.get("id") or _id("signin", item.get("createdDateTime"), item.get("userId"))),
+        "origin": "HISTORICAL_SIGN_IN",
         "category": "CONDITIONAL_ACCESS_DENIED",
         "evidence_kind": "OBSERVED",
         "subscription_id": None,

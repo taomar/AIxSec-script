@@ -46,6 +46,101 @@ class ReportingTests(unittest.TestCase):
         self.assertNotIn("subscriptions[0]", application)
         self.assertIn("const distinctSubscriptions", application)
         self.assertIn('\"not measured\"', application)
+        self.assertIn('"Azure Activity Log"', application)
+        self.assertIn('"Identity logging"', application)
+        self.assertIn('"Foundry application observability"', application)
+        self.assertIn("Destination evidence:", application)
+        self.assertIn("Aggregate query:", application)
+        self.assertIn("AppGenAIContent metadata:", application)
+        self.assertIn("Required / advertised", application)
+        self.assertIn("Confirmed missing", application)
+        self.assertIn("Unresolved / not advertised", application)
+        self.assertIn(
+            "account connection configuration only",
+            application,
+        )
+        self.assertIn('id="blocked-origin"', application)
+        self.assertIn("Scanner coverage gap", application)
+        self.assertIn("Historical Activity Log", application)
+        self.assertIn("Historical sign-in", application)
+        self.assertIn("guidanceHtml", application)
+        self.assertIn("technicalDetailsHtml", application)
+        self.assertIn("Show populated technical fields", application)
+        self.assertIn("standard checklist", application)
+        self.assertIn("What does the policy do?", application)
+        self.assertIn("Broad deny configured", application)
+        self.assertIn("Only non-blocking controls found", application)
+        self.assertIn("Policy evidence incomplete", application)
+        self.assertIn("Deny and Modify overlap", application)
+        self.assertNotIn("Deny outcome unresolved", application)
+        for state in (
+            "CONFIGURED_UNIVERSAL_DENY",
+            "CONFIGURED_TARGETED_DENY",
+            "CONFIGURED_DENY",
+            "CONFIGURED_DENY_ALL_MODELS",
+            "CONFIGURED_RESTRICTIVE_DENY",
+            "CONFIGURED_TARGETED_OR_CONDITIONAL_DENY",
+            "CONFIGURED_TARGETED_OR_CONDITIONAL",
+            "CONFIGURED_DENY_EXEMPTIONS_UNREADABLE",
+            "DENY_AND_MODIFY_CONFIGURED",
+            "DENY_EFFECT_WITH_NO_RESTRICTION",
+            "NON_BLOCKING_CONTROL_ONLY",
+            "CONFIGURED_NON_BLOCKING",
+            "CONFIGURED_NOT_ENFORCED",
+            "NO_DENY_EVIDENCE",
+            "NO_RESTRICTIVE_DENY_EVIDENCE",
+            "NO_EVIDENCE_OPTIONAL_CONTROL",
+            "UNKNOWN_PARTIAL_EVIDENCE",
+            "SUPPORTING_EVIDENCE",
+        ):
+            self.assertIn(state, application)
+        self.assertIn("data-overview-target", application)
+        self.assertIn("Overview drill-down:", application)
+        self.assertIn("Historical explicit denials", application)
+        self.assertIn("Scanner read denials", application)
+        self.assertIn("Monitoring & detections", application)
+        self.assertIn("Detection decisions and retained activity", application)
+        self.assertIn("Analytics rule inventory", application)
+        self.assertIn("Missing values are unknown, not zero failures", application)
+        self.assertIn("function openOverviewTarget", application)
+        self.assertIn('target === "coverage-gaps"', application)
+        self.assertIn('target === "blocked-explicit"', application)
+        self.assertIn('target === "inventory-resource-groups"', application)
+        self.assertIn('state.inventoryGroupBy = "resource-group"', application)
+        self.assertIn("function openPriorityAssets", application)
+        self.assertIn("data-priority-assets-index", application)
+        self.assertIn(
+            "This is the exact asset/scope breakdown used by the Overview count.",
+            application,
+        )
+        self.assertIn("data-overview-label", application)
+        self.assertIn("Other monitoring findings and evidence gaps", application)
+        self.assertIn("Finding records, not event counts", application)
+        self.assertIn('return state.scopes.size', application)
+        self.assertIn('"All scopes"', application)
+        self.assertIn("Select all subscriptions", application)
+        self.assertIn("Use all scopes", application)
+        self.assertIn("findingFilterTokens", application)
+        self.assertIn("updateFindingFilterUi", application)
+        self.assertIn("bindScopePickerDismissal", application)
+        self.assertIn('event.key !== "Escape"', application)
+        self.assertIn("document.querySelector(focusSelector)?.focus()", application)
+        self.assertIn(
+            "including inherited findings; unlinked findings are excluded",
+            application,
+        )
+        self.assertIn("data-remove-filter", application)
+        self.assertIn("Required / advertised", application)
+        chip_handler = application.split(
+            'root.querySelectorAll("[data-chip-key]")',
+            1,
+        )[1].split('root.querySelectorAll("[data-export-filtered]")', 1)[0]
+        self.assertIn("renderFindingResults();", chip_handler)
+        self.assertNotIn("renderFindings();", chip_handler)
+        self.assertNotIn(
+            'finding.control === "Security logging" && finding.resource_id',
+            application,
+        )
         self.assertIn(
             "`${subscription.displayName} ${subscription.subscriptionId}`",
             application,
@@ -82,6 +177,21 @@ class ReportingTests(unittest.TestCase):
                     set(archive.namelist()),
                 )
             html = paths["html"].read_text(encoding="utf-8")
+            blocked_header = paths["access_events_csv"].read_text(
+                encoding="utf-8"
+            ).splitlines()[0]
+            self.assertIn("origin", blocked_header.split(","))
+            findings_header = paths["findings_csv"].read_text(
+                encoding="utf-8"
+            ).splitlines()[0]
+            self.assertIn(
+                "guidance_disposition",
+                findings_header.lstrip("\ufeff").split(","),
+            )
+            self.assertIn(
+                "guidance_next_steps",
+                findings_header.lstrip("\ufeff").split(","),
+            )
             self.assertNotIn("<script src=", html)
             self.assertIn("Synthetic demonstration", html)
             self.assertIn("SYNTHETIC-AI-Production", html)
@@ -89,6 +199,15 @@ class ReportingTests(unittest.TestCase):
             self.assertIn("Budgets and anomaly alerts", html)
             self.assertIn("CAF Landing Zone", html)
             self.assertIn('id="reset-filters"', html)
+            self.assertIn('class="filter-shell"', html)
+            self.assertIn('id="finding-match-summary"', html)
+            self.assertIn('id="finding-active-filters"', html)
+            self.assertIn("All scopes", html)
+            self.assertIn("Select all subscriptions", html)
+            self.assertIn(
+                "including inherited findings; unlinked findings are excluded",
+                html,
+            )
             self.assertIn("Select all matches", html)
             self.assertIn("Policies / guardrails", html)
             self.assertIn("Blocked / unreadable", html)
@@ -121,9 +240,9 @@ class ReportingTests(unittest.TestCase):
                 for item in payload["inventory"]
                 for finding_id in item.get("related_finding_ids", [])
             }
-            self.assertEqual(40, len(linked_finding_ids))
+            self.assertEqual(43, len(linked_finding_ids))
             self.assertEqual(
-                57,
+                61,
                 len(payload["findings"]) - len(linked_finding_ids),
             )
             gateway_priority = next(
@@ -138,6 +257,9 @@ class ReportingTests(unittest.TestCase):
                 "foundry-private.services.ai.azure.com",
                 serialized,
             )
+            self.assertNotIn("InstrumentationKey", serialized)
+            self.assertNotIn("ConnectionString", serialized)
+            self.assertNotIn("sensitive.example", serialized)
             inventory_header = paths["inventory_csv"].read_text(
                 encoding="utf-8"
             ).splitlines()[0]

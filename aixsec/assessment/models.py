@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 
 def utc_now() -> str:
@@ -71,6 +71,7 @@ class Finding:
     resource_id: str | None = None
     references: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    guidance: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.evidence:
@@ -90,6 +91,7 @@ class Finding:
             "evidence": [item.to_dict() for item in self.evidence],
             "references": self.references,
             "tags": self.tags,
+            "guidance": self.guidance,
         }
 
 
@@ -359,6 +361,16 @@ def _report_summary(
         "access_event_count": len(access_events),
         "explicit_denial_count": sum(
             item.get("explicit_denial") is True for item in access_events
+        ),
+        "scanner_explicit_denial_count": sum(
+            item.get("explicit_denial") is True
+            and item.get("origin") == "SCANNER_COVERAGE_GAP"
+            for item in access_events
+        ),
+        "historical_explicit_denial_count": sum(
+            item.get("explicit_denial") is True
+            and item.get("origin") != "SCANNER_COVERAGE_GAP"
+            for item in access_events
         ),
         "policy_decision_count": len(policy_decisions),
         "decision_counts": {

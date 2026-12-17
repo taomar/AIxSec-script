@@ -116,6 +116,7 @@ def write_bundle(
         payload["access_events"],
         [
             "event_id",
+            "origin",
             "category",
             "evidence_kind",
             "subscription_name",
@@ -218,6 +219,13 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
         "scope",
         "resource_id",
         "recommendation",
+        "guidance_disposition",
+        "guidance_responsible_role",
+        "guidance_where_to_go",
+        "guidance_next_steps",
+        "guidance_expected_outcome",
+        "guidance_if_unmet",
+        "guidance_manual_checklist",
         "evidence_kinds",
         "evidence_summaries",
         "tags",
@@ -227,6 +235,36 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
         rows.append(
             {
                 **{column: finding.get(column) for column in columns[:10]},
+                "guidance_disposition": (
+                    finding.get("guidance", {}).get("disposition")
+                ),
+                "guidance_responsible_role": (
+                    finding.get("guidance", {}).get(
+                        "responsible_role"
+                    )
+                ),
+                "guidance_where_to_go": (
+                    finding.get("guidance", {}).get("where_to_go")
+                ),
+                "guidance_next_steps": " | ".join(
+                    finding.get("guidance", {}).get(
+                        "next_steps",
+                        [],
+                    )
+                ),
+                "guidance_expected_outcome": (
+                    finding.get("guidance", {}).get(
+                        "expected_outcome"
+                    )
+                ),
+                "guidance_if_unmet": (
+                    finding.get("guidance", {}).get("if_unmet")
+                ),
+                "guidance_manual_checklist": (
+                    finding.get("guidance", {}).get(
+                        "manual_checklist"
+                    )
+                ),
                 "evidence_kinds": "; ".join(
                     str(item.get("kind")) for item in finding.get("evidence", [])
                 ),

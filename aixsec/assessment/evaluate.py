@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from ..collection.azure import (
+    APPLICATION_INSIGHTS_TABLES,
     AI_GATEWAY_TYPES,
     AI_PRIMARY_TYPES,
     MONITORED_SECURITY_TABLES,
@@ -128,6 +129,38 @@ REFERENCES = [
         "title": "Defender for Cloud AI threat protection",
         "url": "https://learn.microsoft.com/azure/defender-for-cloud/ai-threat-protection",
     },
+    {
+        "title": "Microsoft Foundry logging overview",
+        "url": "https://cyphora.io/blog/microsoft-foundry/microsoft-foundry-logging-overview/",
+    },
+    {
+        "title": "Foundry account supported logs",
+        "url": "https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-cognitiveservices-accounts-logs",
+    },
+    {
+        "title": "Foundry project supported logs",
+        "url": "https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-cognitiveservices-accounts-projects-logs",
+    },
+    {
+        "title": "Foundry diagnostic logging",
+        "url": "https://learn.microsoft.com/azure/foundry/how-to/diagnostic-logging",
+    },
+    {
+        "title": "Foundry agent tracing setup",
+        "url": "https://learn.microsoft.com/azure/foundry/observability/how-to/trace-agent-setup",
+    },
+    {
+        "title": "Protect generative AI content",
+        "url": "https://learn.microsoft.com/azure/azure-monitor/app/protect-sensitive-content",
+    },
+    {
+        "title": "Microsoft Entra diagnostic log options",
+        "url": "https://learn.microsoft.com/entra/identity/monitoring-health/concept-diagnostic-settings-logs-options",
+    },
+    {
+        "title": "Sentinel cross-workspace queries",
+        "url": "https://learn.microsoft.com/azure/sentinel/extend-sentinel-across-workspaces-tenants",
+    },
 ]
 
 APIM_NETWORK_REFERENCE = (
@@ -157,11 +190,14 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
     findings.extend(_evaluate_network_auth_and_models(snapshot))
     findings.extend(_evaluate_apim_gateways(snapshot))
     findings.extend(_evaluate_monitoring(snapshot))
+    findings.extend(_evaluate_entra_logging(snapshot))
+    findings.extend(_evaluate_foundry_application_observability(snapshot))
     findings.extend(_evaluate_sentinel(snapshot))
     findings.extend(_evaluate_defender(snapshot))
     findings.extend(_evaluate_key_and_vault_posture(snapshot))
     findings.extend(_evaluate_correlated_risks(snapshot))
     findings.extend(_manual_security_checklists(snapshot))
+    _attach_finding_guidance(findings)
     findings.sort(key=_finding_sort_key)
     _attach_inventory_findings(inventory, findings)
 
@@ -184,6 +220,610 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
         coverage_matrix=coverage_matrix,
         references=REFERENCES,
     )
+
+
+def _attach_finding_guidance(findings: list[Finding]) -> None:
+    profiles: dict[str, dict[str, Any]] = {
+        "Coverage": {
+            "owner": "AIxSec scan operator or cloud platform reader",
+            "where": "Governance & evidence > Coverage gaps and source manifest",
+            "why": "Unreadable or partial sources can hide both healthy and unhealthy configuration.",
+            "steps": [
+                "Open the named coverage gap and confirm the exact source, scope, status code, and collection time.",
+                "Retry with the intended current tenant/session or document the source as an approved exclusion; do not grant tenant-wide admin automatically.",
+                "Rerun AIxSec and compare the same source manifest row.",
+            ],
+            "closure": "The source is complete, or an approved exclusion names the owner, reason, and review date.",
+        },
+        "RBAC and PIM": {
+            "owner": "Identity and Azure RBAC owner",
+            "where": "Access investigation and the named scope in Access control (IAM) / PIM",
+            "why": "Standing or unresolved privilege can affect every inherited AI resource.",
+            "steps": [
+                "Confirm the principal owner, business purpose, role permissions, scope, and inheritance.",
+                "Compare active and eligible PIM evidence, approval/MFA requirements, and activation duration.",
+                "Remove or narrow only access that the owner confirms is unnecessary.",
+            ],
+            "closure": "Approved access is scoped, owned, and supported by current PIM/access-review evidence.",
+        },
+        "AI data-plane access": {
+            "owner": "AI application owner and identity owner",
+            "where": "Access investigation > principal assignments",
+            "why": "Broad AI/Search/ML data actions can reach multiple projects or data planes.",
+            "steps": [
+                "Identify the workload or person using the data action and the exact resources required.",
+                "Compare the assigned scope with the approved project/resource boundary.",
+                "Record justification or narrow the assignment through the normal access process.",
+            ],
+            "closure": "The assignment scope and principal ownership match an approved workload need.",
+        },
+        "Compromised identities": {
+            "owner": "Identity protection or incident-response owner",
+            "where": "Microsoft Entra admin center > Protection > Risky users and sign-ins",
+            "why": "A retained identity-risk signal can affect privileged Azure operations, but is not proof of compromise.",
+            "steps": [
+                "Validate the current risk state, sign-ins, principal ownership, and privileged assignments.",
+                "Follow the approved identity incident process for session revocation, disablement, credential reset, or dismissal.",
+                "Rerun after the identity state and access path are reviewed.",
+            ],
+            "closure": "The risk is remediated/dismissed with incident evidence, or the identity is contained and access is reviewed.",
+        },
+        "MFA and Conditional Access": {
+            "owner": "Conditional Access and authentication-methods owner",
+            "where": "Microsoft Entra admin center > Protection and Authentication methods > Activity",
+            "why": "Registration, policy targeting, and actual enforcement are separate facts.",
+            "steps": [
+                "Review the targeted user/group, exclusions, applications, grant operator, authentication strength, device, and risk conditions.",
+                "Treat missing registration/report evidence as UNKNOWN; retry the tenant report without assuming missing privilege or missing MFA.",
+                "Validate a permitted recent sign-in result or existing policy sign-off separately.",
+            ],
+            "closure": "Policy targeting/enforcement and registration evidence are both current, scoped, and independently recorded.",
+        },
+        "Keyless authentication": {
+            "owner": "AI service owner",
+            "where": "Named AI resource > Keys and Endpoint / Identity",
+            "why": "Local keys can bypass managed-identity governance when still enabled.",
+            "steps": [
+                "Inventory clients that still depend on local keys.",
+                "Validate Microsoft Entra authentication for each client before changing local authentication.",
+                "Use the approved change process to disable local auth and rotate remaining keys when applicable.",
+            ],
+            "closure": "Clients use approved Entra identities and the resource reports the intended local-auth state.",
+        },
+        "AI key access": {
+            "owner": "AI service owner and RBAC owner",
+            "where": "Named resource > Access control (IAM) and Activity log",
+            "why": "Resource settings and role permissions jointly determine whether keys may be used.",
+            "steps": [
+                "Confirm whether local authentication is enabled and whether any retained assignment can list or regenerate keys.",
+                "Resolve RBAC coverage gaps before concluding that no permission exists.",
+                "Investigate retained key-operation metadata through the approved operations process.",
+            ],
+            "closure": "Local-auth and key-permission evidence are complete and match the approved client design.",
+        },
+        "Linked Key Vault": {
+            "owner": "Key Vault owner and AI workload owner",
+            "where": "Named vault > Networking, Access control, and Diagnostic settings",
+            "why": "A linked vault can expose workload secrets or keys if lifecycle, network, or access controls are weak.",
+            "steps": [
+                "Confirm the exact vault link and workload identity.",
+                "Review purge protection, soft delete, network access, RBAC/access policies, and audit routing.",
+                "Track secret/certificate lifecycle in the vault process; AIxSec does not read values.",
+            ],
+            "closure": "The linked vault is owned, protected, monitored, and accessible only through the approved identity path.",
+        },
+        "AI policy guardrails": {
+            "owner": "Azure Policy or landing-zone owner",
+            "where": "Policies / guardrails > exact decision trace",
+            "why": "Assignment presence alone does not prove an effective deny at the intended scope.",
+            "steps": [
+                "Open every applicable trace and review scope, effect, enforcement mode, parameters, exclusions, exemptions, and version.",
+                "Compare the inferred create-time decision with current PolicyResources evidence.",
+                "Record an approved exception or update the policy through policy-as-code/change control.",
+            ],
+            "closure": "The effective trace and approved scope baseline support the intended outcome without unresolved exemption or parameter ambiguity.",
+        },
+        "Cost Management": {
+            "owner": "FinOps or subscription cost owner",
+            "where": "Budgets and anomaly alerts",
+            "why": "Budgets and notifications provide visibility, not a hard spending cap or proven delivery.",
+            "steps": [
+                "Confirm scope, amount, current period, actual/forecast thresholds, and recipient ownership.",
+                "Review referenced action groups and fired-alert attribution.",
+                "Validate a safe notification through the owning process and record the result.",
+            ],
+            "closure": "Current budget/anomaly configuration has owned recipients and independently verified delivery.",
+        },
+        "Defender for Cloud": {
+            "owner": "Cloud security posture owner",
+            "where": "Defender for Cloud > Environment settings and Recommendations",
+            "why": "Plan state and recommendation health determine the available posture evidence.",
+            "steps": [
+                "Confirm intended CSPM/AI plans, subscription/resource overrides, and licensing.",
+                "Review each retained unhealthy or unreadable AI recommendation with its owner.",
+                "Rerun after plan or recommendation state changes.",
+            ],
+            "closure": "Intended plans are effective and applicable recommendations have an owner and disposition.",
+        },
+        "AI network exposure": {
+            "owner": "Network and AI service owner",
+            "where": "Named resource > Networking",
+            "why": "Public settings, firewall defaults, and private endpoints jointly shape exposure.",
+            "steps": [
+                "Compare publicNetworkAccess and firewall/default action with the approved design.",
+                "Verify private endpoint approval, DNS, routing, and intended client/egress paths separately.",
+                "Use change control for any network restriction.",
+            ],
+            "closure": "Management metadata and independent DNS/routing evidence match the approved network path.",
+        },
+        "Encryption": {
+            "owner": "Data protection or service owner",
+            "where": "Named resource > Encryption",
+            "why": "CMK requirements depend on the organization's data classification and recovery baseline.",
+            "steps": [
+                "Identify the applicable encryption baseline and data classification.",
+                "Compare key source, vault ownership, rotation, availability, and recovery requirements.",
+                "Record why service-managed or customer-managed keys are approved.",
+            ],
+            "closure": "The resource encryption design is approved against a named organizational baseline.",
+        },
+        "AI model lifecycle": {
+            "owner": "Model or AI platform owner",
+            "where": "Named Foundry/AI account > Model deployments",
+            "why": "Unsupported or unowned deployments can create operational and safety risk.",
+            "steps": [
+                "Confirm model/version support, owner, purpose, provisioning state, and retirement date.",
+                "Review the linked RAI/content-filter policy and existing functional validation.",
+                "Record the lifecycle decision for every retained deployment.",
+            ],
+            "closure": "Every deployment has an owner, supported version decision, retirement plan, and approved safety-policy evidence.",
+        },
+        "Responsible AI configuration": {
+            "owner": "AI safety or model owner",
+            "where": "Named AI account > RAI policies / content filters",
+            "why": "Unreadable policy metadata prevents a configuration conclusion; metadata alone does not prove runtime behavior.",
+            "steps": [
+                "Restore or independently verify policy metadata read visibility.",
+                "Compare configured filters and prompt-shield settings with the approved safety baseline.",
+                "Use existing approved functional test evidence; do not submit sensitive prompts merely to clear the finding.",
+            ],
+            "closure": "Policy metadata is readable and the owner has current approved runtime-validation evidence.",
+        },
+        "AI gateway ingress": {
+            "owner": "API Management and network owner",
+            "where": "Named API Management service > Network",
+            "why": "Gateway ingress is independent from backend AI network privacy.",
+            "steps": [
+                "Confirm the intended client ingress mode, tier, public setting, VNet mode, and Gateway private endpoint state.",
+                "Review WAF, authentication, authorization, and IP restrictions for intentional public ingress.",
+                "Validate DNS/routing before changing public access.",
+            ],
+            "closure": "The effective client path and gateway controls match the approved ingress architecture.",
+        },
+        "AI gateway relationship": {
+            "owner": "API Management and AI backend owner",
+            "where": "Named API Management service > APIs / Backends / Policies",
+            "why": "Endpoint or identity correlation suggests a relationship but does not prove routing or policy effectiveness.",
+            "steps": [
+                "Confirm the exact API/backend relationship and owning application.",
+                "Review authentication, authorization, token/rate limits, content safety, observability, and backend privacy.",
+                "Document indirect routing or pools that management metadata cannot resolve.",
+            ],
+            "closure": "The gateway-to-backend relationship and control ownership are documented and independently verified.",
+        },
+        "Azure Activity Log": {
+            "owner": "Subscription operations owner",
+            "where": "Azure Monitor > Activity log",
+            "why": "Automatic recording is separate from centralized export, retention, and detection.",
+            "steps": [
+                "No change is required for native recording when this finding passes.",
+                "Use the Security logging finding to review Administrative export and retention.",
+                "Retain the subscription/time evidence for audit.",
+            ],
+            "closure": "Native recording is documented and any required export is independently verified.",
+        },
+        "Security logging": {
+            "owner": "Service owner and SOC logging owner",
+            "where": "Named resource/subscription > Diagnostic settings",
+            "why": "Each resource, Foundry project, and subscription needs its own supported routed categories.",
+            "steps": [
+                "Compare required, advertised, enabled, and routed categories/groups on the same setting.",
+                "Confirm the approved destination, retention, and source-specific ingestion.",
+                "Resolve unreadable/partial category evidence before treating absence as misconfiguration.",
+            ],
+            "closure": "Required categories are routed at every applicable scope and source-specific delivery is evidenced or documented.",
+        },
+        "Identity logging": {
+            "owner": "Microsoft Entra monitoring owner",
+            "where": "Microsoft Entra admin center > Monitoring & health > Diagnostic settings",
+            "why": "Audit and workload sign-in categories are independent from Microsoft Graph API checks.",
+            "steps": [
+                "Confirm every required category and destination at tenant scope.",
+                "Review each destination-specific query/table state and exact AADTenantId evidence.",
+                "Document approved split-workspace correlation or restore unreadable routes.",
+            ],
+            "closure": "Required Entra categories have owned routes and exact-tenant delivery evidence or an approved documented exception.",
+        },
+        "Foundry application observability": {
+            "owner": "Foundry project owner and observability owner",
+            "where": "Foundry project/account connections and linked Application Insights",
+            "why": "A shared link or component traffic does not by itself prove project/agent trace use.",
+            "steps": [
+                "Confirm the direct project connection and exact component/workspace ownership.",
+                "Review eligible App tables, aggregate source match, split-workspace correlation, and content-retention policy.",
+                "Confirm SDK trace/content-capture settings without exporting prompts or custom dimensions.",
+            ],
+            "closure": "Connection, component, workspace, privacy, and project-use evidence are owned and documented.",
+        },
+        "Security monitoring": {
+            "owner": "SOC detection owner",
+            "where": "Azure Monitor alerts, scheduled query rules, and Activity log",
+            "why": "String-level configuration hints do not prove enabled rules, query correctness, delivery, or response.",
+            "steps": [
+                "Review retained hints/events for privilege, policy, and AI resource changes.",
+                "Open the actual rule, validate enabled state/KQL/action group, and confirm owner/delivery.",
+                "Record approved change or incident correlation for retained historical events.",
+            ],
+            "closure": "Required detections are enabled, tested through the approved process, delivered, and owned.",
+        },
+        "Microsoft Sentinel": {
+            "owner": "Microsoft Sentinel workspace owner",
+            "where": "Named workspace > Microsoft Sentinel",
+            "why": "Onboarding, connector configuration, and health are separate from Log Analytics routing.",
+            "steps": [
+                "Confirm whether Sentinel or another SIEM is authoritative for this workspace.",
+                "Review onboarding, connector inventory, and SentinelHealth evidence.",
+                "Document the alternate SIEM path or repair the named unreadable/failed component.",
+            ],
+            "closure": "The authoritative SIEM path, connectors, and health are readable and owned.",
+        },
+        "Sentinel ingestion": {
+            "owner": "Logging pipeline or SOC data owner",
+            "where": "Logging paths > exact source/workspace route",
+            "why": "Shared-workspace traffic cannot prove delivery for a specific source/category.",
+            "steps": [
+                "Verify the exact source ID, setting, category/group, destination, and table plan.",
+                "Compare source-filtered aggregate rows and query completeness.",
+                "Use normal safe activity or existing traffic evidence; do not enable sensitive payload logging just to pass.",
+            ],
+            "closure": "A unique source/category route has recent evidence or an approved quiet-workload explanation.",
+        },
+        "Sentinel analytics": {
+            "owner": "SOC analytics-rule owner",
+            "where": "Named Sentinel workspace > Analytics and Health",
+            "why": "Enabled configuration, source data, schedule, incident creation, and execution health all affect detection.",
+            "steps": [
+                "Confirm rule owner, enabled state, query frequency/period, incident creation, and suppression.",
+                "Review matching SentinelHealth and recent relevant source ingestion.",
+                "Inspect saved KQL/entity mapping through the authorized SOC process.",
+            ],
+            "closure": "The rule is enabled, healthy, fed by relevant data, and supported by approved query/incident evidence.",
+        },
+        "Sentinel retention": {
+            "owner": "Log Analytics data owner",
+            "where": "Named workspace > Tables and Usage/estimated costs",
+            "why": "Queryable retention and total retention support different investigation workflows.",
+            "steps": [
+                "Compare scan/alert lookback with effective query retention for each relevant table.",
+                "Compare total retention with the approved investigation/regulatory/minimization baseline.",
+                "Resolve conflicting or unreadable default/table metadata before changing retention.",
+            ],
+            "closure": "Queryable and total retention meet a named approved policy with no unresolved metadata conflict.",
+        },
+        "Log Analytics data export": {
+            "owner": "Log Analytics and downstream archive owner",
+            "where": "Named workspace > Data export",
+            "why": "Export configuration and aggregate metrics do not prove source-specific delivery or downstream retention.",
+            "steps": [
+                "Confirm the rule is enabled for intended supported tables and the exact destination.",
+                "Review RecordsExported, BytesExported, and ExportFailed as separate usable metrics.",
+                "Verify downstream ownership, retention, immutability, and delivery independently.",
+            ],
+            "closure": "Required export rules and all three metrics are readable, and downstream evidence is owned.",
+        },
+        "Correlated AI risk": {
+            "owner": "AI security risk owner and resource owner",
+            "where": "Findings > each underlying control on the named resource",
+            "why": "Multiple independent weaknesses raise priority but do not prove exploitation.",
+            "steps": [
+                "Open every contributing finding and validate it independently.",
+                "Sequence containment/remediation through the owning network, identity, logging, and service teams.",
+                "Rerun and close only when each contributing signal has evidence.",
+            ],
+            "closure": "Each contributing weakness has been remediated, accepted, or disproven with retained evidence.",
+        },
+    }
+
+    for finding in findings:
+        if finding.control == "Manual AI security assessment":
+            finding.guidance = _manual_finding_guidance(finding)
+        elif finding.finding_id.startswith(
+            "authentication-registration-"
+        ):
+            finding.guidance = _registration_unknown_guidance(
+                finding
+            )
+        else:
+            profile = profiles.get(
+                finding.control,
+                {
+                    "owner": "Named resource or control owner",
+                    "where": "Finding details and the named Azure scope",
+                    "why": "The retained evidence requires an owner decision.",
+                    "steps": [
+                        "Confirm the evidence source, affected scope, and owner.",
+                        "Compare the observed state with the approved baseline.",
+                        "Record the decision and rerun when evidence changes.",
+                    ],
+                    "closure": "The owner records an approved outcome with current evidence.",
+                },
+            )
+            finding.guidance = _stateful_guidance(
+                finding,
+                profile,
+            )
+        finding.recommendation = finding.guidance["next_steps"][0]
+
+
+def _registration_unknown_guidance(
+    finding: Finding,
+) -> dict[str, Any]:
+    return {
+        "disposition": "Verify registration evidence",
+        "what_was_observed": finding.evidence[0].summary,
+        "why_it_matters": (
+            "Authentication registration helps an owner assess readiness, but "
+            "it is separate from Conditional Access enforcement. Missing, "
+            "invalid, disabled-user, or lagging report rows cannot be treated "
+            "as explicit false."
+        ),
+        "affected_scope": finding.scope,
+        "responsible_role": (
+            "Authentication methods or identity reporting owner"
+        ),
+        "where_to_go": (
+            "Microsoft Entra admin center > Protection > "
+            "Authentication methods > Activity"
+        ),
+        "next_steps": [
+            "Keep the current intended Azure CLI tenant/session and retry the tenant authentication registration report; do not grant admin roles or start another consent flow solely to clear UNKNOWN.",
+            "Confirm whether the targeted user is missing, disabled, ineligible for the report, or represented by a lagging/invalid row.",
+            "Compare registration evidence with Conditional Access policy and permitted sign-in results separately; registration is not enforcement.",
+            "If the report remains unavailable, use an independently authorized verification path or document the evidence gap and owner.",
+        ],
+        "expected_outcome": (
+            "A valid targeted registration record is retained, or an approved "
+            "coverage record explains why registration remains unknown."
+        ),
+        "if_unmet": (
+            "Keep registration UNKNOWN without changing Conditional Access or "
+            "claiming that MFA is absent."
+        ),
+        "manual_checklist": False,
+        "detected_incident": False,
+        "severity_note": (
+            f"{finding.severity.value} reflects the importance of missing "
+            "identity evidence, not confidence that authentication is weak."
+        ),
+        "status_explanation": (
+            "No valid targeted registration record was available. This is an "
+            "evidence gap, not a failed MFA control or proof of insufficient "
+            "operator privilege."
+        ),
+    }
+
+
+def _stateful_guidance(
+    finding: Finding,
+    profile: dict[str, Any],
+) -> dict[str, Any]:
+    status = finding.status
+    if status == ControlStatus.FAIL:
+        disposition = "Action required"
+        lead = (
+            "Readable evidence conflicts with the expected condition. "
+            "Validate the evidence, then track correction through the named owner."
+        )
+        if_unmet = (
+            "Escalate the confirmed discrepancy through the owning security/"
+            "platform process and keep the finding open."
+        )
+    elif status == ControlStatus.UNKNOWN:
+        disposition = "Evidence required"
+        lead = (
+            "AIxSec could not establish the condition. UNKNOWN is not a failure "
+            "and must not trigger automatic role grants or configuration changes."
+        )
+        if_unmet = (
+            "Use an independently authorized verification path or document the "
+            "coverage gap; do not mark the control as passed."
+        )
+    elif status == ControlStatus.REVIEW:
+        disposition = "Owner review"
+        lead = (
+            "This is a decision/checklist item, not proof of an incident or "
+            "effective failure."
+        )
+        if_unmet = (
+            "Record risk acceptance or create owned follow-up work with a due "
+            "date; escalate only confirmed discrepancies."
+        )
+    elif status == ControlStatus.PASS:
+        disposition = "No immediate change"
+        lead = (
+            "The narrow expected condition was observed. Retain the evidence; "
+            "this does not prove every dependent control is effective."
+        )
+        if_unmet = (
+            "If later verification differs, treat it as new evidence and reopen "
+            "the relevant control."
+        )
+    else:
+        disposition = "Document not applicable"
+        lead = (
+            "Readable evidence indicates this exact check does not currently "
+            "apply."
+        )
+        if_unmet = (
+            "If the capability or dependency is introduced, rerun AIxSec and "
+            "assign an owner."
+        )
+    observed = next(
+        (
+            item.summary
+            for item in finding.evidence
+            if item.kind == EvidenceKind.OBSERVED
+        ),
+        finding.evidence[0].summary,
+    )
+    if status == ControlStatus.PASS:
+        steps = [
+            "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
+            "Recheck the same condition after material configuration, identity, policy, or service changes.",
+        ]
+        expected_outcome = (
+            "The narrow passing evidence remains current and has an owner/"
+            "review date; dependent controls are evaluated separately."
+        )
+    elif status == ControlStatus.UNKNOWN:
+        steps = [
+            "Open the named evidence/coverage source and confirm why it was unreadable, partial, invalid, or unreturned.",
+            "Retry with the intended current tenant/session or use an independently authorized verification path; do not grant admin roles automatically.",
+            "If evidence remains unavailable, document the gap, owner, and next review date without changing the assessed configuration.",
+        ]
+        expected_outcome = (
+            "The required evidence becomes readable and valid, or an approved "
+            "coverage gap records the owner and review date."
+        )
+    elif status == ControlStatus.NOT_APPLICABLE:
+        steps = [
+            "Record why this check is not applicable at the named scope.",
+            "Rerun if the resource, feature, or dependency is introduced.",
+        ]
+        expected_outcome = (
+            "A current not-applicable rationale is recorded and will be "
+            "revisited if the capability appears."
+        )
+    else:
+        steps = list(profile["steps"])
+        expected_outcome = profile["closure"]
+    return {
+        "disposition": disposition,
+        "what_was_observed": observed,
+        "why_it_matters": profile["why"],
+        "affected_scope": finding.scope,
+        "responsible_role": profile["owner"],
+        "where_to_go": profile["where"],
+        "next_steps": steps,
+        "expected_outcome": expected_outcome,
+        "if_unmet": if_unmet,
+        "manual_checklist": False,
+        "detected_incident": False,
+        "severity_note": (
+            f"{finding.severity.value} describes potential impact and investigation priority, "
+            "not confidence that harm occurred."
+        ),
+        "status_explanation": lead,
+    }
+
+
+def _manual_finding_guidance(finding: Finding) -> dict[str, Any]:
+    check_key = next(
+        (
+            tag
+            for tag in finding.tags
+            if tag not in {"manual", "ai-security"}
+        ),
+        "unknown",
+    )
+    if check_key == "rag-data-leakage":
+        owner = "Application owner and data/search owner"
+        where = "Application architecture, search/index access mapping, and existing assurance records"
+        steps = [
+            "Ask the application and data owners whether the application answers from private documents or another retrieval source; if not, document not applicable and stop.",
+            "Compare approved source access with the search/index permission mapping used for retrieval.",
+            "Obtain existing sign-off or evidence that answers and citations respect source authorization and that permission changes are reflected.",
+            "Record the evidence and escalate any discrepancy through the app/data security process.",
+        ]
+        closure = (
+            "The owner records not-applicable status or current authorization/"
+            "citation evidence and resolves any discrepancy."
+        )
+        why = (
+            "Incorrect retrieval authorization can expose private content or "
+            "citations; this checklist is not evidence that leakage occurred."
+        )
+    elif check_key == "prompt-injection":
+        owner = "Application owner and AI safety owner"
+        where = "Existing application threat model, input-handling design, and approved test records"
+        steps = [
+            "Identify whether the application accepts untrusted user, document, tool, or multimodal instructions; if not, document not applicable and stop.",
+            "Review documented instruction hierarchy, tool confirmation, output validation, and prompt-shield/content-filter configuration.",
+            "Obtain existing approved defensive test results and record owner/sign-off.",
+        ]
+        closure = "The owner records applicable defensive controls and approved validation evidence, or documents not applicable."
+        why = "Untrusted instructions can influence model or tool behavior; this checklist is not a detected attack."
+    elif check_key == "agent-tool-permissions":
+        owner = "Agent/application owner and identity owner"
+        where = "Agent/tool inventory, managed identities, connection permissions, and approval workflow"
+        steps = [
+            "Confirm whether an agent/tool workflow exists; if not, document not applicable and stop.",
+            "List deployed agents, tools, actions, connections, identities, and data sources with an owner.",
+            "Compare each permission with the minimum approved business action and identify high-impact actions requiring human approval.",
+            "Confirm revocation, rate control, idempotency, and transaction/rollback ownership from existing design evidence.",
+        ]
+        closure = "Every applicable agent/tool path has an owner, least-privilege decision, approval boundary, and revocation evidence."
+        why = "Excessive tool permissions can amplify mistakes; this checklist does not prove an agent or unsafe action exists."
+    elif check_key == "ai-supply-chain":
+        owner = "Application engineering and software supply-chain owner"
+        where = "SBOM/dependency inventory, model/artifact registry, CI/CD provenance, and release approvals"
+        steps = [
+            "Confirm whether application/model artifacts are in scope; if not, document not applicable and stop.",
+            "Identify the application/model artifacts, dependencies, images, extensions, and data packages used in production.",
+            "Review existing provenance, signature, vulnerability, and approved-source evidence.",
+            "Confirm update/rollback ownership and record unresolved dependency risk.",
+        ]
+        closure = "Applicable artifacts have approved provenance, dependency review, and owned update/rollback evidence."
+        why = "Untrusted dependencies or artifacts can affect AI workloads; this checklist is not a detected compromise."
+    else:
+        owner = "Cloud platform owner and application inventory owner"
+        where = "Workload inventory, AKS/app hosting records, network discovery, and approved AI service register"
+        steps = [
+            "Ask platform and application owners whether AI runs on AKS, application hosts, external services, or unregistered platforms; if not, document not applicable and stop.",
+            "Compare the answer with the approved workload/service inventory and ownership records.",
+            "Record the assessment boundary and create owned inventory work for any discrepancy.",
+        ]
+        closure = "The owner records the applicable hosting boundary and resolves or accepts inventory gaps."
+        why = "Management metadata cannot prove inference use on unmanaged or external hosts; this is not evidence that shadow AI exists."
+    return {
+        "disposition": "Owner task",
+        "what_was_observed": (
+            "AIxSec cannot verify this application-level question from Azure "
+            "management metadata."
+        ),
+        "why_it_matters": why,
+        "affected_scope": finding.scope,
+        "responsible_role": owner,
+        "where_to_go": where,
+        "next_steps": steps,
+        "expected_outcome": closure,
+        "if_unmet": (
+            "Record the missing owner/evidence and escalate confirmed "
+            "discrepancies through the normal application security process."
+        ),
+        "manual_checklist": True,
+        "detected_incident": False,
+        "severity_note": (
+            f"{finding.severity.value} indicates potential impact if the "
+            "checklist applies; it is not confidence that an incident or "
+            "application exists."
+        ),
+        "status_explanation": (
+            "This REVIEW is a standard defensive checklist. It is not a "
+            "detected incident, failed control, or proof that an application "
+            "uses this capability."
+        ),
+    }
 
 
 def _evaluate_policy_decisions(
@@ -437,6 +1077,22 @@ def _resource_family(resource: dict[str, Any]) -> str:
 
 def _normalized_resource_id(value: Any) -> str:
     return str(value or "").strip().rstrip("/").lower()
+
+
+def _is_workspace_resource_id(value: Any) -> bool:
+    parts = _normalized_resource_id(value).split("/")
+    return (
+        len(parts) == 9
+        and parts[0] == ""
+        and parts[1] == "subscriptions"
+        and bool(parts[2])
+        and parts[3] == "resourcegroups"
+        and bool(parts[4])
+        and parts[5] == "providers"
+        and parts[6] == "microsoft.operationalinsights"
+        and parts[7] == "workspaces"
+        and bool(parts[8])
+    )
 
 
 def _apim_identity_links(
@@ -940,7 +1596,13 @@ def _evaluate_rbac_and_pim(snapshot: dict[str, Any]) -> list[Finding]:
                 control="RBAC and PIM",
                 title="No privileged Owner, Contributor, access-admin, wildcard, or equivalent custom assignment was observed",
                 status=status,
-                severity=Severity.INFO if status == ControlStatus.PASS else Severity.HIGH,
+                severity=(
+                    Severity.INFO
+                    if status == ControlStatus.PASS
+                    else Severity.MEDIUM
+                    if status == ControlStatus.REVIEW
+                    else Severity.HIGH
+                ),
                 scope=f"/tenants/{snapshot.get('metadata', {}).get('tenant_id', 'unknown')}",
                 recommendation=(
                     "If RBAC collection was complete, retain this evidence and continue periodic "
@@ -1181,7 +1843,7 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
     graph = snapshot.get("graph", {}) or {}
     risky_users = graph.get("risky_users")
     risky_users_partial = _has_gap(snapshot, "Graph Risky Users")
-    direct_privileged_users = _privileged_user_ids(snapshot)
+    privileged_user_ids = _privileged_user_ids(snapshot)
 
     if risky_users is None:
         findings.append(
@@ -1256,7 +1918,7 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
             )
         for user in active_risk:
             user_id = str(user.get("id", "unknown"))
-            privileged = user_id in direct_privileged_users
+            privileged = user_id in privileged_user_ids
             findings.append(
                 Finding(
                     finding_id=_id("risky-user", user_id),
@@ -1285,7 +1947,9 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
                                 "risk_level": user.get("riskLevel"),
                                 "risk_state": user.get("riskState"),
                                 "risk_detail": user.get("riskDetail"),
-                                "privileged_direct_assignment": privileged,
+                                "privileged_or_resolved_group_member": (
+                                    privileged
+                                ),
                             },
                         )
                     ],
@@ -1296,14 +1960,67 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
 
     policies = graph.get("conditional_access")
     policies_partial = _has_gap(snapshot, "Graph Conditional Access")
+    registration_items = graph.get("registrations")
     registrations = {
-        str(item.get("id")): item for item in graph.get("registrations", []) or []
+        str(item.get("id")).lower(): item
+        for item in registration_items or []
+        if isinstance(item, dict) and item.get("id")
     }
-    sign_ins_by_user = _group_by(graph.get("sign_ins", []) or [], "userId")
+    registration_report = graph.get("registration_report")
+    sign_in_items = graph.get("sign_ins")
+    sign_ins_readable = isinstance(sign_in_items, list)
+    graph_session_partial = _has_gap(
+        snapshot,
+        "Microsoft Graph Session",
+    )
+    sign_ins_by_user = _group_by(sign_in_items or [], "userId")
     objects = graph.get("objects", {}) or {}
-    for principal_id in sorted(direct_privileged_users):
+    for principal_id in sorted(privileged_user_ids):
         display = objects.get(principal_id, {}).get("displayName") or principal_id
-        registration = registrations.get(principal_id)
+        principal_sign_ins_partial = _has_gap(
+            snapshot,
+            "Graph Privileged Sign-ins",
+            principal_id,
+        ) or graph_session_partial
+        registration = registrations.get(principal_id.lower())
+        registration_evidence_valid = bool(
+            registration is not None
+            and (
+                registration.get("evidenceValid") is True
+                or (
+                    "evidenceValid" not in registration
+                    and isinstance(
+                        registration.get("isMfaRegistered"),
+                        bool,
+                    )
+                    and isinstance(
+                        registration.get("isMfaCapable"),
+                        bool,
+                    )
+                    and isinstance(
+                        registration.get("methodsRegistered"),
+                        list,
+                    )
+                )
+            )
+        )
+        if registration is not None and not registration_evidence_valid:
+            registration_state = "INVALID_TARGET_RECORD"
+        elif registration is not None:
+            registration_state = "OBSERVED_VALID"
+        elif registration_items is None:
+            registration_state = "COLLECTION_UNREADABLE_OR_SKIPPED"
+        elif isinstance(registration_report, dict):
+            report_state = str(
+                registration_report.get("state") or "UNKNOWN"
+            ).upper()
+            registration_state = (
+                "NOT_RETURNED_BY_COMPLETE_REPORT"
+                if report_state == "COMPLETE"
+                else f"{report_state}_REPORT_UNRETURNED"
+            )
+        else:
+            registration_state = "UNRETURNED_COLLECTION_STATE_UNKNOWN"
         if policies is None:
             status = ControlStatus.UNKNOWN
             matched: list[dict[str, Any]] = []
@@ -1338,7 +2055,7 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
                 },
             )
         ]
-        if registration is not None:
+        if registration_state == "OBSERVED_VALID":
             evidence.append(
                 _obs(
                     snapshot,
@@ -1348,6 +2065,7 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
                         "is_mfa_registered": registration.get("isMfaRegistered"),
                         "is_mfa_capable": registration.get("isMfaCapable"),
                         "methods_registered": registration.get("methodsRegistered"),
+                        "registration_evidence_state": registration_state,
                     },
                 )
             )
@@ -1358,10 +2076,28 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
                     "Policy presence requires review of exclusions, target resources, device, risk, "
                     "authentication strength, and actual sign-in evaluation. It is not treated as "
                     "proof of universal MFA enforcement."
+                    + (
+                        " Privileged sign-in evidence was unavailable or partial and is not counted as zero."
+                        if not sign_ins_readable
+                        or principal_sign_ins_partial
+                        else ""
+                    )
                 ),
                 "AIxSec Conditional Access analysis",
                 {
-                    "sign_in_count": len(sign_ins_by_user.get(principal_id, [])),
+                    "sign_in_count": (
+                        len(sign_ins_by_user.get(principal_id, []))
+                        if sign_ins_readable
+                        and not principal_sign_ins_partial
+                        else None
+                    ),
+                    "sign_in_evidence_state": (
+                        "UNAVAILABLE"
+                        if not sign_ins_readable
+                        else "PARTIAL"
+                        if principal_sign_ins_partial
+                        else "READABLE"
+                    ),
                     "conditional_access_results": sorted(
                         {
                             str(item.get("conditionalAccessStatus"))
@@ -1390,6 +2126,85 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
                 tags=["identity", "conditional-access", "mfa"],
             )
         )
+        if registration_state != "OBSERVED_VALID":
+            findings.append(
+                Finding(
+                    finding_id=_id(
+                        "authentication-registration",
+                        principal_id,
+                    ),
+                    control="MFA and Conditional Access",
+                    title=(
+                        "Authentication registration evidence is unknown "
+                        f"for {display}"
+                    ),
+                    status=ControlStatus.UNKNOWN,
+                    severity=Severity.MEDIUM,
+                    scope=(
+                        f"/tenants/"
+                        f"{snapshot.get('metadata', {}).get('tenant_id', 'unknown')}"
+                    ),
+                    recommendation=(
+                        "Rerun the tenant registration report in the current "
+                        "Azure CLI tenant. A Graph UnknownError or an unreturned "
+                        "user does not prove missing privilege or missing MFA "
+                        "registration. Verify the report endpoint, licensing, "
+                        "access policy, and user state independently."
+                    ),
+                    evidence=[
+                        _obs(
+                            snapshot,
+                            (
+                                "No valid authentication registration record "
+                                "was retained for this targeted privileged identity."
+                            ),
+                            (
+                                "Microsoft Graph authenticationMethods "
+                                "userRegistrationDetails collection state"
+                            ),
+                            {
+                                "principal_id": principal_id,
+                                "registration_evidence_state": (
+                                    registration_state
+                                ),
+                                "report_state": (
+                                    registration_report.get("state")
+                                    if isinstance(
+                                        registration_report,
+                                        dict,
+                                    )
+                                    else None
+                                ),
+                                "report_complete": (
+                                    registration_report.get("complete")
+                                    if isinstance(
+                                        registration_report,
+                                        dict,
+                                    )
+                                    else None
+                                ),
+                                "explicit_false_observed": False,
+                            },
+                        )
+                    ],
+                    references=[
+                        (
+                            "https://learn.microsoft.com/graph/api/"
+                            "authenticationmethodsroot-list-userregistrationdetails"
+                            "?view=graph-rest-1.0"
+                        ),
+                        (
+                            "https://learn.microsoft.com/graph/api/resources/"
+                            "userregistrationdetails?view=graph-rest-1.0"
+                        ),
+                    ],
+                    tags=[
+                        "identity",
+                        "authentication-registration",
+                        "coverage",
+                    ],
+                )
+            )
     return findings
 
 
@@ -2429,51 +3244,118 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
     ]
     for resource in primary_resources:
         resource_id = str(resource.get("id"))
-        settings = diagnostics.get(resource_id)
+        resource_type = str(resource.get("type", "")).lower()
+        settings = _mapping_value(diagnostics, resource_id)
         enabled = _enabled_log_destinations(settings or [])
-        categories = diagnostic_categories.get(resource_id)
-        comparison = _diagnostic_category_comparison(categories, settings)
+        categories = _mapping_value(diagnostic_categories, resource_id)
         settings_partial = _has_gap(
             snapshot,
             "AI Resource Diagnostic Settings",
             resource_id,
         )
-        if settings is None or (not settings and settings_partial):
+        categories_partial = _has_gap(
+            snapshot,
+            "Diagnostic Settings Categories",
+            resource_id,
+        )
+        comparison = _diagnostic_category_comparison(
+            categories,
+            settings,
+            resource_type,
+            categories_complete=(
+                categories is not None and not categories_partial
+            ),
+            settings_complete=(
+                settings is not None and not settings_partial
+            ),
+        )
+        if (
+            settings is None
+            or categories is None
+            or settings_partial
+            or categories_partial
+            or not comparison["category_inventory_well_formed"]
+            or not comparison["settings_inventory_well_formed"]
+        ):
             status = ControlStatus.UNKNOWN
             severity = Severity.HIGH
+        elif comparison["required_categories_not_advertised"]:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.HIGH
+        elif not enabled:
+            status = ControlStatus.FAIL
+            severity = Severity.HIGH
+        elif comparison["missing_security_categories"]:
+            status = ControlStatus.FAIL
+            severity = Severity.HIGH
         elif (
-            enabled
-            and not comparison["missing_security_categories"]
-            and not (
-                comparison["blanket_all_logs_enabled"]
-                and comparison["sensitive_payload_categories"]
-            )
+            comparison["missing_recommended_categories"]
+            or comparison["enabled_unrouted_categories"]
+            or comparison["configured_unsupported_categories"]
         ):
-            status = ControlStatus.PASS
-            severity = Severity.INFO
-        elif enabled:
             status = ControlStatus.REVIEW
             severity = Severity.MEDIUM
         else:
-            status = ControlStatus.FAIL
-            severity = Severity.HIGH
+            status = ControlStatus.PASS
+            severity = Severity.INFO
+        is_foundry_diagnostic_scope = resource_type in {
+            "microsoft.cognitiveservices/accounts",
+            "microsoft.cognitiveservices/accounts/projects",
+        }
+        if resource_type == "microsoft.cognitiveservices/accounts":
+            title_prefix = "Foundry account diagnostic logging"
+        elif (
+            resource_type
+            == "microsoft.cognitiveservices/accounts/projects"
+        ):
+            title_prefix = "Foundry project diagnostic logging"
+        else:
+            title_prefix = "Diagnostic logging"
+        recommendation = (
+            "Configure each Foundry account and every project independently. Route Audit "
+            "at both scopes to an approved destination; on accounts, route "
+            "RequestResponse metadata when supported for SecOps visibility. Keep "
+            "AzureOpenAIRequestUsage and AllMetrics as operational context and Trace "
+            "optional. Confirm retention, access, source-specific ingestion, and alerts. "
+            "AIxSec never collects prompt, response, document, or custom-dimension content."
+            if is_foundry_diagnostic_scope
+            else (
+                "Route each supported security-relevant log category to an approved "
+                "destination on the same diagnostic setting. Confirm retention, access "
+                "controls, source-specific ingestion, and alert queries."
+            )
+        )
+        references = [REFERENCES[9]["url"]]
+        tags = ["monitoring", "diagnostics"]
+        if is_foundry_diagnostic_scope:
+            references.extend(
+                [
+                    (
+                        "https://learn.microsoft.com/azure/azure-monitor/reference/"
+                        "supported-logs/microsoft-cognitiveservices-accounts-projects-logs"
+                        if resource_type.endswith("/projects")
+                        else "https://learn.microsoft.com/azure/azure-monitor/reference/"
+                        "supported-logs/microsoft-cognitiveservices-accounts-logs"
+                    ),
+                    "https://learn.microsoft.com/azure/foundry/how-to/diagnostic-logging",
+                ]
+            )
+            tags.append(
+                "foundry-project"
+                if resource_type.endswith("/projects")
+                else "foundry-account"
+            )
         findings.append(
             Finding(
                 finding_id=_id("diagnostics", resource_id),
                 control="Security logging",
-                title=f"Diagnostic logging: {resource.get('name')}",
+                title=f"{title_prefix}: {resource.get('name')}",
                 status=status,
                 severity=severity,
                 scope=resource_id,
                 subscription_id=resource.get("subscriptionId"),
                 resource_id=resource_id,
-                recommendation=(
-                    "Route supported audit, usage, managed-network, and other security-relevant "
-                    "categories to an approved destination. Prefer targeted categories or an audit "
-                    "category group; do not enable sensitive request/response payload logging by "
-                    "default. Confirm retention, access controls, ingestion, and alert queries. "
-                    "AIxSec never collects prompt, document, or response content."
-                ),
+                recommendation=recommendation,
                 evidence=[
                     _obs(
                         snapshot,
@@ -2481,48 +3363,190 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
                         "Microsoft.Insights/diagnosticSettings",
                         {
                             "readable": settings is not None,
+                            "categories_readable": categories is not None,
+                            "settings_partial": settings_partial,
+                            "categories_partial": categories_partial,
                             "setting_count": len(settings or []),
                             "enabled_log_destinations": enabled,
                             "supported_security_categories": comparison[
                                 "supported_security_categories"
                             ],
+                            "required_security_categories": comparison[
+                                "required_security_categories"
+                            ],
+                            "advertised_required_categories": comparison[
+                                "advertised_required_categories"
+                            ],
+                            "supported_log_categories": comparison[
+                                "supported_log_categories"
+                            ],
                             "enabled_categories": comparison["enabled_categories"],
+                            "enabled_category_groups": comparison[
+                                "enabled_category_groups"
+                            ],
+                            "routed_categories": comparison[
+                                "routed_categories"
+                            ],
+                            "routed_category_groups": comparison[
+                                "routed_category_groups"
+                            ],
+                            "enabled_unrouted_categories": comparison[
+                                "enabled_unrouted_categories"
+                            ],
+                            "recommended_security_categories": comparison[
+                                "recommended_security_categories"
+                            ],
+                            "required_categories_not_advertised": comparison[
+                                "required_categories_not_advertised"
+                            ],
+                            "recommended_categories_not_advertised": comparison[
+                                "recommended_categories_not_advertised"
+                            ],
+                            "missing_recommended_categories": comparison[
+                                "missing_recommended_categories"
+                            ],
+                            "operational_categories": comparison[
+                                "operational_categories"
+                            ],
+                            "optional_categories": comparison[
+                                "optional_categories"
+                            ],
+                            "configured_unsupported_categories": comparison[
+                                "configured_unsupported_categories"
+                            ],
+                            "enabled_metrics": comparison[
+                                "enabled_metrics"
+                            ],
+                            "routed_metrics": comparison[
+                                "routed_metrics"
+                            ],
                             "missing_security_categories": comparison[
                                 "missing_security_categories"
+                            ],
+                            "unresolved_required_categories": comparison[
+                                "unresolved_required_categories"
+                            ],
+                            "source_evidence_complete": comparison[
+                                "source_evidence_complete"
+                            ],
+                            "category_inventory_well_formed": comparison[
+                                "category_inventory_well_formed"
+                            ],
+                            "settings_inventory_well_formed": comparison[
+                                "settings_inventory_well_formed"
+                            ],
+                            "malformed_category_record_count": comparison[
+                                "malformed_category_record_count"
+                            ],
+                            "malformed_setting_record_count": comparison[
+                                "malformed_setting_record_count"
                             ],
                             "blanket_all_logs_enabled": comparison[
                                 "blanket_all_logs_enabled"
                             ],
-                            "sensitive_payload_categories_not_required": comparison[
-                                "sensitive_payload_categories"
-                            ],
+                            "diagnostic_settings_inherit_to_projects": False,
+                            "request_response_content_collected": False,
                         },
                     )
                 ],
-                references=[REFERENCES[9]["url"]],
-                tags=["monitoring", "diagnostics"],
+                references=references,
+                tags=tags,
             )
         )
 
     for subscription in snapshot.get("subscriptions", []) or []:
         subscription_id = str(subscription.get("subscriptionId"))
         scope = f"/subscriptions/{subscription_id}"
-        subscription_settings = diagnostics.get(scope)
+        findings.append(
+            Finding(
+                finding_id=_id("activity-recording", subscription_id),
+                control="Azure Activity Log",
+                title=(
+                    "Automatic Activity Log recording: "
+                    f"{subscription.get('displayName') or subscription_id}"
+                ),
+                status=ControlStatus.PASS,
+                severity=Severity.INFO,
+                scope=scope,
+                subscription_id=subscription_id,
+                recommendation=(
+                    "Use the native Activity Log for management-plane review. Configure "
+                    "a separate Administrative export when centralized detection or "
+                    "retention beyond the native window is required."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "The subscription is in the assessed Azure Resource Manager scope.",
+                        "Azure subscription inventory",
+                        {
+                            "subscription_id": subscription_id,
+                            "automatic_recording": True,
+                            "diagnostic_export_required_for_recording": False,
+                        },
+                    ),
+                    _inf(
+                        snapshot,
+                        "Azure records subscription Activity Log management events automatically; export is a separate configuration.",
+                        "Azure Activity Log service contract",
+                    ),
+                ],
+                references=[
+                    "https://learn.microsoft.com/azure/azure-monitor/fundamentals/activity-log"
+                ],
+                tags=["monitoring", "activity-log", "automatic-recording"],
+            )
+        )
+        subscription_settings = _mapping_value(diagnostics, scope)
         enabled = _enabled_log_destinations(subscription_settings or [])
-        subscription_comparison = _diagnostic_category_comparison(
-            diagnostic_categories.get(scope),
-            subscription_settings,
+        subscription_categories = _mapping_value(
+            diagnostic_categories,
+            scope,
         )
         subscription_partial = _has_gap(
             snapshot,
             "Subscription Activity Log Diagnostic Settings",
             scope,
         )
+        subscription_categories_partial = _has_gap(
+            snapshot,
+            "Subscription Diagnostic Settings Categories",
+            scope,
+        )
+        subscription_comparison = _diagnostic_category_comparison(
+            subscription_categories,
+            subscription_settings,
+            "microsoft.resources/subscriptions",
+            categories_complete=(
+                subscription_categories is not None
+                and not subscription_categories_partial
+            ),
+            settings_complete=(
+                subscription_settings is not None
+                and not subscription_partial
+            ),
+        )
+        administrative_exports = (
+            _routed_category_destinations(
+                subscription_settings or [],
+                "Administrative",
+                _mapping_value(diagnostic_categories, scope),
+            )
+        )
         status = (
             ControlStatus.UNKNOWN
             if subscription_settings is None
-            or (not subscription_settings and subscription_partial)
+            or subscription_partial
+            or subscription_categories_partial
+            or not subscription_comparison[
+                "category_inventory_well_formed"
+            ]
+            or not subscription_comparison[
+                "settings_inventory_well_formed"
+            ]
             else ControlStatus.PASS
+            if administrative_exports
+            else ControlStatus.REVIEW
             if enabled
             else ControlStatus.FAIL
         )
@@ -2537,7 +3561,8 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
                 subscription_id=subscription_id,
                 recommendation=(
                     "Export Activity Log categories to an approved destination when retention beyond "
-                    "the native 90-day window or centralized detection is required."
+                    "the native 90-day window or centralized detection is required. Ensure "
+                    "Administrative is enabled on the same setting as the destination."
                 ),
                 evidence=[
                     _obs(
@@ -2546,12 +3571,44 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
                         "Microsoft.Insights/diagnosticSettings",
                         {
                             "readable": subscription_settings is not None,
+                            "settings_partial": subscription_partial,
+                            "categories_partial": (
+                                subscription_categories_partial
+                            ),
                             "enabled_log_destinations": enabled,
+                            "administrative_export_destinations": (
+                                administrative_exports
+                            ),
+                            "automatic_recording_is_separate": True,
                             "supported_security_categories": subscription_comparison[
                                 "supported_security_categories"
                             ],
+                            "required_security_categories": subscription_comparison[
+                                "required_security_categories"
+                            ],
+                            "advertised_required_categories": subscription_comparison[
+                                "advertised_required_categories"
+                            ],
+                            "supported_log_categories": subscription_comparison[
+                                "supported_log_categories"
+                            ],
+                            "enabled_categories": subscription_comparison[
+                                "enabled_categories"
+                            ],
+                            "enabled_category_groups": subscription_comparison[
+                                "enabled_category_groups"
+                            ],
                             "missing_security_categories": subscription_comparison[
                                 "missing_security_categories"
+                            ],
+                            "unresolved_required_categories": subscription_comparison[
+                                "unresolved_required_categories"
+                            ],
+                            "required_categories_not_advertised": subscription_comparison[
+                                "required_categories_not_advertised"
+                            ],
+                            "source_evidence_complete": subscription_comparison[
+                                "source_evidence_complete"
                             ],
                         },
                     )
@@ -2684,6 +3741,1261 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
                     tags=["monitoring", "activity-log", "change-review"],
                 )
             )
+    return findings
+
+
+def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
+    monitor = snapshot.get("monitor", {}) or {}
+    settings = monitor.get("entra_diagnostic_settings")
+    categories = monitor.get("entra_diagnostic_categories")
+    routes_value = monitor.get("entra_routes", [])
+    routes = routes_value if isinstance(routes_value, list) else []
+    tenant_id = str(snapshot.get("metadata", {}).get("tenant_id") or "")
+    tenant_scope = f"/tenants/{tenant_id or 'unknown'}"
+    required_categories = [
+        "AuditLogs",
+        "SignInLogs",
+        "NonInteractiveUserSignInLogs",
+        "ServicePrincipalSignInLogs",
+        "ManagedIdentitySignInLogs",
+    ]
+    settings_partial = _has_gap(
+        snapshot,
+        "Microsoft Entra Diagnostic Settings",
+        tenant_scope,
+    )
+    categories_partial = _has_gap(
+        snapshot,
+        "Microsoft Entra Diagnostic Categories",
+        tenant_scope,
+    )
+    (
+        valid_settings,
+        settings_inventory_well_formed,
+        malformed_setting_record_count,
+    ) = _validated_diagnostic_settings(settings)
+    (
+        valid_categories,
+        category_inventory_well_formed,
+        malformed_category_record_count,
+    ) = _validated_diagnostic_categories(categories)
+    category_destinations = {
+        category: _routed_category_destinations(
+            valid_settings,
+            category,
+            valid_categories,
+        )
+        for category in required_categories
+    }
+    supported_category_names = {
+        str(item.get("name") or "").lower()
+        for item in valid_categories
+        if str(
+            (item.get("properties", {}) or {}).get(
+                "categoryType",
+                "",
+            )
+        ).lower()
+        == "logs"
+        and str(item.get("name") or "").strip()
+    }
+    category_inventory_valid = bool(
+        isinstance(categories, list)
+        and category_inventory_well_formed
+        and supported_category_names
+        and not categories_partial
+    )
+    settings_inventory_valid = bool(
+        isinstance(settings, list)
+        and settings_inventory_well_formed
+        and not settings_partial
+    )
+    routing_evidence_complete = bool(
+        category_inventory_valid and settings_inventory_valid
+    )
+    unsupported_categories = [
+        category
+        for category in required_categories
+        if category_inventory_valid
+        and category.lower() not in supported_category_names
+    ]
+    missing_categories = [
+        category
+        for category, destinations in category_destinations.items()
+        if routing_evidence_complete
+        and not destinations
+        and category not in unsupported_categories
+    ]
+    entra_workspace_ids = sorted(
+        {
+            parsed[0]
+            for destinations in category_destinations.values()
+            for destination in destinations
+            if destination.get("destination_type")
+            == "Log Analytics workspace"
+            and (
+                parsed := _parse_workspace_id_for_evaluation(
+                    destination.get("destination")
+                )
+            )
+        },
+        key=str.lower,
+    )
+    category_workspace_ids = {
+        category: sorted(
+            {
+                parsed[0]
+                for destination in destinations
+                if destination.get("destination_type")
+                == "Log Analytics workspace"
+                and (
+                    parsed := _parse_workspace_id_for_evaluation(
+                        destination.get("destination")
+                    )
+                )
+            },
+            key=str.lower,
+        )
+        for category, destinations in category_destinations.items()
+    }
+    category_included_workspace_ids = {
+        category: sorted(
+            {
+                str(route.get("workspace_id"))
+                for route in routes
+                if isinstance(route, dict)
+                if route.get("destination_status") == "INCLUDED"
+                and category.lower()
+                in {
+                    str(item).lower()
+                    for item in (
+                        route.get("enabled_categories", []) or []
+                    )
+                    if item
+                }
+                and route.get("workspace_id")
+            },
+            key=str.lower,
+        )
+        for category in required_categories
+    }
+    category_unverified_routes = {
+        category: [
+            {
+                "workspace_id": route.get("workspace_id"),
+                "status": route.get("destination_status"),
+                "reason": route.get("destination_reason"),
+            }
+            for route in routes
+            if isinstance(route, dict)
+            if route.get("destination_status") != "INCLUDED"
+            and category.lower()
+            in {
+                str(item).lower()
+                for item in (
+                    route.get("enabled_categories", []) or []
+                )
+                if item
+            }
+        ]
+        for category in required_categories
+    }
+    diagnostics = monitor.get("diagnostic_settings", {}) or {}
+    diagnostic_categories = monitor.get(
+        "diagnostic_categories",
+        {},
+    ) or {}
+    foundry_audit_workspace_ids: set[str] = set()
+    foundry_alignment_unresolved_scopes: list[str] = []
+    for resource in snapshot.get("resources", []) or []:
+        if str(resource.get("type", "")).lower() not in {
+            "microsoft.cognitiveservices/accounts",
+            "microsoft.cognitiveservices/accounts/projects",
+        }:
+            continue
+        resource_settings = _mapping_value(
+            diagnostics,
+            str(resource.get("id") or ""),
+        )
+        resource_categories = _mapping_value(
+            diagnostic_categories,
+            str(resource.get("id") or ""),
+        )
+        resource_id = str(resource.get("id") or "")
+        resource_comparison = _diagnostic_category_comparison(
+            resource_categories,
+            resource_settings,
+            str(resource.get("type") or ""),
+            categories_complete=(
+                resource_categories is not None
+                and not _has_gap(
+                    snapshot,
+                    "Diagnostic Settings Categories",
+                    resource_id,
+                )
+            ),
+            settings_complete=(
+                resource_settings is not None
+                and not _has_gap(
+                    snapshot,
+                    "AI Resource Diagnostic Settings",
+                    resource_id,
+                )
+            ),
+        )
+        if (
+            not resource_comparison["source_evidence_complete"]
+            or "Audit"
+            not in resource_comparison[
+                "advertised_required_categories"
+            ]
+        ):
+            foundry_alignment_unresolved_scopes.append(resource_id)
+            continue
+        for destination in _routed_category_destinations(
+            resource_settings or [],
+            "Audit",
+            resource_categories,
+        ):
+            if destination.get("destination_type") != (
+                "Log Analytics workspace"
+            ):
+                continue
+            parsed = _parse_workspace_id_for_evaluation(
+                destination.get("destination")
+            )
+            if parsed:
+                foundry_audit_workspace_ids.add(parsed[0])
+    aligned_workspace_ids = sorted(
+        {
+            workspace_id
+            for workspace_id in entra_workspace_ids
+            if _normalized_resource_id(workspace_id)
+            in {
+                _normalized_resource_id(item)
+                for item in foundry_audit_workspace_ids
+            }
+        },
+        key=str.lower,
+    )
+    if (
+        settings is None
+        or categories is None
+        or not routing_evidence_complete
+        or settings_partial
+        or categories_partial
+    ):
+        routing_status = ControlStatus.UNKNOWN
+        routing_severity = Severity.HIGH
+    elif missing_categories:
+        routing_status = ControlStatus.FAIL
+        routing_severity = Severity.HIGH
+    elif unsupported_categories:
+        routing_status = ControlStatus.REVIEW
+        routing_severity = Severity.MEDIUM
+    elif (
+        entra_workspace_ids
+        and foundry_audit_workspace_ids
+        and not aligned_workspace_ids
+    ):
+        routing_status = ControlStatus.REVIEW
+        routing_severity = Severity.MEDIUM
+    else:
+        routing_status = ControlStatus.PASS
+        routing_severity = Severity.INFO
+    findings = [
+        Finding(
+            finding_id=_id("entra-diagnostic-routing", tenant_id),
+            control="Identity logging",
+            title="Microsoft Entra audit and workload sign-in routing",
+            status=routing_status,
+            severity=routing_severity,
+            scope=tenant_scope,
+            recommendation=(
+                "Route AuditLogs plus interactive, non-interactive, service-principal, "
+                "and managed-identity sign-ins to approved destinations. Align an Entra "
+                "workspace with Foundry Audit routing where that is the SOC design, or "
+                "document cross-workspace correlation. This management-plane check is "
+                "separate from Microsoft Graph evidence."
+            ),
+            evidence=[
+                _obs(
+                    snapshot,
+                    "Tenant Microsoft Entra diagnostic settings and exact destinations were inspected.",
+                    "microsoft.aadiam/diagnosticSettings",
+                    {
+                        "settings_readable": settings is not None,
+                        "categories_readable": categories is not None,
+                        "category_inventory_valid": (
+                            category_inventory_valid
+                        ),
+                        "settings_inventory_valid": (
+                            settings_inventory_valid
+                        ),
+                        "routing_evidence_complete": (
+                            routing_evidence_complete
+                        ),
+                        "category_inventory_well_formed": (
+                            category_inventory_well_formed
+                        ),
+                        "settings_inventory_well_formed": (
+                            settings_inventory_well_formed
+                        ),
+                        "malformed_category_record_count": (
+                            malformed_category_record_count
+                        ),
+                        "malformed_setting_record_count": (
+                            malformed_setting_record_count
+                        ),
+                        "settings_partial": settings_partial,
+                        "categories_partial": categories_partial,
+                        "required_categories": required_categories,
+                        "supported_categories": sorted(
+                            supported_category_names
+                        ),
+                        "unsupported_categories": unsupported_categories,
+                        "category_destinations": category_destinations,
+                        "category_workspace_ids": category_workspace_ids,
+                        "category_included_workspace_ids": (
+                            category_included_workspace_ids
+                        ),
+                        "category_unverified_routes": (
+                            category_unverified_routes
+                        ),
+                        "missing_categories": missing_categories,
+                        "entra_workspace_ids": entra_workspace_ids,
+                        "foundry_audit_workspace_ids": sorted(
+                            foundry_audit_workspace_ids,
+                            key=str.lower,
+                        ),
+                        "foundry_alignment_unresolved_scopes": sorted(
+                            foundry_alignment_unresolved_scopes,
+                            key=str.lower,
+                        ),
+                        "aligned_workspace_ids": aligned_workspace_ids,
+                        "split_workspace_supported": True,
+                        "graph_evidence_separate": True,
+                    },
+                )
+            ],
+            references=[
+                "https://learn.microsoft.com/entra/identity/monitoring-health/concept-diagnostic-settings-logs-options",
+                "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/azureactivedirectory/resource-manager/Microsoft.Aadiam/AzureActiveDirectory/stable/2017-04-01/azureactivedirectory.json",
+                "https://learn.microsoft.com/azure/sentinel/extend-sentinel-across-workspaces-tenants",
+            ],
+            tags=["monitoring", "entra", "identity-logging"],
+        )
+    ]
+
+    ingestion = snapshot.get("sentinel", {}).get(
+        "entra_ingestion",
+        {},
+    ) or {}
+    expected_tables = {
+        "AuditLogs": "AuditLogs",
+        "SignInLogs": "SigninLogs",
+        "NonInteractiveUserSignInLogs": (
+            "AADNonInteractiveUserSignInLogs"
+        ),
+        "ServicePrincipalSignInLogs": (
+            "AADServicePrincipalSignInLogs"
+        ),
+        "ManagedIdentitySignInLogs": (
+            "AADManagedIdentitySignInLogs"
+        ),
+    }
+    category_ingestion: dict[str, dict[str, Any]] = {}
+    matched_rows: list[dict[str, Any]] = []
+    any_configured_category = False
+    any_unknown = (
+        settings_partial
+        or categories_partial
+        or not routing_evidence_complete
+        or not tenant_id
+    )
+    any_unverified = False
+    verified_categories: list[str] = []
+    tables_by_workspace = snapshot.get("sentinel", {}).get(
+        "tables",
+        {},
+    ) or {}
+    entra_routes = snapshot.get("monitor", {}).get(
+        "entra_routes",
+        [],
+    ) or []
+
+    def positive_event_count(value: Any) -> bool:
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+            and float(value) > 0
+        )
+
+    for category in required_categories:
+        table_name = expected_tables[category]
+        destinations = category_destinations.get(category, [])
+        workspace_ids = category_workspace_ids.get(category, [])
+        included_ids = category_included_workspace_ids.get(
+            category,
+            [],
+        )
+        alternate_destinations = [
+            destination
+            for destination in destinations
+            if destination.get("destination_type")
+            != "Log Analytics workspace"
+        ]
+        if category in unsupported_categories:
+            category_ingestion[category] = {
+                "status": "UNSUPPORTED",
+                "expected_table": table_name,
+                "configured_workspace_ids": workspace_ids,
+                "included_workspace_ids": included_ids,
+                "destinations": [],
+                "matching_rows": None,
+            }
+            any_unverified = True
+            continue
+        if not routing_evidence_complete:
+            category_ingestion[category] = {
+                "status": "ROUTING_EVIDENCE_UNAVAILABLE_OR_PARTIAL",
+                "expected_table": table_name,
+                "configured_workspace_ids": workspace_ids,
+                "included_workspace_ids": included_ids,
+                "destinations": [
+                    {
+                        "setting_id": destination.get("setting_id"),
+                        "destination_type": destination.get(
+                            "destination_type"
+                        ),
+                        "workspace_id": destination.get("destination"),
+                        "status": (
+                            "ROUTING_EVIDENCE_UNAVAILABLE_OR_PARTIAL"
+                        ),
+                        "matching_rows": None,
+                    }
+                    for destination in destinations
+                ],
+                "matching_rows": None,
+            }
+            any_unknown = True
+            continue
+        if not destinations:
+            category_ingestion[category] = {
+                "status": "NOT_CONFIGURED",
+                "expected_table": table_name,
+                "configured_workspace_ids": [],
+                "included_workspace_ids": [],
+                "destinations": [],
+                "matching_rows": None,
+            }
+            any_unverified = True
+            continue
+        any_configured_category = True
+        category_rows: list[dict[str, Any]] = []
+        destination_evidence: list[dict[str, Any]] = []
+        workspace_setting_ids: dict[str, set[str]] = {}
+        for destination in destinations:
+            if (
+                destination.get("destination_type")
+                != "Log Analytics workspace"
+            ):
+                continue
+            workspace_id = str(destination.get("destination") or "")
+            setting_id = str(destination.get("setting_id") or "")
+            if workspace_id and setting_id:
+                workspace_setting_ids.setdefault(
+                    _normalized_resource_id(workspace_id),
+                    set(),
+                ).add(_normalized_resource_id(setting_id))
+        for destination in destinations:
+            destination_type = str(
+                destination.get("destination_type") or ""
+            )
+            setting_id = str(destination.get("setting_id") or "")
+            workspace_id = str(destination.get("destination") or "")
+            destination_result: dict[str, Any] = {
+                "setting_id": setting_id,
+                "destination_type": destination_type,
+                "workspace_id": workspace_id or None,
+                "status": None,
+                "matching_rows": None,
+            }
+            if destination_type != "Log Analytics workspace":
+                destination_result["status"] = (
+                    "ALTERNATE_SINK_CONFIGURED"
+                )
+                destination_evidence.append(destination_result)
+                continue
+            if not setting_id:
+                destination_result["status"] = (
+                    "SETTING_ID_UNREPORTED"
+                )
+                destination_evidence.append(destination_result)
+                any_unknown = True
+                continue
+            if not _is_workspace_resource_id(workspace_id):
+                destination_result["status"] = (
+                    "MALFORMED_WORKSPACE_DESTINATION"
+                )
+                destination_evidence.append(destination_result)
+                any_unknown = True
+                continue
+            if len(
+                workspace_setting_ids.get(
+                    _normalized_resource_id(workspace_id),
+                    set(),
+                )
+            ) > 1:
+                destination_result["status"] = (
+                    "AMBIGUOUS_ROUTE_ATTRIBUTION"
+                )
+                destination_evidence.append(destination_result)
+                any_unverified = True
+                continue
+            exact_routes = [
+                route
+                for route in entra_routes
+                if isinstance(route, dict)
+                if _normalized_resource_id(route.get("setting_id"))
+                == _normalized_resource_id(setting_id)
+                and _normalized_resource_id(route.get("workspace_id"))
+                == _normalized_resource_id(workspace_id)
+                and category.lower()
+                in {
+                    str(item).lower()
+                    for item in route.get("enabled_categories", [])
+                    if item
+                }
+            ]
+            if len(exact_routes) != 1:
+                destination_result["status"] = "ROUTE_UNRESOLVED"
+                destination_evidence.append(destination_result)
+                any_unknown = True
+                continue
+            route = exact_routes[0]
+            route_status = str(
+                route.get("destination_status") or "UNREPORTED"
+            ).upper()
+            destination_result["route_status"] = route_status
+            destination_result["route_reason"] = route.get(
+                "destination_reason"
+            )
+            if route_status != "INCLUDED":
+                destination_result["status"] = route_status
+                destination_evidence.append(destination_result)
+                any_unknown = True
+                continue
+            if not tenant_id:
+                destination_result["status"] = "TENANT_ID_UNAVAILABLE"
+                destination_evidence.append(destination_result)
+                any_unknown = True
+                continue
+            tables = _mapping_value(tables_by_workspace, workspace_id)
+            (
+                table_index,
+                table_inventory_well_formed,
+                malformed_table_record_count,
+            ) = _validated_log_table_index(tables)
+            destination_result["malformed_table_record_count"] = (
+                malformed_table_record_count
+            )
+            if not table_inventory_well_formed or _has_gap(
+                snapshot,
+                "Log Analytics Tables",
+                workspace_id,
+            ):
+                destination_result["status"] = (
+                    "TABLE_INVENTORY_UNREADABLE_OR_PARTIAL"
+                )
+                destination_evidence.append(destination_result)
+                any_unknown = True
+                continue
+            table = table_index.get(table_name.lower())
+            if table is None:
+                destination_result["status"] = "TABLE_NOT_AVAILABLE"
+                destination_evidence.append(destination_result)
+                any_unverified = True
+                continue
+            table_plan = str(
+                (table.get("properties", {}) or {}).get("plan")
+                or "Unreported"
+            )
+            destination_result["table_plan"] = table_plan
+            if table_plan.lower() != "analytics":
+                destination_result["status"] = (
+                    "QUERY_NOT_ATTEMPTED_FOR_TABLE_PLAN"
+                )
+                destination_evidence.append(destination_result)
+                any_unverified = True
+                continue
+            rows = _mapping_value(ingestion, workspace_id)
+            if not _aggregate_rows_well_formed(
+                rows,
+                source_id_field="SourceTenantId",
+            ) or _has_gap(
+                snapshot,
+                "Microsoft Entra Aggregate Ingestion",
+                workspace_id,
+            ):
+                destination_result["status"] = (
+                    "QUERY_UNAVAILABLE_OR_PARTIAL"
+                )
+                destination_evidence.append(destination_result)
+                any_unknown = True
+                continue
+            destination_rows = [
+                row
+                for row in rows
+                if isinstance(row, dict)
+                and tenant_id
+                and str(row.get("SourceTenantId") or "").strip()
+                and str(row.get("SourceTenantId") or "").lower()
+                == tenant_id.lower()
+                and str(row.get("SourceTable") or "").lower()
+                == table_name.lower()
+                and positive_event_count(row.get("EventCount"))
+            ]
+            destination_result["matching_rows"] = destination_rows
+            if destination_rows:
+                destination_result["status"] = "VERIFIED"
+                category_rows.extend(destination_rows)
+            else:
+                destination_result["status"] = (
+                    "NO_RECENT_EXACT_ROWS"
+                )
+                any_unverified = True
+            destination_evidence.append(destination_result)
+
+        log_analytics_results = [
+            item
+            for item in destination_evidence
+            if item.get("destination_type")
+            == "Log Analytics workspace"
+        ]
+        measured_or_bounded_statuses = {
+            "VERIFIED",
+            "NO_RECENT_EXACT_ROWS",
+            "TABLE_NOT_AVAILABLE",
+            "QUERY_NOT_ATTEMPTED_FOR_TABLE_PLAN",
+            "AMBIGUOUS_ROUTE_ATTRIBUTION",
+        }
+        category_unknown = any(
+            str(item.get("status")) not in measured_or_bounded_statuses
+            for item in log_analytics_results
+        )
+        if category_unknown:
+            category_status = "UNKNOWN"
+            any_unknown = True
+        elif log_analytics_results and all(
+            item.get("status") == "VERIFIED"
+            for item in log_analytics_results
+        ):
+            category_status = "VERIFIED"
+            verified_categories.append(category)
+            matched_rows.extend(category_rows)
+        elif not log_analytics_results:
+            category_status = "ALTERNATE_SINK_NOT_QUERIED"
+            any_unverified = True
+        elif len(log_analytics_results) == 1:
+            category_status = str(log_analytics_results[0].get("status"))
+            any_unverified = True
+        elif all(
+            item.get("status") == "AMBIGUOUS_ROUTE_ATTRIBUTION"
+            for item in log_analytics_results
+        ):
+            category_status = "AMBIGUOUS_ROUTE_ATTRIBUTION"
+            any_unverified = True
+        else:
+            category_status = "PARTIALLY_VERIFIED"
+            any_unverified = True
+        category_ingestion[category] = {
+            "status": category_status,
+            "expected_table": table_name,
+            "configured_workspace_ids": workspace_ids,
+            "included_workspace_ids": included_ids,
+            "alternate_destinations": alternate_destinations,
+            "destinations": destination_evidence,
+            "matching_rows": None if category_unknown else category_rows,
+        }
+    configured_supported_categories = [
+        category
+        for category in required_categories
+        if category not in unsupported_categories
+        and category_destinations.get(category)
+    ]
+    if not any_configured_category:
+        ingestion_status = ControlStatus.UNKNOWN
+        ingestion_severity = Severity.MEDIUM
+    elif any_unknown:
+        ingestion_status = ControlStatus.UNKNOWN
+        ingestion_severity = Severity.HIGH
+    elif (
+        routing_status != ControlStatus.PASS
+        or any_unverified
+        or len(verified_categories)
+        != len(configured_supported_categories)
+    ):
+        ingestion_status = ControlStatus.REVIEW
+        ingestion_severity = Severity.MEDIUM
+    else:
+        ingestion_status = ControlStatus.PASS
+        ingestion_severity = Severity.INFO
+    findings.append(
+        Finding(
+            finding_id=_id("entra-ingestion", tenant_id),
+            control="Identity logging",
+            title="Microsoft Entra source-specific aggregate ingestion",
+            status=ingestion_status,
+            severity=ingestion_severity,
+            scope=tenant_scope,
+            recommendation=(
+                "Verify normal identity activity reaches each configured category. Quiet "
+                "workloads can produce no recent rows; investigate with exact AADTenantId "
+                "filters rather than crediting arbitrary workspace traffic."
+            ),
+            evidence=[
+                _obs(
+                    snapshot,
+                    "Aggregate Entra rows were restricted to the active tenant by AADTenantId.",
+                    "Aggregate-only Log Analytics query",
+                    {
+                        "category_ingestion": category_ingestion,
+                        "verified_categories": sorted(
+                            verified_categories
+                        ),
+                        "configured_supported_categories": (
+                            configured_supported_categories
+                        ),
+                        "matching_rows": (
+                            None if any_unknown else matched_rows
+                        ),
+                        "routing_partial": (
+                            settings_partial
+                            or categories_partial
+                            or not routing_evidence_complete
+                        ),
+                        "tenant_id_available": bool(tenant_id),
+                        "aad_tenant_id_filter_used": True,
+                        "workspace_tenant_id_filter_used": False,
+                        "event_payload_collected": False,
+                    },
+                )
+            ],
+            references=[
+                "https://learn.microsoft.com/entra/identity/monitoring-health/concept-diagnostic-settings-logs-options"
+            ],
+            tags=["monitoring", "entra", "ingestion"],
+        )
+    )
+    return findings
+
+
+def _evaluate_foundry_application_observability(
+    snapshot: dict[str, Any],
+) -> list[Finding]:
+    ai_details = snapshot.get("ai_details", {}) or {}
+    links = ai_details.get("app_insights_links", []) or []
+    connection_issues = ai_details.get(
+        "app_insights_connection_issues",
+        [],
+    ) or []
+    component_index = {
+        _normalized_resource_id(key): value
+        for key, value in (
+            ai_details.get("app_insights_components", {}) or {}
+        ).items()
+    }
+    sentinel = snapshot.get("sentinel", {}) or {}
+    tables_by_workspace = sentinel.get("tables", {}) or {}
+    ingestion_by_workspace = sentinel.get(
+        "app_insights_ingestion",
+        {},
+    ) or {}
+    diagnostics = snapshot.get("monitor", {}).get(
+        "diagnostic_settings",
+        {},
+    ) or {}
+    diagnostic_categories = snapshot.get("monitor", {}).get(
+        "diagnostic_categories",
+        {},
+    ) or {}
+    findings: list[Finding] = []
+    accounts = {
+        _normalized_resource_id(resource.get("id")): resource
+        for resource in snapshot.get("resources", []) or []
+        if str(resource.get("type", "")).lower()
+        == "microsoft.cognitiveservices/accounts"
+        and str(resource.get("kind", "")).lower() == "aiservices"
+    }
+    projects = [
+        resource
+        for resource in snapshot.get("resources", []) or []
+        if str(resource.get("type", "")).lower()
+        == "microsoft.cognitiveservices/accounts/projects"
+    ]
+    connections_partial = _has_gap(
+        snapshot,
+        "Foundry App Insights Connections",
+    )
+    components_partial = _has_gap(
+        snapshot,
+        "Application Insights Components",
+    )
+
+    for account_id, account in accounts.items():
+        account_links = [
+            link
+            for link in links
+            if _normalized_resource_id(link.get("account_id"))
+            == account_id
+            and link.get("connection_scope") == "account"
+        ]
+        account_target_keys = {
+            (
+                _normalized_resource_id(link.get("component_id")),
+                _normalized_resource_id(link.get("workspace_id")),
+            )
+            for link in account_links
+            if link.get("component_id")
+        }
+        account_connection_issues = [
+            issue
+            for issue in connection_issues
+            if isinstance(issue, dict)
+            and issue.get("connection_scope") == "account"
+            and _normalized_resource_id(issue.get("scope_id"))
+            == account_id
+        ]
+        account_links_ambiguous = (
+            len(account_links) > 1
+            or len(account_target_keys) > 1
+            or bool(account_connection_issues)
+        )
+        if connections_partial or components_partial:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.MEDIUM
+        elif not account_links:
+            status = ControlStatus.REVIEW
+            severity = Severity.LOW
+        elif account_links_ambiguous:
+            status = ControlStatus.REVIEW
+            severity = Severity.MEDIUM
+        elif any(
+            link.get("component_readable")
+            and link.get("workspace_status") == "INCLUDED"
+            for link in account_links
+        ):
+            status = ControlStatus.PASS
+            severity = Severity.INFO
+        else:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.MEDIUM
+        findings.append(
+            Finding(
+                finding_id=_id("foundry-account-appinsights", account_id),
+                control="Foundry application observability",
+                title=(
+                    "Foundry account Application Insights connection: "
+                    f"{account.get('name')}"
+                ),
+                status=status,
+                severity=severity,
+                scope=str(account.get("id")),
+                subscription_id=account.get("subscriptionId"),
+                resource_id=str(account.get("id")),
+                recommendation=(
+                    "Keep only approved Application Insights connections. An account "
+                    "connection with isSharedToAll is a candidate for projects, not proof "
+                    "that any project or agent uses it."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "Safe account connection metadata was inspected without target or credential values.",
+                        "Azure Resource Graph Foundry connection projection",
+                        {
+                            "connections": account_links,
+                            "connection_collection_partial": (
+                                connections_partial
+                            ),
+                            "component_collection_partial": (
+                                components_partial
+                            ),
+                            "shared_candidate_only": any(
+                                link.get("is_shared_to_all") is True
+                                for link in account_links
+                            ),
+                            "ambiguous_connection_targets": (
+                                account_links_ambiguous
+                            ),
+                            "unresolved_connection_records": (
+                                account_connection_issues
+                            ),
+                            "configuration_check_only": True,
+                            "project_ingestion_evaluated": False,
+                            "component_ids": sorted(
+                                {
+                                    str(link.get("component_id"))
+                                    for link in account_links
+                                    if link.get("component_id")
+                                },
+                                key=str.lower,
+                            ),
+                            "workspace_ids": sorted(
+                                {
+                                    str(link.get("workspace_id"))
+                                    for link in account_links
+                                    if link.get("workspace_id")
+                                },
+                                key=str.lower,
+                            ),
+                            "target_collected": False,
+                            "credentials_collected": False,
+                        },
+                    )
+                ],
+                references=[
+                    "https://github.com/microsoft-foundry/foundry-samples/tree/main/infrastructure/infrastructure-setup-bicep/41-standard-agent-setup"
+                ],
+                tags=["foundry", "application-insights", "connection"],
+            )
+        )
+
+    for project in projects:
+        project_id = str(project.get("id") or "")
+        account_id = _account_scope_for_evaluation(project_id)
+        direct_links = [
+            link
+            for link in links
+            if _normalized_resource_id(link.get("project_id"))
+            == _normalized_resource_id(project_id)
+        ]
+        shared_candidates = [
+            link
+            for link in links
+            if _normalized_resource_id(link.get("account_id"))
+            == _normalized_resource_id(account_id)
+            and link.get("connection_scope") == "account"
+            and link.get("is_shared_to_all") is True
+        ]
+        project_connection_issues = [
+            issue
+            for issue in connection_issues
+            if isinstance(issue, dict)
+            and issue.get("connection_scope") == "project"
+            and _normalized_resource_id(issue.get("scope_id"))
+            == _normalized_resource_id(project_id)
+        ]
+        candidate_links = direct_links or shared_candidates
+        candidate_target_keys = {
+            (
+                _normalized_resource_id(link.get("component_id")),
+                _normalized_resource_id(link.get("workspace_id")),
+            )
+            for link in candidate_links
+            if link.get("component_id")
+        }
+        ambiguous_links = (
+            len(candidate_links) > 1
+            or len(candidate_target_keys) > 1
+            or bool(project_connection_issues)
+        )
+        effective_links = (
+            candidate_links if not ambiguous_links else []
+        )
+        selected_link = effective_links[0] if effective_links else {}
+        component_id = str(selected_link.get("component_id") or "")
+        workspace_id = str(selected_link.get("workspace_id") or "")
+        component = component_index.get(
+            _normalized_resource_id(component_id),
+        )
+        workspace_rows = _mapping_value(
+            ingestion_by_workspace,
+            workspace_id,
+        )
+        selected_link_in_scope = bool(
+            selected_link
+            and selected_link.get("component_readable")
+            and selected_link.get("component_in_scope")
+            and selected_link.get("workspace_status") == "INCLUDED"
+        )
+        query_partial = bool(
+            workspace_id
+            and _has_gap(
+                snapshot,
+                "Application Insights Aggregate Ingestion",
+                workspace_id,
+            )
+        )
+        project_audit_workspaces = {
+            parsed[0]
+            for destination in _routed_category_destinations(
+                _mapping_value(diagnostics, project_id) or [],
+                "Audit",
+                _mapping_value(diagnostic_categories, project_id),
+            )
+            if destination.get("destination_type")
+            == "Log Analytics workspace"
+            and (
+                parsed := _parse_workspace_id_for_evaluation(
+                    destination.get("destination")
+                )
+            )
+        }
+        account_audit_workspaces = {
+            parsed[0]
+            for destination in _routed_category_destinations(
+                _mapping_value(diagnostics, account_id or "") or [],
+                "Audit",
+                _mapping_value(
+                    diagnostic_categories,
+                    account_id or "",
+                ),
+            )
+            if destination.get("destination_type")
+            == "Log Analytics workspace"
+            and (
+                parsed := _parse_workspace_id_for_evaluation(
+                    destination.get("destination")
+                )
+            )
+        }
+        foundry_audit_workspaces = (
+            project_audit_workspaces or account_audit_workspaces
+        )
+        split_workspace = bool(
+            workspace_id
+            and foundry_audit_workspaces
+            and _normalized_resource_id(workspace_id)
+            not in {
+                _normalized_resource_id(item)
+                for item in foundry_audit_workspaces
+            }
+        )
+        workspace_tables = _mapping_value(
+            tables_by_workspace,
+            workspace_id,
+        )
+        (
+            workspace_table_index,
+            table_inventory_well_formed,
+            malformed_table_record_count,
+        ) = _validated_log_table_index(workspace_tables)
+        table_metadata_partial = bool(
+            workspace_id
+            and _has_gap(
+                snapshot,
+                "Log Analytics Tables",
+                workspace_id,
+            )
+        )
+        table_metadata_readable = (
+            table_inventory_well_formed
+            and not table_metadata_partial
+        )
+        eligible_app_tables = {
+            name
+            for name, table in workspace_table_index.items()
+            if name in {
+                item.lower()
+                for item in APPLICATION_INSIGHTS_TABLES
+            }
+            and str(
+                (table.get("properties", {}) or {}).get("plan") or ""
+            ).lower()
+            == "analytics"
+        }
+        workspace_rows_readable = _aggregate_rows_well_formed(
+            workspace_rows,
+            source_id_field="SourceResourceId",
+        )
+        matching_rows = [
+            row
+            for row in workspace_rows
+            if isinstance(row, dict)
+            and _normalized_resource_id(
+                row.get("SourceResourceId")
+            )
+            == _normalized_resource_id(component_id)
+            and str(row.get("SourceTable") or "").lower()
+            in eligible_app_tables
+            and isinstance(row.get("EventCount"), (int, float))
+            and not isinstance(row.get("EventCount"), bool)
+            and math.isfinite(float(row.get("EventCount")))
+            and float(row.get("EventCount")) > 0
+        ] if workspace_rows_readable else []
+        aggregate_query_state = (
+            "TABLE_METADATA_UNREADABLE_OR_PARTIAL"
+            if not table_metadata_readable
+            else (
+                "NOT_ATTEMPTED_NO_ELIGIBLE_ANALYTICS_TABLES"
+                if not eligible_app_tables
+                else (
+                    "UNAVAILABLE_OR_PARTIAL"
+                    if query_partial or not workspace_rows_readable
+                    else (
+                        "POSITIVE_EXACT_ROWS"
+                        if matching_rows
+                        else "NO_RECENT_EXACT_ROWS"
+                    )
+                )
+            )
+        )
+        content_table = workspace_table_index.get("appgenaicontent")
+        if connections_partial or components_partial:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.MEDIUM
+        elif not effective_links:
+            status = (
+                ControlStatus.REVIEW
+                if ambiguous_links or candidate_links
+                else ControlStatus.REVIEW
+            )
+            severity = Severity.MEDIUM
+        elif not direct_links:
+            status = ControlStatus.REVIEW
+            severity = Severity.MEDIUM
+        elif not component or not workspace_id:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.MEDIUM
+        elif not selected_link_in_scope:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.MEDIUM
+        elif not table_metadata_readable:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.MEDIUM
+        elif not eligible_app_tables:
+            status = ControlStatus.REVIEW
+            severity = Severity.MEDIUM
+        elif query_partial or not workspace_rows_readable:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.MEDIUM
+        elif split_workspace or not matching_rows:
+            status = ControlStatus.REVIEW
+            severity = Severity.MEDIUM
+        else:
+            status = ControlStatus.PASS
+            severity = Severity.INFO
+        findings.append(
+            Finding(
+                finding_id=_id("foundry-project-appinsights", project_id),
+                control="Foundry application observability",
+                title=(
+                    "Foundry project Application Insights: "
+                    f"{project.get('name')}"
+                ),
+                status=status,
+                severity=severity,
+                scope=project_id,
+                subscription_id=project.get("subscriptionId"),
+                resource_id=project_id,
+                recommendation=(
+                    "Connect an approved Application Insights component for project "
+                    "tracing. Treat account-shared connections as candidates until project "
+                    "use is confirmed. Review split-workspace correlation rather than "
+                    "treating it as failure. Minimize trace content, protect AppGenAIContent "
+                    "when present, and set approved access and retention before content capture."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "Project/account connection metadata, exact component/workspace IDs, table metadata, and content-free aggregates were correlated.",
+                        "Foundry connection metadata and aggregate-only Application Insights query",
+                        {
+                            "direct_project_connections": direct_links,
+                            "shared_account_candidates": shared_candidates,
+                            "ambiguous_or_conflicting_links": (
+                                ambiguous_links
+                            ),
+                            "unresolved_connection_records": (
+                                project_connection_issues
+                            ),
+                            "candidate_target_count": len(
+                                candidate_target_keys
+                            ),
+                            "selected_component_id": component_id or None,
+                            "component": component,
+                            "workspace_id": workspace_id or None,
+                            "foundry_audit_workspace_ids": sorted(
+                                foundry_audit_workspaces,
+                                key=str.lower,
+                            ),
+                            "split_workspace": split_workspace,
+                            "split_workspace_supported": True,
+                            "matching_component_rows": (
+                                None
+                                if not workspace_rows_readable
+                                or query_partial
+                                else matching_rows
+                            ),
+                            "eligible_analytics_tables": sorted(
+                                eligible_app_tables
+                            ),
+                            "aggregate_query_state": (
+                                aggregate_query_state
+                            ),
+                            "query_partial": query_partial,
+                            "selected_link_in_scope": (
+                                selected_link_in_scope
+                            ),
+                            "table_metadata_readable": (
+                                table_metadata_readable
+                            ),
+                            "table_metadata_partial": (
+                                table_metadata_partial
+                            ),
+                            "malformed_table_record_count": (
+                                malformed_table_record_count
+                            ),
+                            "connection_collection_partial": (
+                                connections_partial
+                            ),
+                            "component_collection_partial": (
+                                components_partial
+                            ),
+                            "app_gen_ai_content_table_present": (
+                                content_table is not None
+                                if table_metadata_readable
+                                else None
+                            ),
+                            "app_gen_ai_content_protection_level": (
+                                (content_table or {}).get(
+                                    "properties",
+                                    {},
+                                ).get("protectionLevel")
+                            ),
+                            "app_gen_ai_content_queried": False,
+                            "app_gen_ai_content_protection_complete": False,
+                            "legacy_or_opted_out_content_may_exist_elsewhere": True,
+                            "sdk_content_capture_state": "UNVERIFIED",
+                            "project_trace_use_proven": False,
+                            "prompt_or_response_collected": False,
+                            "custom_dimensions_collected": False,
+                            "connection_target_collected": False,
+                            "connection_credentials_collected": False,
+                        },
+                    ),
+                    _inf(
+                        snapshot,
+                        "Component-level aggregate telemetry cannot prove which project, agent, or prompt produced the rows.",
+                        "AIxSec Application Insights attribution boundary",
+                    ),
+                ],
+                references=[
+                    "https://learn.microsoft.com/azure/foundry/observability/how-to/trace-agent-setup",
+                    "https://learn.microsoft.com/azure/azure-monitor/app/protect-sensitive-content",
+                    "https://learn.microsoft.com/azure/sentinel/extend-sentinel-across-workspaces-tenants",
+                ],
+                tags=[
+                    "foundry",
+                    "application-insights",
+                    "tracing",
+                    "privacy",
+                ],
+            )
+        )
     return findings
 
 
@@ -3544,8 +5856,11 @@ def _evaluate_workspace_retention(
         default=None,
     )
     table_retention: list[dict[str, Any]] = []
-    if tables is not None:
+    tables_readable = isinstance(tables, list)
+    if tables_readable:
         for table in tables:
+            if not isinstance(table, dict):
+                continue
             table_name = str(table.get("name") or "")
             if table_name not in relevant_names:
                 continue
@@ -3737,7 +6052,7 @@ def _evaluate_workspace_retention(
             )
 
     unknown_retention = (
-        tables is None
+        not tables_readable
         or table_collection_partial
         or not table_retention
         or any(
@@ -3799,7 +6114,7 @@ def _evaluate_workspace_retention(
                     "Workspace default and table-specific retention metadata was inspected.",
                     "Microsoft.OperationalInsights/workspaces/tables",
                     {
-                        "readable": tables is not None,
+                        "readable": tables_readable,
                         "workspace_default_analytics_retention_days": workspace_default,
                         "workspace_default_retention_state": workspace_default_state,
                         "table_collection_partial": table_collection_partial,
@@ -3916,8 +6231,12 @@ def _evaluate_workspace_data_exports(
         str(table.get("name") or ""): str(
             (table.get("properties", {}) or {}).get("plan") or "Unreported"
         )
-        for table in workspace_tables or []
-        if table.get("name")
+        for table in (
+            workspace_tables
+            if isinstance(workspace_tables, list)
+            else []
+        )
+        if isinstance(table, dict) and table.get("name")
     }
     for rule in exports:
         properties = rule.get("properties", {}) or {}
@@ -4767,6 +7086,10 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             "Activity Log",
             "Action Groups",
             "Scheduled Query",
+            "Foundry Projects",
+            "Foundry App Insights",
+            "Application Insights",
+            "Microsoft Entra",
         ),
         "Defender for Cloud": ("Defender",),
         "Microsoft Sentinel": ("Sentinel", "Log Analytics", "Cross-subscription"),
@@ -4777,7 +7100,11 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         "RBAC and PIM": "Role assignment/definition and PIM schedule/policy read operations.",
         "Azure Policy": "Policy assignment, definition, initiative, and exemption read operations.",
         "Cost Management": "Budget, scheduled action, cost alert, and referenced action-group read operations.",
-        "Monitoring": "Diagnostic settings/categories, Activity Log, alert rule, and action-group reads.",
+        "Monitoring": (
+            "Diagnostic settings/categories, Activity Log, tenant Entra diagnostic "
+            "reads, safe Foundry/App Insights metadata, aggregate table query, alert "
+            "rule, and action-group reads as applicable."
+        ),
         "Defender for Cloud": "Microsoft.Security/pricings and assessments read operations.",
         "Microsoft Sentinel": (
             "Workspace/table/query reads for independent Log Analytics checks; "
@@ -4993,7 +7320,7 @@ def _manual_security_checklists(snapshot: dict[str, Any]) -> list[Finding]:
     checks = [
         (
             "prompt-injection",
-            "Prompt injection and indirect prompt injection require functional testing",
+            "Check how the AI application handles untrusted instructions",
             Severity.HIGH,
             (
                 "Test untrusted instructions in user input, retrieved documents, tool output, and "
@@ -5003,7 +7330,7 @@ def _manual_security_checklists(snapshot: dict[str, Any]) -> list[Finding]:
         ),
         (
             "agent-tool-permissions",
-            "Agent and tool permissions require workflow-level least-privilege review",
+            "Review agent and tool permissions before high-impact actions",
             Severity.CRITICAL,
             (
                 "Inventory every agent, connection, identity, tool, action, and data source. Verify "
@@ -5013,7 +7340,7 @@ def _manual_security_checklists(snapshot: dict[str, Any]) -> list[Finding]:
         ),
         (
             "rag-data-leakage",
-            "RAG data leakage, authorization trimming, and provenance require content-path testing",
+            "Check who can see private documents in AI answers",
             Severity.HIGH,
             (
                 "Verify document-level authorization, tenant isolation, index ACL propagation, "
@@ -5023,7 +7350,7 @@ def _manual_security_checklists(snapshot: dict[str, Any]) -> list[Finding]:
         ),
         (
             "ai-supply-chain",
-            "AI supply-chain integrity requires dependency and artifact verification",
+            "Verify AI application and model artifact provenance",
             Severity.HIGH,
             (
                 "Review model sources, packages, containers, prompt templates, evaluation datasets, "
@@ -5033,7 +7360,7 @@ def _manual_security_checklists(snapshot: dict[str, Any]) -> list[Finding]:
         ),
         (
             "shadow-ai-boundary",
-            "AKS, app-hosted, external, and shadow AI are outside metadata-only proof",
+            "Confirm whether AI runs outside inventoried Azure AI resources",
             Severity.MEDIUM,
             (
                 "Use application inventory, network/DNS/proxy telemetry, code and image scanning, "
@@ -5230,6 +7557,138 @@ def _mapping_value(mapping: dict[str, Any], key: str) -> Any:
     return None
 
 
+def _validated_diagnostic_categories(
+    categories: Any,
+) -> tuple[list[dict[str, Any]], bool, int]:
+    if not isinstance(categories, list):
+        return [], False, 0
+    valid: list[dict[str, Any]] = []
+    malformed_count = 0
+    for item in categories:
+        if not isinstance(item, dict):
+            malformed_count += 1
+            continue
+        name = item.get("name")
+        properties = item.get("properties")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(properties, dict)
+            or str(properties.get("categoryType") or "").lower()
+            not in {"logs", "metrics"}
+        ):
+            malformed_count += 1
+            continue
+        groups = properties.get("categoryGroups", [])
+        if groups is None:
+            groups = []
+        if not isinstance(groups, list) or any(
+            not isinstance(group, str) or not group.strip()
+            for group in groups
+        ):
+            malformed_count += 1
+            continue
+        valid.append(item)
+    return valid, malformed_count == 0, malformed_count
+
+
+def _validated_diagnostic_settings(
+    settings: Any,
+) -> tuple[list[dict[str, Any]], bool, int]:
+    if not isinstance(settings, list):
+        return [], False, 0
+    valid: list[dict[str, Any]] = []
+    malformed_count = 0
+    for setting in settings:
+        if not isinstance(setting, dict):
+            malformed_count += 1
+            continue
+        properties = setting.get("properties")
+        if not isinstance(properties, dict):
+            malformed_count += 1
+            continue
+        logs = properties.get("logs", [])
+        metrics = properties.get("metrics", [])
+        if logs is None:
+            logs = []
+        if metrics is None:
+            metrics = []
+        if not isinstance(logs, list) or not isinstance(metrics, list):
+            malformed_count += 1
+            continue
+        records_well_formed = True
+        for record in [*logs, *metrics]:
+            if not isinstance(record, dict):
+                records_well_formed = False
+                break
+            if not isinstance(record.get("enabled"), bool):
+                records_well_formed = False
+                break
+            if not (
+                isinstance(record.get("category"), str)
+                and str(record.get("category")).strip()
+                or isinstance(record.get("categoryGroup"), str)
+                and str(record.get("categoryGroup")).strip()
+            ):
+                records_well_formed = False
+                break
+        if not records_well_formed:
+            malformed_count += 1
+            continue
+        valid.append(setting)
+    return valid, malformed_count == 0, malformed_count
+
+
+def _validated_log_table_index(
+    tables: Any,
+) -> tuple[dict[str, dict[str, Any]], bool, int]:
+    if not isinstance(tables, list):
+        return {}, False, 0
+    index: dict[str, dict[str, Any]] = {}
+    malformed_count = 0
+    for table in tables:
+        if not isinstance(table, dict):
+            malformed_count += 1
+            continue
+        name = table.get("name")
+        properties = table.get("properties")
+        normalized_name = str(name or "").strip().lower()
+        if (
+            not normalized_name
+            or not isinstance(properties, dict)
+            or normalized_name in index
+        ):
+            malformed_count += 1
+            continue
+        index[normalized_name] = table
+    return index, malformed_count == 0, malformed_count
+
+
+def _aggregate_rows_well_formed(
+    rows: Any,
+    *,
+    source_id_field: str,
+) -> bool:
+    if not isinstance(rows, list):
+        return False
+    for row in rows:
+        if not isinstance(row, dict):
+            return False
+        source_id = row.get(source_id_field)
+        source_table = row.get("SourceTable")
+        event_count = row.get("EventCount")
+        if (
+            not isinstance(source_id, str)
+            or not source_id.strip()
+            or not isinstance(source_table, str)
+            or not source_table.strip()
+            or not _is_finite_metric_number(event_count)
+            or float(event_count) < 0
+        ):
+            return False
+    return True
+
+
 def _metric_total(metrics: dict[str, Any], metric_name: str) -> int | float | None:
     summary = _metric_summary(metrics, metric_name)
     if summary is not None:
@@ -5282,52 +7741,240 @@ def _evidence_applies_to_subscription(
 def _diagnostic_category_comparison(
     categories: list[dict[str, Any]] | None,
     settings: list[dict[str, Any]] | None,
+    resource_type: str = "",
+    *,
+    categories_complete: bool = True,
+    settings_complete: bool = True,
 ) -> dict[str, Any]:
-    supported_logs = []
+    (
+        valid_categories,
+        category_inventory_well_formed,
+        malformed_category_record_count,
+    ) = _validated_diagnostic_categories(categories)
+    (
+        valid_settings,
+        settings_inventory_well_formed,
+        malformed_setting_record_count,
+    ) = _validated_diagnostic_settings(settings)
+    source_evidence_complete = bool(
+        categories_complete
+        and settings_complete
+        and category_inventory_well_formed
+        and settings_inventory_well_formed
+    )
+    supported_logs: list[str] = []
+    supported_metrics: list[str] = []
     category_groups: dict[str, set[str]] = {}
-    for category in categories or []:
+    for category in valid_categories:
         properties = category.get("properties", {}) or {}
-        if str(properties.get("categoryType", "")).lower() != "logs":
-            continue
         name = str(category.get("name", ""))
+        category_type = str(
+            properties.get("categoryType", "")
+        ).lower()
+        if category_type == "metrics":
+            supported_metrics.append(name)
+            continue
+        if category_type != "logs":
+            continue
         supported_logs.append(name)
         for group in properties.get("categoryGroups", []) or []:
             category_groups.setdefault(str(group).lower(), set()).add(name)
-    security_keywords = ("audit", "usage", "managednetwork", "security", "operational")
-    sensitive_keywords = ("requestresponse", "trace", "prompt", "content")
-    supported_security = sorted(
-        name
-        for name in supported_logs
-        if any(keyword in name.replace(" ", "").lower() for keyword in security_keywords)
+    normalized_type = str(resource_type).lower()
+    normalized_supported = {
+        name.replace(" ", "").lower(): name for name in supported_logs
+    }
+    required_not_advertised: list[str] = []
+    recommended_not_advertised: list[str] = []
+    if normalized_type == "microsoft.cognitiveservices/accounts":
+        required_names = {"audit"}
+        recommended_names = {"requestresponse"}
+        operational_names = {
+            "azureopenairequestusage",
+            "managednetworkevent",
+        }
+        optional_names = {"trace"}
+    elif (
+        normalized_type
+        == "microsoft.cognitiveservices/accounts/projects"
+    ):
+        required_names = {"audit"}
+        recommended_names = set()
+        operational_names = set()
+        optional_names = {"trace"}
+    elif normalized_type == "microsoft.resources/subscriptions":
+        required_names = {"administrative"}
+        recommended_names = set()
+        operational_names = set()
+        optional_names = set()
+    else:
+        required_names = {
+            name
+            for name in normalized_supported
+            if name in {
+                "audit",
+                "operationlogs",
+                "developerportalauditlogs",
+                "gatewaylogs",
+                "gatewayllmlogs",
+                "gatewaymcplogs",
+                "amlonlineendpointeventlog",
+                "amlonlineendpointtrafficlog",
+            }
+        }
+        recommended_names = set()
+        operational_names = {
+            name
+            for name in normalized_supported
+            if name in {"managednetworkevent"}
+        }
+        optional_names = {
+            name
+            for name in normalized_supported
+            if name in {"trace"}
+        }
+    if normalized_type in {
+        "microsoft.cognitiveservices/accounts",
+        "microsoft.cognitiveservices/accounts/projects",
+    }:
+        required = ["Audit"]
+        advertised_required = [
+            normalized_supported["audit"]
+        ] if "audit" in normalized_supported else []
+        required_not_advertised = (
+            ["Audit"]
+            if source_evidence_complete
+            and "audit" not in normalized_supported
+            else []
+        )
+    else:
+        required = sorted(
+            normalized_supported[name]
+            for name in required_names
+            if name in normalized_supported
+        )
+        advertised_required = list(required)
+    recommended = sorted(
+        normalized_supported[name]
+        for name in recommended_names
+        if name in normalized_supported
     )
-    sensitive = sorted(
-        name
-        for name in supported_logs
-        if any(keyword in name.replace(" ", "").lower() for keyword in sensitive_keywords)
+    if (
+        normalized_type == "microsoft.cognitiveservices/accounts"
+        and source_evidence_complete
+        and "requestresponse" not in normalized_supported
+    ):
+        recommended_not_advertised = ["RequestResponse"]
+    operational = sorted(
+        normalized_supported[name]
+        for name in operational_names
+        if name in normalized_supported
+    )
+    optional = sorted(
+        normalized_supported[name]
+        for name in optional_names
+        if name in normalized_supported
     )
     enabled_categories: set[str] = set()
+    routed_categories: set[str] = set()
+    unrouted_categories: set[str] = set()
     enabled_groups: set[str] = set()
-    for setting in settings or []:
-        for log in setting.get("properties", {}).get("logs", []) or []:
+    routed_groups: set[str] = set()
+    enabled_metrics: set[str] = set()
+    routed_metrics: set[str] = set()
+    for setting in valid_settings:
+        properties = setting.get("properties", {}) or {}
+        has_destination = bool(_setting_destination_records(properties))
+        for log in properties.get("logs", []) or []:
             if log.get("enabled") is not True:
                 continue
             if log.get("category"):
-                enabled_categories.add(str(log["category"]))
+                category_name = str(log["category"])
+                enabled_categories.add(category_name)
+                (
+                    routed_categories
+                    if has_destination
+                    else unrouted_categories
+                ).add(category_name)
             if log.get("categoryGroup"):
-                enabled_groups.add(str(log["categoryGroup"]).lower())
-    covered = set(enabled_categories)
-    for group in enabled_groups:
+                group_name = str(log["categoryGroup"]).lower()
+                enabled_groups.add(group_name)
+                if has_destination:
+                    routed_groups.add(group_name)
+        for metric in properties.get("metrics", []) or []:
+            if metric.get("enabled") is not True:
+                continue
+            category_name = str(metric.get("category") or "")
+            if not category_name:
+                continue
+            enabled_metrics.add(category_name)
+            if has_destination:
+                routed_metrics.add(category_name)
+    covered = set(routed_categories)
+    for group in routed_groups:
         covered.update(category_groups.get(group, set()))
-    if "alllogs" in enabled_groups:
+    if "alllogs" in routed_groups:
         covered.update(supported_logs)
-    missing = sorted(set(supported_security) - covered)
+    missing_candidates = sorted(set(advertised_required) - covered)
+    missing = missing_candidates if source_evidence_complete else []
+    unresolved_required = (
+        sorted(set(required) - covered)
+        if not source_evidence_complete
+        else []
+    )
+    missing_recommended_candidates = sorted(
+        set(recommended) - covered
+    )
+    missing_recommended = (
+        missing_recommended_candidates
+        if source_evidence_complete
+        else []
+    )
+    configured_unsupported = sorted(
+        category
+        for category in enabled_categories
+        if category not in set(supported_logs)
+    )
     return {
-        "supported_security_categories": supported_security,
+        "supported_security_categories": advertised_required,
+        "required_security_categories": required,
+        "advertised_required_categories": advertised_required,
+        "recommended_security_categories": recommended,
+        "required_categories_not_advertised": (
+            required_not_advertised
+        ),
+        "recommended_categories_not_advertised": (
+            recommended_not_advertised
+        ),
+        "operational_categories": operational,
+        "optional_categories": optional,
+        "supported_log_categories": sorted(supported_logs),
+        "supported_metric_categories": sorted(supported_metrics),
         "enabled_categories": sorted(enabled_categories),
         "enabled_category_groups": sorted(enabled_groups),
+        "routed_categories": sorted(routed_categories),
+        "routed_category_groups": sorted(routed_groups),
+        "enabled_unrouted_categories": sorted(unrouted_categories),
+        "configured_unsupported_categories": configured_unsupported,
+        "enabled_metrics": sorted(enabled_metrics),
+        "routed_metrics": sorted(routed_metrics),
         "missing_security_categories": missing,
-        "blanket_all_logs_enabled": "alllogs" in enabled_groups,
-        "sensitive_payload_categories": sensitive,
+        "unresolved_required_categories": unresolved_required,
+        "missing_recommended_categories": missing_recommended,
+        "source_evidence_complete": source_evidence_complete,
+        "category_inventory_well_formed": (
+            category_inventory_well_formed
+        ),
+        "settings_inventory_well_formed": (
+            settings_inventory_well_formed
+        ),
+        "malformed_category_record_count": (
+            malformed_category_record_count
+        ),
+        "malformed_setting_record_count": (
+            malformed_setting_record_count
+        ),
+        "blanket_all_logs_enabled": "alllogs" in routed_groups,
+        "sensitive_payload_categories": [],
     }
 
 
@@ -5949,40 +8596,115 @@ def _notification_recipients(notification: dict[str, Any]) -> list[str]:
 
 def _enabled_log_destinations(settings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     enabled: list[dict[str, Any]] = []
-    for setting in settings:
+    for setting in settings if isinstance(settings, list) else []:
+        if not isinstance(setting, dict):
+            continue
         properties = setting.get("properties", {}) or {}
+        if not isinstance(properties, dict):
+            continue
+        logs = properties.get("logs", []) or []
+        if not isinstance(logs, list):
+            continue
         logs_enabled = any(
-            log.get("enabled") is True
-            for log in properties.get("logs", []) or []
+            isinstance(log, dict) and log.get("enabled") is True
+            for log in logs
         )
         if not logs_enabled:
             continue
         categories = [
             log.get("category") or log.get("categoryGroup")
-            for log in properties.get("logs", []) or []
-            if log.get("enabled") is True
+            for log in logs
+            if isinstance(log, dict) and log.get("enabled") is True
         ]
-        destinations = (
-            ("Log Analytics workspace", properties.get("workspaceId")),
-            ("Storage account", properties.get("storageAccountId")),
-            (
-                "Event Hub authorization rule",
-                properties.get("eventHubAuthorizationRuleId"),
-            ),
-            ("Marketplace partner", properties.get("marketplacePartnerId")),
-        )
-        for destination_type, destination in destinations:
-            if not destination:
-                continue
+        for destination in _setting_destination_records(properties):
             enabled.append(
                 {
                     "setting_id": setting.get("id"),
-                    "destination": destination,
-                    "destination_type": destination_type,
+                    **destination,
                     "categories": categories,
                 }
             )
     return enabled
+
+
+def _setting_destination_records(
+    properties: dict[str, Any],
+) -> list[dict[str, Any]]:
+    if not isinstance(properties, dict):
+        return []
+    destinations = (
+        ("Log Analytics workspace", properties.get("workspaceId")),
+        ("Storage account", properties.get("storageAccountId")),
+        (
+            "Event Hub authorization rule",
+            properties.get("eventHubAuthorizationRuleId"),
+        ),
+        ("Marketplace partner", properties.get("marketplacePartnerId")),
+    )
+    return [
+        {
+            "destination": destination,
+            "destination_type": destination_type,
+        }
+        for destination_type, destination in destinations
+        if destination
+    ]
+
+
+def _routed_category_destinations(
+    settings: list[dict[str, Any]],
+    category: str,
+    categories: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    expected = str(category).lower()
+    valid_categories, _, _ = _validated_diagnostic_categories(
+        categories
+    )
+    advertised_groups = {
+        str(group).lower()
+        for item in valid_categories
+        if str(item.get("name") or "").lower() == expected
+        for group in (
+            (item.get("properties", {}) or {}).get(
+                "categoryGroups",
+                [],
+            )
+            or []
+        )
+    }
+    routes: list[dict[str, Any]] = []
+    for setting in settings if isinstance(settings, list) else []:
+        if not isinstance(setting, dict):
+            continue
+        properties = setting.get("properties", {}) or {}
+        if not isinstance(properties, dict):
+            continue
+        destinations = _setting_destination_records(properties)
+        if not destinations:
+            continue
+        logs = properties.get("logs", []) or []
+        if not isinstance(logs, list):
+            continue
+        covered = any(
+            isinstance(log, dict)
+            and log.get("enabled") is True
+            and (
+                str(log.get("category") or "").lower() == expected
+                or str(log.get("categoryGroup") or "").lower()
+                in advertised_groups
+            )
+            for log in logs
+        )
+        if not covered:
+            continue
+        for destination in destinations:
+            routes.append(
+                {
+                    "setting_id": setting.get("id"),
+                    **destination,
+                }
+            )
+    return routes
 
 
 def _interesting_activity_event(event: dict[str, Any]) -> bool:
@@ -6142,6 +8864,40 @@ def _subscription_id(resource_id: str) -> str | None:
         return None
     index = lowered.index("subscriptions")
     return parts[index + 1] if index + 1 < len(parts) else None
+
+
+def _parse_workspace_id_for_evaluation(
+    resource_id: Any,
+) -> tuple[str, str] | None:
+    match = re.fullmatch(
+        (
+            r"/subscriptions/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+            r"[0-9a-f]{4}-[0-9a-f]{12})/resourceGroups/([^/?#]+)/"
+            r"providers/Microsoft\.OperationalInsights/workspaces/([^/?#]+)"
+        ),
+        str(resource_id or "").strip().rstrip("/"),
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    subscription_id, resource_group, workspace_name = match.groups()
+    return (
+        f"/subscriptions/{subscription_id}/resourceGroups/{resource_group}/"
+        f"providers/Microsoft.OperationalInsights/workspaces/{workspace_name}",
+        subscription_id,
+    )
+
+
+def _account_scope_for_evaluation(resource_id: str) -> str | None:
+    match = re.match(
+        (
+            r"(?P<account>/subscriptions/[^/]+/resourcegroups/[^/]+/"
+            r"providers/microsoft\.cognitiveservices/accounts/[^/]+)"
+        ),
+        str(resource_id),
+        flags=re.IGNORECASE,
+    )
+    return match.group("account") if match else None
 
 
 def _parent_scope(resource_id: str) -> str:

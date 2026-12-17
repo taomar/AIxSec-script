@@ -13,6 +13,7 @@ from ..progress import ProgressReporter
 from .safety import redact_url
 from .transport import (
     AzCli,
+    AzureCliError,
     AzureHttpClient,
     AzureRequestError,
     LogAnalyticsQueryResult,
@@ -29,8 +30,10 @@ PIM_API = "2020-10-01"
 POLICY_API = "2023-04-01"
 POLICY_EXEMPTION_API = "2022-07-01-preview"
 COGNITIVE_API = "2024-10-01"
+FOUNDRY_API = "2025-06-01"
 SEARCH_API = "2025-05-01"
 DIAGNOSTIC_API = "2021-05-01-preview"
+ENTRA_DIAGNOSTIC_API = "2017-04-01"
 SENTINEL_API = "2024-03-01"
 WORKSPACE_API = "2023-09-01"
 TABLES_API = "2025-02-01"
@@ -52,16 +55,9 @@ AI_GATEWAY_TYPES = {
     "microsoft.apimanagement/service",
 }
 
-MONITORED_SECURITY_TABLES = {
+RESOURCE_DIAGNOSTIC_TABLES = {
     "AzureDiagnostics",
     "AzureActivity",
-    "SigninLogs",
-    "AADNonInteractiveUserSignInLogs",
-    "AADServicePrincipalSignInLogs",
-    "AuditLogs",
-    "SentinelHealth",
-    "SecurityAlert",
-    "SecurityIncident",
     "APIMDevPortalAuditDiagnosticLog",
     "ApiManagementGatewayLlmLog",
     "ApiManagementGatewayLogs",
@@ -70,6 +66,32 @@ MONITORED_SECURITY_TABLES = {
     "AmlOnlineEndpointConsoleLog",
     "AmlOnlineEndpointEventLog",
     "AmlOnlineEndpointTrafficLog",
+}
+
+ENTRA_LOG_TABLES = {
+    "SigninLogs",
+    "AADNonInteractiveUserSignInLogs",
+    "AADServicePrincipalSignInLogs",
+    "AADManagedIdentitySignInLogs",
+    "AuditLogs",
+}
+
+APPLICATION_INSIGHTS_TABLES = {
+    "AppDependencies",
+    "AppRequests",
+    "AppTraces",
+    "AppExceptions",
+    "AppEvents",
+}
+
+MONITORED_SECURITY_TABLES = {
+    *RESOURCE_DIAGNOSTIC_TABLES,
+    *ENTRA_LOG_TABLES,
+    *APPLICATION_INSIGHTS_TABLES,
+    "AppGenAIContent",
+    "SentinelHealth",
+    "SecurityAlert",
+    "SecurityIncident",
 }
 
 INVENTORY_QUERY = r"""
@@ -135,6 +157,31 @@ Resources
   )
 | project id, name, type, kind, location, subscriptionId, resourceGroup,
           sku, properties, identity, tags
+| order by id asc
+""".strip()
+
+FOUNDRY_CONNECTION_QUERY = r"""
+CognitiveServicesResources
+| where type in~ (
+    'microsoft.cognitiveservices/accounts/connections',
+    'microsoft.cognitiveservices/accounts/projects/connections'
+  )
+| where tostring(properties.category) =~ 'AppInsights'
+| project id, name, type, subscriptionId, resourceGroup,
+          category=tostring(properties.category),
+          isSharedToAll=tobool(properties.isSharedToAll),
+          appInsightsResourceId=tostring(properties.metadata.ResourceId)
+| order by id asc
+""".strip()
+
+APP_INSIGHTS_COMPONENT_QUERY = r"""
+Resources
+| where type =~ 'microsoft.insights/components'
+| project id, name, type, location, subscriptionId, resourceGroup,
+          workspaceResourceId=tostring(properties.WorkspaceResourceId),
+          publicNetworkAccessForIngestion=tostring(properties.publicNetworkAccessForIngestion),
+          publicNetworkAccessForQuery=tostring(properties.publicNetworkAccessForQuery),
+          ingestionMode=tostring(properties.IngestionMode)
 | order by id asc
 """.strip()
 
@@ -306,6 +353,8 @@ class LiveAzureCollector:
         self._collect_management_groups()
         if not inventory_precollected:
             self._collect_inventory(subscription_ids)
+        self._collect_foundry_observability(subscription_ids)
+        self._collect_entra_diagnostics()
         self._collect_rbac()
         self._collect_pim()
         self._collect_policy()
@@ -313,7 +362,10 @@ class LiveAzureCollector:
         self._collect_sentinel()
         self._collect_ai_details()
         if self.include_graph:
-            self._collect_graph()
+            try:
+                self._collect_graph()
+            except AzureCliError:
+                self._record_graph_cli_unavailable()
         else:
             self.snapshot["graph"].update(
                 {
@@ -323,6 +375,11 @@ class LiveAzureCollector:
                     "group_members": {},
                     "sign_ins": None,
                     "registrations": None,
+                    "registration_report": {
+                        "attempted": False,
+                        "state": "SKIPPED",
+                        "complete": False,
+                    },
                 }
             )
             self._gap(
@@ -498,6 +555,9 @@ class LiveAzureCollector:
             "monitor": {
                 "diagnostic_settings": {},
                 "diagnostic_categories": {},
+                "entra_diagnostic_settings": None,
+                "entra_diagnostic_categories": None,
+                "entra_routes": [],
                 "activity_log_alerts": {},
                 "scheduled_query_rules": {},
                 "action_groups": {},
@@ -508,7 +568,15 @@ class LiveAzureCollector:
                 "pricings": {},
                 "resource_pricings": {},
             },
-            "ai_details": {"deployments": {}, "rai_policies": {}},
+            "ai_details": {
+                "deployments": {},
+                "rai_policies": {},
+                "account_connections": {},
+                "project_connections": {},
+                "app_insights_components": {},
+                "app_insights_links": [],
+                "app_insights_connection_issues": [],
+            },
             "apim": {"relationships": {}},
             "sentinel": {
                 "workspaces": {},
@@ -518,6 +586,8 @@ class LiveAzureCollector:
                 "alert_rules": {},
                 "tables": {},
                 "ingestion": {},
+                "entra_ingestion": {},
+                "app_insights_ingestion": {},
                 "ingestion_skipped_tables": {},
                 "health": {},
                 "data_exports": {},
@@ -531,6 +601,7 @@ class LiveAzureCollector:
                 "group_members": {},
                 "sign_ins": [],
                 "registrations": [],
+                "registration_report": None,
             },
             "sources": [],
             "coverage_gaps": [],
@@ -807,6 +878,7 @@ class LiveAzureCollector:
                 if merge
                 else inventory.items
             )
+        self._collect_account_projects(subscriptions)
 
         self.progress.emit("Querying Azure Resource Graph for every accessible resource group")
         resource_groups = self._resource_graph(
@@ -841,6 +913,314 @@ class LiveAzureCollector:
                 if merge
                 else dependencies.items
             )
+
+    def _collect_account_projects(
+        self,
+        subscription_ids: list[str],
+    ) -> None:
+        batch_ids = {str(item).lower() for item in subscription_ids}
+        accounts = [
+            item
+            for item in self.snapshot.get("resources", [])
+            if str(item.get("type", "")).lower()
+            == "microsoft.cognitiveservices/accounts"
+            and str(item.get("kind", "")).lower() == "aiservices"
+            and str(item.get("subscriptionId", "")).lower() in batch_ids
+            and item.get("id")
+        ]
+        if not accounts:
+            return
+        self.progress.emit(
+            f"Enumerating Foundry projects for {len(accounts)} project-capable account(s)"
+        )
+
+        def collect_projects(
+            account: dict[str, Any],
+        ) -> tuple[dict[str, Any], PagedResult | None]:
+            account_id = str(account["id"])
+            return account, self._paged(
+                "Foundry Projects",
+                account_id,
+                self._arm_url(
+                    f"{account_id}/projects",
+                    {"api-version": FOUNDRY_API},
+                ),
+            )
+
+        discovered: list[dict[str, Any]] = []
+        for account, result in self._parallel_map(
+            "Foundry project reads",
+            accounts,
+            collect_projects,
+            succeeded=lambda item: item[1] is not None and item[1].complete,
+        ):
+            if result is None:
+                continue
+            for project in result.items:
+                project_id = str(project.get("id") or "")
+                if not project_id:
+                    continue
+                discovered.append(
+                    {
+                        **project,
+                        "type": (
+                            project.get("type")
+                            or "Microsoft.CognitiveServices/accounts/projects"
+                        ),
+                        "subscriptionId": (
+                            project.get("subscriptionId")
+                            or account.get("subscriptionId")
+                        ),
+                        "resourceGroup": (
+                            project.get("resourceGroup")
+                            or account.get("resourceGroup")
+                        ),
+                        "parentAccountId": account.get("id"),
+                    }
+                )
+        if discovered:
+            self.snapshot["resources"] = _merge_resource_records(
+                self.snapshot["resources"],
+                discovered,
+            )
+
+    def _collect_foundry_observability(
+        self,
+        subscription_ids: list[str],
+    ) -> None:
+        self.progress.emit(
+            "Inspecting safe Foundry Application Insights connection metadata"
+        )
+        connections = self._resource_graph(
+            "Foundry App Insights Connections",
+            subscription_ids,
+            FOUNDRY_CONNECTION_QUERY,
+        )
+        connection_items = connections.items if connections else []
+        account_connections = self.snapshot["ai_details"][
+            "account_connections"
+        ]
+        project_connections = self.snapshot["ai_details"][
+            "project_connections"
+        ]
+        sanitized_connections: list[dict[str, Any]] = []
+        connection_issues: list[dict[str, Any]] = []
+        selected_ids = {
+            str(subscription_id).lower()
+            for subscription_id in subscription_ids
+        }
+        for item in connection_items:
+            if not isinstance(item, dict):
+                continue
+            parsed_scope = _parse_foundry_connection_scope(
+                str(item.get("id") or ""),
+                str(item.get("type") or ""),
+            )
+            if (
+                parsed_scope is None
+                or parsed_scope[1].lower() not in selected_ids
+            ):
+                continue
+            connection = _sanitize_foundry_app_insights_connection(item)
+            if connection is None:
+                issue = _foundry_app_insights_connection_issue(item)
+                if issue is not None:
+                    connection_issues.append(issue)
+                continue
+            connection_id = str(connection.get("id") or "")
+            scope_id = _connection_parent_scope(connection_id)
+            scope_subscription_id = _resource_subscription_id(
+                scope_id or ""
+            )
+            if (
+                not connection_id
+                or not scope_id
+                or not scope_subscription_id
+                or scope_subscription_id.lower() not in selected_ids
+            ):
+                continue
+            sanitized_connections.append(connection)
+            target = (
+                project_connections
+                if "/projects/" in scope_id.lower()
+                else account_connections
+            )
+            target.setdefault(scope_id, []).append(connection)
+        self.snapshot["ai_details"][
+            "app_insights_connection_issues"
+        ] = connection_issues
+
+        component_ids = {
+            str(
+                (item.get("properties", {}).get("metadata", {}) or {}).get(
+                    "ResourceId"
+                )
+                or ""
+            )
+            for item in sanitized_connections
+        }
+        component_ids = {
+            component_id
+            for component_id in component_ids
+            if _parse_app_insights_resource_id(component_id) is not None
+        }
+        normalized_component_ids = {
+            _normalized_resource_id(value) for value in component_ids
+        }
+        component_index: dict[str, dict[str, Any]] = {}
+        if component_ids:
+            components = self._resource_graph(
+                "Application Insights Components",
+                subscription_ids,
+                APP_INSIGHTS_COMPONENT_QUERY,
+            )
+            for item in components.items if components else []:
+                component_id = str(item.get("id") or "")
+                if (
+                    str(item.get("subscriptionId") or "").lower()
+                    not in selected_ids
+                    or
+                    _normalized_resource_id(component_id)
+                    not in normalized_component_ids
+                ):
+                    continue
+                component = _sanitize_app_insights_component(item)
+                component_index[_normalized_resource_id(component_id)] = (
+                    component
+                )
+                self.snapshot["ai_details"]["app_insights_components"][
+                    component_id
+                ] = component
+
+        links: list[dict[str, Any]] = []
+        for connection in sanitized_connections:
+            properties = connection.get("properties", {}) or {}
+            metadata = properties.get("metadata", {}) or {}
+            component_id = str(metadata.get("ResourceId") or "")
+            scope_id = _connection_parent_scope(
+                str(connection.get("id") or "")
+            )
+            account_id = _account_scope_from_resource_id(scope_id or "")
+            project_id = (
+                scope_id
+                if scope_id and "/projects/" in scope_id.lower()
+                else None
+            )
+            component = component_index.get(
+                _normalized_resource_id(component_id),
+            )
+            workspace_id = str(
+                (component or {}).get("properties", {}).get(
+                    "WorkspaceResourceId"
+                )
+                or ""
+            )
+            parsed_workspace = _parse_workspace_resource_id(workspace_id)
+            if parsed_workspace:
+                workspace_id = parsed_workspace[0]
+            component_selected = bool(
+                component_id
+                and self._resource_id_is_selected(component_id)
+            )
+            workspace_selected = bool(
+                workspace_id
+                and self._resource_id_is_selected(workspace_id)
+            )
+            links.append(
+                {
+                    "connection_id": connection.get("id"),
+                    "connection_name": connection.get("name"),
+                    "connection_scope": (
+                        "project" if project_id else "account"
+                    ),
+                    "account_id": account_id,
+                    "project_id": project_id,
+                    "is_shared_to_all": properties.get("isSharedToAll"),
+                    "component_id": component_id or None,
+                    "component_readable": component is not None,
+                    "component_in_scope": component_selected,
+                    "workspace_id": workspace_id or None,
+                    "workspace_in_scope": workspace_selected,
+                    "metadata_only": True,
+                    "target_collected": False,
+                    "credentials_collected": False,
+                }
+            )
+        self.snapshot["ai_details"]["app_insights_links"] = links
+
+    def _collect_entra_diagnostics(self) -> None:
+        tenant_scope = f"/tenants/{self.tenant_id}"
+        self.progress.emit(
+            "Inspecting tenant Microsoft Entra diagnostic routing metadata"
+        )
+        settings = self._paged(
+            "Microsoft Entra Diagnostic Settings",
+            tenant_scope,
+            self._arm_url(
+                "/providers/microsoft.aadiam/diagnosticSettings",
+                {"api-version": ENTRA_DIAGNOSTIC_API},
+            ),
+        )
+        categories = self._paged(
+            "Microsoft Entra Diagnostic Categories",
+            tenant_scope,
+            self._arm_url(
+                "/providers/microsoft.aadiam/diagnosticSettingsCategories",
+                {"api-version": ENTRA_DIAGNOSTIC_API},
+            ),
+        )
+        monitor = self.snapshot["monitor"]
+        monitor["entra_diagnostic_settings"] = (
+            settings.items if settings else None
+        )
+        monitor["entra_diagnostic_categories"] = (
+            categories.items if categories else None
+        )
+        routes: list[dict[str, Any]] = []
+        for setting in settings.items if settings else []:
+            properties = setting.get("properties", {}) or {}
+            enabled_categories = sorted(
+                {
+                    str(item.get("category"))
+                    for item in properties.get("logs", []) or []
+                    if item.get("enabled") is True
+                    and item.get("category")
+                }
+            )
+            workspace_id = str(properties.get("workspaceId") or "")
+            if not enabled_categories or not workspace_id:
+                continue
+            parsed = _parse_workspace_resource_id(workspace_id)
+            canonical_workspace_id = parsed[0] if parsed else workspace_id
+            routes.append(
+                {
+                    "setting_id": setting.get("id"),
+                    "setting_name": setting.get("name"),
+                    "workspace_id": canonical_workspace_id,
+                    "enabled_categories": enabled_categories,
+                    "destination_status": (
+                        "INCLUDED"
+                        if parsed
+                        and self._resource_id_is_selected(
+                            canonical_workspace_id
+                        )
+                        else "OUT_OF_SCOPE"
+                        if parsed
+                        else "MALFORMED"
+                    ),
+                    "destination_reason": (
+                        "Workspace subscription is already in the assessed scope."
+                        if parsed
+                        and self._resource_id_is_selected(
+                            canonical_workspace_id
+                        )
+                        else "Tenant diagnostic destinations never broaden explicit subscription scope."
+                        if parsed
+                        else "Destination is not an exact Log Analytics workspace ARM ID."
+                    ),
+                }
+            )
+        monitor["entra_routes"] = routes
 
     def _expand_linked_subscriptions(
         self,
@@ -1049,7 +1429,6 @@ class LiveAzureCollector:
                 ),
                 )
             )
-            self.snapshot["monitor"]["diagnostic_categories"][scope] = []
 
         def collect_subscription_route(
             job: tuple[str, str],
@@ -1580,6 +1959,7 @@ class LiveAzureCollector:
 
         endpoint_jobs: list[tuple[str, str, str, str, str]] = []
         subscription_diagnostic_jobs: list[tuple[str, str, str]] = []
+        subscription_category_jobs: list[tuple[str, str]] = []
         for subscription in self.snapshot["subscriptions"]:
             subscription_id = subscription["subscriptionId"]
             scope = f"/subscriptions/{subscription_id}"
@@ -1682,10 +2062,19 @@ class LiveAzureCollector:
                 subscription_diagnostic_jobs.append(
                     (subscription_id, scope, subscription_diagnostics)
                 )
-            self.snapshot["monitor"]["diagnostic_categories"].setdefault(
-                scope,
-                [],
-            )
+            if scope not in self.snapshot["monitor"]["diagnostic_categories"]:
+                subscription_category_jobs.append(
+                    (
+                        scope,
+                        self._arm_url(
+                            (
+                                f"{scope}/providers/Microsoft.Insights/"
+                                "diagnosticSettingsCategories"
+                            ),
+                            {"api-version": DIAGNOSTIC_API},
+                        ),
+                    )
+                )
 
         def collect_endpoint(
             job: tuple[str, str, str, str, str],
@@ -1721,6 +2110,26 @@ class LiveAzureCollector:
             succeeded=lambda item: item[1] is not None and item[1].complete,
         ):
             self.snapshot["monitor"]["diagnostic_settings"][scope] = (
+                result.items if result else None
+            )
+
+        def collect_subscription_categories(
+            job: tuple[str, str],
+        ) -> tuple[str, PagedResult | None]:
+            scope, url = job
+            return scope, self._paged(
+                "Subscription Diagnostic Settings Categories",
+                scope,
+                url,
+            )
+
+        for scope, result in self._parallel_map(
+            "Subscription diagnostic category reads",
+            subscription_category_jobs,
+            collect_subscription_categories,
+            succeeded=lambda item: item[1] is not None and item[1].complete,
+        ):
+            self.snapshot["monitor"]["diagnostic_categories"][scope] = (
                 result.items if result else None
             )
 
@@ -1875,6 +2284,52 @@ class LiveAzureCollector:
             routes.append(route)
         sentinel["routes"] = routes
 
+        for route in (
+            self.snapshot.get("monitor", {}).get("entra_routes", []) or []
+        ):
+            workspace_id = str(route.get("workspace_id") or "")
+            if (
+                route.get("destination_status") == "INCLUDED"
+                and workspace_id
+            ):
+                workspace_resources[
+                    _normalized_resource_id(workspace_id)
+                ] = dependency_workspaces.get(
+                    _normalized_resource_id(workspace_id),
+                    {},
+                )
+
+        for link in (
+            self.snapshot.get("ai_details", {}).get(
+                "app_insights_links",
+                [],
+            )
+            or []
+        ):
+            workspace_id = str(link.get("workspace_id") or "")
+            if (
+                link.get("component_readable")
+                and link.get("component_in_scope")
+                and link.get("workspace_in_scope")
+                and _parse_workspace_resource_id(workspace_id)
+            ):
+                link["workspace_status"] = "INCLUDED"
+                link["workspace_reason"] = (
+                    "The exact component and backing workspace are in the assessed scope."
+                )
+                workspace_resources[
+                    _normalized_resource_id(workspace_id)
+                ] = dependency_workspaces.get(
+                    _normalized_resource_id(workspace_id),
+                    {},
+                )
+            else:
+                link["workspace_status"] = "UNRESOLVED"
+                link["workspace_reason"] = (
+                    "The exact component or backing workspace was unreadable, malformed, "
+                    "or outside the assessed subscriptions; scope was not broadened."
+                )
+
         for workspace_id_lower, discovered in sorted(workspace_resources.items()):
             workspace_id = str(discovered.get("id") or workspace_id_lower)
             workspace = discovered
@@ -2016,11 +2471,15 @@ class LiveAzureCollector:
                     "WORKSPACE_CUSTOMER_ID_UNAVAILABLE",
                 )
                 sentinel["ingestion"][workspace_id] = None
+                sentinel["entra_ingestion"][workspace_id] = None
+                sentinel["app_insights_ingestion"][workspace_id] = None
                 sentinel["health"][workspace_id] = None
                 continue
 
             if tables is None or not tables.complete:
                 sentinel["ingestion"][workspace_id] = None
+                sentinel["entra_ingestion"][workspace_id] = None
+                sentinel["app_insights_ingestion"][workspace_id] = None
                 sentinel["ingestion_skipped_tables"][workspace_id] = []
                 sentinel["health"][workspace_id] = None
                 self._gap(
@@ -2045,7 +2504,9 @@ class LiveAzureCollector:
             table_names = set(table_plan_by_name)
             ingestion_tables = sorted(
                 name
-                for name in table_names.intersection(MONITORED_SECURITY_TABLES)
+                for name in table_names.intersection(
+                    RESOURCE_DIAGNOSTIC_TABLES
+                )
                 if table_plan_by_name.get(name, "").lower() == "analytics"
             )
             sentinel["ingestion_skipped_tables"][workspace_id] = [
@@ -2059,8 +2520,15 @@ class LiveAzureCollector:
                     ),
                 }
                 for name in sorted(
-                    table_names.intersection(MONITORED_SECURITY_TABLES)
-                    - set(ingestion_tables)
+                    name
+                    for name in table_names.intersection(
+                        MONITORED_SECURITY_TABLES
+                    )
+                    if table_plan_by_name.get(
+                        name,
+                        "",
+                    ).lower()
+                    != "analytics"
                 )
             ]
             workspace_source_ids = [
@@ -2073,7 +2541,7 @@ class LiveAzureCollector:
                 and route.get("destination_status") == "INCLUDED"
                 and route.get("source_id")
             ]
-            if ingestion_tables:
+            if workspace_source_ids and ingestion_tables:
                 sentinel["ingestion"][workspace_id] = self._log_query(
                     "Log Analytics Aggregate Ingestion",
                     workspace_id,
@@ -2084,7 +2552,7 @@ class LiveAzureCollector:
                         workspace_source_ids,
                     ),
                 )
-            else:
+            elif workspace_source_ids:
                 sentinel["ingestion"][workspace_id] = None
                 self._gap(
                     "Log Analytics Aggregate Ingestion",
@@ -2096,6 +2564,106 @@ class LiveAzureCollector:
                     ),
                     "NO_ELIGIBLE_ANALYTICS_TABLES",
                 )
+            else:
+                sentinel["ingestion"][workspace_id] = None
+
+            entra_routes = [
+                route
+                for route in (
+                    self.snapshot.get("monitor", {}).get(
+                        "entra_routes",
+                        [],
+                    )
+                    or []
+                )
+                if route.get("destination_status") == "INCLUDED"
+                and _normalized_resource_id(route.get("workspace_id"))
+                == _normalized_resource_id(workspace_id)
+            ]
+            entra_tables = sorted(
+                name
+                for name in table_names.intersection(ENTRA_LOG_TABLES)
+                if table_plan_by_name.get(name, "").lower() == "analytics"
+            )
+            if entra_routes and entra_tables:
+                sentinel["entra_ingestion"][workspace_id] = self._log_query(
+                    "Microsoft Entra Aggregate Ingestion",
+                    workspace_id,
+                    customer_id,
+                    _entra_ingestion_query(
+                        entra_tables,
+                        self.lookback_days,
+                        self.tenant_id,
+                    ),
+                )
+            elif entra_routes:
+                sentinel["entra_ingestion"][workspace_id] = None
+                self._gap(
+                    "Microsoft Entra Aggregate Ingestion",
+                    workspace_id,
+                    (
+                        "No relevant Analytics-plan Entra table was eligible for "
+                        "an exact AADTenantId aggregate query."
+                    ),
+                    "NO_ELIGIBLE_ENTRA_ANALYTICS_TABLES",
+                )
+            else:
+                sentinel["entra_ingestion"][workspace_id] = None
+
+            app_links = [
+                link
+                for link in (
+                    self.snapshot.get("ai_details", {}).get(
+                        "app_insights_links",
+                        [],
+                    )
+                    or []
+                )
+                if link.get("workspace_status") == "INCLUDED"
+                and _normalized_resource_id(link.get("workspace_id"))
+                == _normalized_resource_id(workspace_id)
+                and link.get("component_id")
+            ]
+            app_component_ids = sorted(
+                {
+                    str(link["component_id"])
+                    for link in app_links
+                },
+                key=str.lower,
+            )
+            app_tables = sorted(
+                name
+                for name in table_names.intersection(
+                    APPLICATION_INSIGHTS_TABLES
+                )
+                if table_plan_by_name.get(name, "").lower() == "analytics"
+            )
+            if app_component_ids and app_tables:
+                sentinel["app_insights_ingestion"][
+                    workspace_id
+                ] = self._log_query(
+                    "Application Insights Aggregate Ingestion",
+                    workspace_id,
+                    customer_id,
+                    _app_insights_ingestion_query(
+                        app_tables,
+                        self.lookback_days,
+                        app_component_ids,
+                    ),
+                )
+            elif app_component_ids:
+                sentinel["app_insights_ingestion"][workspace_id] = None
+                self._gap(
+                    "Application Insights Aggregate Ingestion",
+                    workspace_id,
+                    (
+                        "No relevant Analytics-plan Application Insights table "
+                        "was eligible for an exact component aggregate query."
+                    ),
+                    "NO_ELIGIBLE_APP_INSIGHTS_TABLES",
+                )
+            else:
+                sentinel["app_insights_ingestion"][workspace_id] = None
 
             if (
                 "SentinelHealth" in table_names
@@ -2370,6 +2938,13 @@ class LiveAzureCollector:
         if not privileged_users:
             return
 
+        if not self._collect_graph_registration_report(
+            graph,
+            tenant_scope,
+            privileged_users,
+        ):
+            return
+
         start = (
             datetime.now(timezone.utc) - timedelta(days=self.lookback_days)
         ).isoformat().replace("+00:00", "Z")
@@ -2408,17 +2983,201 @@ class LiveAzureCollector:
             if sign_ins:
                 self.snapshot["graph"]["sign_ins"].extend(sign_ins.items)
 
-            registration_url = (
-                f"{graph}/v1.0/reports/authenticationMethods/userRegistrationDetails?"
-                + urlencode({"$filter": f"id eq '{principal_id}'"})
+    def _record_graph_cli_unavailable(self) -> None:
+        tenant_scope = f"/tenants/{self.tenant_id}"
+        graph = self.snapshot["graph"]
+        component_fields = {
+            "Graph Conditional Access": "conditional_access",
+            "Graph Risky Users": "risky_users",
+            "Graph Privileged Sign-ins": "sign_ins",
+            "Graph Authentication Registration": "registrations",
+        }
+        source_components = {
+            str(item.get("component") or "")
+            for item in self.snapshot.get("sources", [])
+        }
+        for component, field in component_fields.items():
+            if component not in source_components:
+                graph[field] = None
+        if "Graph Authentication Registration" not in source_components:
+            graph["registration_report"] = {
+                "attempted": True,
+                "state": "FAILED",
+                "complete": False,
+                "target_user_ids": [],
+                "returned_target_user_ids": [],
+                "valid_target_user_ids": [],
+                "invalid_target_user_ids": [],
+                "unreturned_target_user_ids": [],
+            }
+        if not any(
+            str(item.get("component") or "") == "Microsoft Graph Session"
+            for item in self.snapshot.get("coverage_gaps", [])
+        ):
+            self._gap(
+                "Microsoft Graph Session",
+                tenant_scope,
+                (
+                    "The current Azure CLI session could not provide Microsoft Graph "
+                    "access. Azure evidence already collected remains valid; optional "
+                    "Graph identity evidence is UNKNOWN."
+                ),
+                "GRAPH_TOKEN_UNAVAILABLE",
             )
-            registration = self._paged(
-                "Graph Authentication Registration",
-                principal_id,
-                registration_url,
+
+    def _collect_graph_registration_report(
+        self,
+        graph_endpoint: str,
+        tenant_scope: str,
+        privileged_users: list[str],
+    ) -> bool:
+        if not privileged_users:
+            return True
+        targets = {
+            str(principal_id).strip().lower()
+            for principal_id in privileged_users
+            if str(principal_id).strip()
+        }
+        if not targets:
+            return True
+        self.progress.emit(
+            "Graph authentication registration report: "
+            f"{len(targets)} privileged identity target(s)"
+        )
+        component = "Graph Authentication Registration"
+        url = (
+            f"{graph_endpoint}/v1.0/reports/authenticationMethods/"
+            "userRegistrationDetails"
+        )
+        collected_at = utc_now()
+        safe_failed_reason = (
+            "Microsoft Graph authentication registration report could not be "
+            "read; registration evidence for targeted privileged identities "
+            "is UNKNOWN."
+        )
+        safe_partial_reason = (
+            "Microsoft Graph authentication registration report was only "
+            "partially read; matched targeted records were retained and "
+            "unmatched targets remain UNKNOWN."
+        )
+        try:
+            result = self.client.get_paginated(
+                url,
+                self.tenant_id,
+                item_filter=lambda item: (
+                    str(item.get("id") or "").strip().lower()
+                    in targets
+                ),
+                require_item_key=True,
+                strict_items=True,
+                strict_next_link=True,
             )
-            if registration:
-                self.snapshot["graph"]["registrations"].extend(registration.items)
+        except AzureCliError:
+            self._source(
+                component,
+                tenant_scope,
+                "GET",
+                url,
+                collected_at,
+                complete=False,
+                error=safe_failed_reason,
+            )
+            self._gap(
+                component,
+                tenant_scope,
+                safe_failed_reason,
+                "GRAPH_TOKEN_UNAVAILABLE",
+            )
+            self.snapshot["graph"]["registrations"] = None
+            self.snapshot["graph"]["sign_ins"] = None
+            self.snapshot["graph"]["registration_report"] = {
+                "attempted": True,
+                "state": "FAILED",
+                "complete": False,
+                "target_user_ids": sorted(targets),
+                "returned_target_user_ids": [],
+                "valid_target_user_ids": [],
+                "invalid_target_user_ids": [],
+                "unreturned_target_user_ids": sorted(targets),
+            }
+            return False
+        except AzureRequestError as exc:
+            self._source(
+                component,
+                tenant_scope,
+                "GET",
+                url,
+                collected_at,
+                complete=False,
+                error=safe_failed_reason,
+            )
+            self._gap(
+                component,
+                tenant_scope,
+                safe_failed_reason,
+                exc.code or _status_code(exc.status),
+                http_status=exc.status,
+            )
+            self.snapshot["graph"]["registrations"] = None
+            self.snapshot["graph"]["registration_report"] = {
+                "attempted": True,
+                "state": "FAILED",
+                "complete": False,
+                "target_user_ids": sorted(targets),
+                "returned_target_user_ids": [],
+                "valid_target_user_ids": [],
+                "invalid_target_user_ids": [],
+                "unreturned_target_user_ids": sorted(targets),
+            }
+            return True
+
+        sanitized = [
+            _sanitize_graph_registration(item)
+            for item in result.items
+        ]
+        sanitized = [item for item in sanitized if item is not None]
+        returned_ids = {
+            str(item["id"]).lower() for item in sanitized
+        }
+        valid_ids = {
+            str(item["id"]).lower()
+            for item in sanitized
+            if item.get("evidenceValid") is True
+        }
+        invalid_ids = returned_ids - valid_ids
+        unreturned_ids = targets - returned_ids
+        safe_error = safe_partial_reason if not result.complete else None
+        self._source(
+            component,
+            tenant_scope,
+            "GET",
+            url,
+            collected_at,
+            complete=result.complete,
+            item_count=len(sanitized),
+            page_count=result.pages,
+            error=safe_error,
+        )
+        if not result.complete:
+            self._gap(
+                component,
+                tenant_scope,
+                safe_partial_reason,
+                result.error_code or "PARTIAL_PAGINATION",
+                http_status=result.error_status,
+            )
+        self.snapshot["graph"]["registrations"] = sanitized
+        self.snapshot["graph"]["registration_report"] = {
+            "attempted": True,
+            "state": "COMPLETE" if result.complete else "PARTIAL",
+            "complete": result.complete,
+            "target_user_ids": sorted(targets),
+            "returned_target_user_ids": sorted(returned_ids),
+            "valid_target_user_ids": sorted(valid_ids),
+            "invalid_target_user_ids": sorted(invalid_ids),
+            "unreturned_target_user_ids": sorted(unreturned_ids),
+        }
+        return True
 
     def _get(self, component: str, scope: str, url: str) -> Any | None:
         collected_at = utc_now()
@@ -3048,6 +3807,245 @@ def _sanitize_data_export_rule(rule: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _sanitize_foundry_app_insights_connection(
+    connection: dict[str, Any],
+) -> dict[str, Any] | None:
+    if str(connection.get("category") or "").lower() != "appinsights":
+        return None
+    connection_id = str(connection.get("id") or "")
+    connection_type = str(connection.get("type") or "").lower()
+    if connection_type not in {
+        "microsoft.cognitiveservices/accounts/connections",
+        "microsoft.cognitiveservices/accounts/projects/connections",
+    }:
+        return None
+    parsed_connection = _parse_foundry_connection_scope(
+        connection_id,
+        connection_type,
+    )
+    if parsed_connection is None:
+        return None
+    _, connection_subscription_id = parsed_connection
+    reported_subscription_id = str(
+        connection.get("subscriptionId") or ""
+    )
+    if (
+        reported_subscription_id
+        and reported_subscription_id.lower()
+        != connection_subscription_id.lower()
+    ):
+        return None
+    resource_id = _parse_app_insights_resource_id(
+        str(connection.get("appInsightsResourceId") or "")
+    )
+    if resource_id is None:
+        return None
+    return {
+        "id": connection_id,
+        "name": connection.get("name"),
+        "type": connection.get("type"),
+        "subscriptionId": connection.get("subscriptionId"),
+        "resourceGroup": connection.get("resourceGroup"),
+        "properties": {
+            "category": connection.get("category"),
+            "isSharedToAll": connection.get("isSharedToAll"),
+            "metadata": {
+                "ResourceId": resource_id,
+            },
+        },
+    }
+
+
+def _foundry_app_insights_connection_issue(
+    connection: dict[str, Any],
+) -> dict[str, Any] | None:
+    if str(connection.get("category") or "").lower() != "appinsights":
+        return None
+    connection_id = str(connection.get("id") or "")
+    connection_type = str(connection.get("type") or "").lower()
+    parsed_connection = _parse_foundry_connection_scope(
+        connection_id,
+        connection_type,
+    )
+    if parsed_connection is None:
+        return None
+    scope_id, connection_subscription_id = parsed_connection
+    reported_subscription_id = str(
+        connection.get("subscriptionId") or ""
+    )
+    if (
+        reported_subscription_id
+        and reported_subscription_id.lower()
+        != connection_subscription_id.lower()
+    ):
+        reason = "CONNECTION_SUBSCRIPTION_MISMATCH"
+    elif _parse_app_insights_resource_id(
+        str(connection.get("appInsightsResourceId") or "")
+    ) is None:
+        reason = "INVALID_APP_INSIGHTS_COMPONENT_RESOURCE_ID"
+    else:
+        return None
+    account_id = _account_scope_from_resource_id(scope_id)
+    project_id = (
+        scope_id if "/projects/" in scope_id.lower() else None
+    )
+    return {
+        "connection_id": connection_id,
+        "connection_scope": "project" if project_id else "account",
+        "scope_id": scope_id,
+        "account_id": account_id,
+        "project_id": project_id,
+        "reason": reason,
+        "invalid_component_id_retained": False,
+        "workspace_id_retained": False,
+        "target_collected": False,
+        "credentials_collected": False,
+    }
+
+
+def _sanitize_app_insights_component(
+    component: dict[str, Any],
+) -> dict[str, Any]:
+    parsed_workspace = _parse_workspace_resource_id(
+        str(component.get("workspaceResourceId") or "")
+    )
+    return {
+        "id": component.get("id"),
+        "name": component.get("name"),
+        "type": component.get("type"),
+        "location": component.get("location"),
+        "subscriptionId": component.get("subscriptionId"),
+        "resourceGroup": component.get("resourceGroup"),
+        "properties": {
+            "WorkspaceResourceId": (
+                parsed_workspace[0] if parsed_workspace else None
+            ),
+            "publicNetworkAccessForIngestion": component.get(
+                "publicNetworkAccessForIngestion"
+            ),
+            "publicNetworkAccessForQuery": component.get(
+                "publicNetworkAccessForQuery"
+            ),
+            "IngestionMode": component.get("ingestionMode"),
+        },
+    }
+
+
+def _sanitize_graph_registration(
+    registration: dict[str, Any],
+) -> dict[str, Any] | None:
+    if not isinstance(registration, dict):
+        return None
+    principal_id = registration.get("id")
+    if not isinstance(principal_id, str) or not principal_id.strip():
+        return None
+    is_mfa_registered = registration.get("isMfaRegistered")
+    is_mfa_capable = registration.get("isMfaCapable")
+    methods = registration.get("methodsRegistered")
+    methods_valid = isinstance(methods, list) and all(
+        isinstance(item, str) for item in methods
+    )
+    evidence_valid = (
+        isinstance(is_mfa_registered, bool)
+        and isinstance(is_mfa_capable, bool)
+        and methods_valid
+    )
+    last_updated = registration.get("lastUpdatedDateTime")
+    return {
+        "id": principal_id.strip(),
+        "isMfaRegistered": (
+            is_mfa_registered
+            if isinstance(is_mfa_registered, bool)
+            else None
+        ),
+        "isMfaCapable": (
+            is_mfa_capable
+            if isinstance(is_mfa_capable, bool)
+            else None
+        ),
+        "methodsRegistered": methods if methods_valid else None,
+        "lastUpdatedDateTime": (
+            last_updated if isinstance(last_updated, str) else None
+        ),
+        "evidenceValid": evidence_valid,
+    }
+
+
+def _connection_parent_scope(connection_id: str) -> str | None:
+    lowered = str(connection_id).lower()
+    marker = "/connections/"
+    index = lowered.rfind(marker)
+    if index <= 0:
+        return None
+    return str(connection_id)[:index].rstrip("/")
+
+
+def _parse_foundry_connection_scope(
+    connection_id: str,
+    connection_type: str,
+) -> tuple[str, str] | None:
+    account_prefix = (
+        r"/subscriptions/(?P<subscription>[0-9a-f]{8}-[0-9a-f]{4}-"
+        r"[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/"
+        r"resourceGroups/[^/?#]+/providers/"
+        r"Microsoft\.CognitiveServices/accounts/[^/?#]+"
+    )
+    normalized_type = str(connection_type).lower()
+    if normalized_type == (
+        "microsoft.cognitiveservices/accounts/connections"
+    ):
+        pattern = account_prefix + r"/connections/[^/?#]+"
+    elif normalized_type == (
+        "microsoft.cognitiveservices/accounts/projects/connections"
+    ):
+        pattern = (
+            account_prefix
+            + r"/projects/[^/?#]+/connections/[^/?#]+"
+        )
+    else:
+        return None
+    match = re.fullmatch(
+        pattern,
+        str(connection_id).strip().rstrip("/"),
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    normalized_id = str(connection_id).strip().rstrip("/")
+    return (
+        normalized_id[: normalized_id.lower().rfind("/connections/")],
+        match.group("subscription"),
+    )
+
+
+def _account_scope_from_resource_id(resource_id: str) -> str | None:
+    match = re.match(
+        (
+            r"(?P<account>/subscriptions/[^/]+/resourcegroups/[^/]+/"
+            r"providers/microsoft\.cognitiveservices/accounts/[^/]+)"
+        ),
+        str(resource_id),
+        flags=re.IGNORECASE,
+    )
+    return match.group("account") if match else None
+
+
+def _parse_app_insights_resource_id(resource_id: str) -> str | None:
+    raw_resource_id = str(resource_id).strip()
+    if "?" in raw_resource_id or "#" in raw_resource_id:
+        return None
+    match = re.fullmatch(
+        (
+            r"/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+            r"[0-9a-f]{4}-[0-9a-f]{12}/resourceGroups/[^/?#]+/"
+            r"providers/Microsoft\.Insights/components/[^/?#]+"
+        ),
+        raw_resource_id.rstrip("/"),
+        flags=re.IGNORECASE,
+    )
+    return raw_resource_id.rstrip("/") if match else None
+
+
 def _summarize_export_metrics(payload: Any) -> dict[str, Any]:
     expected_names = {
         "recordsexported": "RecordsExported",
@@ -3256,6 +4254,53 @@ union isfuzzy=true withsource=SourceTable {table_list}
             LastArrival=max(ingestion_time()),
             MaximumEventIngestionLagSeconds=max(EventIngestionLagSeconds)
   by SourceTable, SourceResourceId, SourceSubscriptionId, EventCategory
+| order by SourceTable asc, SourceResourceId asc
+""".strip()
+
+
+def _entra_ingestion_query(
+    tables: list[str],
+    lookback_days: int,
+    tenant_id: str,
+) -> str:
+    table_list = ", ".join(tables)
+    safe_tenant_id = str(tenant_id).replace("'", "''")
+    return f"""
+union isfuzzy=true withsource=SourceTable {table_list}
+| where TimeGenerated >= ago({lookback_days}d)
+| extend SourceTenantId = tostring(column_ifexists("AADTenantId", "")),
+         EventIngestionLagSeconds = datetime_diff('second', ingestion_time(), TimeGenerated)
+| where SourceTenantId =~ '{safe_tenant_id}'
+| summarize EventCount=count(),
+            LastEvent=max(TimeGenerated),
+            LastArrival=max(ingestion_time()),
+            MaximumEventIngestionLagSeconds=max(EventIngestionLagSeconds)
+  by SourceTable, SourceTenantId
+| order by SourceTable asc
+""".strip()
+
+
+def _app_insights_ingestion_query(
+    tables: list[str],
+    lookback_days: int,
+    component_ids: list[str],
+) -> str:
+    table_list = ", ".join(tables)
+    values = ", ".join(
+        f"'{str(value).replace(chr(39), chr(39) * 2)}'"
+        for value in sorted(set(component_ids), key=str.lower)
+    )
+    return f"""
+union isfuzzy=true withsource=SourceTable {table_list}
+| where TimeGenerated >= ago({lookback_days}d)
+| extend SourceResourceId = tostring(column_ifexists("_ResourceId", "")),
+         EventIngestionLagSeconds = datetime_diff('second', ingestion_time(), TimeGenerated)
+| where SourceResourceId in~ ({values})
+| summarize EventCount=count(),
+            LastEvent=max(TimeGenerated),
+            LastArrival=max(ingestion_time()),
+            MaximumEventIngestionLagSeconds=max(EventIngestionLagSeconds)
+  by SourceTable, SourceResourceId
 | order by SourceTable asc, SourceResourceId asc
 """.strip()
 

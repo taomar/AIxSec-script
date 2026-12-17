@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "scanner_version": "0.4.0",
+    "scanner_version": "0.4.1",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "cloud": "AzureCloud",
@@ -1164,12 +1164,43 @@
               {
                 "category": "AzureOpenAIRequestUsage",
                 "enabled": true
+              },
+              {
+                "category": "RequestResponse",
+                "enabled": true
+              },
+              {
+                "category": "Trace",
+                "enabled": false
+              }
+            ],
+            "metrics": [
+              {
+                "category": "AllMetrics",
+                "enabled": true
               }
             ]
           }
         }
       ],
-      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project": null,
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project/providers/Microsoft.Insights/diagnosticSettings/security",
+          "properties": {
+            "workspaceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+            "logs": [
+              {
+                "category": "Audit",
+                "enabled": true
+              },
+              {
+                "category": "Trace",
+                "enabled": false
+              }
+            ]
+          }
+        }
+      ],
       "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint": [
         {
           "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint/providers/Microsoft.Insights/diagnosticSettings/security",
@@ -1296,7 +1327,53 @@
           }
         },
         {
-          "name": "ManagedNetwork",
+          "name": "ManagedNetworkEvent",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "RequestResponse",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "Trace",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "AllMetrics",
+          "properties": {
+            "categoryType": "Metrics",
+            "categoryGroups": []
+          }
+        }
+      ],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project": [
+        {
+          "name": "Audit",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
+              "audit",
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "Trace",
           "properties": {
             "categoryType": "Logs",
             "categoryGroups": [
@@ -1342,6 +1419,85 @@
         }
       ]
     },
+    "entra_diagnostic_settings": [
+      {
+        "id": "/providers/Microsoft.Aadiam/diagnosticSettings/synthetic-identity",
+        "name": "synthetic-identity",
+        "properties": {
+          "workspaceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+          "logs": [
+            {
+              "category": "AuditLogs",
+              "enabled": true
+            },
+            {
+              "category": "SignInLogs",
+              "enabled": true
+            },
+            {
+              "category": "NonInteractiveUserSignInLogs",
+              "enabled": true
+            },
+            {
+              "category": "ServicePrincipalSignInLogs",
+              "enabled": true
+            },
+            {
+              "category": "ManagedIdentitySignInLogs",
+              "enabled": true
+            }
+          ]
+        }
+      }
+    ],
+    "entra_diagnostic_categories": [
+      {
+        "name": "AuditLogs",
+        "properties": {
+          "categoryType": "Logs"
+        }
+      },
+      {
+        "name": "SignInLogs",
+        "properties": {
+          "categoryType": "Logs"
+        }
+      },
+      {
+        "name": "NonInteractiveUserSignInLogs",
+        "properties": {
+          "categoryType": "Logs"
+        }
+      },
+      {
+        "name": "ServicePrincipalSignInLogs",
+        "properties": {
+          "categoryType": "Logs"
+        }
+      },
+      {
+        "name": "ManagedIdentitySignInLogs",
+        "properties": {
+          "categoryType": "Logs"
+        }
+      }
+    ],
+    "entra_routes": [
+      {
+        "setting_id": "/providers/Microsoft.Aadiam/diagnosticSettings/synthetic-identity",
+        "setting_name": "synthetic-identity",
+        "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "enabled_categories": [
+          "AuditLogs",
+          "ManagedIdentitySignInLogs",
+          "NonInteractiveUserSignInLogs",
+          "ServicePrincipalSignInLogs",
+          "SignInLogs"
+        ],
+        "destination_status": "INCLUDED",
+        "destination_reason": "Workspace subscription is already in the assessed scope."
+      }
+    ],
     "activity_log_alerts": {
       "11111111-1111-1111-1111-111111111111": [
         {
@@ -1591,7 +1747,20 @@
         "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/providers/Microsoft.Insights/diagnosticSettings/security",
         "enabled_categories": [
           "Audit",
-          "AzureOpenAIRequestUsage"
+          "AzureOpenAIRequestUsage",
+          "RequestResponse"
+        ],
+        "enabled_category_groups": [],
+        "destination_status": "INCLUDED",
+        "destination_reason": "Destination subscription is in the assessed scope.",
+        "external_destination": false
+      },
+      {
+        "source_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
+        "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "setting_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project/providers/Microsoft.Insights/diagnosticSettings/security",
+        "enabled_categories": [
+          "Audit"
         ],
         "enabled_category_groups": [],
         "destination_status": "INCLUDED",
@@ -1757,6 +1926,88 @@
           }
         },
         {
+          "name": "AADNonInteractiveUserSignInLogs",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "AADServicePrincipalSignInLogs",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "AADManagedIdentitySignInLogs",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "AppDependencies",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "AppRequests",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "AppTraces",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "AppExceptions",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "AppEvents",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 90,
+            "archiveRetentionInDays": 60
+          }
+        },
+        {
+          "name": "AppGenAIContent",
+          "properties": {
+            "plan": "Analytics",
+            "retentionInDays": 30,
+            "totalRetentionInDays": 30,
+            "archiveRetentionInDays": 0,
+            "protectionLevel": "Protected"
+          }
+        },
+        {
           "name": "SentinelHealth",
           "properties": {
             "plan": "Analytics",
@@ -1815,6 +2066,33 @@
           "MaximumEventIngestionLagSeconds": 145
         },
         {
+          "SourceTable": "AzureDiagnostics",
+          "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+          "EventCategory": "RequestResponse",
+          "EventCount": 92,
+          "LastEvent": "2026-12-16T18:34:00Z",
+          "LastArrival": "2026-12-16T18:36:00Z",
+          "MaximumEventIngestionLagSeconds": 130
+        },
+        {
+          "SourceTable": "AzureDiagnostics",
+          "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+          "EventCategory": "AzureOpenAIRequestUsage",
+          "EventCount": 92,
+          "LastEvent": "2026-12-16T18:34:00Z",
+          "LastArrival": "2026-12-16T18:36:00Z",
+          "MaximumEventIngestionLagSeconds": 130
+        },
+        {
+          "SourceTable": "AzureDiagnostics",
+          "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
+          "EventCategory": "Audit",
+          "EventCount": 48,
+          "LastEvent": "2026-12-16T18:33:00Z",
+          "LastArrival": "2026-12-16T18:35:00Z",
+          "MaximumEventIngestionLagSeconds": 125
+        },
+        {
           "SourceTable": "AzureActivity",
           "SourceResourceId": "",
           "SourceSubscriptionId": "11111111-1111-1111-1111-111111111111",
@@ -1832,6 +2110,94 @@
           "LastEvent": "2026-12-16T18:38:00Z",
           "LastArrival": "2026-12-16T18:41:00Z",
           "MaximumEventIngestionLagSeconds": 205
+        }
+      ]
+    },
+    "entra_ingestion": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "SourceTable": "AuditLogs",
+          "SourceTenantId": "00000000-0000-0000-0000-000000000001",
+          "EventCount": 32,
+          "LastEvent": "2026-12-16T18:31:00Z",
+          "LastArrival": "2026-12-16T18:32:00Z",
+          "MaximumEventIngestionLagSeconds": 70
+        },
+        {
+          "SourceTable": "SigninLogs",
+          "SourceTenantId": "00000000-0000-0000-0000-000000000001",
+          "EventCount": 40,
+          "LastEvent": "2026-12-16T18:38:00Z",
+          "LastArrival": "2026-12-16T18:39:00Z",
+          "MaximumEventIngestionLagSeconds": 65
+        },
+        {
+          "SourceTable": "AADNonInteractiveUserSignInLogs",
+          "SourceTenantId": "00000000-0000-0000-0000-000000000001",
+          "EventCount": 28,
+          "LastEvent": "2026-12-16T18:36:00Z",
+          "LastArrival": "2026-12-16T18:37:00Z",
+          "MaximumEventIngestionLagSeconds": 66
+        },
+        {
+          "SourceTable": "AADServicePrincipalSignInLogs",
+          "SourceTenantId": "00000000-0000-0000-0000-000000000001",
+          "EventCount": 24,
+          "LastEvent": "2026-12-16T18:35:00Z",
+          "LastArrival": "2026-12-16T18:36:00Z",
+          "MaximumEventIngestionLagSeconds": 68
+        },
+        {
+          "SourceTable": "AADManagedIdentitySignInLogs",
+          "SourceTenantId": "00000000-0000-0000-0000-000000000001",
+          "EventCount": 18,
+          "LastEvent": "2026-12-16T18:34:00Z",
+          "LastArrival": "2026-12-16T18:35:00Z",
+          "MaximumEventIngestionLagSeconds": 72
+        }
+      ]
+    },
+    "app_insights_ingestion": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security": [
+        {
+          "SourceTable": "AppDependencies",
+          "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+          "EventCount": 75,
+          "LastEvent": "2026-12-16T18:37:00Z",
+          "LastArrival": "2026-12-16T18:38:00Z",
+          "MaximumEventIngestionLagSeconds": 62
+        },
+        {
+          "SourceTable": "AppRequests",
+          "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+          "EventCount": 20,
+          "LastEvent": "2026-12-16T18:36:00Z",
+          "LastArrival": "2026-12-16T18:37:00Z",
+          "MaximumEventIngestionLagSeconds": 64
+        },
+        {
+          "SourceTable": "AppTraces",
+          "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+          "EventCount": 110,
+          "LastEvent": "2026-12-16T18:38:00Z",
+          "LastArrival": "2026-12-16T18:39:00Z",
+          "MaximumEventIngestionLagSeconds": 63
+        },
+        {
+          "SourceTable": "AppExceptions",
+          "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+          "EventCount": 3,
+          "LastEvent": "2026-12-16T18:20:00Z",
+          "LastArrival": "2026-12-16T18:21:00Z",
+          "MaximumEventIngestionLagSeconds": 67
+        },
+        {
+          "SourceTable": "AppEvents",
+          "SourceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+          "EventCount": 15,
+          "LastEvent": "2026-12-16T18:30:00Z",
+          "LastArrival": "2026-12-16T18:31:00Z",
+          "MaximumEventIngestionLagSeconds": 61
         }
       ]
     },
@@ -2007,7 +2373,99 @@
         }
       ],
       "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private": []
-    }
+    },
+    "account_connections": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/connections/foundry-appinsights",
+          "name": "foundry-appinsights",
+          "type": "Microsoft.CognitiveServices/accounts/connections",
+          "subscriptionId": "11111111-1111-1111-1111-111111111111",
+          "resourceGroup": "rg-ai-prod",
+          "properties": {
+            "category": "AppInsights",
+            "isSharedToAll": true,
+            "metadata": {
+              "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+              "ApiType": "Azure"
+            }
+          }
+        }
+      ]
+    },
+    "project_connections": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project/connections/assistant-appinsights",
+          "name": "assistant-appinsights",
+          "type": "Microsoft.CognitiveServices/accounts/projects/connections",
+          "subscriptionId": "11111111-1111-1111-1111-111111111111",
+          "resourceGroup": "rg-ai-prod",
+          "properties": {
+            "category": "AppInsights",
+            "isSharedToAll": false,
+            "metadata": {
+              "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+              "ApiType": "Azure"
+            }
+          }
+        }
+      ]
+    },
+    "app_insights_components": {
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights": {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+        "name": "foundry-appinsights",
+        "type": "Microsoft.Insights/components",
+        "location": "eastus2",
+        "subscriptionId": "11111111-1111-1111-1111-111111111111",
+        "resourceGroup": "rg-monitor",
+        "properties": {
+          "WorkspaceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+          "publicNetworkAccessForIngestion": "Enabled",
+          "publicNetworkAccessForQuery": "Enabled",
+          "IngestionMode": "LogAnalytics"
+        }
+      }
+    },
+    "app_insights_links": [
+      {
+        "connection_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/connections/foundry-appinsights",
+        "connection_name": "foundry-appinsights",
+        "connection_scope": "account",
+        "account_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+        "project_id": null,
+        "is_shared_to_all": true,
+        "component_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+        "component_readable": true,
+        "component_in_scope": true,
+        "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "workspace_in_scope": true,
+        "workspace_status": "INCLUDED",
+        "workspace_reason": "The exact component and backing workspace are in the assessed scope.",
+        "metadata_only": true,
+        "target_collected": false,
+        "credentials_collected": false
+      },
+      {
+        "connection_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project/connections/assistant-appinsights",
+        "connection_name": "assistant-appinsights",
+        "connection_scope": "project",
+        "account_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+        "project_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
+        "is_shared_to_all": false,
+        "component_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.Insights/components/foundry-appinsights",
+        "component_readable": true,
+        "component_in_scope": true,
+        "workspace_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "workspace_in_scope": true,
+        "workspace_status": "INCLUDED",
+        "workspace_reason": "The exact component and backing workspace are in the assessed scope.",
+        "metadata_only": true,
+        "target_collected": false,
+        "credentials_collected": false
+      }
+    ]
   },
   "apim": {
     "relationships": {
@@ -2212,6 +2670,237 @@
       "item_count": 0,
       "page_count": 1,
       "error": "Synthetic Directory.Read.All permission unavailable"
+    },
+    {
+      "component": "Foundry Projects",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+      "method": "GET",
+      "url": "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects?api-version=2025-06-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 2,
+      "error": null
+    },
+    {
+      "component": "Foundry App Insights Connections",
+      "scope": "11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Application Insights Components",
+      "scope": "11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Subscription Activity Log Diagnostic Settings",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+      "method": "GET",
+      "url": "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Subscription Activity Log Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+      "method": "GET",
+      "url": "https://management.azure.com/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Subscription Diagnostic Settings Categories",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/subscription-one/diagnosticSettingsCategories",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Subscription Diagnostic Settings Categories",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/subscription-two/diagnosticSettingsCategories",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/foundry-account-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/foundry-project-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Microsoft Entra Diagnostic Settings",
+      "scope": "/tenants/00000000-0000-0000-0000-000000000001",
+      "method": "GET",
+      "url": "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings?api-version=2017-04-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Microsoft Entra Diagnostic Categories",
+      "scope": "/tenants/00000000-0000-0000-0000-000000000001",
+      "method": "GET",
+      "url": "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettingsCategories?api-version=2017-04-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 5,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Log Analytics Workspaces",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/workspace",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Log Analytics Tables",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/workspace/tables",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 18,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Log Analytics Aggregate Ingestion",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "method": "POST",
+      "url": "https://api.loganalytics.io/v1/workspaces/c0000000-0000-0000-0000-000000000001/query",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 6,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Microsoft Entra Aggregate Ingestion",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "method": "POST",
+      "url": "https://api.loganalytics.io/v1/workspaces/c0000000-0000-0000-0000-000000000001/query",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 5,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Application Insights Aggregate Ingestion",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "method": "POST",
+      "url": "https://api.loganalytics.io/v1/workspaces/c0000000-0000-0000-0000-000000000001/query",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 5,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Microsoft Sentinel Onboarding",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/sentinel/onboarding",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Microsoft Sentinel Data Connectors",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/sentinel/connectors",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Microsoft Sentinel Analytics Rules",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/sentinel/rules",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 4,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Microsoft Sentinel Health",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "method": "POST",
+      "url": "https://api.loganalytics.io/v1/workspaces/c0000000-0000-0000-0000-000000000001/query",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 3,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Cross-subscription Log Analytics Route",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+      "method": "SKIP",
+      "url": "scope-restricted://linked-workspace",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": false,
+      "item_count": 0,
+      "page_count": 1,
+      "error": "Synthetic linked workspace subscription is not readable."
     }
   ],
   "coverage_gaps": [

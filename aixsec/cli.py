@@ -30,8 +30,10 @@ def build_parser() -> argparse.ArgumentParser:
           starting and automatically linked subscriptions.
           Workspace evidence: Log Analytics Data Reader plus approved workspace/table/
           export/metrics metadata reads. Broader Log Analytics Reader is optional.
-          Microsoft Graph identity evidence is separate and optional; use --skip-graph.
-          Owner, Contributor, and Global Administrator are not prerequisites.
+          Microsoft Graph identity evidence is separate and optional, reuses the current
+          Azure CLI tenant/session, and never starts another login; use --skip-graph.
+          Owner, Contributor, and Global Administrator are not prerequisites or proof
+          that a specific Graph report returned evidence.
   Azure Cloud Shell normally already includes Python and Azure CLI.
 
 Windows PowerShell setup with WinGet (then reopen the terminal)

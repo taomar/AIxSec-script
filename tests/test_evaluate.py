@@ -33,6 +33,109 @@ class EvaluateTests(unittest.TestCase):
             for evidence in finding.evidence:
                 self.assertIn(evidence.kind.value, valid)
 
+    def test_every_finding_has_actionable_structured_guidance(self) -> None:
+        payload = self.report.to_dict()
+        required = {
+            "disposition",
+            "what_was_observed",
+            "why_it_matters",
+            "affected_scope",
+            "responsible_role",
+            "where_to_go",
+            "next_steps",
+            "expected_outcome",
+            "if_unmet",
+            "manual_checklist",
+            "severity_note",
+            "status_explanation",
+        }
+        for finding in payload["findings"]:
+            guidance = finding["guidance"]
+            self.assertTrue(
+                required.issubset(guidance),
+                finding["title"],
+            )
+            self.assertTrue(guidance["next_steps"], finding["title"])
+            self.assertEqual(
+                guidance["next_steps"][0],
+                finding["recommendation"],
+            )
+
+        rag = next(
+            item
+            for item in payload["findings"]
+            if item["finding_id"] == "manual-rag-data-leakage"
+        )
+        self.assertEqual(
+            "Check who can see private documents in AI answers",
+            rag["title"],
+        )
+        self.assertTrue(rag["guidance"]["manual_checklist"])
+        self.assertFalse(rag["guidance"]["detected_incident"])
+        steps = " ".join(rag["guidance"]["next_steps"])
+        self.assertIn("document not applicable and stop", steps)
+        self.assertIn("search/index permission mapping", steps)
+        self.assertIn("answers and citations", steps)
+
+    def test_denial_summary_separates_scanner_and_historical_origins(self) -> None:
+        payload = self.report.to_dict()
+        scanner = sum(
+            item.get("explicit_denial") is True
+            and item.get("origin") == "SCANNER_COVERAGE_GAP"
+            for item in payload["access_events"]
+        )
+        historical = sum(
+            item.get("explicit_denial") is True
+            and item.get("origin") != "SCANNER_COVERAGE_GAP"
+            for item in payload["access_events"]
+        )
+        self.assertEqual(
+            scanner,
+            payload["summary"]["scanner_explicit_denial_count"],
+        )
+        self.assertEqual(
+            historical,
+            payload["summary"]["historical_explicit_denial_count"],
+        )
+        self.assertEqual(
+            scanner + historical,
+            payload["summary"]["explicit_denial_count"],
+        )
+
+    def test_pass_unknown_and_not_applicable_guidance_are_state_safe(self) -> None:
+        payload = self.report.to_dict()
+        passing = next(
+            item
+            for item in payload["findings"]
+            if item["status"] == "PASS"
+        )
+        unknown = next(
+            item
+            for item in payload["findings"]
+            if item["status"] == "UNKNOWN"
+        )
+        not_applicable = next(
+            item
+            for item in payload["findings"]
+            if item["status"] == "NOT_APPLICABLE"
+        )
+        self.assertIn(
+            "Make no configuration change",
+            passing["recommendation"],
+        )
+        self.assertNotIn(
+            "disable",
+            " ".join(passing["guidance"]["next_steps"]).lower(),
+        )
+        self.assertIn(
+            "do not grant",
+            " ".join(unknown["guidance"]["next_steps"]).lower(),
+        )
+        self.assertIn(
+            "not applicable",
+            not_applicable["recommendation"].lower(),
+        )
+
     def test_risky_privileged_user_is_critical_failure(self) -> None:
         matches = [
             finding
@@ -739,6 +842,216 @@ class EvaluateTests(unittest.TestCase):
             if item["control"] in {"MFA and Conditional Access", "Compromised identities"}
         ]
         self.assertTrue(any(item["status"] == "UNKNOWN" for item in identity))
+
+    def test_registration_missing_is_unknown_but_ca_status_is_independent(self) -> None:
+        snapshot = load_fixture(FIXTURE)
+        principal_id = "50000000-0000-0000-0000-000000000001"
+        snapshot["graph"]["registrations"] = []
+        snapshot["graph"]["registration_report"] = {
+            "attempted": True,
+            "state": "COMPLETE",
+            "complete": True,
+            "target_user_ids": [principal_id],
+            "returned_target_user_ids": [],
+            "valid_target_user_ids": [],
+            "invalid_target_user_ids": [],
+            "unreturned_target_user_ids": [principal_id],
+        }
+
+        payload = evaluate_snapshot(snapshot).to_dict()
+        registration = next(
+            item
+            for item in payload["findings"]
+            if item["title"].startswith(
+                "Authentication registration evidence is unknown"
+            )
+        )
+        conditional_access = next(
+            item
+            for item in payload["findings"]
+            if item["title"].startswith(
+                "Review effective MFA, device, and risk coverage"
+            )
+        )
+        self.assertEqual("UNKNOWN", registration["status"])
+        self.assertIn(
+            "current intended Azure CLI tenant/session",
+            registration["recommendation"],
+        )
+        self.assertIn(
+            "Authentication methods > Activity",
+            registration["guidance"]["where_to_go"],
+        )
+        self.assertEqual(
+            "NOT_RETURNED_BY_COMPLETE_REPORT",
+            registration["evidence"][0]["data"][
+                "registration_evidence_state"
+            ],
+        )
+        self.assertEqual("FAIL", conditional_access["status"])
+
+    def test_explicit_false_registration_is_valid_observed_evidence(self) -> None:
+        snapshot = load_fixture(FIXTURE)
+        principal_id = "50000000-0000-0000-0000-000000000001"
+        snapshot["graph"]["registrations"] = [
+            {
+                "id": principal_id,
+                "isMfaRegistered": False,
+                "isMfaCapable": False,
+                "methodsRegistered": [],
+                "evidenceValid": True,
+            }
+        ]
+        snapshot["graph"]["registration_report"] = {
+            "attempted": True,
+            "state": "COMPLETE",
+            "complete": True,
+            "target_user_ids": [principal_id],
+            "returned_target_user_ids": [principal_id],
+            "valid_target_user_ids": [principal_id],
+            "invalid_target_user_ids": [],
+            "unreturned_target_user_ids": [],
+        }
+
+        payload = evaluate_snapshot(snapshot).to_dict()
+        unknown_registration = [
+            item
+            for item in payload["findings"]
+            if item["title"].startswith(
+                "Authentication registration evidence is unknown"
+            )
+        ]
+        self.assertEqual([], unknown_registration)
+        conditional_access = next(
+            item
+            for item in payload["findings"]
+            if item["title"].startswith(
+                "Review effective MFA, device, and risk coverage"
+            )
+        )
+        registration_evidence = next(
+            evidence
+            for evidence in conditional_access["evidence"]
+            if "registration" in evidence["source"].lower()
+        )
+        self.assertIs(
+            False,
+            registration_evidence["data"]["is_mfa_registered"],
+        )
+        self.assertIs(
+            False,
+            registration_evidence["data"]["is_mfa_capable"],
+        )
+
+    def test_invalid_registration_record_is_unknown(self) -> None:
+        snapshot = load_fixture(FIXTURE)
+        principal_id = "50000000-0000-0000-0000-000000000001"
+        snapshot["graph"]["registrations"] = [
+            {
+                "id": principal_id,
+                "isMfaRegistered": None,
+                "isMfaCapable": True,
+                "methodsRegistered": None,
+                "evidenceValid": False,
+            }
+        ]
+        snapshot["graph"]["registration_report"] = {
+            "attempted": True,
+            "state": "COMPLETE",
+            "complete": True,
+            "target_user_ids": [principal_id],
+            "returned_target_user_ids": [principal_id],
+            "valid_target_user_ids": [],
+            "invalid_target_user_ids": [principal_id],
+            "unreturned_target_user_ids": [],
+        }
+        payload = evaluate_snapshot(snapshot).to_dict()
+        registration = next(
+            item
+            for item in payload["findings"]
+            if item["title"].startswith(
+                "Authentication registration evidence is unknown"
+            )
+        )
+        self.assertEqual("UNKNOWN", registration["status"])
+        self.assertEqual(
+            "INVALID_TARGET_RECORD",
+            registration["evidence"][0]["data"][
+                "registration_evidence_state"
+            ],
+        )
+
+    def test_unavailable_graph_signins_are_not_reported_as_zero(self) -> None:
+        snapshot = load_fixture(FIXTURE)
+        snapshot["graph"]["sign_ins"] = None
+        snapshot["coverage_gaps"].append(
+            {
+                "component": "Microsoft Graph Session",
+                "scope": (
+                    "/tenants/"
+                    "00000000-0000-0000-0000-000000000001"
+                ),
+                "reason": "safe Graph token failure",
+                "error_code": "GRAPH_TOKEN_UNAVAILABLE",
+                "status": "UNKNOWN",
+            }
+        )
+        payload = evaluate_snapshot(snapshot).to_dict()
+        conditional_access = next(
+            item
+            for item in payload["findings"]
+            if item["title"].startswith(
+                "Review effective MFA, device, and risk coverage"
+            )
+        )
+        analysis = next(
+            evidence
+            for evidence in conditional_access["evidence"]
+            if evidence["source"] == "AIxSec Conditional Access analysis"
+        )
+        self.assertIsNone(analysis["data"]["sign_in_count"])
+        self.assertEqual(
+            "UNAVAILABLE",
+            analysis["data"]["sign_in_evidence_state"],
+        )
+
+    def test_per_user_signin_gap_is_not_reported_as_zero(self) -> None:
+        snapshot = load_fixture(FIXTURE)
+        principal_id = "50000000-0000-0000-0000-000000000001"
+        snapshot["graph"]["sign_ins"] = [
+            {
+                "id": "other-user-signin",
+                "userId": "99999999-9999-9999-9999-999999999999",
+                "conditionalAccessStatus": "success",
+            }
+        ]
+        snapshot["coverage_gaps"].append(
+            {
+                "component": "Graph Privileged Sign-ins",
+                "scope": principal_id,
+                "reason": "target user read failed",
+                "error_code": "UnknownError",
+                "status": "UNKNOWN",
+            }
+        )
+        payload = evaluate_snapshot(snapshot).to_dict()
+        conditional_access = next(
+            item
+            for item in payload["findings"]
+            if item["title"].startswith(
+                "Review effective MFA, device, and risk coverage"
+            )
+        )
+        analysis = next(
+            evidence
+            for evidence in conditional_access["evidence"]
+            if evidence["source"] == "AIxSec Conditional Access analysis"
+        )
+        self.assertIsNone(analysis["data"]["sign_in_count"])
+        self.assertEqual(
+            "PARTIAL",
+            analysis["data"]["sign_in_evidence_state"],
+        )
 
     def test_coverage_matrix_distinguishes_partial_and_excluded(self) -> None:
         snapshot = load_fixture(FIXTURE)

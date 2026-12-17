@@ -87,6 +87,12 @@ class _SubscriptionOnlyCollector(LiveAzureCollector):
     def _collect_rbac(self):
         return None
 
+    def _collect_foundry_observability(self, subscription_ids):
+        return None
+
+    def _collect_entra_diagnostics(self):
+        return None
+
     def _collect_pim(self):
         return None
 
