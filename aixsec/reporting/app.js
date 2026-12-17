@@ -78,6 +78,10 @@
     pageSize: 50,
   };
   let scopeDismissBound = false;
+  let drawerOpener = null;
+  const reduceMotion = window.matchMedia(
+    "(prefers-reduced-motion: reduce)",
+  ).matches;
 
   const escapeHtml = (value) =>
     String(value ?? "").replace(
@@ -90,6 +94,74 @@
   const attr = escapeHtml;
   const normalizeArmId = (value) =>
     String(value ?? "").trim().replace(/\/+$/, "").toLowerCase();
+  const normalizeIdentityPart = (value) =>
+    String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  const legacyBudgetAssessmentId = (item) => {
+    const kind = normalizeIdentityPart(item.kind || "budget");
+    const scope =
+      normalizeArmId(
+        item.scope ||
+          (item.subscription_id
+            ? `/subscriptions/${item.subscription_id}`
+            : ""),
+      ) || "tenant/shared";
+    const subject =
+      normalizeArmId(item.budget_id || item.action_id) ||
+      normalizeIdentityPart(item.name || "unnamed assessment");
+    return `legacy-budget:${kind}:${scope}:${subject}`;
+  };
+  const seenBudgetAssessmentIds = new Map();
+  report.budget_assessments = report.budget_assessments.map((item) => {
+    const providedId = String(item.assessment_id || "").trim();
+    const providedSource = String(
+      item.assessment_identity_source || "",
+    ).trim();
+    const baseId = providedId || legacyBudgetAssessmentId(item);
+    const occurrence = (seenBudgetAssessmentIds.get(baseId) || 0) + 1;
+    seenBudgetAssessmentIds.set(baseId, occurrence);
+    const identitySource =
+      providedSource ||
+      (providedId ? "" : "legacy-scoped-fallback");
+    return {
+      ...item,
+      assessment_id:
+        occurrence === 1 ? baseId : `${baseId}::occurrence:${occurrence}`,
+      ...(identitySource
+        ? { assessment_identity_source: identitySource }
+        : {}),
+      ...(occurrence === 1
+        ? {}
+        : { assessment_identity_collision: true }),
+    };
+  });
+  report.landing_zone_alignment =
+    report.landing_zone_alignment.map((item) => {
+      if (Array.isArray(item.finding_ids)) return item;
+      const controls = new Set(item.included_controls || []);
+      const relatedById = new Map(
+        (controls.size
+          ? report.findings.filter((finding) =>
+              controls.has(finding.control),
+            )
+          : []
+        )
+          .filter((finding) => finding.finding_id)
+          .map((finding) => [finding.finding_id, finding]),
+      );
+      const related = [...relatedById.values()];
+      const findingIds = [...relatedById.keys()];
+      const statusCounts = related.reduce((counts, finding) => {
+        counts[finding.status] =
+          (counts[finding.status] || 0) + 1;
+        return counts;
+      }, {});
+      return {
+        ...item,
+        finding_ids: findingIds,
+        finding_count: findingIds.length,
+        status_counts: statusCounts,
+      };
+    });
   const distinctSubscriptions = [
     ...new Map(
       report.subscriptions.map((item, index) => [
@@ -101,6 +173,36 @@
   const reviewKey = (kind, id) =>
     `${kind}:${kind === "inventory" ? normalizeArmId(id) : id}`;
   const reviewCount = () => state.review.size;
+  const searchTextCache = new WeakMap();
+  const matchesSearch = (item, normalizedQuery) => {
+    if (!normalizedQuery) return true;
+    if (!searchTextCache.has(item))
+      searchTextCache.set(item, JSON.stringify(item).toLowerCase());
+    return searchTextCache.get(item).includes(normalizedQuery);
+  };
+  const itemIndexes = {
+    finding: new Map(
+      report.findings.map((item) => [item.finding_id, item]),
+    ),
+    access: new Map(
+      report.access_reviews.map((item) => [item.principal_id, item]),
+    ),
+    budget: new Map(
+      report.budget_assessments.map((item) => [
+        item.assessment_id,
+        item,
+      ]),
+    ),
+    inventory: new Map(
+      report.inventory.map((item) => [normalizeArmId(item.id), item]),
+    ),
+    policy: new Map(
+      report.policy_decisions.map((item) => [item.decision_id, item]),
+    ),
+    "access-event": new Map(
+      report.access_events.map((item) => [item.event_id, item]),
+    ),
+  };
   const shortId = (value) => {
     const text = String(value ?? "");
     return text.length > 46 ? `${text.slice(0, 21)}…${text.slice(-18)}` : text;
@@ -243,7 +345,9 @@
     target,
     targetValue = "",
   ) {
-    return `<button class="metric metric-link ${className}" type="button" data-overview-target="${attr(
+    const liveReviewCount =
+      target === "review-all" ? ' data-review-count-metric="true"' : "";
+    return `<button class="metric metric-link ${className}" type="button"${liveReviewCount} data-overview-target="${attr(
       target,
     )}" data-overview-value="${attr(
       targetValue,
@@ -266,7 +370,7 @@
   }
 
   function viewHeader(title, description, actions = "") {
-    return `<div class="view-head"><div><h1>${escapeHtml(title)}</h1><p>${escapeHtml(
+    return `<div class="view-head"><div><h1 tabindex="-1">${escapeHtml(title)}</h1><p>${escapeHtml(
       description,
     )}</p></div><div class="result-actions">${actions}</div></div>`;
   }
@@ -286,7 +390,7 @@
       <button class="btn small" data-page-kind="${kind}" data-page="${page - 1}" ${
         page <= 1 ? "disabled" : ""
       }>Previous</button>
-      <label class="micro">Page <input data-page-jump="${kind}" type="number" min="1" max="${pages}" value="${page}" style="width:4.5rem;height:30px;background:var(--p);color:var(--text);border:1px solid var(--line);border-radius:5px;padding:.2rem .35rem"> of ${pages}</label>
+      <label class="micro">Page <input class="page-jump" data-page-jump="${kind}" type="number" min="1" max="${pages}" value="${page}"> of ${pages}</label>
       <button class="btn small" data-page-kind="${kind}" data-page="${page + 1}" ${
         page >= pages ? "disabled" : ""
       }>Next</button>
@@ -315,14 +419,28 @@
     });
   }
 
-  function setView(view) {
+  function focusViewHeading(view) {
+    document
+      .getElementById(`view-${view}`)
+      ?.querySelector("h1")
+      ?.focus({ preventScroll: true });
+  }
+
+  function setView(
+    view,
+    { focusHeading = true, scroll = true } = {},
+  ) {
+    if (document.getElementById("drawer")?.classList.contains("open"))
+      closeDrawer({ restoreFocus: false });
     if (view === "overview") state.overviewContext = "";
     state.view = view;
     document.querySelectorAll("[data-view-panel]").forEach((panel) => {
       panel.classList.toggle("active", panel.dataset.viewPanel === view);
     });
     document.querySelectorAll(".nav-btn").forEach((button) => {
-      button.setAttribute("aria-selected", String(button.dataset.view === view));
+      if (button.dataset.view === view)
+        button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
     });
     const render = {
       overview: renderOverview,
@@ -337,7 +455,12 @@
       review: renderReview,
     }[view];
     render?.();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (focusHeading) focusViewHeading(view);
+    if (scroll)
+      window.scrollTo({
+        top: 0,
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
   }
 
   function monitoringFindings() {
@@ -463,19 +586,47 @@
       governance: report.coverage_gaps.length,
       review: reviewCount(),
     };
-    document.getElementById("nav").innerHTML = navItems
+    const navigation = document.getElementById("nav");
+    navigation.innerHTML = navItems
       .map(
-        ([id, name]) => `<button class="nav-btn" data-view="${id}" aria-selected="${
-          id === state.view
-        }"><span>${name}</span>${
-          counts[id] === undefined ? "" : `<span class="count-pill">${counts[id]}</span>`
+        ([id, name]) => `<button class="nav-btn" data-view="${id}"${
+          id === state.view ? ' aria-current="page"' : ""
+        }><span>${name}</span>${
+          counts[id] === undefined
+            ? ""
+            : `<span class="count-pill" data-nav-count="${id}">${counts[id]}</span>`
         }</button>`,
       )
       .join("");
-    document.getElementById("top-review-count").textContent = reviewCount();
-    document.querySelectorAll("[data-view]").forEach((button) => {
-      button.addEventListener("click", () => setView(button.dataset.view));
+    bindViewButtons(navigation);
+    updateReviewCounts();
+  }
+
+  function bindViewButtons(root) {
+    root.querySelectorAll("[data-view]").forEach((button) => {
+      button.addEventListener("click", () =>
+        setView(button.dataset.view),
+      );
     });
+  }
+
+  function updateReviewCounts() {
+    const count = reviewCount();
+    const topCount = document.getElementById("top-review-count");
+    const navCount = document.querySelector('[data-nav-count="review"]');
+    const findingCount = document.getElementById(
+      "finding-review-count",
+    );
+    if (topCount) topCount.textContent = count;
+    if (navCount) navCount.textContent = count;
+    if (findingCount) findingCount.textContent = count;
+    document
+      .querySelectorAll('[data-review-count-metric="true"]')
+      .forEach((button) => {
+        button.querySelector("strong").textContent = count;
+        button.dataset.overviewLabel = `Review items: ${count}`;
+        button.setAttribute("aria-label", `Review items: ${count}`);
+      });
   }
 
   function findingSubscriptionIds(finding) {
@@ -679,9 +830,9 @@
     if (target === "coverage-gaps") {
       state.governanceFocus = "gaps";
       setView("governance");
-      document
-        .getElementById("coverage-gaps-panel")
-        ?.scrollIntoView({ block: "start" });
+      const panel = document.getElementById("coverage-gaps-panel");
+      panel?.scrollIntoView({ block: "start" });
+      panel?.focus({ preventScroll: true });
       return;
     }
     if (target === "review-all") {
@@ -696,21 +847,38 @@
     if (target === "governance-coverage") {
       state.governanceFocus = `coverage-${value}`;
       setView("governance");
-      document
-        .getElementById(`coverage-row-${value}`)
-        ?.scrollIntoView({ block: "center" });
+      const row = document.getElementById(`coverage-row-${value}`);
+      row?.scrollIntoView({ block: "center" });
+      row?.focus({ preventScroll: true });
       return;
     }
+  }
+
+  function activateDrawer(title, body) {
+    const drawer = document.getElementById("drawer");
+    const activeElement = document.activeElement;
+    if (
+      activeElement instanceof HTMLElement &&
+      !drawer.contains(activeElement)
+    )
+      drawerOpener = activeElement;
+    document.getElementById("drawer-title").textContent = title;
+    document.getElementById("drawer-body").innerHTML = body;
+    drawer.inert = false;
+    drawer.classList.add("open");
+    drawer.setAttribute("aria-hidden", "false");
+    bindCommon(document.getElementById("drawer-body"));
+    document.getElementById("drawer-close").focus();
   }
 
   function openPriorityAssets(priority) {
     const assets = [
       ...new Set((priority?.affected_assets || []).filter(Boolean)),
     ];
-    document.getElementById("drawer-title").textContent = `${
+    const title = `${
       priority?.control || "Priority"
     }: affected assets and scopes`;
-    document.getElementById("drawer-body").innerHTML = `<div>${
+    const body = `<div>${
       priority?.status ? badge(priority.status) : ""
     } ${
       priority?.severity
@@ -735,15 +903,27 @@
       <p class="micro">This is the exact asset/scope breakdown used by the Overview count. It is separate from the ${
         priority?.finding_ids?.length || 0
       } finding record(s) linked beside it.</p>`;
-    const drawer = document.getElementById("drawer");
-    drawer.classList.add("open");
-    drawer.setAttribute("aria-hidden", "false");
-    document.getElementById("drawer-close").focus();
+    activateDrawer(title, body);
   }
 
   function renderOverview() {
     const summary = report.summary;
     const decisions = summary.decision_counts;
+    const resourceGroupCount =
+      summary.resource_group_count ??
+      new Set(
+        report.inventory
+          .filter((item) => item.resource_group)
+          .map((item) => inventoryResourceGroupKey(item)),
+      ).size;
+    const inheritedCritical = inheritedCriticalCount();
+    const directCritical = directCriticalCount();
+    const humanPrincipals = report.access_reviews.filter(
+      (item) => item.principal_category === "human",
+    ).length;
+    const workloadPrincipals = report.access_reviews.filter(
+      (item) => item.principal_category === "workload",
+    ).length;
     const syntheticWarning = report.metadata.synthetic
       ? '<div class="warning"><strong>Synthetic demonstration:</strong> Every identifier and finding in this report is fabricated.</div>'
       : "";
@@ -779,7 +959,9 @@
         )}</td><td><button class="count-link" data-overview-target="governance-coverage" data-overview-value="${index}" data-overview-label="${attr(
           `${item.subscription_label || item.scope_label} / ${
             item.control
-          }: coverage evidence`,
+          }: ${item.successful_source_count} complete, ${
+            item.incomplete_source_count
+          } incomplete, ${item.coverage_gap_count} coverage gaps`,
         )}">${item.successful_source_count} complete · ${
           item.incomplete_source_count
         } incomplete · ${item.coverage_gap_count} gaps</button></td></tr>`,
@@ -838,14 +1020,8 @@
         ${metricLink("Coverage gaps", summary.coverage_gap_count, "unknown", "coverage-gaps")}
       </div>
       <p class="micro">Historical denials and scanner-read denials are counted separately. History and visibility can be incomplete; open each linked set for origin, classification, and scope.</p>
-      <div class="panel resource-summary" style="margin-bottom:1rem"><div class="panel-head"><h2>Resources in scope</h2><button class="count-link micro" data-overview-target="inventory-resource-groups" data-overview-label="Distinct subscription and resource group paths">${
-        summary.resource_group_count ?? new Set(
-          report.inventory
-            .filter((item) => item.resource_group)
-            .map((item) => inventoryResourceGroupKey(item)),
-        ).size
-      } distinct subscription/resource-group paths</button></div>
-        <div class="table-wrap" style="border:0;border-radius:0"><table><thead><tr><th>Resource family</th><th>Resources</th><th>With direct findings</th><th>Direct findings</th></tr></thead><tbody>${
+      <div class="panel resource-summary panel-gap"><div class="panel-head"><h2>Resources in scope</h2><button class="count-link micro" data-overview-target="inventory-resource-groups" data-overview-label="${resourceGroupCount} distinct subscription and resource group paths">${resourceGroupCount} distinct subscription/resource-group paths</button></div>
+        <div class="table-wrap table-flush"><table><thead><tr><th>Resource family</th><th>Resources</th><th>With direct findings</th><th>Direct findings</th></tr></thead><tbody>${
           resourceRows ||
           '<tr><td colspan="4">No inventory evidence was retained. This is not an empty-environment conclusion.</td></tr>'
         }</tbody></table></div>
@@ -859,21 +1035,17 @@
         }</div>
         <div class="panel"><div class="panel-head"><h2>Privilege path</h2></div><div class="panel-body">
           <div class="kvs">
-            <div><dt>Inherited critical grants</dt><dd><button class="count-link CRITICAL" data-overview-target="access-critical" data-overview-value="inherited" data-overview-label="Inherited critical RBAC findings">${inheritedCriticalCount()}</button></dd></div>
-            <div><dt>Direct critical grants</dt><dd><button class="count-link CRITICAL" data-overview-target="access-critical" data-overview-value="direct" data-overview-label="Direct subscription critical RBAC findings">${directCriticalCount()}</button></dd></div>
-            <div><dt>Human principals</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="human" data-overview-label="Human principal access reviews">${
-              report.access_reviews.filter((item) => item.principal_category === "human").length
-            }</button></dd></div>
-            <div><dt>Workload principals</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="workload" data-overview-label="Workload principal access reviews">${
-              report.access_reviews.filter((item) => item.principal_category === "workload").length
-            }</button></dd></div>
+            <div><dt>Inherited critical grants</dt><dd><button class="count-link CRITICAL" data-overview-target="access-critical" data-overview-value="inherited" data-overview-label="${inheritedCritical} inherited critical RBAC findings">${inheritedCritical}</button></dd></div>
+            <div><dt>Direct critical grants</dt><dd><button class="count-link CRITICAL" data-overview-target="access-critical" data-overview-value="direct" data-overview-label="${directCritical} direct subscription critical RBAC findings">${directCritical}</button></dd></div>
+            <div><dt>Human principals</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="human" data-overview-label="${humanPrincipals} human principal access reviews">${humanPrincipals}</button></dd></div>
+            <div><dt>Workload principals</dt><dd><button class="count-link" data-overview-target="access-category" data-overview-value="workload" data-overview-label="${workloadPrincipals} workload principal access reviews">${workloadPrincipals}</button></dd></div>
           </div>
           <p class="micro">Inherited counts use each observed assignment source scope. Parent grants are not blindly copied into every subscription.</p>
           <button class="btn" data-view="access">Review access</button>
         </div></div>
       </div>
-      <div class="panel" style="margin-top:1rem"><div class="panel-head"><h2>Coverage at a glance</h2><button class="btn small" data-view="governance">Open evidence</button></div>
-        <div class="table-wrap" style="border:0;border-radius:0"><table><thead><tr><th>Scope</th><th>Control</th><th>State</th><th>Evidence</th></tr></thead><tbody>${coverage}</tbody></table></div>
+      <div class="panel stack-gap"><div class="panel-head"><h2>Coverage at a glance</h2><button class="btn small" data-view="governance">Open evidence</button></div>
+        <div class="table-wrap table-flush"><table><thead><tr><th>Scope</th><th>Control</th><th>State</th><th>Evidence</th></tr></thead><tbody>${coverage}</tbody></table></div>
       </div>`;
     bindCommon(document.getElementById("view-overview"));
     document.querySelectorAll("[data-priority-index]").forEach((button) => {
@@ -913,13 +1085,13 @@
   }
 
   function filteredFindings() {
-    let rows = report.findings.filter((finding) => {
-      const text = JSON.stringify(finding).toLowerCase();
+    const query = state.query.trim().toLowerCase();
+    const rows = report.findings.filter((finding) => {
       const scopeMatch =
         !state.scopes.size ||
         [...findingSubscriptionIds(finding)].some((id) => state.scopes.has(id));
       return (
-        (!state.query || text.includes(state.query.toLowerCase())) &&
+        matchesSearch(finding, query) &&
         (!state.statuses.size || state.statuses.has(finding.status)) &&
         (!state.severities.size || state.severities.has(finding.severity)) &&
         (!state.control || finding.control === state.control) &&
@@ -1132,7 +1304,11 @@
     bindFindingControls();
     updateFindingFilterUi();
     renderFindingResults();
-    bindCommon(document.getElementById("view-findings"));
+    bindCommon(
+      document
+        .getElementById("view-findings")
+        .querySelector(".overview-context"),
+    );
   }
 
   function updateFindingFilterUi() {
@@ -1242,11 +1418,13 @@
     const list = page.rows
       .map(
         (finding) => `<article class="finding">
-          <input class="finding-check" type="checkbox" aria-label="Add ${attr(
+          <label class="finding-check-target"><input class="finding-check" type="checkbox" aria-label="Add ${attr(
             finding.title,
           )} to review" data-review-kind="finding" data-review-id="${attr(
             finding.finding_id,
-          )}" ${state.review.has(reviewKey("finding", finding.finding_id)) ? "checked" : ""}>
+          )}" ${state.review.has(reviewKey("finding", finding.finding_id)) ? "checked" : ""}><span class="sr-only">Select ${escapeHtml(
+            finding.title,
+          )} for Review</span></label>
           <div>${badge(finding.status)}<br><span class="${attr(
             finding.severity,
           )}">${escapeHtml(finding.severity)}</span></div>
@@ -1274,7 +1452,7 @@
         <div><strong>${from}-${to}</strong> shown on this page · <strong>${
           all.length
         }</strong> matched</div>
-        <div><strong>${state.review.size}</strong> review items</div>
+        <div><strong id="finding-review-count">${state.review.size}</strong> review items</div>
       </div>
       <div class="resultbar">
         <div class="result-actions">
@@ -1295,7 +1473,7 @@
           id: finding.finding_id,
         }),
       );
-      renderNavigation();
+      updateReviewCounts();
       renderFindingResults();
       showToast(`Selected ${page.rows.length} page items`);
     });
@@ -1306,7 +1484,7 @@
           id: finding.finding_id,
         }),
       );
-      renderNavigation();
+      updateReviewCounts();
       renderFindingResults();
       showToast(`Selected ${all.length} matched items`);
     });
@@ -1432,10 +1610,10 @@
   }
 
   function filteredPolicyDecisions() {
+    const query = state.policyQuery.trim().toLowerCase();
     return report.policy_decisions.filter((decision) => {
-      const text = JSON.stringify(decision).toLowerCase();
       return (
-        (!state.policyQuery || text.includes(state.policyQuery.toLowerCase())) &&
+        matchesSearch(decision, query) &&
         (!state.policyState || decision.decision_state === state.policyState) &&
         (!state.policyCategory || decision.category === state.policyCategory) &&
         (!state.policyScope || decision.subscription_id === state.policyScope)
@@ -1600,7 +1778,7 @@
     };
     root.querySelector("#policy-search")?.addEventListener("input", (event) => {
       state.policyQuery = event.target.value;
-      renderPolicyResults();
+      update();
     });
     root.querySelector("#policy-state")?.addEventListener("change", (event) => {
       state.policyState = event.target.value;
@@ -1730,7 +1908,7 @@
           id: item.decision_id,
         }),
       );
-      renderNavigation();
+      updateReviewCounts();
       renderPolicyResults();
       showToast(`Selected ${page.rows.length} policy decisions`);
     });
@@ -1741,7 +1919,7 @@
           id: item.decision_id,
         }),
       );
-      renderNavigation();
+      updateReviewCounts();
       renderPolicyResults();
       showToast(`Selected ${all.length} matched policy decisions`);
     });
@@ -1762,15 +1940,15 @@
   }
 
   function filteredAccessEvents() {
+    const query = state.blockedQuery.trim().toLowerCase();
     return report.access_events.filter((event) => {
-      const text = JSON.stringify(event).toLowerCase();
       const originMatch =
         !state.blockedOrigin ||
         (state.blockedOrigin === "HISTORICAL"
           ? event.origin !== "SCANNER_COVERAGE_GAP"
           : event.origin === state.blockedOrigin);
       return (
-        (!state.blockedQuery || text.includes(state.blockedQuery.toLowerCase())) &&
+        matchesSearch(event, query) &&
         originMatch &&
         (!state.blockedDenial ||
           (state.blockedDenial === "explicit"
@@ -1860,7 +2038,7 @@
     };
     root.querySelector("#blocked-search")?.addEventListener("input", (event) => {
       state.blockedQuery = event.target.value;
-      renderBlockedResults();
+      update();
     });
     root.querySelector("#blocked-origin")?.addEventListener("change", (event) => {
       state.blockedOrigin = event.target.value;
@@ -1958,7 +2136,7 @@
           id: item.event_id,
         }),
       );
-      renderNavigation();
+      updateReviewCounts();
       renderBlockedResults();
       showToast(`Selected ${page.rows.length} access records`);
     });
@@ -1969,7 +2147,7 @@
           id: item.event_id,
         }),
       );
-      renderNavigation();
+      updateReviewCounts();
       renderBlockedResults();
       showToast(`Selected ${all.length} matched access records`);
     });
@@ -2376,20 +2554,20 @@
           <button class="btn filter-reset" id="detection-reset">Reset filters</button>
         </div><div id="monitoring-detection-results"></div></div>
       </section>
-      <div class="warning" style="margin-top:1rem"><strong>Interpretation rule:</strong> Aggregate manifest rows are not source counts or proof that each configured source is fresh. Missing Search diagnostics and out-of-scope Activity Log destinations remain separate decisions.</div>
+      <div class="warning stack-gap"><strong>Interpretation rule:</strong> Aggregate manifest rows are not source counts or proof that each configured source is fresh. Missing Search diagnostics and out-of-scope Activity Log destinations remain separate decisions.</div>
       ${unresolvedHtml}
-      <div class="panel" style="margin-bottom:1rem"><div class="panel-head"><h2>Other monitoring findings and evidence gaps</h2><span class="micro">${other ? "Finding records, not event counts" : "No additional findings"}</span></div><div class="panel-body cards">${
+      <div class="panel panel-gap"><div class="panel-head"><h2>Other monitoring findings and evidence gaps</h2><span class="micro">${other ? "Finding records, not event counts" : "No additional findings"}</span></div><div class="panel-body cards">${
         other ||
         '<div class="no-results">No additional monitoring findings were emitted. This does not prove complete monitoring coverage.</div>'
       }</div></div>
       <div class="panel"><div class="panel-head"><h2>Configured shared destinations</h2><span>${
         Object.keys(destinations).length
       } destinations</span></div><div class="panel-body route-grid">${routeCards}</div></div>
-      <div class="panel" style="margin-top:1rem"><div class="panel-head"><h2>Per-source diagnostic posture</h2><span>${
+      <div class="panel stack-gap"><div class="panel-head"><h2>Per-source diagnostic posture</h2><span>${
         records.length
-      } sources/scopes</span></div><div class="table-wrap" style="border:0"><table><thead><tr><th>Status</th><th>Source/account/project</th><th>Required / advertised</th><th>Enabled categories/groups</th><th>Confirmed missing</th><th>Unresolved / not advertised</th><th>Missing recommended</th><th>Destination</th><th>Actions</th></tr></thead><tbody>${diagnosticRows}</tbody></table></div></div>
-      <div class="panel" style="margin-top:1rem"><div class="panel-head"><h2>Linked workspace decisions and source evidence</h2></div><div class="table-wrap" style="border:0"><table><thead><tr><th>Assessment</th><th>Source</th><th>Workspace</th><th>Destination decision</th><th>Recent source match</th><th>Action</th></tr></thead><tbody>${routeDecisions}</tbody></table></div></div>
-      <div class="panel" style="margin-top:1rem"><div class="panel-head"><h2>Aggregate workspace evidence</h2></div><div class="table-wrap" style="border:0"><table><thead><tr><th>Aggregate source</th><th>Subscription</th><th>Workspace</th><th>Rows</th><th>State</th></tr></thead><tbody>${manifest}</tbody></table></div></div>`;
+      } sources/scopes</span></div><div class="table-wrap table-flush"><table><thead><tr><th>Status</th><th>Source/account/project</th><th>Required / advertised</th><th>Enabled categories/groups</th><th>Confirmed missing</th><th>Unresolved / not advertised</th><th>Missing recommended</th><th>Destination</th><th>Actions</th></tr></thead><tbody>${diagnosticRows}</tbody></table></div></div>
+      <div class="panel stack-gap"><div class="panel-head"><h2>Linked workspace decisions and source evidence</h2></div><div class="table-wrap table-flush"><table><thead><tr><th>Assessment</th><th>Source</th><th>Workspace</th><th>Destination decision</th><th>Recent source match</th><th>Action</th></tr></thead><tbody>${routeDecisions}</tbody></table></div></div>
+      <div class="panel stack-gap"><div class="panel-head"><h2>Aggregate workspace evidence</h2></div><div class="table-wrap table-flush"><table><thead><tr><th>Aggregate source</th><th>Subscription</th><th>Workspace</th><th>Rows</th><th>State</th></tr></thead><tbody>${manifest}</tbody></table></div></div>`;
     const monitoringRoot = document.getElementById("view-monitoring");
     const refreshDetections = () => {
       state.monitoringDetectionPage = 1;
@@ -2482,10 +2660,10 @@
   }
 
   function filteredAccessReviews() {
+    const query = state.accessQuery.trim().toLowerCase();
     return report.access_reviews.filter(
       (item) =>
-        (!state.accessQuery ||
-          JSON.stringify(item).toLowerCase().includes(state.accessQuery.toLowerCase())) &&
+        matchesSearch(item, query) &&
         (!state.accessCategory || item.principal_category === state.accessCategory) &&
         (!state.accessStatus || item.status === state.accessStatus),
     );
@@ -2774,10 +2952,10 @@
           }</p>
           <p><strong>Action:</strong> ${escapeHtml(budget.action)}</p>
           <button class="btn small" data-detail-kind="budget" data-detail-id="${attr(
-            budget.budget_id || budget.action_id || budget.name,
+            budget.assessment_id,
           )}">Details</button>
           <button class="btn small" data-review-kind="budget" data-review-id="${attr(
-            budget.budget_id || budget.action_id || budget.name,
+            budget.assessment_id,
           )}">Add to review</button>
         </article>`;
       })
@@ -2792,11 +2970,11 @@
   }
 
   function filteredInventory() {
-    const query = state.inventoryQuery.toLowerCase();
+    const query = state.inventoryQuery.trim().toLowerCase();
     const rows = report.inventory.filter((item) => {
       const relatedCount = directResourceFindings(item).length;
       return (
-        (!query || JSON.stringify(item).toLowerCase().includes(query)) &&
+        matchesSearch(item, query) &&
         (!state.inventoryFamily || inventoryFamily(item) === state.inventoryFamily) &&
         (!state.inventoryType ||
           String(item.type || "").toLowerCase() === state.inventoryType) &&
@@ -3144,7 +3322,7 @@
           id: item.id,
         }),
       );
-      renderNavigation();
+      updateReviewCounts();
       renderInventoryResults();
       showToast(`Selected ${page.rows.length} resource records`);
     });
@@ -3155,7 +3333,7 @@
           id: item.id,
         }),
       );
-      renderNavigation();
+      updateReviewCounts();
       renderInventoryResults();
       showToast(`Selected ${all.length} matched resources`);
     });
@@ -3171,21 +3349,65 @@
 
   function renderGovernance() {
     const landingZone = report.landing_zone_alignment
-      .map(
-        (item) => `<article class="item-card"><div>${badge(
+      .map((item) => {
+        const findingIds = item.finding_ids || [];
+        const included = item.included_controls || [];
+        const excluded = item.explicitly_excluded_controls || [];
+        const unmapped = item.unmapped_automated_controls || [];
+        const statusBreakdown = Object.entries(
+          item.status_counts || {},
+        )
+          .filter(([, count]) => Number(count) > 0)
+          .map(
+            ([status, count]) =>
+              `${badge(status)} <strong>${escapeHtml(count)}</strong>`,
+          )
+          .join("");
+        return `<article class="item-card"><div>${badge(
           item.state,
-        )} <span class="micro">${escapeHtml(item.plane)}</span></div><h3>${escapeHtml(
+        )} <span class="micro">${escapeHtml(
+          item.classification || "EVIDENCE_ALIGNMENT",
+        )} · ${escapeHtml(item.plane)}</span></div><h3>${escapeHtml(
           item.area,
         )}</h3><p><strong>Automated:</strong> ${escapeHtml(
           item.automated_evidence,
         )}</p><p><strong>Not verified:</strong> ${escapeHtml(
           item.not_verified,
-        )}</p><p class="micro">${item.finding_count} related findings · no certification</p></article>`,
-      )
+        )}</p><p><strong>Interpretation:</strong> ${escapeHtml(
+          item.interpretation ||
+            "Evidence alignment only; no certification.",
+        )}</p><div class="status-breakdown" aria-label="${attr(
+          `${item.area}: status counts`,
+        )}">${statusBreakdown || '<span class="micro">No related finding statuses</span>'}</div><p class="micro">${
+          findingIds.length
+            ? `<button class="count-link" data-overview-target="findings-related" data-overview-value="${attr(
+                findingIds.join(","),
+              )}" data-overview-label="${attr(
+                `${item.area}: ${findingIds.length} related findings`,
+              )}">${findingIds.length}</button>`
+            : "0"
+        } related findings · no certification</p>
+        <details class="technical-fields"><summary>Mapping and exclusions</summary>
+          <dl class="kvs">
+            <div><dt>Area ID</dt><dd><code>${escapeHtml(
+              item.area_id || "Not reported",
+            )}</code></dd></div>
+            <div><dt>Included controls</dt><dd>${escapeHtml(
+              included.join(", ") || "None",
+            )}</dd></div>
+            <div><dt>Explicit exclusions</dt><dd>${escapeHtml(
+              excluded.join(", ") || "None",
+            )}</dd></div>
+            <div><dt>Unmapped automated controls</dt><dd>${escapeHtml(
+              unmapped.join(", ") || "None",
+            )}</dd></div>
+          </dl>
+        </details></article>`;
+      })
       .join("");
     const coverage = report.coverage_matrix
       .map(
-        (item, index) => `<tr id="coverage-row-${index}" class="${
+        (item, index) => `<tr id="coverage-row-${index}" tabindex="-1" class="${
           state.governanceFocus === `coverage-${index}`
             ? "focused-row"
             : ""
@@ -3228,28 +3450,15 @@
         "Review CAF Landing Zone alignment, control coverage, unreadable scopes, and the original source manifest without treating this as compliance certification.",
       ) +
       `${overviewBanner("governance")}<div class="cards">${landingZone}</div>
-      <div class="panel" style="margin-top:1rem"><div class="panel-head"><h2>Coverage matrix</h2></div><div class="table-wrap" style="border:0"><table><thead><tr><th>Scope</th><th>Control</th><th>State</th><th>Sources</th><th>Reason / required read</th></tr></thead><tbody>${coverage}</tbody></table></div></div>
-      <div class="split" style="margin-top:1rem"><div class="panel" id="coverage-gaps-panel"><div class="panel-head"><h2>Coverage gaps</h2></div><div class="table-wrap" style="border:0"><table><thead><tr><th>Component</th><th>State</th><th>Scope</th><th>Reason</th></tr></thead><tbody>${gaps}</tbody></table></div></div>
+      <div class="panel stack-gap"><div class="panel-head"><h2>Coverage matrix</h2></div><div class="table-wrap table-flush"><table><thead><tr><th>Scope</th><th>Control</th><th>State</th><th>Sources</th><th>Reason / required read</th></tr></thead><tbody>${coverage}</tbody></table></div></div>
+      <div class="split stack-gap"><div class="panel" id="coverage-gaps-panel" tabindex="-1"><div class="panel-head"><h2>Coverage gaps</h2></div><div class="table-wrap table-flush"><table><thead><tr><th>Component</th><th>State</th><th>Scope</th><th>Reason</th></tr></thead><tbody>${gaps}</tbody></table></div></div>
       <div class="panel"><div class="panel-head"><h2>Source manifest</h2><span class="micro">${report.sources.length} request records</span></div><details class="panel-body"><summary>Show all source records</summary><div class="table-wrap"><table><thead><tr><th>Component</th><th>Method</th><th>Scope</th><th>Count</th><th>State</th></tr></thead><tbody>${sources}</tbody></table></div></details></div></div>`;
     bindCommon(document.getElementById("view-governance"));
   }
 
   function resolveItem(kind, id) {
-    if (kind === "finding") return report.findings.find((item) => item.finding_id === id);
-    if (kind === "access") return report.access_reviews.find((item) => item.principal_id === id);
-    if (kind === "budget")
-      return report.budget_assessments.find(
-        (item) => (item.budget_id || item.action_id || item.name) === id,
-      );
-    if (kind === "inventory")
-      return report.inventory.find(
-        (item) => normalizeArmId(item.id) === normalizeArmId(id),
-      );
-    if (kind === "policy")
-      return report.policy_decisions.find((item) => item.decision_id === id);
-    if (kind === "access-event")
-      return report.access_events.find((item) => item.event_id === id);
-    return null;
+    const key = kind === "inventory" ? normalizeArmId(id) : id;
+    return itemIndexes[kind]?.get(key) || null;
   }
 
   function itemTitle(kind, item) {
@@ -3269,9 +3478,35 @@
     const add = force === undefined ? !state.review.has(key) : force;
     if (add) state.review.set(key, { kind, id });
     else state.review.delete(key);
-    renderNavigation();
     if (state.view === "review") renderReview();
+    updateReviewCounts();
+    syncReviewControls(kind, id);
     showToast(add ? "Added to review" : "Removed from review");
+  }
+
+  function syncReviewControls(kind, id) {
+    const selected = state.review.has(reviewKey(kind, id));
+    document
+      .querySelectorAll("[data-review-kind][data-review-id]")
+      .forEach((control) => {
+        if (
+          control.dataset.reviewKind !== kind ||
+          control.dataset.reviewId !== id
+        )
+          return;
+        applyReviewControlState(control, selected);
+      });
+  }
+
+  function applyReviewControlState(control, selected) {
+    if (control.matches('input[type="checkbox"]'))
+      control.checked = selected;
+    else {
+      control.setAttribute("aria-pressed", String(selected));
+      control.textContent = selected
+        ? "Remove from review"
+        : "Add to review";
+    }
   }
 
   function reviewPayload() {
@@ -3294,7 +3529,16 @@
           item.kind,
         )}</span> <strong>${escapeHtml(
           itemTitle(item.kind, item.data),
-        )}</strong><p class="micro">${escapeHtml(item.id)}</p></div><div>
+        )}</strong><p class="micro">${escapeHtml(item.id)}</p>${
+          item.kind === "budget"
+            ? `<p class="micro">${escapeHtml(
+                item.data.subscription_label ||
+                  subscriptionLabel(item.data.subscription_id),
+              )} · <code>${escapeHtml(
+                item.data.scope || "Scope not reported",
+              )}</code></p>`
+            : ""
+        }</div><div>
           <button class="btn small" data-detail-kind="${item.kind}" data-detail-id="${attr(
             item.id,
           )}">Details</button>
@@ -3325,14 +3569,14 @@
       button.addEventListener("click", () => {
         state.review.delete(button.dataset.removeReview);
         renderReview();
-        renderNavigation();
+        updateReviewCounts();
       });
     });
     root.querySelector("#clear-review")?.addEventListener("click", () => {
       state.review.clear();
       state.reviewPage = 1;
       renderReview();
-      renderNavigation();
+      updateReviewCounts();
     });
     root
       .querySelector("#copy-review")
@@ -3364,7 +3608,7 @@
     state.relatedIds = new Set(ids);
     state.excludedRelatedIds = null;
     state.findingPage = 1;
-    closeDrawer();
+    closeDrawer({ restoreFocus: false });
     setView("findings");
   }
 
@@ -3382,7 +3626,7 @@
     state.relatedIds = new Set(ids);
     state.excludedRelatedIds = null;
     state.findingPage = 1;
-    closeDrawer();
+    closeDrawer({ restoreFocus: false });
     setView("findings");
   }
 
@@ -3398,7 +3642,7 @@
     state.relatedIds = null;
     state.excludedRelatedIds = directIds;
     state.findingPage = 1;
-    closeDrawer();
+    closeDrawer({ restoreFocus: false });
     setView("findings");
   }
 
@@ -3573,7 +3817,6 @@
   function openDrawer(kind, id) {
     const item = resolveItem(kind, id);
     if (!item) return;
-    document.getElementById("drawer-title").textContent = itemTitle(kind, item);
     let body = `<div>${item.status ? badge(item.status) : ""} ${
       item.severity
         ? `<span class="${attr(item.severity)}">${escapeHtml(item.severity)}</span>`
@@ -3694,11 +3937,7 @@
     )}">Copy item ID</button> <button class="btn" data-review-kind="${attr(
       kind,
     )}" data-review-id="${attr(id)}">Add/remove review</button></p>`;
-    document.getElementById("drawer-body").innerHTML = body;
-    const drawer = document.getElementById("drawer");
-    drawer.classList.add("open");
-    drawer.setAttribute("aria-hidden", "false");
-    bindCommon(document.getElementById("drawer-body"));
+    activateDrawer(itemTitle(kind, item), body);
     document.getElementById("open-related")?.addEventListener("click", () => openRelatedFindings(item));
     document
       .getElementById("open-resource-findings")
@@ -3708,20 +3947,39 @@
       ?.addEventListener("click", () => openWiderFindings());
     document.getElementById("open-all-findings")?.addEventListener("click", () => {
       resetFindingFilters();
-      closeDrawer();
+      closeDrawer({ restoreFocus: false });
       setView("findings");
     });
-    document.getElementById("drawer-close").focus();
   }
 
-  function closeDrawer() {
+  function closeDrawer({ restoreFocus = true } = {}) {
     const drawer = document.getElementById("drawer");
+    const wasOpen = drawer.classList.contains("open");
     drawer.classList.remove("open");
     drawer.setAttribute("aria-hidden", "true");
+    drawer.inert = true;
+    if (restoreFocus && wasOpen) {
+      if (
+        drawerOpener?.isConnected &&
+        !drawerOpener.closest('[aria-hidden="true"]')
+      )
+        drawerOpener.focus();
+      else focusViewHeading(state.view);
+    }
+    drawerOpener = null;
   }
 
   function bindCommon(root) {
+    if (!root) return;
     root.querySelectorAll("[data-overview-target]").forEach((button) => {
+      if (
+        !button.getAttribute("aria-label") &&
+        button.dataset.overviewLabel
+      )
+        button.setAttribute(
+          "aria-label",
+          button.dataset.overviewLabel,
+        );
       button.addEventListener("click", () =>
         openOverviewTarget(
           button.dataset.overviewTarget,
@@ -3732,19 +3990,21 @@
         ),
       );
     });
-    root.querySelectorAll("[data-view]").forEach((button) => {
-      button.addEventListener("click", () => setView(button.dataset.view));
-    });
+    bindViewButtons(root);
     root.querySelectorAll("[data-detail-kind]").forEach((button) => {
       button.addEventListener("click", () =>
         openDrawer(button.dataset.detailKind, button.dataset.detailId),
       );
     });
     root.querySelectorAll("[data-review-kind]").forEach((button) => {
-      if (button.matches('input[type="checkbox"]')) return;
-      button.addEventListener("click", () =>
-        toggleReview(button.dataset.reviewKind, button.dataset.reviewId),
+      const kind = button.dataset.reviewKind;
+      const id = button.dataset.reviewId;
+      applyReviewControlState(
+        button,
+        state.review.has(reviewKey(kind, id)),
       );
+      if (button.matches('input[type="checkbox"]')) return;
+      button.addEventListener("click", () => toggleReview(kind, id));
     });
     root.querySelectorAll("[data-copy]").forEach((button) => {
       button.addEventListener("click", () => copyText(button.dataset.copy));
@@ -3794,22 +4054,86 @@
     anchor.download = name;
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`Downloaded ${rows.length} items`);
+    showToast(`Download requested for ${rows.length} items`);
+  }
+
+  function showManualCopy(text) {
+    let dialog = document.getElementById("copy-dialog");
+    if (!dialog) {
+      dialog = document.createElement("dialog");
+      dialog.id = "copy-dialog";
+      dialog.className = "copy-dialog";
+      dialog.setAttribute("aria-labelledby", "copy-dialog-title");
+      dialog.innerHTML =
+        '<form method="dialog"><div class="drawer-head"><h2 id="copy-dialog-title">Copy manually</h2><button class="btn small" value="close">Close</button></div><div class="panel-body"><p>Automatic copy was unavailable. Select the text below and copy it with the browser or operating-system command.</p><label for="copy-fallback-text">Report text</label><textarea id="copy-fallback-text" readonly></textarea></div></form>';
+      document.body.appendChild(dialog);
+    }
+    const textarea = document.getElementById("copy-fallback-text");
+    textarea.value = text;
+    if (!dialog.open) dialog.showModal();
+    textarea.focus();
+    textarea.select();
   }
 
   async function copyText(text) {
+    let copied = false;
     try {
       await navigator.clipboard.writeText(text);
-      showToast("Copied locally");
+      copied = true;
     } catch {
       const textarea = document.createElement("textarea");
       textarea.value = text;
       document.body.appendChild(textarea);
       textarea.select();
-      document.execCommand("copy");
+      try {
+        copied = document.execCommand("copy");
+      } catch {
+        copied = false;
+      }
       textarea.remove();
-      showToast("Copied locally");
     }
+    if (copied) {
+      showToast("Copied locally");
+      return;
+    }
+    showManualCopy(text);
+    showToast("Automatic copy unavailable; copy manually");
+  }
+
+  function printViewSummary() {
+    const labels = Object.fromEntries(navItems);
+    const summaries = {
+      findings: `${filteredFindings().length} matched findings; page ${state.findingPage}`,
+      policies: `${filteredPolicyDecisions().length} matched policy decisions; page ${state.policyPage}`,
+      blocked: `${filteredAccessEvents().length} matched records; page ${state.blockedPage}`,
+      monitoring: `${filteredDetectionFindings().length} matched detection records; page ${state.monitoringDetectionPage}`,
+      access: `${filteredAccessReviews().length} matched access reviews; page ${state.accessPage}`,
+      inventory: `${filteredInventory().length} matched resources; page ${state.inventoryPage}`,
+      review: `${reviewPayload().length} selected items; page ${state.reviewPage}`,
+    };
+    return `Printed view: ${labels[state.view] || state.view}. ${
+      summaries[state.view] || "Current rendered view"
+    }. This printout includes only the visible view and rendered page, not hidden views or every unrendered match.`;
+  }
+
+  function preparePrint() {
+    document.getElementById("print-context")?.remove();
+    const context = document.createElement("section");
+    context.id = "print-context";
+    context.className = "print-context";
+    context.innerHTML =
+      "<h2>AIxSec print scope</h2><p></p><p class=\"micro\"></p>";
+    context.querySelector("p").textContent = printViewSummary();
+    context.querySelector(".micro").textContent = `${
+      report.metadata.generated_at
+    } · ${scopeLabel()} · ${report.metadata.scan_state}`;
+    document
+      .querySelector('[data-view-panel].active')
+      ?.prepend(context);
+  }
+
+  function cleanupPrint() {
+    document.getElementById("print-context")?.remove();
   }
 
   function init() {
@@ -3817,10 +4141,22 @@
     document.getElementById(
       "scope-line",
     ).textContent = `${report.metadata.scan_state} · ${scope} · ${report.metadata.generated_at}`;
-    document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+    const drawer = document.getElementById("drawer");
+    drawer.setAttribute("role", "dialog");
+    drawer.setAttribute("aria-labelledby", "drawer-title");
+    drawer.inert = true;
+    document
+      .getElementById("drawer-close")
+      .addEventListener("click", () => closeDrawer());
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") closeDrawer();
+      if (
+        event.key === "Escape" &&
+        drawer.classList.contains("open")
+      )
+        closeDrawer();
     });
+    window.addEventListener("beforeprint", preparePrint);
+    window.addEventListener("afterprint", cleanupPrint);
     document.querySelectorAll("[data-export-review]").forEach((button) => {
       button.addEventListener("click", () =>
         exportData(
@@ -3831,7 +4167,8 @@
       );
     });
     renderNavigation();
-    setView("overview");
+    bindViewButtons(document.querySelector(".topbar"));
+    setView("overview", { focusHeading: false, scroll: false });
   }
 
   init();

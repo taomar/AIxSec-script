@@ -1,4 +1,5 @@
 import copy
+import csv
 import json
 import tempfile
 import unittest
@@ -8,6 +9,10 @@ from pathlib import Path
 from aixsec.evaluate import evaluate_snapshot
 from aixsec.progress import ProgressReporter
 from aixsec.reporting import write_bundle
+from aixsec.reporting.bundle import (
+    _with_budget_assessment_ids,
+    _with_landing_zone_findings,
+)
 from aixsec.scanner import load_fixture, run_fixture_scan
 
 
@@ -114,6 +119,80 @@ class ReportingTests(unittest.TestCase):
             application,
         )
         self.assertIn("data-overview-label", application)
+        self.assertIn("legacyBudgetAssessmentId", application)
+        self.assertIn("budget.assessment_id", application)
+        self.assertIn("itemIndexes[kind]?.get", application)
+        self.assertIn("matchesSearch", application)
+        self.assertIn('id="finding-review-count"', application)
+        self.assertIn("function updateReviewCounts", application)
+        self.assertIn("data-review-count-metric", application)
+        self.assertIn("function syncReviewControls", application)
+        self.assertIn("function applyReviewControlState", application)
+        self.assertIn('class="finding-check-target"', application)
+        self.assertIn("bindViewButtons(navigation)", application)
+        bind_common_body = application.split(
+            "function bindCommon(root)",
+            1,
+        )[1].split("function flatten", 1)[0]
+        self.assertNotIn("reviewItems", bind_common_body)
+        self.assertNotIn(
+            "syncReviewControls(",
+            bind_common_body,
+        )
+        self.assertIn(
+            "applyReviewControlState(",
+            bind_common_body,
+        )
+        open_drawer_body = application.split(
+            "function openDrawer",
+            1,
+        )[1].split("function closeDrawer", 1)[0]
+        self.assertNotIn(
+            "syncReviewControls(",
+            open_drawer_body,
+        )
+        search_body = application.split(
+            "const matchesSearch",
+            1,
+        )[1].split("const itemIndexes", 1)[0]
+        self.assertNotIn("String(query", search_body)
+        self.assertNotIn("normalizedQuery =", search_body)
+        self.assertIn(
+            "JSON.stringify(item).toLowerCase()",
+            search_body,
+        )
+        navigation_body = application.split(
+            "function renderNavigation()",
+            1,
+        )[1].split("function bindViewButtons", 1)[0]
+        self.assertNotIn(
+            'document.querySelectorAll("[data-view]")',
+            navigation_body,
+        )
+        toggle_body = application.split(
+            "function toggleReview",
+            1,
+        )[1].split("function reviewPayload", 1)[0]
+        self.assertIn("updateReviewCounts();", toggle_body)
+        self.assertNotIn("renderNavigation();", toggle_body)
+        close_body = application.split(
+            "function closeDrawer",
+            1,
+        )[1].split("function bindCommon", 1)[0]
+        self.assertIn("drawer.inert = true", close_body)
+        self.assertIn("drawerOpener.focus()", close_body)
+        self.assertIn("focusViewHeading(state.view)", close_body)
+        self.assertIn("panel?.focus({ preventScroll: true })", application)
+        self.assertIn("row?.focus({ preventScroll: true })", application)
+        self.assertIn('aria-labelledby", "drawer-title"', application)
+        self.assertIn('aria-current", "page"', application)
+        self.assertIn("focusViewHeading", application)
+        self.assertIn("Download requested for", application)
+        self.assertIn("showManualCopy", application)
+        self.assertIn("copied = document.execCommand", application)
+        self.assertIn("function preparePrint", application)
+        self.assertIn("This printout includes only the visible view", application)
+        self.assertIn('class="status-breakdown"', application)
         self.assertIn("Other monitoring findings and evidence gaps", application)
         self.assertIn("Finding records, not event counts", application)
         self.assertIn('return state.scopes.size', application)
@@ -141,13 +220,152 @@ class ReportingTests(unittest.TestCase):
             'finding.control === "Security logging" && finding.resource_id',
             application,
         )
+        findings_body = application.split(
+            "function renderFindings()",
+            1,
+        )[1].split("function updateFindingFilterUi", 1)[0]
+        self.assertNotIn(
+            'bindCommon(document.getElementById("view-findings"))',
+            findings_body,
+        )
+        self.assertIn(
+            '.querySelector(".overview-context")',
+            findings_body,
+        )
         self.assertIn(
             "`${subscription.displayName} ${subscription.subscriptionId}`",
             application,
         )
         init_body = application.split("function init()", 1)[1]
         self.assertNotIn("renderFindings();", init_body)
-        self.assertIn('setView("overview")', init_body)
+        self.assertIn(
+            'setView("overview", { focusHeading: false, scroll: false })',
+            init_body,
+        )
+        template = (ROOT / "aixsec" / "reporting" / "template.html").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            ".route-grid { grid-template-columns: minmax(0, 1fr); }",
+            template,
+        )
+        self.assertIn(
+            ".subscription-option.selected code { color: var(--muted); }",
+            template,
+        )
+        self.assertIn("(pointer: coarse)", template)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", template)
+        self.assertIn(".view.active { display: block !important;", template)
+        self.assertIn(".print-context { display: block;", template)
+        self.assertEqual(1, template.count("@media print"))
+        self.assertNotIn('[aria-selected="true"]', template)
+        self.assertIn(".HIGH{color:var(--high)}", template)
+        self.assertIn(
+            ".subscription-option.selected{background:var(--selection-bg);",
+            template,
+        )
+        self.assertIn(".metric span,", template)
+        self.assertIn(".metric.fail strong,", template)
+        self.assertIn(".finding-check-target {", template)
+        self.assertIn(".subscription-option:hover code,", template)
+        self.assertIn("--focus-ring: var(--accent);", template)
+
+    def test_budget_assessment_ids_are_scoped_and_collision_safe(self) -> None:
+        rows = _with_budget_assessment_ids(
+            [
+                {
+                    "kind": "budget-coverage",
+                    "name": "No budget observed",
+                    "subscription_id": "sub-a",
+                    "scope": "/subscriptions/sub-a",
+                },
+                {
+                    "kind": "budget-coverage",
+                    "name": "No budget observed",
+                    "subscription_id": "sub-b",
+                    "scope": "/subscriptions/sub-b",
+                },
+                {
+                    "kind": "cost-anomaly",
+                    "name": "No anomaly observed",
+                    "scope": "/subscriptions/sub-a",
+                },
+                {
+                    "kind": "cost-anomaly",
+                    "name": "No anomaly observed",
+                    "scope": "/subscriptions/sub-a",
+                },
+                {
+                    "assessment_id": "provided-stable-id",
+                    "kind": "budget",
+                    "name": "Named budget",
+                    "scope": "/subscriptions/sub-a",
+                },
+                {
+                    "assessment_id": (
+                        "legacy-budget:budget-coverage:"
+                        "/subscriptions/sub-c:no budget observed"
+                    ),
+                    "assessment_identity_source": (
+                        "legacy-scoped-fallback"
+                    ),
+                    "kind": "budget-coverage",
+                    "name": "No budget observed",
+                    "scope": "/subscriptions/sub-c",
+                },
+            ]
+        )
+        self.assertNotEqual(rows[0]["assessment_id"], rows[1]["assessment_id"])
+        self.assertIn("/subscriptions/sub-a", rows[0]["assessment_id"])
+        self.assertIn("/subscriptions/sub-b", rows[1]["assessment_id"])
+        self.assertNotEqual(rows[2]["assessment_id"], rows[3]["assessment_id"])
+        self.assertTrue(rows[3]["assessment_identity_collision"])
+        self.assertEqual("provided-stable-id", rows[4]["assessment_id"])
+        self.assertNotIn("assessment_identity_source", rows[4])
+        self.assertEqual(
+            "legacy-scoped-fallback",
+            rows[5]["assessment_identity_source"],
+        )
+
+    def test_landing_zone_export_preserves_authoritative_mapping(self) -> None:
+        authoritative = {
+            "area_id": "governance",
+            "included_controls": ["AI policy guardrails"],
+            "finding_ids": ["finding-a"],
+            "finding_count": 1,
+            "status_counts": {
+                "PASS": 0,
+                "FAIL": 0,
+                "REVIEW": 1,
+                "UNKNOWN": 0,
+                "NOT_APPLICABLE": 0,
+            },
+        }
+        finding = {
+            "finding_id": "finding-b",
+            "control": "AI policy guardrails",
+            "status": "FAIL",
+        }
+        normalized = _with_landing_zone_findings(
+            [authoritative],
+            [finding],
+        )
+        self.assertEqual([authoritative], normalized)
+
+        legacy = _with_landing_zone_findings(
+            [
+                {
+                    "area_id": "governance",
+                    "included_controls": [
+                        "AI policy guardrails"
+                    ],
+                }
+            ],
+            [finding, finding],
+        )[0]
+        self.assertEqual(["finding-b"], legacy["finding_ids"])
+        self.assertEqual(1, legacy["finding_count"])
+        self.assertEqual({"FAIL": 1}, legacy["status_counts"])
 
     def test_offline_bundle_contains_all_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -192,6 +410,35 @@ class ReportingTests(unittest.TestCase):
                 "guidance_next_steps",
                 findings_header.lstrip("\ufeff").split(","),
             )
+            payload = json.loads(
+                paths["json"].read_text(encoding="utf-8")
+            )
+            with paths["budgets_csv"].open(
+                encoding="utf-8-sig",
+                newline="",
+            ) as budget_file:
+                budget_rows = list(
+                    csv.DictReader(
+                        budget_file,
+                    )
+                )
+            self.assertTrue(budget_rows)
+            self.assertTrue(
+                all(row["assessment_id"] for row in budget_rows)
+            )
+            for column in (
+                "budget_id",
+                "action_id",
+                "schedule_state",
+            ):
+                self.assertIn(column, budget_rows[0])
+            self.assertEqual(
+                {
+                    item["assessment_id"]
+                    for item in payload["budget_assessments"]
+                },
+                {row["assessment_id"] for row in budget_rows},
+            )
             self.assertNotIn("<script src=", html)
             self.assertIn("Synthetic demonstration", html)
             self.assertIn("SYNTHETIC-AI-Production", html)
@@ -227,8 +474,26 @@ class ReportingTests(unittest.TestCase):
             self.assertIn('state.blockedScope === "shared"', html)
             self.assertIn("function pageData", html)
             self.assertIn("@media(max-width:760px)", html)
-            payload = json.loads(paths["json"].read_text(encoding="utf-8"))
             self.assertTrue(payload["resource_summary"])
+            for item in payload["landing_zone_alignment"]:
+                self.assertEqual(
+                    item["finding_count"],
+                    len(item["finding_ids"]),
+                )
+                self.assertEqual(
+                    len(item["finding_ids"]),
+                    len(set(item["finding_ids"])),
+                )
+                self.assertEqual(
+                    item["finding_count"],
+                    sum(item["status_counts"].values()),
+                )
+            governance = next(
+                item
+                for item in payload["landing_zone_alignment"]
+                if item["area_id"] == "governance"
+            )
+            self.assertGreater(governance["finding_count"], 0)
             self.assertTrue(
                 any(
                     item.get("resource_family") == "API Management"
@@ -265,6 +530,32 @@ class ReportingTests(unittest.TestCase):
             ).splitlines()[0]
             self.assertIn("resource_family", inventory_header)
             self.assertIn("related_finding_count", inventory_header)
+            landing_header = paths["landing_zone_csv"].read_text(
+                encoding="utf-8"
+            ).splitlines()[0].lstrip("\ufeff").split(",")
+            for column in (
+                "area_id",
+                "classification",
+                "included_controls",
+                "explicitly_excluded_controls",
+                "unmapped_automated_controls",
+                "finding_ids",
+            ):
+                self.assertIn(column, landing_header)
+            access_header = paths["access_csv"].read_text(
+                encoding="utf-8"
+            ).splitlines()[0].lstrip("\ufeff").split(",")
+            for column in (
+                "active_assignment_count",
+                "eligible_assignment_count",
+                "active_assignment_observed",
+                "pim_eligibility_observed",
+                "pim_active_schedule_observed",
+                "pim_duration_state",
+                "pim_evidence_complete",
+                "pim_policy_indicators",
+            ):
+                self.assertIn(column, access_header)
 
     def test_html_escapes_script_termination(self) -> None:
         snapshot = load_fixture(FIXTURE)

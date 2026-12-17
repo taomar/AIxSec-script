@@ -263,6 +263,18 @@ AIxSec report generated:
 
 Always use the paths printed by the current successful run. AIxSec does not upload or serve the files.
 
+The CSV contract preserves scoped cost-assessment identity, underlying budget
+or scheduled-action IDs, richer active/eligible PIM evidence, and
+landing-zone area/mapping/exclusion/finding-ID roll-ups. These are evidence
+exports, not compliance certification.
+
+The HTML workspace preserves scoped budget/anomaly assessment IDs through
+Details, Review and export, including repeated absence labels in different
+subscriptions. Review counters use one selection set. Browser exports say
+**Download requested** rather than claiming persistence, clipboard failure
+offers manual copy, and print output is labeled as the current rendered
+view/page only.
+
 ## Advanced options
 
 From the repository root, you can invoke the package directly:

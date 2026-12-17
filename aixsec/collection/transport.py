@@ -297,6 +297,7 @@ class AzureHttpClient:
         tenant_id: str,
         *,
         body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> Any:
         UrlRequestGuard.validate(method, url, self.profile.allowed_hosts)
         audience = self.profile.audience_for_url(url)
@@ -308,16 +309,21 @@ class AzureHttpClient:
 
         for attempt in range(self.max_retries + 1):
             token = self.token_provider.get_token(audience, tenant_id)
+            request_headers = {
+                "Accept": "application/json",
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "User-Agent": "AIxSec/0.2 read-only-security-assessment",
+            }
+            for name, value in (headers or {}).items():
+                if name.lower() == "authorization":
+                    continue
+                request_headers[str(name)] = str(value)
             request = urllib.request.Request(
                 url,
                 data=encoded_body,
                 method=method.upper(),
-                headers={
-                    "Accept": "application/json",
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/json",
-                    "User-Agent": "AIxSec/0.2 read-only-security-assessment",
-                },
+                headers=request_headers,
             )
             try:
                 with self._opener(request, timeout=self.request_timeout) as response:
@@ -382,9 +388,10 @@ class AzureHttpClient:
         *,
         item_key: str = "value",
         item_filter: Callable[[dict[str, Any]], bool] | None = None,
-        require_item_key: bool = False,
-        strict_items: bool = False,
-        strict_next_link: bool = False,
+        require_item_key: bool = True,
+        strict_items: bool = True,
+        strict_next_link: bool = True,
+        headers: dict[str, str] | None = None,
     ) -> PagedResult:
         initial_host = urlparse(url).hostname
         if initial_host is None:
@@ -418,7 +425,12 @@ class AzureHttpClient:
                         error_code="UNSAFE_NEXT_LINK",
                     )
             try:
-                payload = self.request_json("GET", current_url, tenant_id)
+                payload = self.request_json(
+                    "GET",
+                    current_url,
+                    tenant_id,
+                    headers=headers,
+                )
             except AzureRequestError as exc:
                 if pages == 0:
                     raise
@@ -514,31 +526,31 @@ class AzureHttpClient:
                     error=error,
                     error_code="INVALID_RESPONSE_SHAPE",
                 )
-            if strict_items and any(
-                not isinstance(item, dict) for item in page_items
-            ):
-                error = (
-                    f"Paginated Azure response field {item_key!r} contained "
-                    "a non-object item"
-                )
-                if pages == 1:
-                    raise AzureRequestError(
-                        error,
-                        code="INVALID_RESPONSE_SHAPE",
-                    )
+            valid_page_items = [
+                item
+                for item in page_items
+                if isinstance(item, dict)
+            ]
+            for item in valid_page_items:
+                if item_filter is None or item_filter(item):
+                    items.append(item)
+            invalid_item_count = (
+                len(page_items) - len(valid_page_items)
+            )
+            if strict_items and invalid_item_count:
                 return PagedResult(
                     items=items,
                     pages=pages,
                     complete=False,
                     requests=requests,
-                    error=error,
+                    error=(
+                        f"Paginated Azure response field {item_key!r} "
+                        f"contained {invalid_item_count} non-object item(s); "
+                        f"preserved {len(valid_page_items)} valid row(s) "
+                        "from the page"
+                    ),
                     error_code="INVALID_RESPONSE_SHAPE",
                 )
-            for item in page_items:
-                if not isinstance(item, dict):
-                    continue
-                if item_filter is None or item_filter(item):
-                    items.append(item)
             raw_next_link = (
                 payload.get("nextLink")
                 if "nextLink" in payload
@@ -630,18 +642,91 @@ class AzureHttpClient:
             requests.append(url)
             pages += 1
             if not isinstance(payload, dict):
-                raise AzureRequestError(
-                    "Resource Graph response was not a JSON object",
-                    code="INVALID_RESPONSE_SHAPE",
+                error = "Resource Graph response was not a JSON object"
+                if pages == 1:
+                    raise AzureRequestError(
+                        error,
+                        code="INVALID_RESPONSE_SHAPE",
+                    )
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=error,
+                    error_code="INVALID_RESPONSE_SHAPE",
                 )
-            data = payload.get("data", [])
+            if "data" not in payload:
+                error = "Resource Graph response omitted required field 'data'"
+                if pages == 1:
+                    raise AzureRequestError(
+                        error,
+                        code="INVALID_RESPONSE_SHAPE",
+                    )
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=error,
+                    error_code="INVALID_RESPONSE_SHAPE",
+                )
+            data = payload["data"]
             if not isinstance(data, list):
-                raise AzureRequestError(
-                    "Resource Graph response data was not a list",
-                    code="INVALID_RESPONSE_SHAPE",
+                error = "Resource Graph response data was not a list"
+                if pages == 1:
+                    raise AzureRequestError(
+                        error,
+                        code="INVALID_RESPONSE_SHAPE",
+                    )
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=error,
+                    error_code="INVALID_RESPONSE_SHAPE",
                 )
-            items.extend(item for item in data if isinstance(item, dict))
-            skip_token = payload.get("$skipToken")
+            valid_data = [
+                item for item in data if isinstance(item, dict)
+            ]
+            items.extend(valid_data)
+            invalid_item_count = len(data) - len(valid_data)
+            if invalid_item_count:
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=(
+                        "Resource Graph response data contained "
+                        f"{invalid_item_count} non-object item(s); "
+                        f"preserved {len(valid_data)} valid row(s) "
+                        "from the page"
+                    ),
+                    error_code="INVALID_RESPONSE_SHAPE",
+                )
+            raw_skip_token = payload.get("$skipToken")
+            if (
+                raw_skip_token is not None
+                and not isinstance(raw_skip_token, str)
+            ):
+                return PagedResult(
+                    items=items,
+                    pages=pages,
+                    complete=False,
+                    requests=requests,
+                    error=(
+                        "Resource Graph response $skipToken was not a string"
+                    ),
+                    error_code="INVALID_RESPONSE_SHAPE",
+                )
+            skip_token = (
+                raw_skip_token
+                if isinstance(raw_skip_token, str)
+                and raw_skip_token
+                else None
+            )
             truncated = _as_bool(payload.get("resultTruncated"))
             if skip_token:
                 continue

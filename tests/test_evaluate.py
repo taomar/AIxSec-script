@@ -5,6 +5,7 @@ from pathlib import Path
 from aixsec.assessment.evaluate import (
     _attach_inventory_findings,
     _build_inventory,
+    _build_landing_zone_alignment,
 )
 from aixsec.assessment.models import _report_summary
 from aixsec.evaluate import evaluate_snapshot
@@ -25,6 +26,92 @@ class EvaluateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.report = evaluate_snapshot(load_fixture(FIXTURE))
+
+    def _minimal_snapshot(self) -> dict:
+        snapshot = load_fixture(FIXTURE)
+        subscription = copy.deepcopy(snapshot["subscriptions"][0])
+        subscription_id = subscription["subscriptionId"]
+        snapshot["subscriptions"] = [subscription]
+        snapshot["subscription_containers"] = []
+        snapshot["management_groups"] = []
+        snapshot["resource_groups"] = []
+        snapshot["resources"] = []
+        snapshot["dependencies"] = []
+        snapshot["role_assignments"] = []
+        snapshot["role_definitions"] = {}
+        snapshot["pim"] = {
+            "eligibility_instances": [],
+            "assignment_instances": [],
+            "policy_assignments": [],
+        }
+        snapshot["policy"] = {
+            "assignments": [],
+            "exemptions": [],
+            "definitions": {},
+            "states": [],
+        }
+        snapshot["cost"] = {
+            "budgets": {subscription_id: []},
+            "scheduled_actions": {subscription_id: []},
+            "alerts": {subscription_id: []},
+        }
+        snapshot["monitor"] = {
+            "diagnostic_settings": {},
+            "diagnostic_categories": {},
+            "entra_diagnostic_settings": [],
+            "entra_diagnostic_categories": [],
+            "entra_routes": [],
+            "activity_log_alerts": {subscription_id: []},
+            "scheduled_query_rules": {subscription_id: []},
+            "action_groups": {subscription_id: []},
+            "activity_events": {subscription_id: []},
+        }
+        snapshot["defender"] = {
+            "assessments": {subscription_id: []},
+            "pricings": {subscription_id: []},
+            "resource_pricings": {},
+        }
+        snapshot["ai_details"] = {
+            "deployments": {},
+            "rai_policies": {},
+            "account_connections": {},
+            "project_connections": {},
+            "app_insights_components": {},
+            "app_insights_links": [],
+            "app_insights_connection_issues": [],
+        }
+        snapshot["apim"] = {"relationships": {}}
+        snapshot["sentinel"] = {
+            "workspaces": {},
+            "routes": [],
+            "onboarding": {},
+            "data_connectors": {},
+            "alert_rules": {},
+            "tables": {},
+            "ingestion": {},
+            "entra_ingestion": {},
+            "app_insights_ingestion": {},
+            "ingestion_skipped_tables": {},
+            "health": {},
+            "data_exports": {},
+            "export_metrics": {},
+        }
+        snapshot["graph"] = {
+            "conditional_access": [],
+            "risky_users": [],
+            "objects": {},
+            "group_members": {},
+            "sign_ins": [],
+            "registrations": [],
+            "registration_report": {
+                "attempted": True,
+                "state": "COMPLETE",
+                "complete": True,
+            },
+        }
+        snapshot["coverage_gaps"] = []
+        snapshot["sources"] = []
+        return snapshot
 
     def test_every_claim_is_labeled(self) -> None:
         valid = {kind.value for kind in EvidenceKind}
@@ -1191,6 +1278,1647 @@ class EvaluateTests(unittest.TestCase):
             if finding["finding_id"].startswith("defender-ai-readable")
         )
         self.assertEqual("UNKNOWN", item["status"])
+
+    def test_zero_assessable_scope_emits_coverage_only(self) -> None:
+        snapshot = self._minimal_snapshot()
+        snapshot["subscriptions"] = []
+        snapshot["metadata"]["scope"]["coverage_only"] = True
+        snapshot["coverage_gaps"] = [
+            {
+                "component": "Subscription Discovery",
+                "scope": "/tenants/tenant",
+                "reason": "No assessable subscriptions.",
+                "error_code": "NO_ASSESSABLE_SUBSCRIPTIONS",
+                "status": "UNKNOWN",
+            }
+        ]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        self.assertEqual(
+            {"Coverage"},
+            {item["control"] for item in payload["findings"]},
+        )
+        self.assertEqual([], payload["budget_assessments"])
+        self.assertEqual([], payload["access_reviews"])
+        self.assertEqual([], payload["policy_decisions"])
+
+    def test_local_auth_pass_does_not_hide_rbac_gap(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        resource_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/"
+            "providers/Microsoft.CognitiveServices/accounts/ai"
+        )
+        snapshot["resources"] = [
+            {
+                "id": resource_id,
+                "name": "ai",
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "OpenAI",
+                "subscriptionId": subscription_id,
+                "properties": {"disableLocalAuth": True},
+            }
+        ]
+        snapshot["coverage_gaps"].append(
+            {
+                "component": "RBAC Assignments",
+                "scope": resource_id,
+                "reason": "Synthetic denial",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        finding = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if item["control"] == "AI key access"
+        )
+        self.assertEqual("UNKNOWN", finding["status"])
+        evidence = finding["evidence"][0]["data"]
+        self.assertEqual("PASS", evidence["authentication_setting_status"])
+        self.assertIsNone(
+            evidence["permission_may_permit_key_access"]
+        )
+        self.assertFalse(evidence["permission_evidence_complete"])
+
+    def test_budget_assessment_ids_are_unique_and_status_safe(self) -> None:
+        snapshot = self._minimal_snapshot()
+        first = snapshot["subscriptions"][0]
+        second = copy.deepcopy(first)
+        second["subscriptionId"] = (
+            "22222222-2222-2222-2222-222222222222"
+        )
+        second["displayName"] = "Second"
+        snapshot["subscriptions"].append(second)
+        first_id = first["subscriptionId"]
+        second_id = second["subscriptionId"]
+        snapshot["cost"] = {
+            "budgets": {first_id: [], second_id: []},
+            "scheduled_actions": {first_id: [], second_id: []},
+            "alerts": {first_id: [], second_id: []},
+        }
+        snapshot["monitor"]["action_groups"][second_id] = []
+        snapshot["coverage_gaps"].append(
+            {
+                "component": "Cost Budgets",
+                "scope": f"/subscriptions/{first_id}",
+                "reason": "Synthetic partial page",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        assessments = evaluate_snapshot(snapshot).to_dict()[
+            "budget_assessments"
+        ]
+        assessment_ids = [
+            item["assessment_id"] for item in assessments
+        ]
+        self.assertTrue(all(assessment_ids))
+        self.assertEqual(
+            len(assessment_ids),
+            len(set(assessment_ids)),
+        )
+        partial_budget = next(
+            item
+            for item in assessments
+            if item["subscription_id"] == first_id
+            and item["kind"] == "budget-coverage"
+        )
+        self.assertEqual("UNKNOWN", partial_budget["status"])
+        self.assertIn("Resolve", partial_budget["action"])
+        self.assertNotIn("Create", partial_budget["action"])
+
+    def test_custom_privilege_wildcard_is_consistent(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        role_id = (
+            "/providers/Microsoft.Authorization/roleDefinitions/"
+            "custom-role-operator"
+        )
+        assignment_id = (
+            f"/subscriptions/{subscription_id}/providers/"
+            "Microsoft.Authorization/roleAssignments/custom"
+        )
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Custom role operator",
+                    "permissions": [
+                        {
+                            "actions": [
+                                "Microsoft.Authorization/"
+                                "roleAssignments/*"
+                            ],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        snapshot["role_assignments"] = [
+            {
+                "id": assignment_id,
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "user-one",
+                    "principalType": "User",
+                    "scope": f"/subscriptions/{subscription_id}",
+                },
+                "observedAtScopes": [
+                    f"/subscriptions/{subscription_id}"
+                ],
+            }
+        ]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        self.assertEqual(
+            "FAIL",
+            next(
+                item
+                for item in payload["findings"]
+                if item.get("resource_id") == assignment_id
+                and item["control"] == "RBAC and PIM"
+            )["status"],
+        )
+        self.assertEqual("FAIL", payload["access_reviews"][0]["status"])
+        snapshot["role_definitions"][role_id.lower()][
+            "properties"
+        ]["permissions"][0]["notActions"] = [
+            "Microsoft.Authorization/roleAssignments/write"
+        ]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        summary = next(
+            item
+            for item in payload["findings"]
+            if item["finding_id"] == "rbac-privileged-summary"
+        )
+        self.assertEqual("PASS", summary["status"])
+        self.assertEqual("REVIEW", payload["access_reviews"][0]["status"])
+
+    def test_pim_eligibility_does_not_replace_active_assignment(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        role_id = (
+            "/providers/Microsoft.Authorization/roleDefinitions/owner"
+        )
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        snapshot["role_assignments"] = [
+            {
+                "id": f"{scope}/providers/Microsoft.Authorization/roleAssignments/owner",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "owner-user",
+                    "principalType": "User",
+                    "scope": scope,
+                },
+                "observedAtScopes": [scope],
+            }
+        ]
+        snapshot["pim"]["eligibility_instances"] = [
+            {
+                "id": f"{scope}/eligibility/owner",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "owner-user",
+                    "scope": scope,
+                },
+            }
+        ]
+        snapshot["coverage_gaps"].append(
+            {
+                "component": "PIM roleAssignmentScheduleInstances",
+                "scope": scope,
+                "reason": "Synthetic active schedule denial",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        payload = evaluate_snapshot(snapshot).to_dict()
+        assignment = payload["access_reviews"][0]["assignments"][0]
+        self.assertEqual(
+            "active-duration-unknown",
+            assignment["pim_state"],
+        )
+        self.assertTrue(assignment["active_assignment_observed"])
+        self.assertTrue(assignment["pim_eligibility_observed"])
+        self.assertEqual(
+            1,
+            payload["access_reviews"][0]["active_assignment_count"],
+        )
+        self.assertEqual(
+            1,
+            payload["access_reviews"][0]["eligible_assignment_count"],
+        )
+
+    def test_pim_schedule_without_scope_is_not_inferred_from_assignment(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        role_id = (
+            "/providers/Microsoft.Authorization/roleDefinitions/owner"
+        )
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        snapshot["role_assignments"] = [
+            {
+                "id": f"{scope}/roleAssignments/owner",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "owner-user",
+                    "principalType": "User",
+                    "scope": scope,
+                },
+                "observedAtScopes": [scope],
+            }
+        ]
+        snapshot["pim"]["assignment_instances"] = [
+            {
+                "id": f"{scope}/schedule/missing-scope",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "owner-user",
+                    "endDateTime": "2026-12-20T00:00:00Z",
+                },
+            }
+        ]
+        assignment = evaluate_snapshot(snapshot).to_dict()[
+            "access_reviews"
+        ][0]["assignments"][0]
+        self.assertFalse(assignment["pim_active_schedule_observed"])
+        self.assertEqual(
+            "SCOPE_UNVERIFIED",
+            assignment["pim_duration_state"],
+        )
+        self.assertEqual(
+            "active-duration-unknown",
+            assignment["pim_state"],
+        )
+        self.assertFalse(assignment["pim_evidence_complete"])
+        snapshot["pim"]["assignment_instances"] = []
+        complete_empty = evaluate_snapshot(snapshot).to_dict()[
+            "access_reviews"
+        ][0]["assignments"][0]
+        self.assertEqual(
+            "NO_SCHEDULE_INSTANCE",
+            complete_empty["pim_duration_state"],
+        )
+        self.assertEqual(
+            "standing-active",
+            complete_empty["pim_state"],
+        )
+        self.assertTrue(complete_empty["pim_evidence_complete"])
+
+    def test_group_targeting_and_or_grant_are_distinct(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        role_id = (
+            "/providers/Microsoft.Authorization/roleDefinitions/owner"
+        )
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        snapshot["role_assignments"] = [
+            {
+                "id": f"{scope}/assignments/group",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "group-one",
+                    "principalType": "Group",
+                    "scope": scope,
+                },
+                "observedAtScopes": [scope],
+            }
+        ]
+        snapshot["graph"]["group_members"] = {
+            "group-one": [{"id": "member-one"}]
+        }
+        snapshot["graph"]["objects"] = {
+            "member-one": {"displayName": "Member One"}
+        }
+        snapshot["graph"]["conditional_access"] = [
+            {
+                "id": "group-mfa",
+                "state": "enabled",
+                "conditions": {
+                    "users": {
+                        "includeUsers": [],
+                        "excludeUsers": [],
+                        "includeGroups": ["group-one"],
+                        "excludeGroups": [],
+                    }
+                },
+                "grantControls": {
+                    "operator": "AND",
+                    "builtInControls": ["mfa"],
+                },
+            }
+        ]
+        finding = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if item["finding_id"].startswith("ca-mfa-")
+        )
+        self.assertEqual("REVIEW", finding["status"])
+        evidence = finding["evidence"][0]["data"]
+        self.assertEqual(
+            ["group-mfa"],
+            evidence["matching_required_mfa_policy_ids"],
+        )
+        snapshot["graph"]["conditional_access"][0][
+            "id"
+        ] = "mfa-or-device"
+        snapshot["graph"]["conditional_access"][0][
+            "conditions"
+        ]["users"] = {
+            "includeUsers": ["member-one"],
+            "excludeUsers": [],
+        }
+        snapshot["graph"]["conditional_access"][0][
+            "grantControls"
+        ] = {
+            "operator": "OR",
+            "builtInControls": ["mfa", "compliantDevice"],
+        }
+        finding = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if item["finding_id"].startswith("ca-mfa-")
+        )
+        self.assertEqual("FAIL", finding["status"])
+        evidence = finding["evidence"][0]["data"]
+        self.assertEqual(
+            ["mfa-or-device"],
+            evidence["matching_optional_mfa_policy_ids"],
+        )
+        self.assertEqual(
+            [],
+            evidence["matching_required_mfa_policy_ids"],
+        )
+
+    def test_cost_alert_match_requires_exact_budget_identity(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        budget = {
+            "id": (
+                f"/subscriptions/{subscription_id}/providers/"
+                "Microsoft.Consumption/budgets/alpha"
+            ),
+            "name": "alpha",
+            "properties": {
+                "scope": f"/subscriptions/{subscription_id}",
+                "amount": 100,
+                "currentSpend": {"amount": 50, "unit": "USD"},
+                "timePeriod": {
+                    "startDate": "2026-01-01T00:00:00Z",
+                    "endDate": "2027-01-01T00:00:00Z",
+                },
+                "notifications": {
+                    "actual": {
+                        "enabled": True,
+                        "thresholdType": "Actual",
+                        "contactEmails": ["owner@example.invalid"],
+                    },
+                    "forecast": {
+                        "enabled": True,
+                        "thresholdType": "Forecasted",
+                        "contactEmails": ["owner@example.invalid"],
+                    },
+                },
+            },
+        }
+        snapshot["cost"]["budgets"][subscription_id] = [budget]
+        snapshot["cost"]["alerts"][subscription_id] = [
+            {
+                "id": (
+                    f"/subscriptions/{subscription_id}/providers/"
+                    "Microsoft.CostManagement/alerts/alpha-production"
+                ),
+                "name": "alpha-production",
+                "properties": {
+                    "alertType": "Budget",
+                    "scope": f"/subscriptions/{subscription_id}",
+                    "costEntityId": "alpha-production",
+                    "definition": {
+                        "type": "Budget",
+                        "budgetName": "alpha-production",
+                    },
+                },
+            }
+        ]
+        assessment = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "budget_assessments"
+            ]
+            if item.get("name") == "alpha"
+        )
+        self.assertFalse(
+            assessment["threshold_crossed_or_fired"]
+        )
+        self.assertEqual(
+            "none-observed",
+            assessment["fired_evidence_state"],
+        )
+        self.assertEqual([], assessment["ambiguous_alerts"])
+        snapshot["cost"]["alerts"][subscription_id][0][
+            "properties"
+        ]["costEntityId"] = "alpha"
+        assessment = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "budget_assessments"
+            ]
+            if item.get("name") == "alpha"
+        )
+        self.assertEqual("unknown", assessment["fired_evidence_state"])
+        self.assertEqual(1, len(assessment["ambiguous_alerts"]))
+        snapshot["cost"]["alerts"][subscription_id][0][
+            "properties"
+        ]["definition"]["budgetName"] = "alpha"
+        assessment = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "budget_assessments"
+            ]
+            if item.get("name") == "alpha"
+        )
+        self.assertTrue(assessment["threshold_crossed_or_fired"])
+        self.assertEqual("observed", assessment["fired_evidence_state"])
+
+    def test_anomaly_actions_require_insight_kind_and_current_window(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        snapshot["cost"]["scheduled_actions"][subscription_id] = [
+            {
+                "id": f"{scope}/providers/Microsoft.CostManagement/scheduledActions/valid",
+                "name": "valid",
+                "kind": "InsightAlert",
+                "properties": {
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {
+                        "to": ["owner@example.invalid"]
+                    },
+                },
+            },
+            {
+                "id": f"{scope}/providers/Microsoft.CostManagement/scheduledActions/email",
+                "name": "ordinary-email",
+                "kind": "Email",
+                "properties": {
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {
+                        "to": ["owner@example.invalid"]
+                    },
+                },
+            },
+        ]
+        assessments = [
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "budget_assessments"
+            ]
+            if item["kind"] == "cost-anomaly"
+        ]
+        self.assertEqual(["valid"], [item["name"] for item in assessments])
+        self.assertEqual("PASS", assessments[0]["status"])
+        self.assertIn("no configuration change", assessments[0]["action"].lower())
+        snapshot["cost"]["scheduled_actions"][subscription_id][0][
+            "properties"
+        ]["schedule"]["endDate"] = "2025-01-01T00:00:00Z"
+        assessment = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "budget_assessments"
+            ]
+            if item.get("name") == "valid"
+        )
+        self.assertEqual("FAIL", assessment["status"])
+        self.assertEqual("expired", assessment["schedule_state"])
+
+    def test_governance_reconciles_policy_findings(self) -> None:
+        payload = self.report.to_dict()
+        governance = next(
+            item
+            for item in payload["landing_zone_alignment"]
+            if item["area_id"] == "governance"
+        )
+        expected = [
+            item
+            for item in payload["findings"]
+            if item["control"] in governance["included_controls"]
+        ]
+        self.assertEqual(len(expected), governance["finding_count"])
+        self.assertEqual([], governance["unmapped_automated_controls"])
+
+    def test_search_and_ml_network_posture_is_consistent(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        search_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/search/"
+            "providers/Microsoft.Search/searchServices/allowlisted"
+        )
+        ml_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/ml/"
+            "providers/Microsoft.MachineLearningServices/workspaces/"
+            "deny-default"
+        )
+        snapshot["resources"] = [
+            {
+                "id": search_id,
+                "name": "allowlisted",
+                "type": "Microsoft.Search/searchServices",
+                "subscriptionId": subscription_id,
+                "properties": {
+                    "publicNetworkAccess": "Enabled",
+                    "networkRuleSet": {
+                        "ipRules": [{"value": "203.0.113.0/24"}]
+                    },
+                },
+            },
+            {
+                "id": ml_id,
+                "name": "deny-default",
+                "type": (
+                    "Microsoft.MachineLearningServices/workspaces"
+                ),
+                "subscriptionId": subscription_id,
+                "properties": {
+                    "publicNetworkAccess": "Enabled",
+                    "networkAcls": {"defaultAction": "Deny"},
+                },
+            },
+        ]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        network_findings = {
+            item["resource_id"]: item
+            for item in payload["findings"]
+            if item["control"] == "AI network exposure"
+        }
+        self.assertEqual("REVIEW", network_findings[search_id]["status"])
+        self.assertEqual("REVIEW", network_findings[ml_id]["status"])
+        decisions = {
+            item["scenario"]: item
+            for item in payload["policy_decisions"]
+        }
+        self.assertEqual(
+            1,
+            decisions["search-any-public"]["current_posture"][
+                "selected_networks"
+            ],
+        )
+        self.assertEqual(
+            1,
+            decisions[
+                "machinelearning-any-public"
+            ]["current_posture"]["selected_networks"],
+        )
+
+    def test_sibling_and_unlinked_management_group_gaps_do_not_apply(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        snapshot["subscriptions"][0][
+            "managementGroupAncestorsChain"
+        ] = [{"name": "linked-mg"}]
+        resource_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg-a/"
+            "providers/Microsoft.CognitiveServices/accounts/ai"
+        )
+        snapshot["resources"] = [
+            {
+                "id": resource_id,
+                "name": "ai",
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "OpenAI",
+                "subscriptionId": subscription_id,
+                "properties": {"disableLocalAuth": True},
+            }
+        ]
+        snapshot["coverage_gaps"] = [
+            {
+                "component": "RBAC Assignments",
+                "scope": (
+                    f"/subscriptions/{subscription_id}/"
+                    "resourceGroups/rg-b"
+                ),
+                "reason": "Sibling denial",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            },
+            {
+                "component": "RBAC Assignments",
+                "scope": (
+                    "/providers/Microsoft.Management/"
+                    "managementGroups/unlinked-mg"
+                ),
+                "reason": "Unlinked management group denial",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            },
+        ]
+        finding = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if item["control"] == "AI key access"
+        )
+        self.assertEqual("PASS", finding["status"])
+        snapshot["coverage_gaps"].append(
+            {
+                "component": "RBAC Assignments",
+                "scope": (
+                    "/providers/Microsoft.Management/"
+                    "managementGroups/linked-mg"
+                ),
+                "reason": "Linked management group denial",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        finding = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if item["control"] == "AI key access"
+        )
+        self.assertEqual("UNKNOWN", finding["status"])
+
+    def test_malformed_and_excluded_role_permissions_are_not_clean_grants(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        role_id = f"{scope}/roleDefinitions/data-role"
+        resource_id = (
+            f"{scope}/resourceGroups/rg/providers/"
+            "Microsoft.CognitiveServices/accounts/ai"
+        )
+        snapshot["resources"] = [
+            {
+                "id": resource_id,
+                "name": "ai",
+                "type": "Microsoft.CognitiveServices/accounts",
+                "kind": "OpenAI",
+                "subscriptionId": subscription_id,
+                "properties": {"disableLocalAuth": True},
+            }
+        ]
+        snapshot["role_assignments"] = [
+            {
+                "id": f"{scope}/assignments/data-role",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "principal",
+                    "principalType": "User",
+                    "scope": scope,
+                },
+                "observedAtScopes": [scope],
+            }
+        ]
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Excluded data action",
+                    "permissions": [
+                        {
+                            "actions": [
+                                "Microsoft.CognitiveServices/"
+                                "accounts/listKeys/action"
+                            ],
+                            "notActions": [
+                                "Microsoft.CognitiveServices/"
+                                "accounts/listKeys/action"
+                            ],
+                            "dataActions": [
+                                "Microsoft.Search/searchServices/"
+                                "indexes/documents/read"
+                            ],
+                            "notDataActions": [
+                                "Microsoft.Search/searchServices/"
+                                "indexes/documents/read"
+                            ],
+                        }
+                    ],
+                }
+            }
+        }
+        payload = evaluate_snapshot(snapshot).to_dict()
+        review = payload["access_reviews"][0]
+        self.assertEqual([], review["high_impact_permissions"])
+        self.assertEqual("REVIEW", review["status"])
+        snapshot["role_definitions"][role_id.lower()][
+            "properties"
+        ]["permissions"] = [{"actions": "malformed"}]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        review = payload["access_reviews"][0]
+        self.assertEqual("UNKNOWN", review["status"])
+        self.assertIn(
+            "Role definition unreadable",
+            review["high_impact_permissions"],
+        )
+        key_finding = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "AI key access"
+        )
+        self.assertEqual("UNKNOWN", key_finding["status"])
+        snapshot["role_assignments"][0]["properties"].pop(
+            "roleDefinitionId"
+        )
+        key_finding = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if item["control"] == "AI key access"
+        )
+        self.assertEqual("UNKNOWN", key_finding["status"])
+
+    def test_ca_unknown_group_exclusion_does_not_confirm_mfa(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        role_id = f"{scope}/roleDefinitions/owner"
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        snapshot["role_assignments"] = [
+            {
+                "id": f"{scope}/assignments/owner",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "user-one",
+                    "principalType": "User",
+                    "scope": scope,
+                },
+                "observedAtScopes": [scope],
+            }
+        ]
+        snapshot["graph"]["objects"] = {
+            "user-one": {"displayName": "User One"}
+        }
+        snapshot["graph"]["conditional_access"] = [
+            {
+                "id": "all-except-unknown-group",
+                "state": "enabled",
+                "conditions": {
+                    "users": {
+                        "includeUsers": ["All"],
+                        "excludeUsers": [],
+                        "excludeGroups": ["ca-only-group"],
+                    }
+                },
+                "grantControls": {
+                    "operator": "OR",
+                    "builtInControls": ["mfa"],
+                    "termsOfUse": ["terms"],
+                },
+            }
+        ]
+        finding = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if item["finding_id"].startswith("ca-mfa-")
+        )
+        self.assertEqual("UNKNOWN", finding["status"])
+        evidence = finding["evidence"][0]["data"]
+        self.assertEqual(
+            [],
+            evidence["matching_required_mfa_policy_ids"],
+        )
+        self.assertEqual(
+            ["all-except-unknown-group"],
+            evidence["unresolved_policy_ids"],
+        )
+
+    def test_cost_guidance_uses_same_status_safe_assessment_action(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        snapshot["cost"]["budgets"][subscription_id] = []
+        snapshot["coverage_gaps"].append(
+            {
+                "component": "Cost Budgets",
+                "scope": f"/subscriptions/{subscription_id}",
+                "reason": "Partial read",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        )
+        payload = evaluate_snapshot(snapshot).to_dict()
+        assessment = next(
+            item
+            for item in payload["budget_assessments"]
+            if item["kind"] == "budget-coverage"
+        )
+        finding = next(
+            item
+            for item in payload["findings"]
+            if item["evidence"][0]["data"].get("assessment_id")
+            == assessment["assessment_id"]
+        )
+        self.assertEqual(
+            assessment["action"],
+            finding["recommendation"],
+        )
+        self.assertEqual(
+            assessment["action"],
+            finding["guidance"]["next_steps"][0],
+        )
+        self.assertEqual(
+            assessment["verify"],
+            finding["guidance"]["next_steps"][1],
+        )
+        self.assertNotIn(
+            "grant",
+            finding["recommendation"].lower(),
+        )
+
+        snapshot["coverage_gaps"] = []
+        payload = evaluate_snapshot(snapshot).to_dict()
+        confirmed = next(
+            item
+            for item in payload["budget_assessments"]
+            if item["kind"] == "budget-coverage"
+        )
+        confirmed_finding = next(
+            item
+            for item in payload["findings"]
+            if item["evidence"][0]["data"].get("assessment_id")
+            == confirmed["assessment_id"]
+        )
+        self.assertEqual("FAIL", confirmed["status"])
+        self.assertEqual(
+            confirmed["action"],
+            confirmed_finding["recommendation"],
+        )
+
+        scope = f"/subscriptions/{subscription_id}"
+        snapshot["cost"]["scheduled_actions"][subscription_id] = [
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/valid"
+                ),
+                "name": "valid",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {
+                        "to": ["owner@example.invalid"]
+                    },
+                },
+            }
+        ]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        passing = next(
+            item
+            for item in payload["budget_assessments"]
+            if item.get("name") == "valid"
+        )
+        passing_finding = next(
+            item
+            for item in payload["findings"]
+            if item["evidence"][0]["data"].get("assessment_id")
+            == passing["assessment_id"]
+        )
+        self.assertEqual("PASS", passing["status"])
+        self.assertEqual(
+            passing["action"],
+            passing_finding["recommendation"],
+        )
+        self.assertIn(
+            "no configuration change",
+            passing_finding["recommendation"].lower(),
+        )
+
+    def test_live_empty_snapshot_without_gap_is_unknown_coverage_only(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        snapshot["subscriptions"] = []
+        snapshot["metadata"]["live_scan"] = True
+        snapshot["sources"] = []
+        snapshot["coverage_gaps"] = []
+        payload = evaluate_snapshot(snapshot).to_dict()
+        self.assertEqual(1, len(payload["findings"]))
+        self.assertEqual(
+            "coverage-unassessed",
+            payload["findings"][0]["finding_id"],
+        )
+        self.assertEqual("UNKNOWN", payload["findings"][0]["status"])
+        self.assertEqual("PARTIAL", payload["metadata"]["scan_state"])
+        for complete in (True, False):
+            snapshot["metadata"]["scan_state"] = "COMPLETE"
+            snapshot["sources"] = [
+                {
+                    "component": "Subscription Discovery",
+                    "scope": "/tenants/tenant",
+                    "method": "GET",
+                    "url": "https://management.azure.com/subscriptions",
+                    "collected_at": "2026-12-17T00:00:00Z",
+                    "complete": complete,
+                    "item_count": 0,
+                    "page_count": 1,
+                    "error": None if complete else "partial",
+                }
+            ]
+            payload = evaluate_snapshot(snapshot).to_dict()
+            self.assertEqual(
+                ["coverage-unassessed"],
+                [
+                    item["finding_id"]
+                    for item in payload["findings"]
+                ],
+            )
+            self.assertEqual(
+                "PARTIAL",
+                payload["metadata"]["scan_state"],
+            )
+            self.assertEqual(
+                1,
+                payload["findings"][0]["evidence"][0]["data"][
+                    "source_count"
+                ],
+            )
+
+    def test_landing_zone_deduplicates_finding_ids(self) -> None:
+        policy_finding = next(
+            item
+            for item in self.report.findings
+            if item.control == "AI policy guardrails"
+        )
+        rows = _build_landing_zone_alignment(
+            load_fixture(FIXTURE),
+            [policy_finding, policy_finding],
+        )
+        governance = next(
+            item for item in rows if item["area_id"] == "governance"
+        )
+        self.assertEqual(1, governance["finding_count"])
+        self.assertEqual(
+            [policy_finding.finding_id],
+            governance["finding_ids"],
+        )
+        self.assertEqual(
+            1,
+            sum(governance["status_counts"].values()),
+        )
+
+    def test_budget_assessment_id_uses_canonical_budget_scope(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        budget = {
+            "id": (
+                f"{scope}/providers/"
+                "Microsoft.Consumption/budgets/stable"
+            ),
+            "name": "stable",
+            "properties": {
+                "scope": scope,
+                "amount": 100,
+                "currentSpend": {"amount": 10, "unit": "USD"},
+                "timePeriod": {
+                    "startDate": "2026-01-01T00:00:00Z",
+                    "endDate": "2027-01-01T00:00:00Z",
+                },
+                "notifications": {},
+            },
+        }
+        snapshot["cost"]["budgets"][subscription_id] = [budget]
+        with_scope = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "budget_assessments"
+            ]
+            if item.get("name") == "stable"
+        )["assessment_id"]
+        snapshot["cost"]["budgets"][subscription_id][0][
+            "properties"
+        ].pop("scope")
+        without_scope = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "budget_assessments"
+            ]
+            if item.get("name") == "stable"
+        )["assessment_id"]
+        self.assertEqual(with_scope, without_scope)
+
+    def test_failed_pim_read_prevents_clean_privilege_summary(self) -> None:
+        snapshot = self._minimal_snapshot()
+        snapshot["coverage_gaps"] = [
+            {
+                "component": "PIM roleEligibilityScheduleInstances",
+                "scope": (
+                    f"/subscriptions/"
+                    f"{snapshot['subscriptions'][0]['subscriptionId']}"
+                ),
+                "reason": "Synthetic denial",
+                "error_code": "AuthorizationFailed",
+                "status": "UNKNOWN",
+            }
+        ]
+        summary = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if item["finding_id"] == "rbac-privileged-summary"
+        )
+        self.assertEqual("UNKNOWN", summary["status"])
+
+    def test_pim_policy_indicators_are_field_level_and_activation_only(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        scope = (
+            f"/subscriptions/"
+            f"{snapshot['subscriptions'][0]['subscriptionId']}"
+        )
+        role_id = f"{scope}/roleDefinitions/owner"
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        snapshot["pim"]["eligibility_instances"] = [
+            {
+                "id": f"{scope}/eligibility/owner",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "eligible-user",
+                    "scope": scope,
+                },
+            }
+        ]
+        snapshot["pim"]["policy_assignments"] = [
+            {
+                "id": f"{scope}/policy/owner",
+                "properties": {
+                    "scope": scope,
+                    "roleDefinitionId": role_id,
+                    "effectiveRules": [
+                        {
+                            "id": "Approval_EndUser_Assignment",
+                            "ruleType": "RoleManagementPolicyApprovalRule",
+                            "setting": {
+                                "isApprovalRequired": True
+                            },
+                        },
+                        {
+                            "id": "Enablement_EndUser_Assignment",
+                            "ruleType": "RoleManagementPolicyEnablementRule",
+                            "enabledRules": [
+                                "MultiFactorAuthentication",
+                                "Justification",
+                            ],
+                            "unsafe": "discard",
+                        },
+                        {
+                            "id": "Expiration_EndUser_Assignment",
+                            "ruleType": "RoleManagementPolicyExpirationRule",
+                            "maximumDuration": "PT8H",
+                        },
+                        {
+                            "id": (
+                                "Notification_Admin_"
+                                "EndUser_Assignment"
+                            ),
+                            "ruleType": "RoleManagementPolicyNotificationRule",
+                            "isApprovalRequired": True,
+                        },
+                    ],
+                },
+            }
+        ]
+        finding = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if "eligible-only" in item["finding_id"]
+        )
+        indicators = finding["evidence"][0]["data"][
+            "pim_policy_indicators"
+        ]
+        self.assertTrue(indicators["verified"])
+        self.assertEqual(
+            [
+                "approval_required",
+                "justification_required",
+                "maximum_duration",
+                "mfa_required",
+            ],
+            indicators["verified_fields"],
+        )
+        self.assertEqual(
+            {
+                "approval_required": True,
+                "mfa_required": True,
+                "justification_required": True,
+                "maximum_duration": "PT8H",
+            },
+            indicators["indicators"],
+        )
+        self.assertEqual([], indicators["unverified_fields"])
+        self.assertNotIn("effective_rules", indicators)
+
+    def test_pim_policy_missing_scope_and_invalid_enablement_are_unverified(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        scope = (
+            f"/subscriptions/"
+            f"{snapshot['subscriptions'][0]['subscriptionId']}"
+        )
+        role_id = f"{scope}/roleDefinitions/owner"
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        snapshot["pim"]["eligibility_instances"] = [
+            {
+                "id": f"{scope}/eligibility/owner",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "eligible-user",
+                    "scope": scope,
+                },
+            }
+        ]
+        snapshot["pim"]["policy_assignments"] = [
+            {
+                "id": f"{scope}/policy/missing-scope",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "effectiveRules": [
+                        {
+                            "id": "Enablement_EndUser_Assignment",
+                            "ruleType": "RoleManagementPolicyEnablementRule",
+                            "enabledRules": [
+                                "MultiFactorAuthentication"
+                            ],
+                        }
+                    ],
+                },
+            },
+            {
+                "id": f"{scope}/policy/invalid-enablement",
+                "properties": {
+                    "scope": scope,
+                    "roleDefinitionId": role_id,
+                    "effectiveRules": [
+                        {
+                            "id": "Enablement_EndUser_Assignment",
+                            "ruleType": "RoleManagementPolicyEnablementRule",
+                            "enabledRules": "MultiFactorAuthentication",
+                        },
+                        {
+                            "id": "Expiration_EndUser_Assignment",
+                            "ruleType": "RoleManagementPolicyExpirationRule",
+                            "maximumDuration": "eight hours",
+                        }
+                    ],
+                },
+            }
+        ]
+        finding = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "findings"
+            ]
+            if "eligible-only" in item["finding_id"]
+        )
+        indicators = finding["evidence"][0]["data"][
+            "pim_policy_indicators"
+        ]
+        self.assertFalse(indicators["verified"])
+        self.assertEqual([], indicators["verified_fields"])
+        self.assertIsNone(
+            indicators["indicators"]["mfa_required"]
+        )
+        self.assertIsNone(
+            indicators["indicators"]["maximum_duration"]
+        )
+
+    def test_pim_origin_link_and_conflicting_durations_are_explicit(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        role_id = f"{scope}/roleDefinitions/owner"
+        assignment_id = f"{scope}/roleAssignments/owner"
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        snapshot["role_assignments"] = [
+            {
+                "id": assignment_id,
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "owner-user",
+                    "principalType": "User",
+                    "scope": scope,
+                },
+                "observedAtScopes": [scope],
+            }
+        ]
+        snapshot["pim"]["assignment_instances"] = [
+            {
+                "id": f"{scope}/schedule/correct",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "owner-user",
+                    "scope": scope,
+                    "originRoleAssignmentId": assignment_id,
+                    "endDateTime": "2026-12-20T00:00:00Z",
+                },
+            },
+            {
+                "id": f"{scope}/schedule/other",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "owner-user",
+                    "scope": scope,
+                    "originRoleAssignmentId": (
+                        f"{scope}/roleAssignments/other"
+                    ),
+                    "endDateTime": "2027-01-01T00:00:00Z",
+                },
+            },
+        ]
+        assignment = evaluate_snapshot(snapshot).to_dict()[
+            "access_reviews"
+        ][0]["assignments"][0]
+        self.assertEqual("active-time-bound", assignment["pim_state"])
+        snapshot["pim"]["assignment_instances"].append(
+            {
+                "id": f"{scope}/schedule/conflict",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "owner-user",
+                    "scope": scope,
+                    "originRoleAssignmentId": assignment_id,
+                    "endDateTime": "2026-12-25T00:00:00Z",
+                },
+            }
+        )
+        assignment = evaluate_snapshot(snapshot).to_dict()[
+            "access_reviews"
+        ][0]["assignments"][0]
+        self.assertEqual(
+            "active-duration-unknown",
+            assignment["pim_state"],
+        )
+        self.assertEqual(
+            "CONFLICTING",
+            assignment["pim_duration_state"],
+        )
+
+    def test_future_and_revoked_eligible_only_instances_are_ignored(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        scope = (
+            f"/subscriptions/"
+            f"{snapshot['subscriptions'][0]['subscriptionId']}"
+        )
+        role_id = f"{scope}/roleDefinitions/owner"
+        snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        snapshot["pim"]["eligibility_instances"] = [
+            {
+                "id": f"{scope}/eligibility/future",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "future-user",
+                    "scope": scope,
+                    "startDateTime": "2027-01-01T00:00:00Z",
+                },
+            },
+            {
+                "id": f"{scope}/eligibility/revoked",
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": "revoked-user",
+                    "scope": scope,
+                    "status": "Revoked",
+                },
+            },
+        ]
+        findings = evaluate_snapshot(snapshot).to_dict()["findings"]
+        self.assertEqual(
+            [],
+            [
+                item
+                for item in findings
+                if "eligible-only" in item["finding_id"]
+            ],
+        )
+
+    def test_resource_group_budget_alert_is_clearly_unrelated(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        snapshot["cost"]["budgets"][subscription_id] = [
+            {
+                "id": (
+                    f"{scope}/providers/"
+                    "Microsoft.Consumption/budgets/alpha"
+                ),
+                "name": "alpha",
+                "properties": {
+                    "scope": scope,
+                    "amount": 100,
+                    "currentSpend": {"amount": 10, "unit": "USD"},
+                    "timePeriod": {
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notifications": {
+                        "actual": {
+                            "enabled": True,
+                            "thresholdType": "Actual",
+                            "contactEmails": ["owner@example.invalid"],
+                        },
+                        "forecast": {
+                            "enabled": True,
+                            "thresholdType": "Forecasted",
+                            "contactEmails": ["owner@example.invalid"],
+                        },
+                    },
+                },
+            }
+        ]
+        snapshot["cost"]["alerts"][subscription_id] = [
+            {
+                "id": (
+                    f"{scope}/resourceGroups/rg/providers/"
+                    "Microsoft.CostManagement/alerts/alpha"
+                ),
+                "properties": {
+                    "costEntityId": "alpha",
+                    "definition": {"type": "Budget"},
+                },
+            }
+        ]
+        assessment = next(
+            item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "budget_assessments"
+            ]
+            if item.get("name") == "alpha"
+        )
+        self.assertEqual(
+            "none-observed",
+            assessment["fired_evidence_state"],
+        )
+        self.assertEqual([], assessment["ambiguous_alerts"])
+
+    def test_invalid_insightalert_scope_and_blank_recipient_do_not_pass(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        scope = f"/subscriptions/{subscription_id}"
+        snapshot["cost"]["scheduled_actions"][subscription_id] = [
+            {
+                "id": (
+                    f"{scope}/resourceGroups/rg/providers/"
+                    "Microsoft.CostManagement/scheduledActions/foreign"
+                ),
+                "name": "foreign",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {"to": ["owner@example.invalid"]},
+                },
+            },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/blank-recipient"
+                ),
+                "name": "blank-recipient",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {"to": ["  "]},
+                },
+            },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/malformed-recipient"
+                ),
+                "name": "malformed-recipient",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {"to": [None]},
+                },
+            },
+        ]
+        assessments = {
+            item["name"]: item
+            for item in evaluate_snapshot(snapshot).to_dict()[
+                "budget_assessments"
+            ]
+            if item["kind"] == "cost-anomaly"
+        }
+        self.assertEqual("UNKNOWN", assessments["foreign"]["status"])
+        self.assertEqual(
+            "FAIL",
+            assessments["blank-recipient"]["status"],
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            assessments["malformed-recipient"]["status"],
+        )
 
 
 if __name__ == "__main__":

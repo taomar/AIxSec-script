@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "scanner_version": "0.4.1",
+    "scanner_version": "0.4.2",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "cloud": "AzureCloud",
@@ -1085,7 +1085,9 @@
           "properties": {
             "status": "Enabled",
             "schedule": {
-              "frequency": "Daily"
+              "frequency": "Daily",
+              "startDate": "2026-01-01T00:00:00Z",
+              "endDate": "2027-01-01T00:00:00Z"
             },
             "notification": {
               "to": [
@@ -1107,7 +1109,7 @@
             "alertType": "Budget",
             "status": "Active",
             "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
-            "costEntityId": "/subscriptions/11111111-1111-1111-1111-111111111111",
+            "costEntityId": "ai-monthly",
             "creationTime": "2026-12-15T12:00:00Z",
             "definition": {
               "type": "Budget",
@@ -2222,8 +2224,10 @@
           "ResourceKind": "Scheduled",
           "ResourceName": "healthy-role-rule",
           "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/healthy-role-rule",
-          "Operation": "Scheduled query execution",
+          "Operation": "Scheduled analytics rule run",
           "EventCount": 288,
+          "SuccessCount": 288,
+          "InformationalCount": 0,
           "FailureCount": 0,
           "LastEvent": "2026-12-16T18:40:00Z",
           "LastFailure": null
@@ -2233,8 +2237,10 @@
           "ResourceKind": "NRT",
           "ResourceName": "nrt-failed-rule",
           "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/nrt-failed-rule",
-          "Operation": "NRT query execution",
+          "Operation": "NRT analytics rule run",
           "EventCount": 20,
+          "SuccessCount": 18,
+          "InformationalCount": 0,
           "FailureCount": 2,
           "LastEvent": "2026-12-16T18:40:00Z",
           "LastFailure": "2026-12-16T18:30:00Z"
@@ -2244,8 +2250,10 @@
           "ResourceKind": "AzureActivity",
           "ResourceName": "azure-activity",
           "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/dataConnectors/azure-activity",
-          "Operation": "Data fetch",
+          "Operation": "Data fetch status change",
           "EventCount": 24,
+          "SuccessCount": 24,
+          "InformationalCount": 0,
           "FailureCount": 0,
           "LastEvent": "2026-12-16T18:30:00Z",
           "LastFailure": null

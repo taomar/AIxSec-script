@@ -50,8 +50,18 @@ class _SequenceClient(AzureHttpClient):
             sleep=lambda _: None,
         )
         self.payloads = iter(payloads)
+        self.request_headers = []
 
-    def request_json(self, method, url, tenant_id, *, body=None):
+    def request_json(
+        self,
+        method,
+        url,
+        tenant_id,
+        *,
+        body=None,
+        headers=None,
+    ):
+        self.request_headers.append(dict(headers or {}))
         value = next(self.payloads)
         if isinstance(value, BaseException):
             raise value
@@ -59,6 +69,68 @@ class _SequenceClient(AzureHttpClient):
 
 
 class TransportTests(unittest.TestCase):
+    def test_paginated_explicit_empty_collection_is_complete(self) -> None:
+        client = _SequenceClient([{"value": []}])
+        result = client.get_paginated(
+            "https://management.azure.com/items?api-version=1",
+            "tenant",
+        )
+        self.assertTrue(result.complete)
+        self.assertEqual([], result.items)
+
+    def test_paginated_missing_collection_key_is_invalid(self) -> None:
+        client = _SequenceClient([{}])
+        with self.assertRaises(AzureRequestError) as raised:
+            client.get_paginated(
+                "https://management.azure.com/items?api-version=1",
+                "tenant",
+            )
+        self.assertEqual(
+            "INVALID_RESPONSE_SHAPE",
+            raised.exception.code,
+        )
+
+    def test_paginated_reapplies_custom_headers_to_every_page(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "value": [{"id": "one"}],
+                    "@odata.nextLink": (
+                        "https://graph.microsoft.com/v1.0/next"
+                    ),
+                },
+                {"value": [{"id": "two"}]},
+            ]
+        )
+        result = client.get_paginated(
+            "https://graph.microsoft.com/v1.0/groups/group/members",
+            "tenant",
+            headers={"ConsistencyLevel": "eventual"},
+        )
+        self.assertTrue(result.complete)
+        self.assertEqual(
+            [
+                {"ConsistencyLevel": "eventual"},
+                {"ConsistencyLevel": "eventual"},
+            ],
+            client.request_headers,
+        )
+
+    def test_paginated_mixed_items_preserve_valid_rows(self) -> None:
+        client = _SequenceClient(
+            [{"value": [{"id": "valid"}, "malformed"]}]
+        )
+        result = client.get_paginated(
+            "https://management.azure.com/items?api-version=1",
+            "tenant",
+        )
+        self.assertFalse(result.complete)
+        self.assertEqual([{"id": "valid"}], result.items)
+        self.assertEqual(
+            "INVALID_RESPONSE_SHAPE",
+            result.error_code,
+        )
+
     def test_request_retry_honors_retry_after(self) -> None:
         calls = 0
         sleeps = []
@@ -425,6 +497,88 @@ class TransportTests(unittest.TestCase):
         self.assertTrue(result.complete)
         self.assertEqual(["one", "two"], [item["id"] for item in result.items])
         self.assertEqual(2, result.pages)
+
+    def test_resource_graph_missing_data_key_is_invalid(self) -> None:
+        client = _SequenceClient([{"resultTruncated": False}])
+        with self.assertRaises(AzureRequestError) as raised:
+            client.query_resource_graph(
+                "tenant",
+                ["subscription"],
+                "Resources | order by id asc",
+            )
+        self.assertEqual(
+            "INVALID_RESPONSE_SHAPE",
+            raised.exception.code,
+        )
+
+    def test_resource_graph_malformed_later_page_preserves_rows(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "data": [{"id": "one"}],
+                    "$skipToken": "token-1",
+                    "resultTruncated": True,
+                },
+                {
+                    "data": {"id": "malformed"},
+                    "resultTruncated": False,
+                },
+            ]
+        )
+        result = client.query_resource_graph(
+            "tenant",
+            ["subscription"],
+            "Resources | order by id asc",
+        )
+        self.assertFalse(result.complete)
+        self.assertEqual([{"id": "one"}], result.items)
+        self.assertEqual(
+            "INVALID_RESPONSE_SHAPE",
+            result.error_code,
+        )
+
+    def test_resource_graph_mixed_items_preserve_valid_rows(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "data": [{"id": "valid"}, "malformed"],
+                    "resultTruncated": False,
+                }
+            ]
+        )
+        result = client.query_resource_graph(
+            "tenant",
+            ["subscription"],
+            "Resources | order by id asc",
+        )
+        self.assertFalse(result.complete)
+        self.assertEqual([{"id": "valid"}], result.items)
+        self.assertEqual(
+            "INVALID_RESPONSE_SHAPE",
+            result.error_code,
+        )
+
+    def test_resource_graph_non_string_skip_token_is_partial(self) -> None:
+        client = _SequenceClient(
+            [
+                {
+                    "data": [{"id": "valid"}],
+                    "$skipToken": {"not": "a string"},
+                    "resultTruncated": True,
+                }
+            ]
+        )
+        result = client.query_resource_graph(
+            "tenant",
+            ["subscription"],
+            "Resources | order by id asc",
+        )
+        self.assertFalse(result.complete)
+        self.assertEqual([{"id": "valid"}], result.items)
+        self.assertEqual(
+            "INVALID_RESPONSE_SHAPE",
+            result.error_code,
+        )
 
     def test_truncated_resource_graph_without_token_is_partial(self) -> None:
         client = _SequenceClient(

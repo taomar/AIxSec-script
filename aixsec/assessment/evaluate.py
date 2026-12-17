@@ -4,7 +4,6 @@ import hashlib
 import json
 import math
 import re
-from fnmatch import fnmatchcase
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -13,6 +12,14 @@ from ..collection.azure import (
     AI_GATEWAY_TYPES,
     AI_PRIMARY_TYPES,
     MONITORED_SECURITY_TABLES,
+)
+from ..network import resource_network_posture
+from ..permissions import (
+    allowed_role_actions,
+    permission_allows,
+    pim_activation_rule_kind,
+    role_definition_decision,
+    role_permission_impacts,
 )
 from .access import build_access_events
 from .guidance import least_privilege_read
@@ -176,27 +183,41 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
     metadata.setdefault("generated_at", utc_now())
     metadata.setdefault("scan_state", "PARTIAL" if snapshot.get("coverage_gaps") else "COMPLETE")
     inventory = _build_inventory(snapshot)
-    budget_assessments = _build_budget_assessments(snapshot)
-    access_reviews = _build_access_reviews(snapshot)
     access_events = build_access_events(snapshot)
-    policy_decisions = build_policy_decisions(snapshot)
+    coverage_only = _coverage_only_scan(snapshot)
+    if coverage_only:
+        metadata["scan_state"] = "PARTIAL"
+    budget_assessments = (
+        [] if coverage_only else _build_budget_assessments(snapshot)
+    )
+    access_reviews = (
+        [] if coverage_only else _build_access_reviews(snapshot)
+    )
+    policy_decisions = (
+        [] if coverage_only else build_policy_decisions(snapshot)
+    )
 
     findings: list[Finding] = []
     findings.extend(_evaluate_scan_coverage(snapshot))
-    findings.extend(_evaluate_rbac_and_pim(snapshot))
-    findings.extend(_evaluate_identity(snapshot))
-    findings.extend(_evaluate_policy_decisions(snapshot, policy_decisions))
-    findings.extend(_evaluate_cost(snapshot, budget_assessments))
-    findings.extend(_evaluate_network_auth_and_models(snapshot))
-    findings.extend(_evaluate_apim_gateways(snapshot))
-    findings.extend(_evaluate_monitoring(snapshot))
-    findings.extend(_evaluate_entra_logging(snapshot))
-    findings.extend(_evaluate_foundry_application_observability(snapshot))
-    findings.extend(_evaluate_sentinel(snapshot))
-    findings.extend(_evaluate_defender(snapshot))
-    findings.extend(_evaluate_key_and_vault_posture(snapshot))
-    findings.extend(_evaluate_correlated_risks(snapshot))
-    findings.extend(_manual_security_checklists(snapshot))
+    if not coverage_only:
+        findings.extend(_evaluate_rbac_and_pim(snapshot))
+        findings.extend(_evaluate_identity(snapshot))
+        findings.extend(
+            _evaluate_policy_decisions(snapshot, policy_decisions)
+        )
+        findings.extend(_evaluate_cost(snapshot, budget_assessments))
+        findings.extend(_evaluate_network_auth_and_models(snapshot))
+        findings.extend(_evaluate_apim_gateways(snapshot))
+        findings.extend(_evaluate_monitoring(snapshot))
+        findings.extend(_evaluate_entra_logging(snapshot))
+        findings.extend(
+            _evaluate_foundry_application_observability(snapshot)
+        )
+        findings.extend(_evaluate_sentinel(snapshot))
+        findings.extend(_evaluate_defender(snapshot))
+        findings.extend(_evaluate_key_and_vault_posture(snapshot))
+        findings.extend(_evaluate_correlated_risks(snapshot))
+        findings.extend(_manual_security_checklists(snapshot))
     _attach_finding_guidance(findings)
     findings.sort(key=_finding_sort_key)
     _attach_inventory_findings(inventory, findings)
@@ -219,6 +240,21 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
         landing_zone_alignment=landing_zone_alignment,
         coverage_matrix=coverage_matrix,
         references=REFERENCES,
+    )
+
+
+def _coverage_only_scan(snapshot: dict[str, Any]) -> bool:
+    scope = snapshot.get("metadata", {}).get("scope", {}) or {}
+    if scope.get("coverage_only") is True:
+        return True
+    if snapshot.get("subscriptions"):
+        return False
+    if snapshot.get("metadata", {}).get("live_scan") is True:
+        return True
+    return any(
+        str(gap.get("error_code", "")).upper()
+        == "NO_ASSESSABLE_SUBSCRIPTIONS"
+        for gap in snapshot.get("coverage_gaps", []) or []
     )
 
 
@@ -543,6 +579,8 @@ def _attach_finding_guidance(findings: list[Finding]) -> None:
             finding.guidance = _registration_unknown_guidance(
                 finding
             )
+        elif finding.control == "Cost Management":
+            finding.guidance = _cost_finding_guidance(finding)
         else:
             profile = profiles.get(
                 finding.control,
@@ -563,6 +601,59 @@ def _attach_finding_guidance(findings: list[Finding]) -> None:
                 profile,
             )
         finding.recommendation = finding.guidance["next_steps"][0]
+
+
+def _cost_finding_guidance(
+    finding: Finding,
+) -> dict[str, Any]:
+    assessment = (
+        finding.evidence[0].data
+        if finding.evidence
+        else {}
+    )
+    action = str(
+        assessment.get("action")
+        or finding.recommendation
+    )
+    verify = str(
+        assessment.get("verify")
+        or "Rerun the same assessment and compare the exact scope."
+    )
+    return {
+        "disposition": {
+            ControlStatus.PASS: "No immediate change",
+            ControlStatus.FAIL: "Action required",
+            ControlStatus.UNKNOWN: "Evidence required",
+            ControlStatus.REVIEW: "Owner review",
+            ControlStatus.NOT_APPLICABLE: "Document not applicable",
+        }[finding.status],
+        "what_was_observed": finding.evidence[0].summary,
+        "why_it_matters": (
+            "Budget and anomaly configuration provides visibility; "
+            "it is not a spending cap or proof of notification delivery."
+        ),
+        "affected_scope": finding.scope,
+        "responsible_role": "FinOps or subscription cost owner",
+        "where_to_go": "Budgets and anomaly alerts",
+        "next_steps": [action, verify],
+        "expected_outcome": str(
+            assessment.get("expected_state")
+            or "The exact scoped cost evidence is current and owned."
+        ),
+        "if_unmet": (
+            "Keep the item open and assign it to the scoped FinOps owner."
+        ),
+        "manual_checklist": False,
+        "detected_incident": False,
+        "severity_note": (
+            f"{finding.severity.value} describes potential impact, not "
+            "proof of notification delivery or abnormal spend."
+        ),
+        "status_explanation": (
+            "The action and verification are derived from the same "
+            "status-aware assessment shown in the cost evidence."
+        ),
+    }
 
 
 def _registration_unknown_guidance(
@@ -1395,6 +1486,42 @@ def _attach_inventory_findings(
 
 def _evaluate_scan_coverage(snapshot: dict[str, Any]) -> list[Finding]:
     gaps = snapshot.get("coverage_gaps", []) or []
+    if _coverage_only_scan(snapshot) and not gaps:
+        return [
+            Finding(
+                finding_id="coverage-unassessed",
+                control="Coverage",
+                title="No assessable scope or completed source read was available",
+                status=ControlStatus.UNKNOWN,
+                severity=Severity.HIGH,
+                scope=f"/tenants/{snapshot.get('metadata', {}).get('tenant_id', 'unknown')}",
+                recommendation=(
+                    "Confirm the intended tenant and subscription scope, "
+                    "then rerun without treating default empty collections "
+                    "as evidence of absence."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "The live snapshot contained no assessed subscription; retained discovery source records cannot support resource or identity absence conclusions.",
+                        "AIxSec collector state",
+                        {
+                            "source_count": len(
+                                snapshot.get("sources", []) or []
+                            ),
+                            "completed_source_count": sum(
+                                source.get("complete") is True
+                                for source in snapshot.get(
+                                    "sources", []
+                                )
+                                or []
+                            ),
+                        },
+                    )
+                ],
+                tags=["coverage", "unassessed"],
+            )
+        ]
     if not gaps:
         return [
             Finding(
@@ -1456,31 +1583,82 @@ def _evaluate_rbac_and_pim(snapshot: dict[str, Any]) -> list[Finding]:
     definitions = snapshot.get("role_definitions", {}) or {}
     pim = snapshot.get("pim", {}) or {}
     privileged_count = 0
+    unresolved_role_count = 0
+    active_keys: set[tuple[str, str, str]] = set()
 
     for assignment in assignments:
         properties = assignment.get("properties", {}) or {}
         role_id = str(properties.get("roleDefinitionId", "")).lower()
         definition = definitions.get(role_id, {})
         role = _classify_role(definition)
-        if not role["privileged"] and not role["ai_data_role"]:
+        principal_id = str(properties.get("principalId", "unknown"))
+        scope = str(properties.get("scope", "unknown"))
+        active_keys.add(
+            (principal_id.lower(), role_id.lower(), scope.lower())
+        )
+        if (
+            role["privileged"] is False
+            and not role["ai_data_role"]
+        ):
             continue
 
-        principal_id = str(properties.get("principalId", "unknown"))
         principal_type = str(properties.get("principalType", "unknown"))
-        scope = str(properties.get("scope", "unknown"))
         observed_scopes = assignment.get("observedAtScopes", []) or []
         inherited = sorted({item for item in observed_scopes if item.lower() != scope.lower()})
         role_name = role["name"] or role_id.rsplit("/", 1)[-1]
 
-        if role["privileged"]:
+        if role["privileged"] is None:
+            unresolved_role_count += 1
+            findings.append(
+                Finding(
+                    finding_id=_id(
+                        "rbac-role-unreadable",
+                        assignment.get("id"),
+                        role_id,
+                    ),
+                    control="RBAC and PIM",
+                    title=(
+                        "Role privilege classification is unavailable "
+                        f"for {principal_id}"
+                    ),
+                    status=ControlStatus.UNKNOWN,
+                    severity=Severity.HIGH,
+                    scope=scope,
+                    subscription_id=_subscription_id(scope),
+                    resource_id=assignment.get("id"),
+                    recommendation=(
+                        "Resolve the exact role-definition read before "
+                        "concluding that this active assignment is or is "
+                        "not privileged."
+                    ),
+                    evidence=[
+                        _obs(
+                            snapshot,
+                            "An active role assignment was retained, but its role definition was unreadable.",
+                            "Microsoft.Authorization role assignment and definition collection",
+                            {
+                                "assignment_id": assignment.get("id"),
+                                "principal_id": principal_id,
+                                "role_definition_id": role_id,
+                                "assignment_scope": scope,
+                            },
+                        )
+                    ],
+                    references=[REFERENCES[1]["url"]],
+                    tags=["rbac", "coverage", "role-definition"],
+                )
+            )
+        elif role["privileged"]:
             privileged_count += 1
-            pim_state, pim_evidence = _pim_state(
+            pim_assessment, pim_evidence = _pim_assessment(
                 principal_id,
                 role_id,
                 scope,
                 pim,
                 snapshot,
+                assignment_id=str(assignment.get("id") or ""),
             )
+            pim_state = str(pim_assessment["state"])
             if pim_state in {"standing-active", "permanent-active"}:
                 status = ControlStatus.FAIL
                 severity = (
@@ -1488,10 +1666,14 @@ def _evaluate_rbac_and_pim(snapshot: dict[str, Any]) -> list[Finding]:
                     if role_name.lower() in {"owner", "user access administrator"}
                     else Severity.HIGH
                 )
-            elif pim_state in {"eligible", "active-time-bound"}:
+            elif pim_state == "active-time-bound":
                 status = ControlStatus.REVIEW
                 severity = Severity.MEDIUM
             else:
+                status = ControlStatus.UNKNOWN
+                severity = Severity.HIGH
+            condition_unresolved = bool(properties.get("condition"))
+            if condition_unresolved:
                 status = ControlStatus.UNKNOWN
                 severity = Severity.HIGH
 
@@ -1507,6 +1689,11 @@ def _evaluate_rbac_and_pim(snapshot: dict[str, Any]) -> list[Finding]:
                         "role_definition_id": role_id,
                         "assignment_scope": scope,
                         "observed_at_scopes": observed_scopes,
+                        "condition": properties.get("condition"),
+                        "condition_version": properties.get(
+                            "conditionVersion"
+                        ),
+                        "condition_evaluated": False,
                     },
                 ),
                 _inf(
@@ -1516,6 +1703,22 @@ def _evaluate_rbac_and_pim(snapshot: dict[str, Any]) -> list[Finding]:
                     {
                         "role_name": role_name,
                         "pim_state": pim_state,
+                        "pim_eligibility_observed": (
+                            pim_assessment[
+                                "eligibility_observed"
+                            ]
+                        ),
+                        "pim_active_schedule_observed": (
+                            pim_assessment[
+                                "active_schedule_observed"
+                            ]
+                        ),
+                        "pim_duration_state": pim_assessment[
+                            "duration_state"
+                        ],
+                        "pim_policy_indicators": pim_assessment[
+                            "policy_indicators"
+                        ],
                         "inherited_into": inherited,
                     },
                 ),
@@ -1584,10 +1787,95 @@ def _evaluate_rbac_and_pim(snapshot: dict[str, Any]) -> list[Finding]:
                 )
             )
 
+    seen_eligibility: set[str] = set()
+    for eligibility in pim.get("eligibility_instances", []) or []:
+        if not _pim_instance_is_current(
+            eligibility,
+            snapshot,
+        ):
+            continue
+        properties = eligibility.get("properties", {}) or {}
+        principal_id = str(properties.get("principalId") or "unknown")
+        role_id = str(properties.get("roleDefinitionId") or "").lower()
+        scope = str(properties.get("scope") or "unknown")
+        key = (principal_id.lower(), role_id, scope.lower())
+        if key in active_keys:
+            continue
+        eligibility_key = (
+            str(eligibility.get("id") or "").lower()
+            or "|".join(key)
+        )
+        if eligibility_key in seen_eligibility:
+            continue
+        seen_eligibility.add(eligibility_key)
+        role = _classify_role(definitions.get(role_id, {}))
+        if role["privileged"] is False:
+            continue
+        privileged_count += 1
+        role_name = role["name"] or role_id.rsplit("/", 1)[-1]
+        policy_indicators = _pim_policy_indicators(
+            pim,
+            role_id,
+            scope,
+        )
+        status = (
+            ControlStatus.REVIEW
+            if role["privileged"] is True
+            else ControlStatus.UNKNOWN
+        )
+        findings.append(
+            Finding(
+                finding_id=_id(
+                    "pim-eligible-only",
+                    eligibility.get("id"),
+                    principal_id,
+                    role_id,
+                    scope,
+                ),
+                control="RBAC and PIM",
+                title=f"{role_name}: eligible-only PIM access",
+                status=status,
+                severity=Severity.MEDIUM if status == ControlStatus.REVIEW else Severity.HIGH,
+                scope=scope,
+                subscription_id=_subscription_id(scope),
+                resource_id=eligibility.get("id"),
+                recommendation=(
+                    "Review activation approval, MFA, justification, "
+                    "maximum duration, and business ownership. Eligibility "
+                    "is not an active assignment."
+                ),
+                evidence=[
+                    _obs(
+                        snapshot,
+                        "A PIM eligibility schedule instance was observed without a matching active role assignment.",
+                        "Microsoft.Authorization/roleEligibilityScheduleInstances",
+                        {
+                            "eligibility_instance_id": eligibility.get(
+                                "id"
+                            ),
+                            "principal_id": principal_id,
+                            "role_definition_id": role_id,
+                            "scope": scope,
+                            "active_assignment_observed": False,
+                            "pim_policy_indicators": (
+                                policy_indicators
+                            ),
+                        },
+                    )
+                ],
+                references=[REFERENCES[2]["url"]],
+                tags=["rbac", "pim", "eligible-only"],
+            )
+        )
+
     if privileged_count == 0:
         status = (
             ControlStatus.UNKNOWN
-            if _has_gap(snapshot, "RBAC")
+            if (
+                _has_gap(snapshot, "RBAC")
+                or _has_gap(snapshot, "PIM")
+                or unresolved_role_count
+            )
             else ControlStatus.PASS
         )
         findings.append(
@@ -1683,15 +1971,17 @@ def _build_access_reviews(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         observed_scopes = sorted(
             {str(item) for item in assignment.get("observedAtScopes", []) or []}
         )
-        pim_state, _ = _pim_state(
+        pim_assessment, _ = _pim_assessment(
             principal_id,
             role_definition_id,
             scope,
             pim,
             snapshot,
+            assignment_id=assignment_id,
         )
+        pim_state = str(pim_assessment["state"])
         impacts = _role_permission_impacts(definition)
-        if role["privileged"]:
+        if role["privileged"] is True:
             impacts.append("Broad privileged management access")
         if role["ai_data_role"]:
             impacts.append("Azure AI/Search/ML data-plane access")
@@ -1752,8 +2042,30 @@ def _build_access_reviews(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     item.lower() != scope.lower() for item in observed_scopes
                 ),
                 "pim_state": pim_state,
+                "active_assignment_observed": True,
+                "pim_eligibility_observed": pim_assessment[
+                    "eligibility_observed"
+                ],
+                "pim_active_schedule_observed": pim_assessment[
+                    "active_schedule_observed"
+                ],
+                "pim_duration_state": pim_assessment[
+                    "duration_state"
+                ],
+                "pim_evidence_complete": pim_assessment[
+                    "evidence_complete"
+                ],
+                "pim_policy_indicators": pim_assessment[
+                    "policy_indicators"
+                ],
+                "role_definition_state": (
+                    "READABLE"
+                    if role["definition_readable"]
+                    else "UNREADABLE"
+                ),
                 "condition": properties.get("condition"),
                 "condition_version": properties.get("conditionVersion"),
+                "condition_evaluated": False,
                 "high_impact_permissions": impacts,
                 "permission_potential_not_use": True,
             }
@@ -1776,11 +2088,16 @@ def _build_access_reviews(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             )
         permanent_high_impact = any(
             assignment["pim_state"] in {"standing-active", "permanent-active"}
+            and assignment["role_definition_state"] == "READABLE"
+            and not assignment["condition"]
             and assignment["high_impact_permissions"]
             for assignment in assignments
         )
         unknown = any(
-            assignment["pim_state"] == "unknown" for assignment in assignments
+            assignment["pim_state"] == "active-duration-unknown"
+            or assignment["role_definition_state"] == "UNREADABLE"
+            or bool(assignment["condition"])
+            for assignment in assignments
         )
         if permanent_high_impact:
             status = ControlStatus.FAIL
@@ -1812,11 +2129,11 @@ def _build_access_reviews(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             _is_broad_scope(assignment["scope"]) for assignment in assignments
         )
         entry["eligible_assignment_count"] = sum(
-            assignment["pim_state"] == "eligible" for assignment in assignments
+            assignment["pim_eligibility_observed"]
+            for assignment in assignments
         )
         entry["active_assignment_count"] = sum(
-            assignment["pim_state"]
-            in {"standing-active", "permanent-active", "active-time-bound"}
+            assignment["active_assignment_observed"]
             for assignment in assignments
         )
         entry["narrowing_suggestion"] = (
@@ -2024,17 +2341,56 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
         if policies is None:
             status = ControlStatus.UNKNOWN
             matched: list[dict[str, Any]] = []
+            targeting_results: list[dict[str, Any]] = []
+            required_mfa_ids: list[Any] = []
+            optional_mfa_ids: list[Any] = []
+            unresolved_policy_ids: list[Any] = []
         else:
-            matched = [
-                item
+            targeting_results = [
+                {
+                    "policy": item,
+                    "targeting": _policy_targeting(
+                        item,
+                        principal_id,
+                        snapshot,
+                    ),
+                    "mfa": _policy_mfa_requirement(item),
+                }
                 for item in policies
-                if _policy_targets_user(item, principal_id)
+            ]
+            matched = [
+                item["policy"]
+                for item in targeting_results
+                if item["targeting"]["matched"]
+            ]
+            required_mfa_ids = [
+                item["policy"].get("id")
+                for item in targeting_results
+                if item["targeting"]["matched"]
+                and not item["targeting"]["unresolved"]
+                and item["mfa"]["state"] == "REQUIRED"
+            ]
+            optional_mfa_ids = [
+                item["policy"].get("id")
+                for item in targeting_results
+                if item["targeting"]["matched"]
+                and not item["targeting"]["unresolved"]
+                and item["mfa"]["state"] == "OPTIONAL"
+            ]
+            unresolved_policy_ids = [
+                item["policy"].get("id")
+                for item in targeting_results
+                if item["targeting"]["unresolved"]
+                or (
+                    item["targeting"]["matched"]
+                    and item["mfa"]["state"] == "UNKNOWN"
+                )
             ]
             status = (
                 ControlStatus.REVIEW
-                if any(_policy_requires_mfa(item) for item in matched)
+                if required_mfa_ids
                 else ControlStatus.UNKNOWN
-                if policies_partial
+                if policies_partial or unresolved_policy_ids
                 else ControlStatus.FAIL
             )
         evidence = [
@@ -2049,8 +2405,21 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
                 {
                     "principal_id": principal_id,
                     "matching_enabled_policy_ids": [item.get("id") for item in matched],
-                    "matching_mfa_policy_ids": [
-                        item.get("id") for item in matched if _policy_requires_mfa(item)
+                    "matching_mfa_policy_ids": required_mfa_ids,
+                    "matching_required_mfa_policy_ids": (
+                        required_mfa_ids
+                    ),
+                    "matching_optional_mfa_policy_ids": (
+                        optional_mfa_ids
+                    ),
+                    "unresolved_policy_ids": unresolved_policy_ids,
+                    "policy_targeting": [
+                        {
+                            "policy_id": item["policy"].get("id"),
+                            **item["targeting"],
+                            "mfa_requirement": item["mfa"],
+                        }
+                        for item in targeting_results
                     ],
                 },
             )
@@ -2208,6 +2577,43 @@ def _evaluate_identity(snapshot: dict[str, Any]) -> list[Finding]:
     return findings
 
 
+def _assessment_id(
+    kind: str,
+    scope: str,
+    *,
+    entity_id: str | None = None,
+    condition: str | None = None,
+    entity: dict[str, Any] | None = None,
+) -> str:
+    canonical_scope = (
+        _normalized_resource_id(scope)
+        or scope.strip().rstrip("/").lower()
+        or "unknown-scope"
+    )
+    canonical_entity = (
+        _normalized_resource_id(entity_id)
+        if entity_id
+        else None
+    )
+    if not canonical_entity:
+        canonical_entity = condition
+    if not canonical_entity:
+        canonical_entity = hashlib.sha256(
+            json.dumps(
+                entity or {},
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+    return _id(
+        "assessment",
+        kind,
+        canonical_scope,
+        canonical_entity,
+    )
+
+
 def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     cost = snapshot.get("cost", {}) or {}
@@ -2237,6 +2643,11 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         if budgets is None:
             result.append(
                 {
+                    "assessment_id": _assessment_id(
+                        "budget-coverage",
+                        scope,
+                        condition="unreadable",
+                    ),
                     "kind": "budget-coverage",
                     "subscription_id": subscription_id,
                     "scope": scope,
@@ -2245,23 +2656,33 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     "severity": Severity.HIGH.value,
                     "reasons": ["Budget API was unreadable."],
                     "expected_state": "Readable budget configuration for the selected scope.",
-                    "action": "Grant only Cost Management budget read access and rerun.",
-                    "verify": "The budget list returns successfully and appears in the source manifest.",
+                    "action": "Resolve the unreadable budget evidence through the existing approved access path; do not change grants or configuration solely from UNKNOWN.",
+                    "verify": "Rerun until the exact scoped budget list is readable and appears complete in the source manifest.",
                 }
             )
         elif not budgets:
             budget_partial = _has_gap(snapshot, "Cost Budgets", scope)
+            status = (
+                ControlStatus.UNKNOWN
+                if budget_partial
+                else ControlStatus.FAIL
+            )
             result.append(
                 {
+                    "assessment_id": _assessment_id(
+                        "budget-coverage",
+                        scope,
+                        condition=(
+                            "partial-empty"
+                            if budget_partial
+                            else "complete-empty"
+                        ),
+                    ),
                     "kind": "budget-coverage",
                     "subscription_id": subscription_id,
                     "scope": scope,
                     "name": "No budget observed",
-                    "status": (
-                        ControlStatus.UNKNOWN.value
-                        if budget_partial
-                        else ControlStatus.FAIL.value
-                    ),
+                    "status": status.value,
                     "severity": Severity.HIGH.value,
                     "reasons": [
                         (
@@ -2271,8 +2692,16 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         )
                     ],
                     "expected_state": "At least one current budget with owned actual and forecast notifications.",
-                    "action": "Create an organization-approved budget and notification thresholds.",
-                    "verify": "Rerun AIxSec and confirm the budget and notification rows are readable.",
+                    "action": (
+                        "Resolve the incomplete budget read before creating or changing configuration."
+                        if status == ControlStatus.UNKNOWN
+                        else "Create an organization-approved budget and notification thresholds."
+                    ),
+                    "verify": (
+                        "Rerun until the complete budget list is readable for this exact subscription."
+                        if status == ControlStatus.UNKNOWN
+                        else "Rerun and confirm the new budget and notification rows are readable."
+                    ),
                 }
             )
         else:
@@ -2386,7 +2815,18 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                             "recipient_delivery_verified": False,
                         }
                     )
-                matching_alerts = _matching_cost_alerts(cost_alerts, budget_id, name)
+                budget_scope = str(
+                    properties.get("scope")
+                    or _budget_scope(budget_id)
+                    or scope
+                )
+                matching_alerts, ambiguous_alerts = (
+                    _matching_cost_alerts(
+                        cost_alerts,
+                        budget_name=name,
+                        budget_scope=budget_scope,
+                    )
+                )
                 reasons = list(dict.fromkeys(notification_reasons))
                 if time_state != "active":
                     reasons.append(f"Budget time period is {time_state}.")
@@ -2417,6 +2857,11 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     fired_state = "unknown"
                     reasons.append(
                         "Cost alert history/status is unreadable or incomplete."
+                    )
+                elif ambiguous_alerts and not matching_alerts:
+                    fired_state = "unknown"
+                    reasons.append(
+                        "Cost alert rows were readable but could not be attributed exactly by type, scope, and budget name."
                     )
                 elif matching_alerts:
                     fired_state = "observed"
@@ -2454,14 +2899,16 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 )
                 result.append(
                     {
+                        "assessment_id": _assessment_id(
+                            "budget",
+                            budget_scope,
+                            entity_id=budget_id or None,
+                            entity=budget,
+                        ),
                         "kind": "budget",
                         "budget_id": budget_id,
                         "subscription_id": subscription_id,
-                        "scope": str(
-                            properties.get("scope")
-                            or _parent_scope(budget_id)
-                            or scope
-                        ),
+                        "scope": budget_scope,
                         "name": name,
                         "status": status.value,
                         "severity": severity.value,
@@ -2486,6 +2933,10 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         "matching_alerts": [
                             _cost_alert_summary(item) for item in matching_alerts
                         ],
+                        "ambiguous_alerts": [
+                            _cost_alert_summary(item)
+                            for item in ambiguous_alerts
+                        ],
                         "delivery_verified": False,
                         "hard_spending_cap": False,
                         "reasons": reasons,
@@ -2493,7 +2944,11 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                             "Current, appropriately scoped budget with enabled actual and forecast "
                             "notifications, owned recipients, and readable alert evidence."
                         ),
-                        "action": action,
+                        "action": (
+                            "Make no configuration change from this PASS; retain the cited evidence, owner, and review date."
+                            if status == ControlStatus.PASS
+                            else action
+                        ),
                         "verify": (
                             "Rerun AIxSec, confirm current spend/currency and both threshold types, "
                             "then validate a known-safe notification test outside AIxSec."
@@ -2505,6 +2960,11 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         if scheduled_actions is None:
             result.append(
                 {
+                    "assessment_id": _assessment_id(
+                        "cost-anomaly",
+                        scope,
+                        condition="unreadable",
+                    ),
                     "kind": "cost-anomaly",
                     "subscription_id": subscription_id,
                     "scope": scope,
@@ -2513,8 +2973,8 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     "severity": Severity.MEDIUM.value,
                     "reasons": ["Scheduled action API was unreadable."],
                     "expected_state": "Readable enabled daily InsightAlert with owned recipients.",
-                    "action": "Grant only scheduled-action read access and rerun.",
-                    "verify": "The scheduled action appears in the source manifest.",
+                    "action": "Resolve the unreadable scheduled-action evidence through the existing approved access path; do not change grants or configuration solely from UNKNOWN.",
+                    "verify": "Rerun until the exact scoped scheduled-action list is readable and complete in the source manifest.",
                 }
             )
         elif not scheduled_actions:
@@ -2525,6 +2985,15 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             )
             result.append(
                 {
+                    "assessment_id": _assessment_id(
+                        "cost-anomaly",
+                        scope,
+                        condition=(
+                            "partial-empty"
+                            if actions_partial
+                            else "complete-empty"
+                        ),
+                    ),
                     "kind": "cost-anomaly",
                     "subscription_id": subscription_id,
                     "scope": scope,
@@ -2543,38 +3012,213 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         )
                     ],
                     "expected_state": "Enabled daily subscription-scope InsightAlert with owned recipients.",
-                    "action": "Configure a Cost Management anomaly notification if required by the operating model.",
-                    "verify": "Rerun AIxSec and validate notification delivery separately.",
+                    "action": (
+                        "Resolve the incomplete scheduled-action read before creating or changing configuration."
+                        if actions_partial
+                        else "Configure a Cost Management anomaly notification if required by the operating model."
+                    ),
+                    "verify": (
+                        "Rerun until the complete scheduled-action list is readable for this exact subscription."
+                        if actions_partial
+                        else "Rerun AIxSec and validate notification delivery separately."
+                    ),
                 }
             )
         else:
-            for action in scheduled_actions:
+            anomaly_candidates = [
+                action
+                for action in scheduled_actions
+                if str(action.get("kind", "")).lower()
+                == "insightalert"
+            ]
+            excluded_action_count = (
+                len(scheduled_actions) - len(anomaly_candidates)
+            )
+            anomaly_actions = []
+            invalid_scope_actions = []
+            for action in anomaly_candidates:
+                action_scope = _scheduled_action_scope(action)
+                reported_scope = _canonical_arm_scope(
+                    (action.get("properties", {}) or {}).get(
+                        "scope"
+                    )
+                )
+                if (
+                    action_scope == _canonical_arm_scope(scope)
+                    and (
+                        not reported_scope
+                        or reported_scope
+                        == _canonical_arm_scope(scope)
+                    )
+                ):
+                    anomaly_actions.append(action)
+                else:
+                    invalid_scope_actions.append(action)
+            for action in invalid_scope_actions:
+                result.append(
+                    {
+                        "assessment_id": _assessment_id(
+                            "cost-anomaly",
+                            scope,
+                            entity_id=str(action.get("id") or "")
+                            or None,
+                            entity=action,
+                        ),
+                        "kind": "cost-anomaly",
+                        "action_id": action.get("id"),
+                        "subscription_id": subscription_id,
+                        "scope": scope,
+                        "name": action.get("name")
+                        or "Cost anomaly InsightAlert",
+                        "status": ControlStatus.UNKNOWN.value,
+                        "severity": Severity.MEDIUM.value,
+                        "reasons": [
+                            "InsightAlert ID or reported scope did not match the exact subscription assessment scope."
+                        ],
+                        "expected_state": "Subscription-scoped InsightAlert with consistent ARM ID and scope.",
+                        "action": "Resolve the inconsistent InsightAlert identity before changing configuration.",
+                        "verify": "Rerun after the action ID and reported scope identify this exact subscription.",
+                    }
+                )
+            if not anomaly_actions and not invalid_scope_actions:
+                actions_partial = _has_gap(
+                    snapshot,
+                    "Cost Anomaly Scheduled Actions",
+                    scope,
+                )
+                status = (
+                    ControlStatus.UNKNOWN
+                    if actions_partial
+                    else ControlStatus.REVIEW
+                )
+                result.append(
+                    {
+                        "assessment_id": _assessment_id(
+                            "cost-anomaly",
+                            scope,
+                            condition=(
+                                "partial-no-insight-alert"
+                                if actions_partial
+                                else "complete-no-insight-alert"
+                            ),
+                        ),
+                        "kind": "cost-anomaly",
+                        "subscription_id": subscription_id,
+                        "scope": scope,
+                        "name": "No cost anomaly InsightAlert observed",
+                        "status": status.value,
+                        "severity": Severity.MEDIUM.value,
+                        "excluded_non_anomaly_action_count": (
+                            excluded_action_count
+                        ),
+                        "reasons": [
+                            (
+                                "Scheduled-action collection was incomplete; no retained InsightAlert cannot prove absence."
+                                if actions_partial
+                                else (
+                                    "The complete scheduled-action collection contained no InsightAlert; "
+                                    f"{excluded_action_count} unrelated scheduled action(s) were excluded."
+                                )
+                            )
+                        ],
+                        "expected_state": "Enabled daily subscription-scope InsightAlert with owned recipients.",
+                        "action": (
+                            "Resolve the incomplete scheduled-action read before creating or changing configuration."
+                            if status == ControlStatus.UNKNOWN
+                            else "Configure a Cost Management anomaly InsightAlert if required by the operating model."
+                        ),
+                        "verify": (
+                            "Rerun until the complete scheduled-action list is readable for this exact subscription."
+                            if status == ControlStatus.UNKNOWN
+                            else "Rerun AIxSec and validate notification delivery separately."
+                        ),
+                    }
+                )
+            for action in anomaly_actions:
                 properties = action.get("properties", {}) or {}
-                recipients = [
-                    str(item)
-                    for item in properties.get("notification", {}).get("to", []) or []
-                ]
+                raw_recipients = (
+                    properties.get("notification", {}) or {}
+                ).get("to")
+                recipients_well_formed = (
+                    isinstance(raw_recipients, list)
+                    and all(
+                        isinstance(item, str)
+                        for item in raw_recipients
+                    )
+                )
+                recipients = (
+                    [
+                        item.strip()
+                        for item in raw_recipients
+                        if item.strip()
+                    ]
+                    if recipients_well_formed
+                    else []
+                )
                 enabled = str(properties.get("status", "")).lower() == "enabled"
                 kind = str(action.get("kind", ""))
-                frequency = properties.get("schedule", {}).get("frequency")
-                reasons = []
-                if kind.lower() != "insightalert":
-                    reasons.append("Scheduled action is not an InsightAlert.")
+                schedule = properties.get("schedule", {}) or {}
+                frequency = schedule.get("frequency")
+                start_value = schedule.get("startDate")
+                end_value = schedule.get("endDate")
+                start = _parse_datetime(start_value)
+                end = _parse_datetime(end_value)
+                reasons: list[str] = []
+                if not recipients_well_formed:
+                    reasons.append(
+                        "Scheduled action recipient evidence is malformed."
+                    )
                 if not enabled:
                     reasons.append("Scheduled action is disabled.")
                 if str(frequency).lower() != "daily":
                     reasons.append("Anomaly InsightAlert frequency is not daily.")
                 if not recipients:
                     reasons.append("Scheduled action has no configured recipient.")
-                status = (
-                    ControlStatus.PASS
-                    if not reasons
-                    else ControlStatus.FAIL
-                    if any("disabled" in item.lower() or "no configured" in item.lower() for item in reasons)
-                    else ControlStatus.REVIEW
-                )
+                schedule_state = "active"
+                if not start_value or not end_value:
+                    schedule_state = "unknown"
+                    reasons.append(
+                        "Scheduled action UTC start/end bounds are missing."
+                    )
+                elif start is None or end is None:
+                    schedule_state = "unknown"
+                    reasons.append(
+                        "Scheduled action UTC start/end bounds are invalid."
+                    )
+                elif now < start:
+                    schedule_state = "future"
+                    reasons.append("Scheduled action start time is in the future.")
+                elif now > end:
+                    schedule_state = "expired"
+                    reasons.append("Scheduled action end time has expired.")
+                if (
+                    schedule_state == "unknown"
+                    or not recipients_well_formed
+                ):
+                    status = ControlStatus.UNKNOWN
+                elif any(
+                    token in reason.lower()
+                    for reason in reasons
+                    for token in (
+                        "disabled",
+                        "no configured recipient",
+                        "expired",
+                    )
+                ):
+                    status = ControlStatus.FAIL
+                elif reasons:
+                    status = ControlStatus.REVIEW
+                else:
+                    status = ControlStatus.PASS
                 result.append(
                     {
+                        "assessment_id": _assessment_id(
+                            "cost-anomaly",
+                            scope,
+                            entity_id=str(action.get("id") or "")
+                            or None,
+                            entity=action,
+                        ),
                         "kind": "cost-anomaly",
                         "action_id": action.get("id"),
                         "subscription_id": subscription_id,
@@ -2589,14 +3233,28 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         "enabled": enabled,
                         "action_kind": kind,
                         "frequency": frequency,
-                        "start_date": properties.get("schedule", {}).get("startDate"),
-                        "end_date": properties.get("schedule", {}).get("endDate"),
+                        "start_date": start_value,
+                        "end_date": end_value,
+                        "schedule_state": schedule_state,
                         "recipients": recipients,
+                        "excluded_non_anomaly_action_count": (
+                            excluded_action_count
+                        ),
                         "delivery_verified": False,
                         "reasons": reasons,
                         "expected_state": "Enabled daily InsightAlert with owned recipients.",
-                        "action": "Correct status, frequency, schedule, and recipient ownership.",
-                        "verify": "Rerun AIxSec and validate a known-safe notification separately.",
+                        "action": (
+                            "Make no configuration change from this PASS; retain the cited evidence and verify delivery separately."
+                            if status == ControlStatus.PASS
+                            else "Resolve the unreadable or invalid schedule evidence before changing configuration."
+                            if status == ControlStatus.UNKNOWN
+                            else "Correct status, frequency, UTC schedule bounds, and recipient ownership."
+                        ),
+                        "verify": (
+                            "Rerun AIxSec and validate a known-safe notification separately."
+                            if status != ControlStatus.UNKNOWN
+                            else "Rerun until valid UTC schedule bounds are readable for this exact action."
+                        ),
                     }
                 )
     return result
@@ -2671,18 +3329,16 @@ def _evaluate_network_auth_and_models(snapshot: dict[str, Any]) -> list[Finding]
             continue
         resource_id = str(resource.get("id"))
         properties = resource.get("properties", {}) or {}
-        pna = str(properties.get("publicNetworkAccess", "Unknown"))
-        default_action = str(
-            (properties.get("networkAcls") or {}).get("defaultAction", "Unknown")
-        )
+        network = resource_network_posture(resource)
+        posture = str(network["posture"])
         has_private_endpoint = resource_id.lower() in private_targets
-        if pna.lower() == "disabled":
+        if posture == "public-disabled":
             network_status = ControlStatus.PASS
             network_severity = Severity.INFO
-        elif default_action.lower() == "deny":
+        elif posture == "selected-networks":
             network_status = ControlStatus.REVIEW
             network_severity = Severity.MEDIUM
-        elif pna.lower() == "enabled":
+        elif posture == "unrestricted-public":
             network_status = ControlStatus.FAIL
             network_severity = Severity.HIGH
         else:
@@ -2709,8 +3365,7 @@ def _evaluate_network_auth_and_models(snapshot: dict[str, Any]) -> list[Finding]
                         "Management-plane network properties were inspected.",
                         "Azure Resource Graph resource properties",
                         {
-                            "public_network_access": pna,
-                            "network_acl_default_action": default_action,
+                            **network,
                             "private_endpoint_observed": has_private_endpoint,
                         },
                     ),
@@ -5247,6 +5902,8 @@ def _evaluate_sentinel_connectors(
         "Microsoft Sentinel Health",
         workspace_id,
     )
+    connector_health: list[dict[str, Any]] = []
+    failure_count = 0
     if connectors is None:
         status = ControlStatus.UNKNOWN
         severity = Severity.HIGH
@@ -5254,14 +5911,35 @@ def _evaluate_sentinel_connectors(
         health_rows: list[dict[str, Any]] = []
     else:
         kinds = sorted({str(item.get("kind") or item.get("name")) for item in connectors})
+        connector_health = [
+            {
+                "connector_id": item.get("id"),
+                "connector_name": item.get("name"),
+                "connector_kind": item.get("kind"),
+                "health_rows": _matching_sentinel_health_resource(
+                    item,
+                    health or [],
+                    expected_resource_type="data connector",
+                    expected_operations={
+                        "data fetch status change",
+                        "data fetch failure summary",
+                    },
+                ),
+            }
+            for item in connectors
+        ]
         health_rows = [
             row
-            for row in health or []
-            if "connector" in (
-                str(row.get("ResourceType", "")) + str(row.get("ResourceKind", ""))
-            ).lower()
+            for item in connector_health
+            for row in item["health_rows"]
         ]
-        failure_count = sum(_as_int(row.get("FailureCount")) for row in health_rows)
+        failure_count = sum(
+            max(
+                _as_int(row.get("FailureCount")),
+                1 if _sentinel_health_row_is_failure(row) else 0,
+            )
+            for row in health_rows
+        )
         if failure_count:
             status = ControlStatus.FAIL
             severity = Severity.HIGH
@@ -5271,7 +5949,13 @@ def _evaluate_sentinel_connectors(
         elif health is None:
             status = ControlStatus.UNKNOWN
             severity = Severity.HIGH
-        elif health_rows:
+        elif connectors and all(
+            any(
+                _sentinel_health_row_is_positive(row)
+                for row in item["health_rows"]
+            )
+            for item in connector_health
+        ):
             status = ControlStatus.PASS
             severity = Severity.INFO
         else:
@@ -5303,8 +5987,21 @@ def _evaluate_sentinel_connectors(
                         "health_readable": health is not None,
                         "health_row_count": len(health_rows),
                         "health_failure_count": sum(
-                            _as_int(row.get("FailureCount")) for row in health_rows
+                            max(
+                                _as_int(row.get("FailureCount")),
+                                1
+                                if _sentinel_health_row_is_failure(
+                                    row
+                                )
+                                else 0,
+                            )
+                            for row in health_rows
                         ),
+                        "health_success_count": sum(
+                            _as_int(row.get("SuccessCount"))
+                            for row in health_rows
+                        ),
+                        "connector_health_attribution": connector_health,
                         "connector_collection_partial": connector_partial,
                         "health_query_partial": health_partial,
                         "connector_secrets_collected": False,
@@ -5670,18 +6367,35 @@ def _evaluate_sentinel_rules(
         rule_id = str(rule.get("id", ""))
         rule_name = str(rule.get("name") or properties.get("displayName") or rule_id)
         kind = str(rule.get("kind", "Unknown"))
-        enabled = bool(properties.get("enabled", True))
+        enabled_value = properties.get("enabled")
+        enabled = enabled_value is True
         matching_health = _matching_sentinel_health(rule, health or [])
         health_failures = sum(
-            _as_int(row.get("FailureCount")) for row in matching_health
+            max(
+                _as_int(row.get("FailureCount")),
+                1 if _sentinel_health_row_is_failure(row) else 0,
+            )
+            for row in matching_health
         )
-        workspace_has_data = bool(ingestion)
+        health_successes = [
+            row
+            for row in matching_health
+            if _sentinel_health_row_is_positive(row)
+        ]
+        input_attribution = _sentinel_rule_input_attribution(
+            rule,
+            ingestion,
+        )
         reasons: list[str] = []
         status = ControlStatus.REVIEW
         severity = Severity.MEDIUM
         schedule_data: dict[str, Any] = {}
 
-        if not enabled:
+        if enabled_value is None:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.HIGH
+            reasons.append("Rule enabled state is unavailable.")
+        elif not enabled:
             status = ControlStatus.FAIL
             severity = Severity.HIGH
             reasons.append("Rule is disabled.")
@@ -5740,16 +6454,20 @@ def _evaluate_sentinel_rules(
             status = ControlStatus.FAIL
             severity = Severity.HIGH
             reasons.append("SentinelHealth reported one or more failures.")
-        elif not matching_health:
-            if status != ControlStatus.FAIL:
+        elif not health_successes:
+            if status not in {
+                ControlStatus.FAIL,
+                ControlStatus.UNKNOWN,
+            }:
                 status = ControlStatus.REVIEW
-            reasons.append("No matching SentinelHealth row was observed in the lookback window.")
-        elif status == ControlStatus.REVIEW and enabled and workspace_has_data and not reasons:
-            status = ControlStatus.PASS
-            severity = Severity.INFO
-        elif enabled and matching_health and workspace_has_data and not any(
-            "gap" in reason.lower() or "disabled" in reason.lower()
-            for reason in reasons
+            reasons.append(
+                "No exact successful SentinelHealth run row was observed in the lookback window."
+            )
+        elif (
+            status == ControlStatus.REVIEW
+            and enabled
+            and input_attribution["state"] == "MATCHED"
+            and not reasons
         ):
             status = ControlStatus.PASS
             severity = Severity.INFO
@@ -5761,11 +6479,12 @@ def _evaluate_sentinel_rules(
                 "One or more rule, ingestion, or SentinelHealth sources were partial; "
                 "retained rows cannot establish complete execution evidence."
             )
-        if not workspace_has_data and status == ControlStatus.PASS:
-            status = ControlStatus.REVIEW
-            severity = Severity.MEDIUM
+        if input_attribution["state"] != "MATCHED":
+            if status == ControlStatus.PASS:
+                status = ControlStatus.REVIEW
+                severity = Severity.MEDIUM
             reasons.append(
-                "No recent relevant workspace ingestion was observed; a healthy rule can still be starved of data."
+                input_attribution["reason"]
             )
 
         findings.append(
@@ -5795,8 +6514,29 @@ def _evaluate_sentinel_rules(
                             "schedule": schedule_data,
                             "health_readable": health is not None,
                             "matching_health_rows": matching_health,
+                            "matching_health_success_count": sum(
+                                _as_int(row.get("SuccessCount"))
+                                for row in matching_health
+                            ),
                             "health_failure_count": health_failures,
-                            "workspace_has_recent_relevant_ingestion": workspace_has_data,
+                            "workspace_has_recent_relevant_ingestion": (
+                                input_attribution["state"] == "MATCHED"
+                            ),
+                            "input_attribution_state": input_attribution[
+                                "state"
+                            ],
+                            "required_data_types": input_attribution[
+                                "required_data_types"
+                            ],
+                            "matching_input_rows": input_attribution[
+                                "matching_rows"
+                            ],
+                            "missing_required_data_types": (
+                                input_attribution.get(
+                                    "missing_required_data_types",
+                                    [],
+                                )
+                            ),
                             "ingestion_query_partial": ingestion_partial,
                             "rule_collection_partial": rules_partial,
                             "health_query_partial": health_partial,
@@ -6737,6 +7477,27 @@ def _evaluate_key_and_vault_posture(snapshot: dict[str, Any]) -> list[Finding]:
             resource_id,
             resource_type,
         )
+        permission_gaps = _coverage_gaps_for_scope(
+            snapshot,
+            (
+                "RBAC Assignments",
+                "RBAC Role Definitions",
+            ),
+            resource_id,
+        )
+        permission_gaps.extend(
+            _missing_role_definition_gaps(
+                snapshot,
+                resource_id,
+            )
+        )
+        permission_gaps.extend(
+            _unattempted_rbac_scope_gaps(
+                snapshot,
+                resource_id,
+            )
+        )
+        permission_evidence_complete = not permission_gaps
         observed_use = [
             item
             for item in activity_by_resource.get(resource_id.lower(), [])
@@ -6754,6 +7515,9 @@ def _evaluate_key_and_vault_posture(snapshot: dict[str, Any]) -> list[Finding]:
         elif disable_local is True and key_assignments:
             status = ControlStatus.REVIEW
             severity = Severity.MEDIUM
+        elif disable_local is True and not permission_evidence_complete:
+            status = ControlStatus.UNKNOWN
+            severity = Severity.HIGH
         elif disable_local is True:
             status = ControlStatus.PASS
             severity = Severity.INFO
@@ -6784,7 +7548,23 @@ def _evaluate_key_and_vault_posture(snapshot: dict[str, Any]) -> list[Finding]:
                         {
                             "key_access_allowed_by_resource_setting": disable_local is False,
                             "local_auth_disabled": disable_local,
-                            "permission_may_permit_key_access": bool(key_assignments),
+                            "authentication_setting_status": (
+                                "PASS"
+                                if disable_local is True
+                                else "FAIL"
+                                if disable_local is False
+                                else "UNKNOWN"
+                            ),
+                            "permission_may_permit_key_access": (
+                                bool(key_assignments)
+                                if permission_evidence_complete
+                                or key_assignments
+                                else None
+                            ),
+                            "permission_evidence_complete": (
+                                permission_evidence_complete
+                            ),
+                            "permission_coverage_gaps": permission_gaps,
                             "matching_assignments": key_assignments,
                             "observed_key_operation_use": [
                                 {
@@ -6853,11 +7633,36 @@ def _evaluate_key_and_vault_posture(snapshot: dict[str, Any]) -> list[Finding]:
         purge = properties.get("enablePurgeProtection")
         soft_delete = properties.get("enableSoftDelete", True)
         rbac = properties.get("enableRbacAuthorization")
-        access_policies = _vault_access_policy_summary(properties.get("accessPolicies", []))
-        vault_permissions = _key_permission_assignments(
+        linked_principal_ids = _linked_vault_principal_ids(
+            resources,
+            vault_id,
+        )
+        authorization_model = (
+            "RBAC"
+            if rbac is True
+            else "ACCESS_POLICY"
+            if rbac is False
+            else "UNKNOWN"
+        )
+        access_policies = _vault_access_policy_summary(
+            properties.get("accessPolicies", []),
+            linked_principal_ids=linked_principal_ids,
+            applicable=rbac is False,
+        )
+        vault_permissions = (
+            _key_permission_assignments(
+                snapshot,
+                vault_id,
+                "microsoft.keyvault/vaults",
+                permission_plane="data",
+                principal_ids=linked_principal_ids,
+            )
+            if rbac is True
+            else []
+        )
+        management_assignments = _vault_management_access_assignments(
             snapshot,
             vault_id,
-            "microsoft.keyvault/vaults",
         )
         log_destinations = _enabled_log_destinations(diagnostics.get(vault_id) or [])
         severe = (
@@ -6866,13 +7671,28 @@ def _evaluate_key_and_vault_posture(snapshot: dict[str, Any]) -> list[Finding]:
             and default_action.lower() != "deny"
             or soft_delete is False
         )
+        vault_status = (
+            ControlStatus.FAIL
+            if severe
+            else ControlStatus.UNKNOWN
+            if rbac not in {True, False}
+            else ControlStatus.REVIEW
+        )
+        vault_severity = (
+            Severity.HIGH
+            if vault_status in {
+                ControlStatus.FAIL,
+                ControlStatus.UNKNOWN,
+            }
+            else Severity.MEDIUM
+        )
         findings.append(
             Finding(
                 finding_id=_id("vault-posture", vault_id),
                 control="Linked Key Vault",
                 title=f"Linked vault posture: {vault.get('name') or _resource_name(vault_id)}",
-                status=ControlStatus.FAIL if severe else ControlStatus.REVIEW,
-                severity=Severity.HIGH if severe else Severity.MEDIUM,
+                status=vault_status,
+                severity=vault_severity,
                 scope=vault_id,
                 subscription_id=_subscription_id(vault_id),
                 resource_id=vault_id,
@@ -6889,12 +7709,20 @@ def _evaluate_key_and_vault_posture(snapshot: dict[str, Any]) -> list[Finding]:
                         "Microsoft.KeyVault/vaults resource properties",
                         {
                             "enable_rbac_authorization": rbac,
+                            "authorization_model": authorization_model,
+                            "linked_workload_principal_ids": sorted(
+                                linked_principal_ids
+                            ),
                             "enable_purge_protection": purge,
                             "enable_soft_delete": soft_delete,
                             "public_network_access": public_network,
                             "network_acl_default_action": default_action,
                             "access_policy_permission_summary": access_policies,
                             "rbac_permissions_may_allow_key_or_secret_access": vault_permissions,
+                            "management_access_assignments": (
+                                management_assignments
+                            ),
+                            "effective_data_access_verified": False,
                             "audit_log_destinations": log_destinations,
                             "secret_or_key_values_collected": False,
                         },
@@ -6948,15 +7776,10 @@ def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
         resource_id = str(resource.get("id"))
         normalized_resource_id = resource_id.strip().rstrip("/").lower()
         properties = resource.get("properties", {}) or {}
+        network = resource_network_posture(resource)
         signals: list[str] = []
         unscored_logging_context: list[str] = []
-        if (
-            str(properties.get("publicNetworkAccess", "")).lower() == "enabled"
-            and str(
-                properties.get("networkAcls", {}).get("defaultAction", "Allow")
-            ).lower()
-            != "deny"
-        ):
+        if network["posture"] == "unrestricted-public":
             signals.append("public network access is enabled without a deny default")
         if properties.get("disableLocalAuth") is False:
             signals.append("local/key authentication is allowed")
@@ -7188,6 +8011,7 @@ def _build_landing_zone_alignment(
 ) -> list[dict[str, Any]]:
     areas = [
         {
+            "area_id": "billing-entra",
             "area": "Azure billing and Microsoft Entra tenant",
             "plane": "platform",
             "controls": {"Cost Management", "MFA and Conditional Access", "Compromised identities"},
@@ -7199,14 +8023,22 @@ def _build_landing_zone_alignment(
             ),
         },
         {
+            "area_id": "identity-access",
             "area": "Identity and access management",
             "plane": "platform and workload",
-            "controls": {"RBAC and PIM", "AI data-plane access", "AI key access", "Linked Key Vault"},
+            "controls": {
+                "RBAC and PIM",
+                "AI data-plane access",
+                "AI key access",
+                "Linked Key Vault",
+                "Keyless authentication",
+            },
             "gap_terms": ("RBAC", "PIM", "Graph", "Role"),
             "automated": "Role assignments, inheritance, PIM metadata, role potential, and principal aggregation.",
             "not_verified": "Business justification, ownership, access reviews, and unreadable Graph identities.",
         },
         {
+            "area_id": "resource-organization",
             "area": "Resource organization",
             "plane": "platform",
             "controls": {"Coverage"},
@@ -7215,19 +8047,24 @@ def _build_landing_zone_alignment(
             "not_verified": "Organizational intent, naming standards, subscription vending, and excluded management-group scope.",
         },
         {
+            "area_id": "network-connectivity",
             "area": "Network topology and connectivity",
             "plane": "platform and workload",
-            "controls": {"AI network exposure"},
+            "controls": {
+                "AI network exposure",
+                "AI gateway ingress",
+                "AI gateway relationship",
+            },
             "gap_terms": ("Network", "Private", "Inventory"),
             "automated": "Public access, firewall defaults, private endpoints, and selected linked-resource metadata.",
             "not_verified": "DNS resolution, routing, hub/spoke intent, firewall path, hybrid connectivity, and packet reachability.",
         },
         {
+            "area_id": "security",
             "area": "Security",
             "plane": "platform and workload",
             "controls": {
                 "Defender for Cloud",
-                "Keyless authentication",
                 "Encryption",
                 "Responsible AI configuration",
                 "Correlated AI risk",
@@ -7237,6 +8074,7 @@ def _build_landing_zone_alignment(
             "not_verified": "Application threats, runtime content behavior, incident response effectiveness, and custom threat models.",
         },
         {
+            "area_id": "management-observability",
             "area": "Management",
             "plane": "platform and workload",
             "controls": {
@@ -7246,20 +8084,29 @@ def _build_landing_zone_alignment(
                 "Sentinel ingestion",
                 "Sentinel analytics",
                 "Sentinel retention",
+                "Azure Activity Log",
+                "Identity logging",
+                "Foundry application observability",
+                "Log Analytics data export",
             },
             "gap_terms": ("Diagnostic", "Monitor", "Sentinel", "Log Analytics", "Activity"),
             "automated": "Diagnostics, workspace routing, aggregate ingestion, Sentinel rules/health, alerts, and retention.",
             "not_verified": "Recovery, SLOs, alert delivery, operator response, backup restoration, and payload-level detection quality.",
         },
         {
+            "area_id": "governance",
             "area": "Governance",
             "plane": "platform",
-            "controls": {"Azure Policy", "Azure AI built-in policy"},
+            "controls": {
+                "AI policy guardrails",
+                "AI model lifecycle",
+            },
             "gap_terms": ("Policy", "Management Groups"),
             "automated": "Assignments, effects, enforcement mode, exemptions, and selected actual-resource correlation.",
             "not_verified": "Organization-specific compliance baseline and excluded or unreadable parent scopes.",
         },
         {
+            "area_id": "platform-automation-devops",
             "area": "Platform automation and DevOps",
             "plane": "platform",
             "controls": set(),
@@ -7269,11 +8116,28 @@ def _build_landing_zone_alignment(
         },
     ]
     gaps = snapshot.get("coverage_gaps", []) or []
+    manual_controls = {"Manual AI security assessment"}
+    mapped_controls = {
+        control
+        for area in areas
+        for control in area["controls"]
+    }
+    observed_automated_controls = {
+        finding.control
+        for finding in findings
+        if finding.control not in manual_controls
+    }
+    unmapped_automated_controls = sorted(
+        observed_automated_controls - mapped_controls
+    )
     result = []
     for area in areas:
-        related = [
-            finding for finding in findings if finding.control in area["controls"]
-        ]
+        related_by_id = {
+            finding.finding_id: finding
+            for finding in findings
+            if finding.control in area["controls"]
+        }
+        related = list(related_by_id.values())
         related_gaps = [
             gap
             for gap in gaps
@@ -7294,12 +8158,22 @@ def _build_landing_zone_alignment(
             state = "ASSESSED"
         result.append(
             {
+                "area_id": area["area_id"],
                 "area": area["area"],
                 "plane": area["plane"],
+                "classification": "EVIDENCE_ALIGNMENT",
                 "state": state,
+                "included_controls": sorted(area["controls"]),
+                "explicitly_excluded_controls": sorted(
+                    manual_controls
+                ),
+                "unmapped_automated_controls": (
+                    unmapped_automated_controls
+                ),
                 "automated_evidence": area["automated"],
                 "not_verified": area["not_verified"],
                 "finding_count": len(related),
+                "finding_ids": sorted(related_by_id),
                 "status_counts": {
                     status.value: sum(finding.status == status for finding in related)
                     for status in ControlStatus
@@ -7392,48 +8266,7 @@ def _manual_security_checklists(snapshot: dict[str, Any]) -> list[Finding]:
 
 
 def _role_permission_impacts(definition: dict[str, Any]) -> list[str]:
-    properties = definition.get("properties", {}) or {}
-    impacts: set[str] = set()
-    for permission in properties.get("permissions", []) or []:
-        actions = {
-            str(item).lower() for item in permission.get("actions", []) or []
-        }
-        data_actions = {
-            str(item).lower() for item in permission.get("dataActions", []) or []
-        }
-        if "*" in actions:
-            impacts.add("Wildcard management actions")
-        if any(
-            _permission_allows(
-                candidate,
-                list(actions),
-                [
-                    str(item).lower()
-                    for item in permission.get("notActions", []) or []
-                ],
-            )
-            for candidate in (
-                "microsoft.authorization/roleassignments/write",
-                "microsoft.authorization/roledefinitions/write",
-            )
-        ):
-            impacts.add("Can grant or define Azure roles")
-        if any("listkeys/action" in item or "regenerate" in item for item in actions):
-            impacts.add("May read or rotate service keys")
-        if any(
-            item.startswith(
-                (
-                    "microsoft.cognitiveservices/",
-                    "microsoft.machinelearningservices/",
-                    "microsoft.search/",
-                )
-            )
-            for item in data_actions
-        ):
-            impacts.add("Azure AI/Search/ML data actions")
-        if any(item.startswith("microsoft.keyvault/") for item in data_actions):
-            impacts.add("Key Vault data actions")
-    return sorted(impacts)
+    return role_permission_impacts(definition)
 
 
 def _action_group_receivers(properties: dict[str, Any]) -> list[dict[str, Any]]:
@@ -7476,23 +8309,97 @@ def _action_group_receivers(properties: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _matching_cost_alerts(
     alerts: list[dict[str, Any]] | None,
-    budget_id: str,
+    *,
     budget_name: str,
-) -> list[dict[str, Any]]:
+    budget_scope: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     if not alerts:
-        return []
-    budget_id_lower = budget_id.lower()
+        return [], []
     budget_name_lower = budget_name.lower()
-    matches = []
+    budget_scope_lower = _canonical_arm_scope(budget_scope)
+    matches: list[dict[str, Any]] = []
+    ambiguous: list[dict[str, Any]] = []
     for alert in alerts:
-        text = json.dumps(alert, ensure_ascii=False).lower()
-        if (
-            budget_id_lower and budget_id_lower in text
-        ) or (
-            budget_name_lower and budget_name_lower in text
-        ):
+        properties = alert.get("properties", {}) or {}
+        definition = properties.get("definition", {}) or {}
+        definition_type = str(definition.get("type") or "").lower()
+        reported_scope = _canonical_arm_scope(
+            properties.get("scope")
+        )
+        alert_scope = _resource_scope_before(
+            alert.get("id"),
+            "/providers/microsoft.costmanagement/alerts/",
+        )
+        cost_entity_id = str(
+            properties.get("costEntityId") or ""
+        ).lower()
+        definition_budget_name = str(
+            definition.get("budgetName") or ""
+        ).lower()
+        budget_type = definition_type in {
+            "budget",
+            "budgetforecast",
+        }
+        exact = (
+            budget_type
+            and alert_scope == budget_scope_lower
+            and cost_entity_id == budget_name_lower
+            and (
+                not reported_scope
+                or reported_scope == budget_scope_lower
+            )
+            and (
+                not definition_budget_name
+                or definition_budget_name == budget_name_lower
+            )
+        )
+        if exact:
             matches.append(alert)
-    return matches
+        elif (
+            budget_type
+            and alert_scope == budget_scope_lower
+            and (
+                not cost_entity_id
+                or (
+                    definition_budget_name
+                    and definition_budget_name
+                    != cost_entity_id
+                )
+                or (
+                    reported_scope
+                    and reported_scope != budget_scope_lower
+                )
+            )
+        ):
+            ambiguous.append(alert)
+    return matches, ambiguous
+
+
+def _canonical_arm_scope(value: Any) -> str:
+    text = str(value or "").strip().rstrip("/")
+    if not text:
+        return ""
+    return (
+        text.lower()
+        if text.startswith("/")
+        else f"/{text.lower()}"
+    )
+
+
+def _resource_scope_before(
+    resource_id: Any,
+    marker: str,
+) -> str:
+    normalized = _canonical_arm_scope(resource_id)
+    index = normalized.find(marker)
+    return normalized[:index] if index >= 0 else ""
+
+
+def _scheduled_action_scope(action: dict[str, Any]) -> str:
+    return _resource_scope_before(
+        action.get("id"),
+        "/providers/microsoft.costmanagement/scheduledactions/",
+    )
 
 
 def _cost_alert_summary(alert: dict[str, Any]) -> dict[str, Any]:
@@ -8091,21 +8998,168 @@ def _matching_sentinel_health(
     rule: dict[str, Any],
     rows: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    identifiers = {
-        str(rule.get("id", "")).lower(),
-        str(rule.get("name", "")).lower(),
-        str(rule.get("properties", {}).get("displayName", "")).lower(),
-    }
-    identifiers.discard("")
-    matches = []
+    kind = str(rule.get("kind") or "").lower()
+    expected_operations = (
+        {"scheduled analytics rule run"}
+        if kind == "scheduled"
+        else {"nrt analytics rule run"}
+        if kind == "nrt"
+        else set()
+    )
+    if not expected_operations:
+        return []
+    return _matching_sentinel_health_resource(
+        rule,
+        rows,
+        expected_resource_type="analytics rule",
+        expected_operations=expected_operations,
+    )
+
+
+def _matching_sentinel_health_resource(
+    resource: dict[str, Any],
+    rows: list[dict[str, Any]],
+    *,
+    expected_resource_type: str,
+    expected_operations: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    resource_id = _normalized_resource_id(resource.get("id"))
+    workspace_id = _sentinel_workspace_id(resource.get("id"))
+    candidates = []
     for row in rows:
-        haystack = " ".join(
-            str(row.get(key, "")).lower()
-            for key in ("ResourceId", "ResourceName", "ResourceKind", "ResourceType")
+        row_type = str(row.get("ResourceType") or "").strip().lower()
+        if row_type != expected_resource_type:
+            continue
+        operation = str(
+            row.get("Operation")
+            or row.get("OperationName")
+            or ""
+        ).strip().lower()
+        if expected_operations and operation not in expected_operations:
+            continue
+        row_id = _normalized_resource_id(row.get("ResourceId"))
+        row_workspace_id = _normalized_resource_id(
+            row.get("WorkspaceResourceId")
         )
-        if any(identifier in haystack for identifier in identifiers):
-            matches.append(row)
-    return matches
+        if (
+            workspace_id
+            and row_workspace_id
+            and workspace_id != row_workspace_id
+        ):
+            continue
+        candidates.append((row, row_id))
+    if not resource_id:
+        return []
+    return [
+        row
+        for row, row_id in candidates
+        if row_id == resource_id
+    ]
+
+
+def _sentinel_workspace_id(value: Any) -> str | None:
+    normalized = _normalized_resource_id(value)
+    if not normalized:
+        return None
+    marker = "/providers/microsoft.securityinsights/"
+    index = normalized.find(marker)
+    return normalized[:index] if index >= 0 else None
+
+
+def _sentinel_health_row_is_failure(row: dict[str, Any]) -> bool:
+    return (
+        _as_int(row.get("FailureCount")) > 0
+        or str(row.get("Status") or "").lower() == "failure"
+        or (
+            str(
+                row.get("Operation")
+                or row.get("OperationName")
+                or ""
+            ).lower()
+            == "data fetch failure summary"
+            and _as_int(row.get("EventCount")) > 0
+        )
+    )
+
+
+def _sentinel_health_row_is_positive(
+    row: dict[str, Any],
+) -> bool:
+    operation = str(
+        row.get("Operation")
+        or row.get("OperationName")
+        or ""
+    ).lower()
+    status = str(row.get("Status") or "").lower()
+    return (
+        not _sentinel_health_row_is_failure(row)
+        and operation != "data fetch failure summary"
+        and (
+            _as_int(row.get("SuccessCount")) > 0
+            or status == "success"
+        )
+        and _as_int(row.get("EventCount")) > 0
+    )
+
+
+def _sentinel_rule_input_attribution(
+    rule: dict[str, Any],
+    ingestion: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    required = (
+        (rule.get("properties", {}) or {}).get(
+            "requiredDataConnectors"
+        )
+        or []
+    )
+    required_data_types = sorted(
+        {
+            str(data_type).strip().lower()
+            for connector in required
+            if isinstance(connector, dict)
+            for data_type in connector.get("dataTypes", []) or []
+            if str(data_type).strip()
+        }
+    )
+    if ingestion is None:
+        return {
+            "state": "UNAVAILABLE",
+            "required_data_types": required_data_types,
+            "matching_rows": None,
+            "reason": "Workspace ingestion evidence is unavailable; relevant rule input is unverified.",
+        }
+    if not required_data_types:
+        return {
+            "state": "UNRESOLVED",
+            "required_data_types": [],
+            "matching_rows": [],
+            "reason": "The rule exposes no safe required-data metadata, so arbitrary workspace activity is not credited as relevant input.",
+        }
+    matching_rows = [
+        row
+        for row in ingestion
+        if str(row.get("SourceTable") or "").strip().lower()
+        in required_data_types
+        and _as_int(row.get("EventCount")) > 0
+    ]
+    matched_types = {
+        str(row.get("SourceTable") or "").strip().lower()
+        for row in matching_rows
+    }
+    missing_types = sorted(
+        set(required_data_types) - matched_types
+    )
+    return {
+        "state": "MATCHED" if not missing_types else "NOT_OBSERVED",
+        "required_data_types": required_data_types,
+        "matching_rows": matching_rows,
+        "missing_required_data_types": missing_types,
+        "reason": (
+            "One or more exact required rule input data types had no recent ingestion row."
+            if missing_types
+            else ""
+        ),
+    }
 
 
 def _duration_seconds(value: Any) -> int | None:
@@ -8216,15 +9270,144 @@ def _has_free_override(overrides: dict[str, list[dict[str, Any]]]) -> bool:
     )
 
 
+def _linked_vault_principal_ids(
+    resources: list[dict[str, Any]],
+    vault_id: str,
+) -> set[str]:
+    normalized_vault = vault_id.strip().rstrip("/").lower()
+    principal_ids: set[str] = set()
+    for resource in resources:
+        linked_vault = str(
+            (resource.get("properties", {}) or {}).get("keyVault")
+            or ""
+        ).strip().rstrip("/").lower()
+        if linked_vault != normalized_vault:
+            continue
+        identity = resource.get("identity", {}) or {}
+        principal_id = identity.get("principalId")
+        if principal_id:
+            principal_ids.add(str(principal_id).lower())
+        for value in (
+            identity.get("userAssignedIdentities", {}) or {}
+        ).values():
+            if isinstance(value, dict) and value.get("principalId"):
+                principal_ids.add(
+                    str(value["principalId"]).lower()
+                )
+    return principal_ids
+
+
+def _missing_role_definition_gaps(
+    snapshot: dict[str, Any],
+    resource_id: str,
+) -> list[dict[str, Any]]:
+    definitions = snapshot.get("role_definitions", {}) or {}
+    gaps = []
+    for assignment in snapshot.get("role_assignments", []) or []:
+        properties = assignment.get("properties", {}) or {}
+        scope = str(properties.get("scope") or "")
+        observed_scopes = [
+            str(item)
+            for item in assignment.get("observedAtScopes", []) or []
+        ]
+        if not (
+            _scope_applies(scope, resource_id)
+            or any(
+                _scope_applies(item, resource_id)
+                for item in observed_scopes
+            )
+        ):
+            continue
+        role_id = str(
+            properties.get("roleDefinitionId") or ""
+        ).lower()
+        definition = definitions.get(role_id, {}) if role_id else {}
+        decision = role_definition_decision(definition)
+        if not role_id or not decision["definition_readable"]:
+            gaps.append(
+                {
+                    "component": "RBAC Role Definitions",
+                    "scope": role_id or scope,
+                    "error_code": (
+                        "ROLE_DEFINITION_ID_MISSING"
+                        if not role_id
+                        else "ROLE_DEFINITION_UNREADABLE"
+                    ),
+                }
+            )
+    return gaps
+
+
+def _vault_management_access_assignments(
+    snapshot: dict[str, Any],
+    vault_id: str,
+) -> list[dict[str, Any]]:
+    definitions = snapshot.get("role_definitions", {}) or {}
+    candidates = (
+        "microsoft.keyvault/vaults/write",
+        "microsoft.authorization/roleassignments/write",
+    )
+    matches = []
+    for assignment in snapshot.get("role_assignments", []) or []:
+        properties = assignment.get("properties", {}) or {}
+        scope = str(properties.get("scope") or "")
+        observed_scopes = [
+            str(item)
+            for item in assignment.get("observedAtScopes", []) or []
+        ]
+        if not (
+            _scope_applies(scope, vault_id)
+            or any(
+                _scope_applies(item, vault_id)
+                for item in observed_scopes
+            )
+        ):
+            continue
+        role_id = str(
+            properties.get("roleDefinitionId") or ""
+        ).lower()
+        definition = definitions.get(role_id, {})
+        matching_actions = allowed_role_actions(
+            definition,
+            candidates,
+            plane="management",
+        )
+        if not matching_actions:
+            continue
+        matches.append(
+            {
+                "assignment_id": assignment.get("id"),
+                "principal_id": properties.get("principalId"),
+                "principal_type": properties.get("principalType"),
+                "role_name": (
+                    definition.get("properties", {}) or {}
+                ).get("roleName"),
+                "assignment_scope": scope,
+                "permission_plane": "management",
+                "matching_actions": matching_actions,
+            }
+        )
+    return matches
+
+
 def _key_permission_assignments(
     snapshot: dict[str, Any],
     resource_id: str,
     resource_type: str,
+    *,
+    permission_plane: str | None = None,
+    principal_ids: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     definitions = snapshot.get("role_definitions", {}) or {}
     matches = []
     for assignment in snapshot.get("role_assignments", []) or []:
         properties = assignment.get("properties", {}) or {}
+        principal_id = str(properties.get("principalId") or "")
+        if (
+            principal_ids is not None
+            and principal_id.lower() not in principal_ids
+        ):
+            continue
         assignment_scope = str(properties.get("scope", ""))
         observed_scopes = [
             str(item) for item in assignment.get("observedAtScopes", []) or []
@@ -8270,49 +9453,37 @@ def _key_permission_assignments(
             )
         else:
             candidates = ()
-        matching: set[str] = set()
-        for permission in role_properties.get("permissions", []) or []:
-            action_patterns = [
-                str(item).lower() for item in permission.get("actions", []) or []
-            ]
-            not_action_patterns = [
-                str(item).lower() for item in permission.get("notActions", []) or []
-            ]
-            data_action_patterns = [
-                str(item).lower()
-                for item in permission.get("dataActions", []) or []
-            ]
-            not_data_action_patterns = [
-                str(item).lower()
-                for item in permission.get("notDataActions", []) or []
-            ]
-            for candidate in candidates:
-                if _permission_allows(
-                    candidate,
-                    action_patterns,
-                    not_action_patterns,
-                ) or _permission_allows(
-                    candidate,
-                    data_action_patterns,
-                    not_data_action_patterns,
-                ):
-                    matching.add(candidate)
-        matching_list = sorted(matching)
+        plane = permission_plane or (
+            "data"
+            if resource_type == "microsoft.keyvault/vaults"
+            else "management"
+        )
+        matching_list = allowed_role_actions(
+            definition,
+            candidates,
+            plane=plane,
+        )
         if matching_list:
             matches.append(
                 {
                     "assignment_id": assignment.get("id"),
-                    "principal_id": properties.get("principalId"),
+                    "principal_id": principal_id,
                     "principal_type": properties.get("principalType"),
                     "role_name": role_properties.get("roleName"),
                     "assignment_scope": assignment_scope,
+                    "permission_plane": plane,
                     "matching_actions": matching_list,
                 }
             )
     return matches
 
 
-def _vault_access_policy_summary(policies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _vault_access_policy_summary(
+    policies: list[dict[str, Any]],
+    *,
+    linked_principal_ids: set[str],
+    applicable: bool,
+) -> list[dict[str, Any]]:
     summaries = []
     for policy in policies or []:
         permissions = policy.get("permissions", {}) or {}
@@ -8343,6 +9514,11 @@ def _vault_access_policy_summary(policies: list[dict[str, Any]]) -> list[dict[st
                 {
                     "object_id": policy.get("objectId"),
                     "application_id": policy.get("applicationId"),
+                    "authorization_model_applicable": applicable,
+                    "matches_linked_workload_identity": (
+                        str(policy.get("objectId") or "").lower()
+                        in linked_principal_ids
+                    ),
                     "permissions": relevant,
                 }
             )
@@ -8354,15 +9530,11 @@ def _permission_allows(
     allowed_patterns: list[str],
     denied_patterns: list[str],
 ) -> bool:
-    allowed = any(
-        fnmatchcase(candidate.lower(), pattern.lower())
-        for pattern in allowed_patterns
+    return permission_allows(
+        candidate,
+        allowed_patterns,
+        denied_patterns,
     )
-    denied = any(
-        fnmatchcase(candidate.lower(), pattern.lower())
-        for pattern in denied_patterns
-    )
-    return allowed and not denied
 
 
 def _scope_applies(scope: str, resource_id: str) -> bool:
@@ -8376,59 +9548,264 @@ def _scope_applies(scope: str, resource_id: str) -> bool:
 
 
 def _classify_role(definition: dict[str, Any]) -> dict[str, Any]:
-    properties = definition.get("properties", {}) or {}
-    name = str(properties.get("roleName", ""))
-    lowered_name = name.lower()
-    privileged_names = {
-        "owner",
-        "contributor",
-        "user access administrator",
-        "role based access control administrator",
-    }
-    permissions = properties.get("permissions", []) or []
-    actions = {
-        str(action).lower()
-        for permission in permissions
-        for action in permission.get("actions", []) or []
-    }
-    data_actions = {
-        str(action).lower()
-        for permission in permissions
-        for action in permission.get("dataActions", []) or []
-    }
-    privileged = lowered_name in privileged_names or "*" in actions
-    reason = (
-        f"the built-in role name is {name}"
-        if lowered_name in privileged_names
-        else "its management actions include wildcard access"
-        if "*" in actions
-        else "its actions can write role, role-definition, or policy assignments"
+    return role_definition_decision(definition)
+
+
+def _pim_assessment(
+    principal_id: str,
+    role_definition_id: str,
+    scope: str,
+    pim: dict[str, Any],
+    snapshot: dict[str, Any],
+    *,
+    assignment_id: str = "",
+) -> tuple[dict[str, Any], list[Evidence]]:
+    eligibility = _matching_pim_items(
+        pim.get("eligibility_instances", []) or [],
+        principal_id,
+        role_definition_id,
+        scope,
+        snapshot,
     )
-    sensitive_writes = {
-        "microsoft.authorization/roleassignments/write",
-        "microsoft.authorization/roledefinitions/write",
-        "microsoft.authorization/policyassignments/write",
-    }
-    if actions.intersection(sensitive_writes):
-        privileged = True
-    ai_data_actions = sorted(
-        action
-        for action in data_actions
-        if action.startswith(
-            (
-                "microsoft.cognitiveservices/",
-                "microsoft.machinelearningservices/",
-                "microsoft.search/",
+    active = _matching_pim_items(
+        pim.get("assignment_instances", []) or [],
+        principal_id,
+        role_definition_id,
+        scope,
+        snapshot,
+    )
+    unscoped_active = _matching_unscoped_pim_items(
+        pim.get("assignment_instances", []) or [],
+        principal_id,
+        role_definition_id,
+        snapshot,
+        assignment_id=assignment_id,
+    )
+    origin_linked = [
+        item
+        for item in active
+        if (
+            item.get("properties", {}) or {}
+        ).get("originRoleAssignmentId")
+    ]
+    if origin_linked:
+        normalized_assignment_id = (
+            assignment_id.strip().rstrip("/").lower()
+        )
+        active = [
+            item
+            for item in origin_linked
+            if str(
+                (item.get("properties", {}) or {}).get(
+                    "originRoleAssignmentId"
+                )
+                or ""
+            ).strip().rstrip("/").lower()
+            == normalized_assignment_id
+        ]
+    linked_eligibility_ids = {
+        str(
+            (item.get("properties", {}) or {}).get(
+                "linkedRoleEligibilityScheduleInstanceId"
             )
+            or ""
+        ).lower()
+        for item in active
+        if (
+            item.get("properties", {}) or {}
+        ).get("linkedRoleEligibilityScheduleInstanceId")
+    }
+    if linked_eligibility_ids:
+        eligibility = [
+            item
+            for item in eligibility
+            if str(item.get("id") or "").lower()
+            in linked_eligibility_ids
+            or str(item.get("name") or "").lower()
+            in linked_eligibility_ids
+        ]
+    evidence: list[Evidence] = []
+    if active:
+        end_values = [
+            item.get("properties", {}).get("endDateTime")
+            or item.get("properties", {}).get("scheduleInfo", {}).get("expiration", {}).get("endDateTime")
+            for item in active
+        ]
+        parsed_end_values = [
+            _parse_datetime(value) for value in end_values if value
+        ]
+        duration_kinds = {
+            "KNOWN_END"
+            if parsed is not None
+            else "INVALID_END"
+            if raw
+            else "NO_END_REPORTED"
+            for raw, parsed in zip(end_values, [
+                _parse_datetime(value) if value else None
+                for value in end_values
+            ])
+        }
+        duration_values = {
+            parsed.isoformat()
+            for parsed in parsed_end_values
+            if parsed is not None
+        }
+        conflicting_duration = (
+            len(duration_kinds) > 1
+            or len(duration_values) > 1
+        )
+        pim_partial = _has_gap(snapshot, "PIM", scope)
+        if conflicting_duration or pim_partial:
+            state = "active-duration-unknown"
+            duration_state = (
+                "CONFLICTING"
+                if conflicting_duration
+                else "PARTIAL"
+            )
+        elif any(parsed_end_values):
+            state = "active-time-bound"
+            duration_state = "KNOWN_END"
+        elif any(end_values):
+            state = "active-duration-unknown"
+            duration_state = "INVALID_END"
+        else:
+            state = "permanent-active"
+            duration_state = "NO_END_REPORTED"
+        evidence.append(
+            _obs(
+                snapshot,
+                f"PIM assignment schedule evidence classified the access as {state}.",
+                "Microsoft.Authorization/roleAssignmentScheduleInstances",
+                {"instance_ids": [item.get("id") for item in active], "end_dates": end_values},
+            )
+        )
+        if eligibility:
+            evidence.append(
+                _obs(
+                snapshot,
+                "A separate PIM eligibility schedule instance was also observed; it does not replace the active assignment.",
+                "Microsoft.Authorization/roleEligibilityScheduleInstances",
+                {
+                    "instance_ids": [
+                        item.get("id") for item in eligibility
+                    ]
+                },
+            )
+            )
+        return {
+            "state": state,
+            "active_assignment_observed": True,
+            "active_schedule_observed": True,
+            "eligibility_observed": bool(eligibility),
+            "duration_state": duration_state,
+            "evidence_complete": not (
+                conflicting_duration or pim_partial
+            ),
+            "policy_indicators": _pim_policy_indicators(
+                pim,
+                role_definition_id,
+                scope,
+            ),
+        }, evidence
+    if _has_gap(snapshot, "PIM", scope):
+        evidence.append(
+            _obs(
+                snapshot,
+                "PIM active-schedule evidence was incomplete for this active assignment.",
+                "AIxSec coverage gaps",
+            )
+        )
+        if eligibility:
+            evidence.append(
+                _obs(
+                snapshot,
+                "A PIM eligibility schedule instance was observed separately.",
+                "Microsoft.Authorization/roleEligibilityScheduleInstances",
+                {
+                    "instance_ids": [
+                        item.get("id") for item in eligibility
+                    ]
+                },
+            )
+            )
+        return {
+            "state": "active-duration-unknown",
+            "active_assignment_observed": True,
+            "active_schedule_observed": False,
+            "eligibility_observed": bool(eligibility),
+            "duration_state": "UNREADABLE",
+            "evidence_complete": False,
+            "policy_indicators": _pim_policy_indicators(
+                pim,
+                role_definition_id,
+                scope,
+            ),
+        }, evidence
+    if unscoped_active:
+        evidence.append(
+            _obs(
+                snapshot,
+                (
+                    "A PIM assignment-schedule row matched the active "
+                    "principal and role but omitted scope, so it was not "
+                    "attributed to this assignment."
+                ),
+                "Microsoft.Authorization/roleAssignmentScheduleInstances",
+                {
+                    "instance_ids": [
+                        item.get("id")
+                        for item in unscoped_active
+                    ],
+                    "scope_attribution": "UNVERIFIED",
+                },
+            )
+        )
+        return {
+            "state": "active-duration-unknown",
+            "active_assignment_observed": True,
+            "active_schedule_observed": False,
+            "eligibility_observed": bool(eligibility),
+            "duration_state": "SCOPE_UNVERIFIED",
+            "evidence_complete": False,
+            "policy_indicators": _pim_policy_indicators(
+                pim,
+                role_definition_id,
+                scope,
+            ),
+        }, evidence
+    if eligibility:
+        evidence.append(
+            _obs(
+                snapshot,
+                "A PIM eligibility schedule instance was observed separately from the active assignment.",
+                "Microsoft.Authorization/roleEligibilityScheduleInstances",
+                {
+                    "instance_ids": [
+                        item.get("id") for item in eligibility
+                    ]
+                },
+            )
+        )
+    evidence.append(
+        _inf(
+            snapshot,
+            "The active RBAC assignment had no matching readable PIM schedule instance and is classified as standing access.",
+            "AIxSec RBAC/PIM correlation",
         )
     )
     return {
-        "name": name,
-        "privileged": privileged,
-        "reason": reason,
-        "ai_data_role": bool(ai_data_actions),
-        "ai_data_actions": ai_data_actions,
-    }
+        "state": "standing-active",
+        "active_assignment_observed": True,
+        "active_schedule_observed": False,
+        "eligibility_observed": bool(eligibility),
+        "duration_state": "NO_SCHEDULE_INSTANCE",
+        "evidence_complete": True,
+        "policy_indicators": _pim_policy_indicators(
+            pim,
+            role_definition_id,
+            scope,
+        ),
+    }, evidence
 
 
 def _pim_state(
@@ -8438,62 +9815,14 @@ def _pim_state(
     pim: dict[str, Any],
     snapshot: dict[str, Any],
 ) -> tuple[str, list[Evidence]]:
-    eligibility = _matching_pim_items(
-        pim.get("eligibility_instances", []) or [],
+    assessment, evidence = _pim_assessment(
         principal_id,
         role_definition_id,
         scope,
+        pim,
+        snapshot,
     )
-    active = _matching_pim_items(
-        pim.get("assignment_instances", []) or [],
-        principal_id,
-        role_definition_id,
-        scope,
-    )
-    evidence: list[Evidence] = []
-    if active:
-        end_values = [
-            item.get("properties", {}).get("endDateTime")
-            or item.get("properties", {}).get("scheduleInfo", {}).get("expiration", {}).get("endDateTime")
-            for item in active
-        ]
-        state = "active-time-bound" if any(end_values) else "permanent-active"
-        evidence.append(
-            _obs(
-                snapshot,
-                f"PIM assignment schedule evidence classified the access as {state}.",
-                "Microsoft.Authorization/roleAssignmentScheduleInstances",
-                {"instance_ids": [item.get("id") for item in active], "end_dates": end_values},
-            )
-        )
-        return state, evidence
-    if eligibility:
-        evidence.append(
-            _obs(
-                snapshot,
-                "A PIM eligibility schedule instance was observed.",
-                "Microsoft.Authorization/roleEligibilityScheduleInstances",
-                {"instance_ids": [item.get("id") for item in eligibility]},
-            )
-        )
-        return "eligible", evidence
-    if _has_gap(snapshot, "PIM", scope):
-        evidence.append(
-            _obs(
-                snapshot,
-                "PIM schedule evidence was incomplete for this scope.",
-                "AIxSec coverage gaps",
-            )
-        )
-        return "unknown", evidence
-    evidence.append(
-        _inf(
-            snapshot,
-            "The active RBAC assignment had no matching readable PIM schedule instance and is classified as standing access.",
-            "AIxSec RBAC/PIM correlation",
-        )
-    )
-    return "standing-active", evidence
+    return str(assessment["state"]), evidence
 
 
 def _matching_pim_items(
@@ -8501,6 +9830,7 @@ def _matching_pim_items(
     principal_id: str,
     role_definition_id: str,
     scope: str,
+    snapshot: dict[str, Any],
 ) -> list[dict[str, Any]]:
     return [
         item
@@ -8511,9 +9841,228 @@ def _matching_pim_items(
             str(item.get("properties", {}).get("roleDefinitionId", "")),
             role_definition_id,
         )
-        and str(item.get("properties", {}).get("scope", scope)).lower()
-        == scope.lower()
+        and bool(
+            (item.get("properties", {}) or {}).get("scope")
+        )
+        and str(
+            (item.get("properties", {}) or {}).get("scope")
+        ).lower() == scope.lower()
+        and _pim_instance_is_current(item, snapshot)
     ]
+
+
+def _matching_unscoped_pim_items(
+    items: Iterable[dict[str, Any]],
+    principal_id: str,
+    role_definition_id: str,
+    snapshot: dict[str, Any],
+    *,
+    assignment_id: str = "",
+) -> list[dict[str, Any]]:
+    normalized_assignment_id = (
+        assignment_id.strip().rstrip("/").lower()
+    )
+    matches = []
+    for item in items:
+        properties = item.get("properties", {}) or {}
+        if properties.get("scope"):
+            continue
+        if (
+            str(properties.get("principalId") or "").lower()
+            != principal_id.lower()
+            or not _role_id_matches(
+                str(properties.get("roleDefinitionId") or ""),
+                role_definition_id,
+            )
+            or not _pim_instance_is_current(item, snapshot)
+        ):
+            continue
+        origin_id = (
+            str(
+                properties.get("originRoleAssignmentId")
+                or ""
+            )
+            .strip()
+            .rstrip("/")
+            .lower()
+        )
+        if (
+            normalized_assignment_id
+            and origin_id
+            and origin_id != normalized_assignment_id
+        ):
+            continue
+        matches.append(item)
+    return matches
+
+
+def _valid_iso8601_duration(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().upper()
+    if not normalized or not any(
+        character.isdigit() for character in normalized
+    ):
+        return None
+    if not re.fullmatch(
+        r"P(?=\d|T)(?:\d+Y)?(?:\d+M)?(?:\d+W)?"
+        r"(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?"
+        r"(?:\d+(?:\.\d+)?S)?)?",
+        normalized,
+    ):
+        return None
+    return normalized
+
+
+def _pim_policy_indicators(
+    pim: dict[str, Any],
+    role_definition_id: str,
+    scope: str,
+) -> dict[str, Any]:
+    matches = [
+        item
+        for item in pim.get("policy_assignments", []) or []
+        if _role_id_matches(
+            str(
+                (item.get("properties", {}) or {}).get(
+                    "roleDefinitionId"
+                )
+                or ""
+            ),
+            role_definition_id,
+        )
+        and bool(
+            (item.get("properties", {}) or {}).get("scope")
+        )
+        and str(
+            (item.get("properties", {}) or {}).get("scope")
+        ).lower() == scope.lower()
+    ]
+    rules = []
+    for item in matches:
+        for rule in (
+            (item.get("properties", {}) or {}).get(
+                "effectiveRules"
+            )
+            or []
+        ):
+            if not isinstance(rule, dict):
+                continue
+            if pim_activation_rule_kind(rule) is None:
+                continue
+            rules.append(rule)
+    indicators: dict[str, Any] = {
+        "approval_required": None,
+        "mfa_required": None,
+        "justification_required": None,
+        "maximum_duration": None,
+    }
+    for rule in rules:
+        setting = (
+            rule.get("setting")
+            if isinstance(rule.get("setting"), dict)
+            else {}
+        )
+        rule_id = str(rule.get("id") or "").lower()
+        if rule_id == "approval_enduser_assignment":
+            value = (
+                rule.get("isApprovalRequired")
+                if "isApprovalRequired" in rule
+                else setting.get("isApprovalRequired")
+            )
+            if isinstance(value, bool):
+                indicators["approval_required"] = value
+        elif rule_id == "enablement_enduser_assignment":
+            enabled = (
+                rule.get("enabledRules")
+                if "enabledRules" in rule
+                else setting.get("enabledRules")
+            )
+            if isinstance(enabled, list) and all(
+                isinstance(item, str) for item in enabled
+            ):
+                enabled_rules = {
+                    item.strip().lower() for item in enabled
+                }
+                indicators["mfa_required"] = (
+                    "multifactorauthentication"
+                    in enabled_rules
+                )
+                indicators["justification_required"] = (
+                    "justification" in enabled_rules
+                )
+        elif rule_id == "expiration_enduser_assignment":
+            value = (
+                rule.get("maximumDuration")
+                if "maximumDuration" in rule
+                else setting.get("maximumDuration")
+            )
+            if (
+                normalized_duration :=
+                _valid_iso8601_duration(value)
+            ):
+                indicators["maximum_duration"] = (
+                    normalized_duration
+                )
+    verified_fields = sorted(
+        field
+        for field, value in indicators.items()
+        if value is not None
+    )
+    unverified_fields = sorted(
+        set(indicators) - set(verified_fields)
+    )
+    return {
+        "verified": not unverified_fields,
+        "policy_assignment_ids": [
+            item.get("id") for item in matches
+        ],
+        "indicators": indicators,
+        "verified_fields": verified_fields,
+        "unverified_fields": unverified_fields,
+    }
+
+
+def _pim_instance_is_current(
+    item: dict[str, Any],
+    snapshot: dict[str, Any],
+) -> bool:
+    properties = item.get("properties", {}) or {}
+    status = str(properties.get("status") or "").lower()
+    if status and status not in {
+        "accepted",
+        "granted",
+        "provisioned",
+        "schedulecreated",
+    }:
+        return False
+    if status in {
+        "canceled",
+        "cancelled",
+        "admindenied",
+        "denied",
+        "failed",
+        "invalid",
+        "revoked",
+        "timedout",
+    }:
+        return False
+    now = _parse_datetime(
+        snapshot.get("metadata", {}).get("generated_at")
+    ) or datetime.now(timezone.utc)
+    start = _parse_datetime(properties.get("startDateTime"))
+    end = _parse_datetime(
+        properties.get("endDateTime")
+        or (
+            properties.get("scheduleInfo", {}) or {}
+        ).get("expiration", {}).get("endDateTime")
+    )
+    return not (
+        start is not None
+        and start > now
+        or end is not None
+        and end < now
+    )
 
 
 def _role_id_matches(left: str, right: str) -> bool:
@@ -8765,22 +10314,163 @@ def _linked_resources(resource: dict[str, Any]) -> list[dict[str, str]]:
     return relationships
 
 
-def _policy_targets_user(policy: dict[str, Any], principal_id: str) -> bool:
+def _policy_targeting(
+    policy: dict[str, Any],
+    principal_id: str,
+    snapshot: dict[str, Any],
+) -> dict[str, Any]:
     if str(policy.get("state", "")).lower() != "enabled":
-        return False
+        return {
+            "matched": False,
+            "excluded": False,
+            "unresolved": False,
+            "reasons": ["POLICY_NOT_ENABLED"],
+        }
     users = policy.get("conditions", {}).get("users", {}) or {}
     includes = {str(item).lower() for item in users.get("includeUsers", []) or []}
     excludes = {str(item).lower() for item in users.get("excludeUsers", []) or []}
+    include_groups = {
+        str(item).lower()
+        for item in users.get("includeGroups", []) or []
+    }
+    exclude_groups = {
+        str(item).lower()
+        for item in users.get("excludeGroups", []) or []
+    }
+    include_roles = {
+        str(item).lower()
+        for item in users.get("includeRoles", []) or []
+    }
+    exclude_roles = {
+        str(item).lower()
+        for item in users.get("excludeRoles", []) or []
+    }
     principal = principal_id.lower()
     if "all" in excludes or principal in excludes:
-        return False
-    return "all" in includes or principal in includes
+        return {
+            "matched": False,
+            "excluded": True,
+            "unresolved": False,
+            "reasons": ["USER_EXCLUDED"],
+        }
+    group_members = {
+        str(key).lower(): value
+        for key, value in (
+            snapshot.get("graph", {}).get("group_members", {}) or {}
+        ).items()
+    }
+    groups = {
+        str(group_id).lower()
+        for group_id, members in group_members.items()
+        if any(
+            str(member.get("id") or "").lower() == principal
+            for member in members or []
+            if isinstance(member, dict)
+        )
+    }
+    if groups.intersection(exclude_groups):
+        return {
+            "matched": False,
+            "excluded": True,
+            "unresolved": False,
+            "reasons": ["GROUP_EXCLUDED"],
+        }
+    referenced_groups = include_groups.union(exclude_groups)
+    membership_unresolved = any(
+        group_id not in group_members
+        or group_members.get(group_id) is None
+        or _has_gap(
+            snapshot,
+            "Graph Privileged Group Membership",
+            group_id,
+        )
+        for group_id in referenced_groups
+    )
+    direct_match = "all" in includes or principal in includes
+    group_match = bool(groups.intersection(include_groups))
+    role_unresolved = bool(include_roles or exclude_roles)
+    unresolved = role_unresolved or membership_unresolved
+    reasons = []
+    if direct_match:
+        reasons.append("USER_INCLUDED")
+    if group_match:
+        reasons.append("GROUP_INCLUDED")
+    if membership_unresolved:
+        reasons.append("GROUP_MEMBERSHIP_UNRESOLVED")
+    if role_unresolved:
+        reasons.append("DIRECTORY_ROLE_TARGETING_UNRESOLVED")
+    return {
+        "matched": direct_match or group_match,
+        "excluded": False,
+        "unresolved": unresolved,
+        "reasons": reasons,
+        "matched_group_ids": sorted(
+            groups.intersection(include_groups)
+        ),
+    }
+
+
+def _policy_mfa_requirement(
+    policy: dict[str, Any],
+) -> dict[str, Any]:
+    grant = policy.get("grantControls", {}) or {}
+    controls = {str(item).lower() for item in grant.get("builtInControls", []) or []}
+    operator = str(grant.get("operator") or "").upper()
+    has_mfa = "mfa" in controls
+    authentication_strength = grant.get("authenticationStrength")
+    custom_factors = grant.get("customAuthenticationFactors", []) or []
+    terms_of_use = grant.get("termsOfUse", []) or []
+    strength_satisfies_mfa = (
+        isinstance(authentication_strength, dict)
+        and str(
+            authentication_strength.get("requirementsSatisfied")
+            or ""
+        ).lower()
+        == "mfa"
+    )
+    mfa_branch_count = len(controls) + (
+        1 if authentication_strength else 0
+    ) + len(custom_factors) + len(terms_of_use)
+    if (has_mfa or strength_satisfies_mfa) and (
+        operator == "AND"
+        or mfa_branch_count == 1
+    ):
+        state = "REQUIRED"
+    elif (
+        (has_mfa or strength_satisfies_mfa)
+        and operator == "OR"
+        and mfa_branch_count > 1
+    ):
+        state = "OPTIONAL"
+    elif authentication_strength:
+        state = "UNKNOWN"
+    elif has_mfa:
+        state = "UNKNOWN"
+    else:
+        state = "NOT_REQUIRED"
+    return {
+        "state": state,
+        "operator": operator or None,
+        "built_in_controls": sorted(controls),
+        "authentication_strength": authentication_strength,
+        "authentication_strength_satisfies_mfa": (
+            strength_satisfies_mfa
+        ),
+        "custom_authentication_factors": list(custom_factors),
+        "terms_of_use": list(terms_of_use),
+    }
+
+
+def _policy_targets_user(policy: dict[str, Any], principal_id: str) -> bool:
+    return _policy_targeting(
+        policy,
+        principal_id,
+        {"graph": {"group_members": {}}, "coverage_gaps": []},
+    )["matched"]
 
 
 def _policy_requires_mfa(policy: dict[str, Any]) -> bool:
-    grant = policy.get("grantControls", {}) or {}
-    controls = {str(item).lower() for item in grant.get("builtInControls", []) or []}
-    return "mfa" in controls or bool(grant.get("authenticationStrength"))
+    return _policy_mfa_requirement(policy)["state"] == "REQUIRED"
 
 
 def _privileged_user_ids(snapshot: dict[str, Any]) -> set[str]:
@@ -8820,6 +10510,150 @@ def _has_gap(snapshot: dict[str, Any], component: str, scope: str | None = None)
         if normalized_scope is None or normalized_scope == gap_scope:
             return True
     return False
+
+
+def _coverage_gaps_for_scope(
+    snapshot: dict[str, Any],
+    components: Iterable[str],
+    resource_id: str,
+) -> list[dict[str, Any]]:
+    component_names = tuple(
+        str(component).lower() for component in components
+    )
+    normalized_resource = resource_id.strip().rstrip("/").lower()
+    management_group_ancestors = _management_group_ancestor_ids(
+        snapshot,
+        resource_id,
+    )
+    matches = []
+    for gap in snapshot.get("coverage_gaps", []) or []:
+        component = str(gap.get("component", "")).lower()
+        if not any(name in component for name in component_names):
+            continue
+        gap_scope = str(gap.get("scope", "")).strip().rstrip("/")
+        normalized_gap_scope = gap_scope.lower()
+        applies = (
+            normalized_gap_scope == normalized_resource
+            or (
+                normalized_gap_scope
+                and normalized_resource.startswith(
+                    normalized_gap_scope + "/"
+                )
+            )
+            or (
+                normalized_gap_scope
+                in management_group_ancestors
+            )
+        )
+        if applies:
+            matches.append(
+                {
+                    "component": gap.get("component"),
+                    "scope": gap.get("scope"),
+                    "error_code": gap.get("error_code"),
+                }
+            )
+    return matches
+
+
+def _management_group_ancestor_ids(
+    snapshot: dict[str, Any],
+    resource_id: str,
+) -> set[str]:
+    subscription_id = _subscription_id(resource_id)
+    if not subscription_id:
+        return set()
+    candidates = [
+        *(
+            snapshot.get("subscriptions", []) or []
+        ),
+        *(
+            snapshot.get("subscription_containers", []) or []
+        ),
+    ]
+    ancestors: set[str] = set()
+    for subscription in candidates:
+        if str(
+            subscription.get("subscriptionId")
+            or subscription.get("name")
+            or ""
+        ).lower() != subscription_id.lower():
+            continue
+        chains = [
+            subscription.get("managementGroupAncestorsChain"),
+            (
+                subscription.get("properties", {}) or {}
+            ).get("managementGroupAncestorsChain"),
+        ]
+        for chain in chains:
+            for item in chain or []:
+                if not isinstance(item, dict):
+                    continue
+                raw_id = str(
+                    item.get("id")
+                    or item.get("name")
+                    or ""
+                ).strip()
+                if not raw_id:
+                    continue
+                if raw_id.startswith("/"):
+                    ancestors.add(
+                        raw_id.rstrip("/").lower()
+                    )
+                else:
+                    ancestors.add(
+                        (
+                            "/providers/Microsoft.Management/"
+                            f"managementGroups/{raw_id}"
+                        ).lower()
+                    )
+    return ancestors
+
+
+def _unattempted_rbac_scope_gaps(
+    snapshot: dict[str, Any],
+    resource_id: str,
+) -> list[dict[str, Any]]:
+    if snapshot.get("metadata", {}).get("live_scan") is not True:
+        return []
+    normalized_resource = resource_id.strip().rstrip("/")
+    subscription_id = _subscription_id(resource_id)
+    expected_scopes = {normalized_resource.lower()}
+    if subscription_id:
+        expected_scopes.add(
+            f"/subscriptions/{subscription_id}".lower()
+        )
+    match = re.match(
+        r"(?P<scope>/subscriptions/[^/]+/resourcegroups/[^/]+)",
+        normalized_resource,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        expected_scopes.add(match.group("scope").lower())
+    expected_scopes.update(
+        _management_group_ancestor_ids(snapshot, resource_id)
+    )
+    source_states = {
+        str(source.get("scope") or "").strip().rstrip("/").lower(): (
+            source.get("complete") is True
+        )
+        for source in snapshot.get("sources", []) or []
+        if str(source.get("component") or "").lower()
+        == "rbac assignments"
+    }
+    return [
+        {
+            "component": "RBAC Assignments",
+            "scope": scope,
+            "error_code": (
+                "RBAC_READ_INCOMPLETE"
+                if scope in source_states
+                else "RBAC_READ_NOT_ATTEMPTED"
+            ),
+        }
+        for scope in sorted(expected_scopes)
+        if source_states.get(scope) is not True
+    ]
 
 
 def _assessment_resource_id(item: dict[str, Any]) -> str:
@@ -8905,6 +10739,13 @@ def _parent_scope(resource_id: str) -> str:
     marker = "/providers/microsoft.authorization/"
     index = lowered.find(marker)
     return resource_id[:index] if index >= 0 else resource_id
+
+
+def _budget_scope(budget_id: str) -> str:
+    normalized = budget_id.strip().rstrip("/")
+    marker = "/providers/microsoft.consumption/budgets/"
+    index = normalized.lower().find(marker)
+    return normalized[:index] if index >= 0 else ""
 
 
 def _obs(

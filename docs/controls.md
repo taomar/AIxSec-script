@@ -119,7 +119,7 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 
 - **Purpose:** Prevent incomplete collection from looking like a clean tenant or a passing control.
 - **Reads:** Subscription visibility, source manifests, pagination completion, explicit exclusions, permissions, providers, tables, APIs, licenses, and query outcomes.
-- **Expected result:** Required sources complete for the intended scope. `UNKNOWN` or a partial scan is expected when a required source is denied, skipped, unsupported, or incomplete.
+- **Expected result:** Required sources complete for the intended scope. If no subscription is assessable, the evaluator emits coverage-only results rather than clean RBAC, identity, inventory, or posture conclusions. `UNKNOWN` or a partial scan is expected when a required source is not attempted, denied, skipped, unsupported, malformed, or incomplete.
 - **Next steps and limits:** Open **Governance & evidence** or `coverage.csv`; grant only the named read operation or intentionally document the exclusion. An absent resource/finding is meaningful only when the corresponding source is complete.
 
 ## Identity, RBAC, and secrets
@@ -128,8 +128,8 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 
 - **Purpose:** Identify broad or standing privileged management access.
 - **Reads:** Role assignments and definitions, inherited scopes, principal type, PIM eligible/active/permanent schedule instances, and readable PIM policy metadata.
-- **Expected result:** Standing/permanent privileged assignments `FAIL`; Owner and User Access Administrator are critical, while other privileged roles are high severity. Eligible or active-time-bound access is `REVIEW`; unresolved PIM state is `UNKNOWN`. A complete readable inventory with no privileged assignment produces a summary `PASS`; a collection gap changes that summary to `UNKNOWN`.
-- **Next steps and limits:** Confirm owner, purpose, inheritance, approval, activation duration, and review process. Role metadata shows potential access, not actual use.
+- **Expected result:** An observed active assignment remains active evidence even when a separate eligibility exists. Standing/permanent privileged assignments `FAIL`; Owner and User Access Administrator are critical, while other privileged roles are high severity. Eligible-only or active-time-bound access is `REVIEW`; an active assignment with unreadable duration/schedule evidence remains active with unknown duration rather than becoming eligible-only. A complete readable inventory with no privileged assignment produces a summary `PASS`; a collection gap changes that summary to `UNKNOWN`.
+- **Next steps and limits:** Confirm owner, purpose, inheritance, approval, activation duration, and review process. Scoped wildcard management actions and applicable exclusions are evaluated consistently across collection, RBAC findings and Access. A failed applicable PIM read prevents a clean privilege summary. Only the exact `Approval_EndUser_Assignment`, `Enablement_EndUser_Assignment`, and `Expiration_EndUser_Assignment` rule IDs with matching rule types contribute activation indicators; MFA uses the documented `MultiFactorAuthentication` value. Missing scope, malformed settings, and invalid ISO 8601 durations remain unverified. Exported `pim_policy_indicators` do not claim assignment-time policy or effective activation when `verified=false`. `access-reviews.csv` keeps active/eligible counts plus observed active assignment, eligibility, active-schedule, duration, role-definition, condition, PIM-policy, and evidence-completeness fields. Role metadata shows potential access, not actual use.
 
 ### `AI data-plane access`
 
@@ -149,7 +149,7 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 
 - **Purpose:** Distinguish MFA registration from policy enforcement for privileged users.
 - **Reads:** Conditional Access policy metadata, privileged sign-ins, applied policy outcomes where readable, and one paged tenant `userRegistrationDetails` report filtered in memory to targeted privileged user IDs. Other tenant records are not retained.
-- **Expected result:** A matching enabled MFA-requiring policy produces `REVIEW`, even when later pages are partial, because exclusions, target resources, device/risk conditions, and actual enforcement still need verification. A complete readable policy set with no matching MFA policy produces `FAIL`; unreadable or partial evidence with no match produces `UNKNOWN`. This control never emits `PASS`.
+- **Expected result:** A matching enabled policy that requires MFA for the user through direct or resolved group targeting produces `REVIEW`, because exclusions, target resources, directory-role targeting, device/risk conditions, authentication strength and actual enforcement still need verification. A grant that allows MFA **OR** a compliant device is not reported as requiring MFA. A complete readable policy set with no matching MFA requirement produces `FAIL`; unreadable membership/targeting or partial evidence with no match produces `UNKNOWN`. This control never emits `PASS`.
 - **Next steps and limits:** Registration is evidence, not enforcement. An invalid, failed, partial, or complete-but-unreturned targeted registration record produces a separate `UNKNOWN` finding without changing the Conditional Access conclusion. Keep the current Azure CLI tenant/session; verify include/exclude logic, authentication strength, device/risk conditions, licensing, report availability, and user state. `UnknownError` does not prove missing privilege or missing registration. AIxSec does not simulate a sign-in or request consent.
 
 ### `Keyless authentication`
@@ -163,7 +163,7 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 
 - **Purpose:** Keep three different key-risk signals separate.
 - **Reads:** Local-auth setting, role permissions that may allow list/regenerate/read operations, and safe management-operation metadata where available.
-- **Expected result:** Local auth enabled plus a matching key permission -> critical `FAIL`; local auth enabled without a matched permission -> high `REVIEW`; local auth disabled with a residual key permission -> medium `REVIEW`; local auth disabled with no matched permission -> `PASS`; unreported local-auth state -> `UNKNOWN`. Observed key-operation metadata is shown but does not independently change these branches.
+- **Expected result:** Local auth enabled plus a matching key permission -> critical `FAIL`; local auth enabled without a matched permission -> high `REVIEW`; local auth disabled with a residual key permission -> medium `REVIEW`; local auth disabled with a complete applicable permission inventory and no matched permission -> `PASS`; any incomplete applicable assignment/role-definition inventory or unreported local-auth state -> `UNKNOWN`. Observed key-operation metadata is shown but does not independently change these branches.
 - **Next steps and limits:** Remove unused permissions, migrate clients to Entra, and investigate observed operations. AIxSec never calls list-key/regenerate-key APIs or reads credential values.
 
 ### `Linked Key Vault`
@@ -171,7 +171,7 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 - **Purpose:** Review Key Vault dependencies linked from ML/AI metadata.
 - **Reads:** Exact linked vault resource ID, vault network/RBAC/configuration metadata, relevant assignments, and visibility gaps.
 - **Expected result:** AIxSec emits this control only when an AI resource exposes an exact Key Vault resource ID. An unreadable referenced vault is `UNKNOWN`; disabled purge/soft-delete or broadly public access can `FAIL`; other readable linked-vault posture remains `REVIEW`. The control does not emit a fleet-wide `PASS`.
-- **Next steps and limits:** If no finding exists, first confirm whether the source exposes a vault ID; absence is not evidence that no vault is used. Confirm the readable link is truly used and review secret/certificate lifecycle separately. AIxSec never reads secret values.
+- **Next steps and limits:** If no finding exists, first confirm whether the source exposes a vault ID; absence is not evidence that no vault is used. Confirm the readable link is truly used and review secret/certificate lifecycle separately. Management-plane Owner/Contributor potential to change access is reported separately from current Key Vault data-plane key/secret permissions. AIxSec never reads secret values.
 
 ## Governance, cost, and Defender
 
@@ -197,8 +197,15 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
   | Current budget has usable thresholds/recipients and no retained reason | `PASS`; delivery is still unverified |
   | Anomaly scheduled-action API unreadable, or partial-empty | `UNKNOWN` |
   | Complete readable anomaly scheduled-action list is empty | `REVIEW` |
-  | Enabled daily `InsightAlert` with recipients | `PASS`; delivery is still unverified |
+  | Enabled daily `InsightAlert` with recipients and a current UTC schedule window | `PASS`; delivery is still unverified and the action says to retain evidence rather than reconfigure |
+  | `InsightAlert` schedule is expired/future, disabled, recipientless, or not daily | `FAIL` or `REVIEW` according to the confirmed condition; an ordinary `Email` scheduled action is not counted as anomaly coverage |
 - **Next steps and limits:** If a source is absent, open **Blocked / unreadable** before treating configuration as missing. Confirm financial owner, threshold design, currency, scope filters, recipient delivery, forecast handling, and anomaly-license availability. Missing spend is never converted to zero, and a budget is not a spending cap.
+
+Each budget/anomaly assessment carries a scoped `assessment_id`. **Budgets**,
+Details, Review, `report.json`, and `budgets.csv` retain that same ID and scope,
+including repeated labels such as "No budget observed" in different
+subscriptions. Older report rows without an ID receive a deterministic
+kind/scope/subject fallback; the display name is never the identity by itself.
 
 ### `Defender for Cloud`
 
@@ -213,7 +220,7 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 
 - **Purpose:** Identify public routing, permissive firewalls, and incomplete private-link evidence.
 - **Reads:** `publicNetworkAccess`, firewall/default action, selected rules, private endpoints/connections, managed-network metadata, and linked network resources.
-- **Outcomes:** `publicNetworkAccess=Disabled` -> `PASS`; otherwise `networkAcls.defaultAction=Deny` -> `REVIEW`; otherwise explicit `publicNetworkAccess=Enabled` -> high-severity `FAIL`; otherwise -> `UNKNOWN`.
+- **Outcomes:** `publicNetworkAccess=Disabled` -> `PASS`; otherwise a service-aware deny/default firewall with retained IP/network rules -> `REVIEW` as selected-network public access; explicit public access without a restrictive service-aware firewall -> high-severity `FAIL`; missing or contradictory fields -> `UNKNOWN`. Resource Findings and Policy current-posture summaries use the same normalized network facts.
 - **Next steps and limits:** Private endpoints, pending connection state, and DNS/routing evidence are reported as context but do not determine this status branch. Verify DNS, routing, firewall path, egress, hybrid connectivity, and actual reachability. A private endpoint alone does not prove isolation.
 
 ### `Encryption`
@@ -292,7 +299,7 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 
 - **Purpose:** Establish whether each assessed workspace is onboarded and whether connector/health configuration is readable.
 - **Reads:** Workspace metadata, onboarding states, data connectors, SentinelHealth aggregates, route count, and partial evidence.
-- **Outcomes:** Onboarding unreadable/partial -> `UNKNOWN`; complete no onboarding with diagnostic routes -> `REVIEW`; complete no onboarding and no routes -> `NOT_APPLICABLE`. For an onboarded workspace, connector inventory unreadable, partial connector/health evidence, or unreadable health -> `UNKNOWN`; any retained connector-health failure -> `FAIL`; matching connector health rows with zero failures -> `PASS`; readable configuration with no connector health row -> `REVIEW`.
+- **Outcomes:** Onboarding unreadable/partial -> `UNKNOWN`; complete no onboarding with diagnostic routes -> `REVIEW`; complete no onboarding and no routes -> `NOT_APPLICABLE`. For an onboarded workspace, connector inventory unreadable, partial connector/health evidence, or unreadable health -> `UNKNOWN`; any exactly attributed connector-health failure -> `FAIL`; `PASS` requires the exact normalized connector resource ID, a documented `Data fetch status change` success, every required configured input, and complete connector/health reads. `Data fetch failure summary` remains failure evidence. Name-only rows, undocumented operations, informational aggregates, rows without success evidence, or zero required configured inputs cannot establish success; readable configuration without exact success or with incomplete inputs -> `REVIEW`.
 - **Next steps and limits:** If onboarding/connectors/health are absent, first distinguish a complete empty result from an unreadable or partial source. Document another authoritative SIEM when Sentinel is intentionally not used. Workspace logging checks still run independently of Sentinel onboarding.
 
 ### `Sentinel ingestion`
@@ -306,7 +313,7 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 
 - **Purpose:** Review analytics-rule enablement, schedule integrity, incident creation, source data, and execution health.
 - **Reads:** Safe rule metadata without saved KQL, SentinelHealth aggregates, relevant workspace ingestion, frequency/lookback/suppression, and collection completeness.
-- **Expected result:** A rule can `PASS` when enabled, backed by matching zero-failure `SentinelHealth`, and fed by recent relevant ingestion. Disabled rules, health failures, or a scheduled query period shorter than its frequency -> `FAIL`. Missing health rows/data or incident creation disabled -> `REVIEW`; unreadable/partial rule, ingestion, or health evidence -> `UNKNOWN` unless an independent failure is already proven. The five-minute buffer check applies only to scheduled rules; its warning is retained as context and can coexist with `PASS` when health and data match. NRT and other rule kinds do not use that schedule check. A complete empty rule list is `REVIEW`; a partial empty list is `UNKNOWN`.
+- **Expected result:** A rule can `PASS` when enabled, backed by health attributed to that exact normalized workspace/rule resource ID, fed by recent ingestion attributed to every required configured source, and free of schedule-integrity warnings. Scheduled rules accept only `Scheduled analytics rule run`; NRT rules accept only `NRT analytics rule run`. Similar names, absent/unrelated IDs, undocumented operations, and unrelated workspace activity are not credited. Disabled rules, attributed health failures, or a scheduled query period shorter than its frequency -> `FAIL`. Missing attributed health/data, incomplete required inputs, incident creation disabled, or a retained schedule buffer warning -> `REVIEW`; unreadable/partial rule, ingestion, or health evidence -> `UNKNOWN` unless an independent failure is already proven. NRT and other rule kinds do not use scheduled-rule period/frequency checks. A complete empty rule list is `REVIEW`; a partial empty list is `UNKNOWN`.
 - **Next steps and limits:** If the source is absent, inspect the named rule/health/ingestion gap before creating a rule. Inspect saved KQL, entity mapping, suppression, and incident grouping manually. A healthy execution does not prove useful detection logic.
 
 ### `Sentinel retention`
@@ -351,15 +358,21 @@ These views organize evidence but do not create an additional control result:
 | **Blocked / unreadable** | Scanner coverage gaps, historical Activity Log operations, and historical sign-in denials with separate filterable origins. `FORBIDDEN_AMBIGUOUS` alone does not identify which origin produced the record. |
 | **Monitoring & detections** | Prioritized alert/rule/health/activity findings first, then direct destinations, source routes, workspace aggregates, retention/export, Entra, and Foundry App Insights evidence. Configuration hints and retained activity are not automatically incidents or proof of detection effectiveness. |
 | **Access** | Principal-centric role/PIM aggregation. |
-| **Budgets** | Budget/notification/anomaly evidence. |
-| **Governance & evidence** | Coverage matrix, source manifest, references, and landing-zone mapping. |
-| **Review list** | Operator-selected findings/resources/policies/access events for local export. |
+| **Budgets** | Budget/notification/anomaly evidence keyed by scoped assessment identity. |
+| **Governance & evidence** | Coverage matrix, source manifest, references, and landing-zone evidence alignment. Each area exports `area_id`, classification, included/excluded/unmapped controls, exact finding IDs, distinct counts, status counts, and interpretation from the same findings. |
+| **Review list** | Operator-selected findings/resources/policies/access events/budget assessments for local export. Counts update from one shared selection set. |
 
 Overview status/resource/principal/denial/coverage counts are keyboard-accessible
 drill-down links. They clear incompatible target filters and open the exact
 records or evidence group counted; the destination shows an Overview
 drill-down banner and retains existing Review-list selections. Historical
 explicit denials and explicit scanner-read denials are separate counts.
+
+Browser downloads report **Download requested** because the offline page cannot
+prove that the browser persisted a file. Clipboard failure opens a labeled
+manual-copy surface instead of claiming success. Printing is deliberately
+current-view/current-page only and includes a visible scope statement; use the
+JSON/CSV/ZIP outputs for complete machine-readable evidence.
 
 The landing-zone/CAF mapping in **Governance & evidence** is a navigation aid that groups AIxSec evidence under familiar operating areas. It is not a scored control, proof of Cloud Adoption Framework conformance, or an organization-approved architecture baseline.
 

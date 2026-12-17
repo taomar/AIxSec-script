@@ -17,6 +17,8 @@ from aixsec.collection.azure import (
     _parse_workspace_resource_id,
     _sanitize_app_insights_component,
     _sanitize_foundry_app_insights_connection,
+    _sanitize_pim_policy_assignment,
+    _sentinel_health_query,
     _summarize_export_metrics,
 )
 from aixsec.progress import ProgressReporter
@@ -901,6 +903,365 @@ class CollectorScopeTests(unittest.TestCase):
         ]
         collector.selected_subscription_ids = {subscription_id}
         return collector, workspace_id
+
+    def test_sentinel_health_query_preserves_success_discriminator(
+        self,
+    ) -> None:
+        query = _sentinel_health_query(30)
+        self.assertIn(
+            'SuccessCount=countif(HealthStatus =~ "Success")',
+            query,
+        )
+        self.assertIn(
+            'InformationalCount=countif(HealthStatus =~ "Informational")',
+            query,
+        )
+
+    def test_privileged_role_wildcard_honors_not_actions(self) -> None:
+        role_id = (
+            "/providers/Microsoft.Authorization/roleDefinitions/"
+            "custom-role-assignment-operator"
+        )
+        assignment = {
+            "properties": {
+                "roleDefinitionId": role_id,
+                "principalId": "principal",
+                "principalType": "User",
+                "scope": "/subscriptions/one",
+            }
+        }
+        self.collector.snapshot = {
+            "role_definitions": {
+                role_id.lower(): {
+                    "properties": {
+                        "roleName": "Custom role operator",
+                        "permissions": [
+                            {
+                                "actions": [
+                                    "Microsoft.Authorization/"
+                                    "roleAssignments/*"
+                                ],
+                                "notActions": [],
+                                "dataActions": [],
+                                "notDataActions": [],
+                            }
+                        ],
+                    }
+                }
+            }
+        }
+        self.assertTrue(
+            self.collector._is_privileged_assignment(assignment)
+        )
+        self.collector.snapshot["role_definitions"][
+            role_id.lower()
+        ]["properties"]["permissions"][0]["notActions"] = [
+            "Microsoft.Authorization/roleAssignments/write"
+        ]
+        self.assertFalse(
+            self.collector._is_privileged_assignment(assignment)
+        )
+
+    def test_privileged_group_membership_uses_typed_counted_graph_contract(
+        self,
+    ) -> None:
+        calls = []
+        group_id = "group-one"
+        role_id = (
+            "/providers/Microsoft.Authorization/roleDefinitions/owner"
+        )
+
+        class Collector(LiveAzureCollector):
+            def _paged(
+                self,
+                component,
+                scope,
+                url,
+                *,
+                not_found_is_empty=False,
+                request_headers=None,
+            ):
+                calls.append(
+                    (component, scope, url, request_headers)
+                )
+                if component == "Graph Privileged Group Membership":
+                    return PagedResult(
+                        items=[{"id": "user-one"}],
+                        pages=1,
+                        complete=True,
+                    )
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+
+            def _collect_graph_registration_report(
+                self,
+                graph_endpoint,
+                tenant_scope,
+                privileged_users,
+            ):
+                self.observed_privileged_users = privileged_users
+                return False
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=True,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                graph_endpoint="https://graph.microsoft.com"
+            )
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[],
+            selectors=[],
+            cli_candidates=[],
+        )
+        collector.snapshot["role_definitions"] = {
+            role_id.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        collector.snapshot["role_assignments"] = [
+            {
+                "properties": {
+                    "roleDefinitionId": role_id,
+                    "principalId": group_id,
+                    "principalType": "Group",
+                    "scope": "/subscriptions/one",
+                }
+            }
+        ]
+        collector._collect_graph()
+        membership_call = next(
+            item
+            for item in calls
+            if item[0] == "Graph Privileged Group Membership"
+        )
+        self.assertIn(
+            "transitiveMembers/microsoft.graph.user",
+            membership_call[2],
+        )
+        self.assertIn("%24count=true", membership_call[2])
+        self.assertEqual(
+            {"ConsistencyLevel": "eventual"},
+            membership_call[3],
+        )
+        self.assertEqual(
+            ["user-one"],
+            collector.observed_privileged_users,
+        )
+
+    def test_pim_collects_eligible_only_scopes_and_deduplicates(self) -> None:
+        subscription_id = "11111111-1111-1111-1111-111111111111"
+        subscription_scope = f"/subscriptions/{subscription_id}"
+        resource_group_scope = (
+            f"{subscription_scope}/resourceGroups/rg"
+        )
+        role_id = (
+            "/providers/Microsoft.Authorization/roleDefinitions/"
+            "eligible-role"
+        )
+        eligibility = {
+            "id": f"{subscription_scope}/eligibility/one",
+            "properties": {
+                "principalId": "eligible-user",
+                "roleDefinitionId": role_id,
+                "scope": subscription_scope,
+            },
+        }
+        calls = []
+
+        class Collector(LiveAzureCollector):
+            def _paged(
+                self,
+                component,
+                scope,
+                url,
+                **kwargs,
+            ):
+                calls.append((component, scope))
+                if "roleEligibilityScheduleInstances" in component:
+                    return PagedResult(
+                        items=[eligibility],
+                        pages=1,
+                        complete=True,
+                    )
+                if "roleManagementPolicyAssignments" in component:
+                    return PagedResult(
+                        items=[
+                            {
+                                "id": f"{scope}/policy/one",
+                                "properties": {
+                                    "scope": scope,
+                                    "roleDefinitionId": role_id,
+                                    "effectiveRules": [
+                                        {
+                                            "id": (
+                                                "Enablement_EndUser_"
+                                                "Assignment"
+                                            ),
+                                            "ruleType": "RoleManagementPolicyEnablementRule",
+                                            "enabledRules": [
+                                                "MultiFactorAuthentication",
+                                                "Justification",
+                                            ],
+                                            "unsafeBody": "discard",
+                                        },
+                                        {
+                                            "id": (
+                                                "Notification_Admin_"
+                                                "EndUser_Assignment"
+                                            ),
+                                            "ruleType": "RoleManagementPolicyNotificationRule",
+                                            "enabledRules": [
+                                                "MultiFactorAuthentication"
+                                            ],
+                                        }
+                                    ],
+                                },
+                            }
+                        ],
+                        pages=1,
+                        complete=True,
+                    )
+                return PagedResult(
+                    items=[],
+                    pages=1,
+                    complete=True,
+                )
+
+            def _get(self, component, scope, url):
+                return {
+                    "id": role_id,
+                    "properties": {
+                        "roleName": "Eligible role",
+                        "permissions": [
+                            {
+                                "actions": [
+                                    "Microsoft.Authorization/"
+                                    "roleAssignments/*"
+                                ],
+                                "notActions": [],
+                                "dataActions": [],
+                                "notDataActions": [],
+                            }
+                        ],
+                    },
+                }
+
+        collector = Collector(
+            progress=ProgressReporter(stream=io.StringIO()),
+            include_graph=False,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(
+                resource_manager="https://management.azure.com"
+            )
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[
+                {
+                    "subscriptionId": subscription_id,
+                    "displayName": "Synthetic",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            ],
+            selectors=[subscription_id],
+            cli_candidates=[],
+        )
+        collector.snapshot["resource_groups"] = [
+            {"id": resource_group_scope}
+        ]
+        collector.explicit_subscription_scope = True
+        collector._collect_pim()
+        self.assertIn(
+            ("PIM roleEligibilityScheduleInstances", subscription_scope),
+            calls,
+        )
+        self.assertIn(
+            ("PIM roleEligibilityScheduleInstances", resource_group_scope),
+            calls,
+        )
+        self.assertEqual(
+            1,
+            len(collector.snapshot["pim"]["eligibility_instances"]),
+        )
+        self.assertIn(
+            role_id.lower(),
+            collector.snapshot["role_definitions"],
+        )
+        policy = collector.snapshot["pim"]["policy_assignments"][0]
+        self.assertEqual(
+            1,
+            len(policy["properties"]["effectiveRules"]),
+        )
+        rule = policy["properties"]["effectiveRules"][0]
+        self.assertNotIn("unsafeBody", rule)
+        self.assertEqual(
+            ["MultiFactorAuthentication", "Justification"],
+            rule["enabledRules"],
+        )
+
+    def test_pim_policy_sanitizer_does_not_infer_scope_or_keep_notifications(
+        self,
+    ) -> None:
+        sanitized = _sanitize_pim_policy_assignment(
+            {
+                "id": "policy",
+                "properties": {
+                    "roleDefinitionId": "role",
+                    "effectiveRules": [
+                        {
+                            "id": "Enablement_EndUser_Assignment",
+                            "ruleType": "RoleManagementPolicyEnablementRule",
+                            "enabledRules": [
+                                "MultiFactorAuthentication"
+                            ],
+                        },
+                        {
+                            "id": (
+                                "Notification_Admin_"
+                                "EndUser_Assignment"
+                            ),
+                            "ruleType": "RoleManagementPolicyNotificationRule",
+                            "enabledRules": [
+                                "MultiFactorAuthentication"
+                            ],
+                        },
+                    ],
+                },
+            }
+        )
+        self.assertIsNone(sanitized["properties"]["scope"])
+        self.assertEqual(
+            ["Enablement_EndUser_Assignment"],
+            [
+                item["id"]
+                for item in sanitized["properties"]["effectiveRules"]
+            ],
+        )
 
     def test_workspace_resource_id_parser_rejects_non_uuid_and_url_suffixes(self):
         valid = (

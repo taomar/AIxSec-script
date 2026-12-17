@@ -10,6 +10,100 @@ from ..assessment.models import ScanReport
 from .html import render_html
 
 
+def _normalize_identity_part(value: Any) -> str:
+    return " ".join(str(value or "").strip().lower().split())
+
+
+def _normalize_scope(value: Any) -> str:
+    return str(value or "").strip().rstrip("/").lower()
+
+
+def _budget_assessment_id(
+    item: dict[str, Any],
+) -> tuple[str, str | None]:
+    provided_id = str(item.get("assessment_id") or "").strip()
+    if provided_id:
+        return (
+            provided_id,
+            str(item.get("assessment_identity_source") or "").strip()
+            or None,
+        )
+    scope = _normalize_scope(
+        item.get("scope")
+        or (
+            f"/subscriptions/{item.get('subscription_id')}"
+            if item.get("subscription_id")
+            else ""
+        )
+    ) or "tenant/shared"
+    subject = _normalize_scope(
+        item.get("budget_id") or item.get("action_id")
+    ) or _normalize_identity_part(
+        item.get("name") or "unnamed assessment"
+    )
+    kind = _normalize_identity_part(item.get("kind") or "budget")
+    return (
+        f"legacy-budget:{kind}:{scope}:{subject}",
+        "legacy-scoped-fallback",
+    )
+
+
+def _with_budget_assessment_ids(
+    assessments: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    seen: dict[str, int] = {}
+    normalized = []
+    for item in assessments:
+        row = dict(item)
+        base_id, source = _budget_assessment_id(row)
+        occurrence = seen.get(base_id, 0) + 1
+        seen[base_id] = occurrence
+        row["assessment_id"] = (
+            base_id
+            if occurrence == 1
+            else f"{base_id}::occurrence:{occurrence}"
+        )
+        if source:
+            row["assessment_identity_source"] = source
+        if occurrence > 1:
+            row["assessment_identity_collision"] = True
+        normalized.append(row)
+    return normalized
+
+
+def _with_landing_zone_findings(
+    areas: list[dict[str, Any]],
+    findings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    normalized = []
+    for item in areas:
+        row = dict(item)
+        if isinstance(row.get("finding_ids"), list):
+            normalized.append(row)
+            continue
+        controls = {
+            str(control)
+            for control in row.get("included_controls", []) or []
+        }
+        related_by_id = {
+            str(finding.get("finding_id")): finding
+            for finding in findings
+            if str(finding.get("control")) in controls
+            and finding.get("finding_id")
+        }
+        related = list(related_by_id.values())
+        finding_ids = list(related_by_id)
+        status_counts: dict[str, int] = {}
+        for finding in related:
+            status = str(finding.get("status") or "UNKNOWN")
+            status_counts[status] = status_counts.get(status, 0) + 1
+        row["finding_ids"] = finding_ids
+        row["finding_count"] = len(finding_ids)
+        row["status_counts"] = status_counts
+        normalized.append(row)
+    return normalized
+
+
 def write_bundle(
     report: ScanReport,
     output_directory: Path,
@@ -18,6 +112,13 @@ def write_bundle(
 ) -> dict[str, Path]:
     output_directory.mkdir(parents=True, exist_ok=True)
     payload = report.to_dict()
+    payload["budget_assessments"] = _with_budget_assessment_ids(
+        payload.get("budget_assessments", [])
+    )
+    payload["landing_zone_alignment"] = _with_landing_zone_findings(
+        payload.get("landing_zone_alignment", []),
+        payload.get("findings", []),
+    )
     paths = {
         "html": output_directory / "index.html",
         "json": output_directory / "report.json",
@@ -82,8 +183,13 @@ def write_bundle(
         paths["budgets_csv"],
         payload["budget_assessments"],
         [
+            "assessment_id",
+            "assessment_identity_source",
+            "assessment_identity_collision",
             "kind",
             "name",
+            "budget_id",
+            "action_id",
             "status",
             "severity",
             "subscription_name",
@@ -96,6 +202,7 @@ def write_bundle(
             "time_grain",
             "start_date",
             "end_date",
+            "schedule_state",
             "time_state",
             "actual_threshold_present",
             "forecast_threshold_present",
@@ -185,11 +292,17 @@ def write_bundle(
         paths["landing_zone_csv"],
         payload["landing_zone_alignment"],
         [
+            "area_id",
             "area",
             "plane",
+            "classification",
             "state",
+            "included_controls",
+            "explicitly_excluded_controls",
+            "unmapped_automated_controls",
             "automated_evidence",
             "not_verified",
+            "finding_ids",
             "finding_count",
             "status_counts",
             "interpretation",
@@ -287,14 +400,30 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
         "status",
         "severity",
         "subscription_ids",
+        "assignment_count",
+        "broad_assignment_count",
+        "active_assignment_count",
+        "eligible_assignment_count",
         "assignment_id",
         "role_name",
+        "role_definition_id",
+        "role_definition_state",
         "scope",
+        "observed_at_scopes",
         "pim_state",
+        "active_assignment_observed",
+        "pim_eligibility_observed",
+        "pim_active_schedule_observed",
+        "pim_duration_state",
+        "pim_evidence_complete",
+        "pim_policy_indicators",
         "condition",
+        "condition_version",
+        "condition_evaluated",
         "inherited_scope_count",
         "potentially_redundant",
         "high_impact_permissions",
+        "permission_potential_not_use",
         "actual_permission_use_verified",
         "narrowing_suggestion",
     ]
@@ -311,15 +440,61 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
                     "status": review.get("status"),
                     "severity": review.get("severity"),
                     "subscription_ids": review.get("subscription_ids"),
+                    "assignment_count": review.get("assignment_count"),
+                    "broad_assignment_count": review.get(
+                        "broad_assignment_count"
+                    ),
+                    "active_assignment_count": review.get(
+                        "active_assignment_count"
+                    ),
+                    "eligible_assignment_count": review.get(
+                        "eligible_assignment_count"
+                    ),
                     "assignment_id": assignment.get("assignment_id"),
                     "role_name": assignment.get("role_name"),
+                    "role_definition_id": assignment.get(
+                        "role_definition_id"
+                    ),
+                    "role_definition_state": assignment.get(
+                        "role_definition_state"
+                    ),
                     "scope": assignment.get("scope"),
+                    "observed_at_scopes": assignment.get(
+                        "observed_at_scopes"
+                    ),
                     "pim_state": assignment.get("pim_state"),
+                    "active_assignment_observed": assignment.get(
+                        "active_assignment_observed"
+                    ),
+                    "pim_eligibility_observed": assignment.get(
+                        "pim_eligibility_observed"
+                    ),
+                    "pim_active_schedule_observed": assignment.get(
+                        "pim_active_schedule_observed"
+                    ),
+                    "pim_duration_state": assignment.get(
+                        "pim_duration_state"
+                    ),
+                    "pim_evidence_complete": assignment.get(
+                        "pim_evidence_complete"
+                    ),
+                    "pim_policy_indicators": assignment.get(
+                        "pim_policy_indicators"
+                    ),
                     "condition": assignment.get("condition"),
+                    "condition_version": assignment.get(
+                        "condition_version"
+                    ),
+                    "condition_evaluated": assignment.get(
+                        "condition_evaluated"
+                    ),
                     "inherited_scope_count": assignment.get("inherited_scope_count"),
                     "potentially_redundant": assignment.get("potentially_redundant"),
                     "high_impact_permissions": assignment.get(
                         "high_impact_permissions"
+                    ),
+                    "permission_potential_not_use": assignment.get(
+                        "permission_potential_not_use"
                     ),
                     "actual_permission_use_verified": review.get(
                         "actual_permission_use_verified"

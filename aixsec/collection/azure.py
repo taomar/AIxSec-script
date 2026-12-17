@@ -9,6 +9,10 @@ from typing import Any, Callable, Iterable, TypeVar
 from urllib.parse import quote, urlencode, urlsplit
 
 from ..assessment.models import ControlStatus, __version__, utc_now
+from ..permissions import (
+    pim_activation_rule_kind,
+    role_definition_decision,
+)
 from ..progress import ProgressReporter
 from .safety import redact_url
 from .transport import (
@@ -323,6 +327,7 @@ class LiveAzureCollector:
                 "NO_ASSESSABLE_SUBSCRIPTIONS",
             )
             self.snapshot["metadata"]["scan_state"] = "PARTIAL"
+            self.snapshot["metadata"]["scope"]["coverage_only"] = True
             self._finalize_snapshot_order()
             return self.snapshot
 
@@ -1799,26 +1804,48 @@ class LiveAzureCollector:
         self.snapshot["role_definitions"] = definitions
 
     def _collect_pim(self) -> None:
-        privileged_scopes = sorted(
-            {
-                str(item.get("properties", {}).get("scope"))
-                for item in self.snapshot["role_assignments"]
-                if item.get("properties", {}).get("scope")
-                and self._is_privileged_assignment(item)
-            },
-            key=str.lower,
+        pim_scopes = {
+            str(item.get("properties", {}).get("scope"))
+            for item in self.snapshot["role_assignments"]
+            if item.get("properties", {}).get("scope")
+            and self._is_privileged_assignment(item)
+        }
+        pim_scopes.update(
+            str(item.get("id"))
+            for item in self.snapshot.get("management_groups", [])
+            if item.get("id")
         )
-        if not privileged_scopes:
+        pim_scopes.update(
+            f"/subscriptions/{item['subscriptionId']}"
+            for item in self.snapshot.get("subscriptions", [])
+            if item.get("subscriptionId")
+        )
+        pim_scopes.update(
+            str(item.get("id"))
+            for item in self.snapshot.get("resource_groups", [])
+            if item.get("id")
+        )
+        ordered_scopes = sorted(pim_scopes, key=str.lower)
+        if not ordered_scopes:
             return
         self.progress.emit(
-            f"Inspecting PIM schedule and policy data for {len(privileged_scopes)} privileged scope(s)"
+            "Inspecting PIM schedule and policy data across "
+            f"{len(ordered_scopes)} assessed scope(s)"
         )
         operations = (
             ("eligibility_instances", "roleEligibilityScheduleInstances"),
             ("assignment_instances", "roleAssignmentScheduleInstances"),
             ("policy_assignments", "roleManagementPolicyAssignments"),
         )
-        for scope in privileged_scopes:
+        collected: dict[str, dict[str, dict[str, Any]]] = {
+            bucket: {
+                str(item.get("id") or "").lower(): item
+                for item in self.snapshot["pim"].get(bucket, []) or []
+                if item.get("id")
+            }
+            for bucket, _ in operations
+        }
+        for scope in ordered_scopes:
             if (
                 self.explicit_subscription_scope
                 and "/providers/microsoft.management/managementgroups/"
@@ -1855,7 +1882,85 @@ class LiveAzureCollector:
                 )
                 result = self._paged(f"PIM {operation}", scope, url)
                 if result:
-                    self.snapshot["pim"][bucket].extend(result.items)
+                    for item in result.items:
+                        retained = (
+                            _sanitize_pim_policy_assignment(item)
+                            if bucket == "policy_assignments"
+                            else item
+                        )
+                        item_id = str(
+                            retained.get("id") or ""
+                        ).lower()
+                        if not item_id:
+                            properties = retained.get(
+                                "properties", {}
+                            ) or {}
+                            item_id = "|".join(
+                                [
+                                    str(
+                                        properties.get(
+                                            "principalId"
+                                        )
+                                        or ""
+                                    ).lower(),
+                                    str(
+                                        properties.get(
+                                            "roleDefinitionId"
+                                        )
+                                        or ""
+                                    ).lower(),
+                                    str(
+                                        properties.get("scope")
+                                        or ""
+                                    ).lower(),
+                                    bucket,
+                                ]
+                            )
+                        collected[bucket][item_id] = retained
+        for bucket, _ in operations:
+            self.snapshot["pim"][bucket] = sorted(
+                collected[bucket].values(),
+                key=lambda item: str(
+                    item.get("id") or ""
+                ).lower(),
+            )
+
+        definition_ids = sorted(
+            {
+                str(
+                    (item.get("properties", {}) or {}).get(
+                        "roleDefinitionId"
+                    )
+                    or ""
+                )
+                for bucket in (
+                    "eligibility_instances",
+                    "assignment_instances",
+                )
+                for item in self.snapshot["pim"].get(bucket, []) or []
+                if (
+                    item.get("properties", {}) or {}
+                ).get("roleDefinitionId")
+            },
+            key=str.lower,
+        )
+        for definition_id in definition_ids:
+            if definition_id.lower() in self.snapshot[
+                "role_definitions"
+            ]:
+                continue
+            payload = self._get(
+                "RBAC Role Definitions",
+                definition_id,
+                self._arm_url(
+                    definition_id,
+                    {"api-version": AUTHORIZATION_API},
+                ),
+            )
+            if isinstance(payload, dict):
+                self.snapshot["role_definitions"][
+                    definition_id.lower()
+                ] = payload
 
     def _collect_policy(self) -> None:
         scopes = self._policy_scopes()
@@ -2918,12 +3023,18 @@ class LiveAzureCollector:
             members_url = (
                 f"{graph}/v1.0/groups/{quote(group_id, safe='')}/"
                 "transitiveMembers/microsoft.graph.user?"
-                + urlencode({"$select": "id,displayName,userPrincipalName"})
+                + urlencode(
+                    {
+                        "$select": "id,displayName,userPrincipalName",
+                        "$count": "true",
+                    }
+                )
             )
             members = self._paged(
                 "Graph Privileged Group Membership",
                 group_id,
                 members_url,
+                request_headers={"ConsistencyLevel": "eventual"},
             )
             self.snapshot["graph"]["group_members"][group_id] = (
                 members.items if members else None
@@ -3219,10 +3330,20 @@ class LiveAzureCollector:
         url: str,
         *,
         not_found_is_empty: bool = False,
+        request_headers: dict[str, str] | None = None,
     ) -> PagedResult | None:
         collected_at = utc_now()
         try:
-            result = self.client.get_paginated(url, self.tenant_id)
+            pagination_options = (
+                {"headers": request_headers}
+                if request_headers
+                else {}
+            )
+            result = self.client.get_paginated(
+                url,
+                self.tenant_id,
+                **pagination_options,
+            )
         except AzureRequestError as exc:
             if not_found_is_empty and exc.status == 404:
                 result = PagedResult(
@@ -3419,29 +3540,8 @@ class LiveAzureCollector:
             assignment.get("properties", {}).get("roleDefinitionId", "")
         ).lower()
         definition = self.snapshot.get("role_definitions", {}).get(role_id, {})
-        properties = definition.get("properties", {})
-        role_name = str(properties.get("roleName", "")).lower()
-        if role_name in {
-            "owner",
-            "contributor",
-            "user access administrator",
-            "role based access control administrator",
-        }:
-            return True
-        for permission in properties.get("permissions", []) or []:
-            actions = {str(item).lower() for item in permission.get("actions", []) or []}
-            if "*" in actions:
-                return True
-            if any(
-                action in actions
-                for action in {
-                    "microsoft.authorization/roleassignments/write",
-                    "microsoft.authorization/roledefinitions/write",
-                    "microsoft.authorization/policyassignments/write",
-                }
-            ):
-                return True
-        return False
+        decision = role_definition_decision(definition)
+        return decision["privileged"] is not False
 
     @staticmethod
     def _policy_set_members(payload: dict[str, Any]) -> Iterable[str]:
@@ -3778,6 +3878,57 @@ def _sanitize_sentinel_rule(rule: dict[str, Any]) -> dict[str, Any]:
             properties.pop("customDetails", None)
             properties.pop("alertDetailsOverride", None)
     return sanitized
+
+
+def _sanitize_pim_policy_assignment(
+    assignment: dict[str, Any],
+) -> dict[str, Any]:
+    properties = assignment.get("properties", {}) or {}
+    safe_rule_keys = {
+        "isApprovalRequired",
+        "approvalMode",
+        "isExpirationRequired",
+        "maximumDuration",
+        "expirationRule",
+        "enabledRules",
+    }
+    effective_rules = []
+    for rule in properties.get("effectiveRules", []) or []:
+        if not isinstance(rule, dict):
+            continue
+        if pim_activation_rule_kind(rule) is None:
+            continue
+        retained = {
+            "id": rule.get("id"),
+            "ruleType": rule.get("ruleType"),
+        }
+        for key in safe_rule_keys:
+            if key in rule:
+                retained[key] = rule.get(key)
+        setting = rule.get("setting")
+        if isinstance(setting, dict):
+            safe_setting = {
+                key: setting.get(key)
+                for key in safe_rule_keys
+                if key in setting
+            }
+            if safe_setting:
+                retained["setting"] = safe_setting
+        if len(retained) > 2:
+            effective_rules.append(retained)
+    return {
+        "id": assignment.get("id"),
+        "name": assignment.get("name"),
+        "type": assignment.get("type"),
+        "properties": {
+            "scope": properties.get("scope"),
+            "roleDefinitionId": properties.get(
+                "roleDefinitionId"
+            ),
+            "policyId": properties.get("policyId"),
+            "effectiveRules": effective_rules,
+        },
+    }
 
 
 def _sanitize_data_export_rule(rule: dict[str, Any]) -> dict[str, Any]:
@@ -4316,6 +4467,8 @@ SentinelHealth
          Operation=tostring(column_ifexists("OperationName", "")),
          HealthStatus=tostring(column_ifexists("Status", ""))
 | summarize EventCount=count(),
+            SuccessCount=countif(HealthStatus =~ "Success"),
+            InformationalCount=countif(HealthStatus =~ "Informational"),
             FailureCount=countif(HealthStatus !in~ ("Success", "Informational")),
             LastEvent=max(TimeGenerated),
             LastFailure=maxif(TimeGenerated, HealthStatus !in~ ("Success", "Informational"))

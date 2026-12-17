@@ -250,7 +250,20 @@ AIxSec creates a new timestamped `aixsec-output-...` directory for each run and 
 
 AIxSec does not upload or serve these files.
 
+`budgets.csv` preserves scoped `assessment_id`, underlying `budget_id` /
+`action_id`, status-safe actions and verification. `access-reviews.csv`
+exports active/eligible counts plus assignment/PIM evidence distinctions.
+`landing-zone.csv` exports the authoritative area ID, classification,
+mapping/exclusions, exact finding IDs, status counts and interpretation.
+
 A custom `--output` path is not automatically ignored by Git.
+
+Inside `index.html`, budget/anomaly cards, Details, Review, JSON and CSV keep
+the same scoped assessment identity even when labels repeat across
+subscriptions. Review counts update together. Browser exports say
+**Download requested** because an offline page cannot prove the browser saved
+the file; failed clipboard automation opens a manual-copy surface. Printing is
+explicitly limited to the current rendered view/page and labels that scope.
 
 ## Evidence boundaries
 

@@ -37,7 +37,79 @@ class SentinelTests(unittest.TestCase):
 
     def test_healthy_scheduled_rule_passes_configuration_health_and_data(self) -> None:
         finding = self._find("SYNTHETIC Privileged role changes")
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(
+            "UNRESOLVED",
+            finding.evidence[0].data["input_attribution_state"],
+        )
+
+    def test_rule_pass_requires_exact_health_and_required_input(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rule["properties"]["requiredDataConnectors"] = [
+            {
+                "connectorId": "AzureActivity",
+                "dataTypes": ["AzureActivity"],
+            }
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "Operation"
+        ] = "Scheduled analytics rule run"
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "EventCount"
+        ] = 1
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "SuccessCount"
+        ] = 1
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID].append(
+            {
+                "SourceTable": "AzureActivity",
+                "EventCount": 1,
+                "SourceSubscriptionId": (
+                    "11111111-1111-1111-1111-111111111111"
+                ),
+            }
+        )
+        finding = self._find("SYNTHETIC Privileged role changes")
         self.assertEqual(ControlStatus.PASS, finding.status)
+        self.assertEqual(
+            "MATCHED",
+            finding.evidence[0].data["input_attribution_state"],
+        )
+
+    def test_similar_rule_name_and_unrelated_data_do_not_pass(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rule["id"] = f"{WORKSPACE_ID}/providers/Microsoft.SecurityInsights/alertRules/different"
+        rule["name"] = "different"
+        rule["properties"]["displayName"] = "SYNTHETIC Privileged role"
+        self.snapshot["sentinel"]["alert_rules"][WORKSPACE_ID] = [
+            rule
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Analytics Rule",
+                "ResourceName": "SYNTHETIC Privileged role changes",
+                "ResourceId": (
+                    f"{WORKSPACE_ID}/providers/"
+                    "Microsoft.SecurityInsights/alertRules/original"
+                ),
+                "FailureCount": 0,
+            }
+        ]
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "UnrelatedTable"}
+        ]
+        finding = self._find("SYNTHETIC Privileged role")
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(
+            [],
+            finding.evidence[0].data["matching_health_rows"],
+        )
 
     def test_rule_lookback_gap_fails(self) -> None:
         finding = self._find("lookback gap")
@@ -143,6 +215,361 @@ class SentinelTests(unittest.TestCase):
         rule = self._find("SYNTHETIC Privileged role changes")
         self.assertEqual(ControlStatus.UNKNOWN, connector.status)
         self.assertEqual(ControlStatus.UNKNOWN, rule.status)
+
+    def test_connector_health_requires_exact_connector_identity(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        connector_id = (
+            f"{WORKSPACE_ID}/providers/"
+            "Microsoft.SecurityInsights/dataConnectors/exact"
+        )
+        self.snapshot["sentinel"]["data_connectors"][
+            WORKSPACE_ID
+        ] = [
+            {
+                "id": connector_id,
+                "name": "exact",
+                "kind": "AzureActivity",
+            }
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Data Connector",
+                "ResourceName": "other",
+                "ResourceId": connector_id + "-other",
+                "Operation": "Data fetch status change",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "FailureCount": 0,
+            }
+        ]
+        finding = self._find(
+            "Sentinel connector configuration and health"
+        )
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "ResourceName"
+        ] = "exact"
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "ResourceId"
+        ] = connector_id
+        finding = self._find(
+            "Sentinel connector configuration and health"
+        )
+        self.assertEqual(ControlStatus.PASS, finding.status)
+
+    def test_conflicting_health_id_cannot_fallback_to_same_name(
+        self,
+    ) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rule["properties"]["requiredDataConnectors"] = [
+            {"dataTypes": ["AzureActivity"]}
+        ]
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID].append(
+            {"SourceTable": "AzureActivity"}
+        )
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Analytics Rule",
+                "ResourceName": rule["name"],
+                "ResourceId": (
+                    f"{WORKSPACE_ID}/providers/"
+                    "Microsoft.SecurityInsights/alertRules/other"
+                ),
+                "Operation": "Scheduled analytics rule run",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "FailureCount": 0,
+            }
+        ]
+        finding = self._find("SYNTHETIC Privileged role changes")
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(
+            [],
+            finding.evidence[0].data["matching_health_rows"],
+        )
+
+    def test_name_only_health_does_not_match_duplicate_rule_names(
+        self,
+    ) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        base = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rules = []
+        for suffix in ("one", "two"):
+            rule = copy.deepcopy(base)
+            rule["id"] = (
+                f"{WORKSPACE_ID}/providers/"
+                "Microsoft.SecurityInsights/alertRules/"
+                f"{suffix}"
+            )
+            rule["name"] = suffix
+            rule["properties"]["displayName"] = "Duplicate display"
+            rule["properties"]["requiredDataConnectors"] = [
+                {"dataTypes": ["AzureActivity"]}
+            ]
+            rules.append(rule)
+        self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ] = rules
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "AzureActivity", "EventCount": 1}
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Analytics Rule",
+                "ResourceName": "Duplicate display",
+                "Operation": "Scheduled analytics rule run",
+                "Status": "Success",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "FailureCount": 0,
+            }
+        ]
+        findings = [
+            item
+            for item in evaluate_snapshot(self.snapshot).findings
+            if item.control == "Sentinel analytics"
+            and item.resource_id in {rule["id"] for rule in rules}
+        ]
+        self.assertEqual(2, len(findings))
+        for finding in findings:
+            self.assertEqual(ControlStatus.REVIEW, finding.status)
+            self.assertEqual(
+                [],
+                finding.evidence[0].data[
+                    "matching_health_rows"
+                ],
+            )
+
+    def test_unsupported_health_operation_is_not_credited(
+        self,
+    ) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rule["properties"]["requiredDataConnectors"] = [
+            {"dataTypes": ["AzureActivity"]}
+        ]
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "AzureActivity", "EventCount": 1}
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Analytics Rule",
+                "ResourceName": rule["name"],
+                "ResourceId": rule["id"],
+                "Operation": "scheduled query execution",
+                "Status": "Success",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "FailureCount": 0,
+            }
+        ]
+        finding = self._find("SYNTHETIC Privileged role changes")
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(
+            [],
+            finding.evidence[0].data["matching_health_rows"],
+        )
+
+        connector_id = (
+            f"{WORKSPACE_ID}/providers/"
+            "Microsoft.SecurityInsights/dataConnectors/exact"
+        )
+        self.snapshot["sentinel"]["data_connectors"][
+            WORKSPACE_ID
+        ] = [
+            {
+                "id": connector_id,
+                "name": "exact",
+                "kind": "AzureActivity",
+            }
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Data Connector",
+                "ResourceName": "exact",
+                "ResourceId": connector_id,
+                "Operation": "data fetch",
+                "Status": "Success",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "FailureCount": 0,
+            }
+        ]
+        connector = self._find(
+            "Sentinel connector configuration and health"
+        )
+        self.assertEqual(ControlStatus.REVIEW, connector.status)
+        self.assertEqual(
+            0,
+            connector.evidence[0].data["health_row_count"],
+        )
+
+    def test_failure_summary_and_partial_inputs_do_not_pass(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rule["properties"]["requiredDataConnectors"] = [
+            {"dataTypes": ["AzureActivity", "SecurityEvent"]}
+        ]
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "AzureActivity", "EventCount": 1}
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Analytics Rule",
+                "ResourceName": rule["name"],
+                "ResourceId": rule["id"],
+                "Operation": "Scheduled analytics rule run",
+                "Status": "Success",
+                "EventCount": 1,
+                "SuccessCount": 1,
+                "FailureCount": 0,
+            }
+        ]
+        finding = self._find("SYNTHETIC Privileged role changes")
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(
+            ["securityevent"],
+            finding.evidence[0].data[
+                "missing_required_data_types"
+            ],
+        )
+
+        connector_id = (
+            f"{WORKSPACE_ID}/providers/"
+            "Microsoft.SecurityInsights/dataConnectors/exact"
+        )
+        self.snapshot["sentinel"]["data_connectors"][
+            WORKSPACE_ID
+        ] = [
+            {
+                "id": connector_id,
+                "name": "exact",
+                "kind": "AzureActivity",
+            }
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Data Connector",
+                "ResourceName": "exact",
+                "ResourceId": connector_id,
+                "Operation": "Data fetch failure summary",
+                "Status": "Informational",
+                "EventCount": 1,
+                "FailureCount": 0,
+            }
+        ]
+        connector = self._find(
+            "Sentinel connector configuration and health"
+        )
+        self.assertEqual(ControlStatus.FAIL, connector.status)
+        self.assertEqual(
+            1,
+            connector.evidence[0].data["health_failure_count"],
+        )
+
+    def test_schedule_warning_prevents_rule_pass(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rule["properties"]["queryFrequency"] = "PT5M"
+        rule["properties"]["queryPeriod"] = "PT7M"
+        rule["properties"]["requiredDataConnectors"] = [
+            {"dataTypes": ["AzureActivity"]}
+        ]
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID].append(
+            {"SourceTable": "AzureActivity"}
+        )
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "Operation"
+        ] = "Scheduled analytics rule run"
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID][0][
+            "SuccessCount"
+        ] = 1
+        finding = self._find("SYNTHETIC Privileged role changes")
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+
+    def test_missing_connectors_and_unsupported_rule_kind_are_unknown_or_review(
+        self,
+    ) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        self.snapshot["sentinel"]["data_connectors"][
+            WORKSPACE_ID
+        ] = None
+        connector = self._find(
+            "Sentinel connector configuration and health"
+        )
+        self.assertEqual(ControlStatus.UNKNOWN, connector.status)
+        self.assertEqual(
+            [],
+            connector.evidence[0].data[
+                "connector_health_attribution"
+            ],
+        )
+
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rule["kind"] = "Fusion"
+        rule["properties"].pop("enabled", None)
+        self.snapshot["sentinel"]["alert_rules"][WORKSPACE_ID] = [
+            rule
+        ]
+        finding = self._find("SYNTHETIC Privileged role changes")
+        self.assertEqual(ControlStatus.UNKNOWN, finding.status)
+        self.assertEqual(
+            [],
+            finding.evidence[0].data["matching_health_rows"],
+        )
+
+    def test_informational_aggregate_and_zero_input_do_not_pass(
+        self,
+    ) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        rule = self.snapshot["sentinel"]["alert_rules"][
+            WORKSPACE_ID
+        ][0]
+        rule["properties"]["requiredDataConnectors"] = [
+            {"dataTypes": ["AzureActivity"]}
+        ]
+        self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = [
+            {"SourceTable": "AzureActivity", "EventCount": 0}
+        ]
+        self.snapshot["sentinel"]["health"][WORKSPACE_ID] = [
+            {
+                "ResourceType": "Analytics Rule",
+                "ResourceName": rule["name"],
+                "ResourceId": rule["id"],
+                "Operation": "Scheduled analytics rule run",
+                "EventCount": 5,
+                "SuccessCount": 0,
+                "InformationalCount": 5,
+                "FailureCount": 0,
+            }
+        ]
+        finding = self._find("SYNTHETIC Privileged role changes")
+        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(
+            0,
+            finding.evidence[0].data[
+                "matching_health_success_count"
+            ],
+        )
+        self.assertEqual(
+            ["azureactivity"],
+            finding.evidence[0].data[
+                "missing_required_data_types"
+            ],
+        )
 
     def test_partial_log_query_never_yields_route_pass(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
@@ -1486,6 +1913,197 @@ class SentinelTests(unittest.TestCase):
         self.assertEqual(ControlStatus.FAIL, key_finding.status)
         self.assertEqual(ControlStatus.FAIL, vault_finding.status)
         self.assertFalse(key_finding.evidence[0].data["key_values_accessed_by_scanner"])
+
+    def test_key_vault_data_plane_is_separate_from_management_roles(
+        self,
+    ) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        vault_id = (
+            "/subscriptions/22222222-2222-2222-2222-222222222222/"
+            "resourceGroups/rg-ai-research/providers/"
+            "Microsoft.KeyVault/vaults/synthetic-ml-vault"
+        )
+        workspace = next(
+            item
+            for item in self.snapshot["resources"]
+            if (item.get("properties", {}) or {}).get("keyVault")
+            == vault_id
+        )
+        workspace["identity"] = {
+            "type": "SystemAssigned",
+            "principalId": "workload-principal",
+        }
+        vault = next(
+            item
+            for item in self.snapshot["dependencies"]
+            if item.get("id") == vault_id
+        )
+        vault["properties"].update(
+            {
+                "enableRbacAuthorization": True,
+                "enablePurgeProtection": True,
+                "enableSoftDelete": True,
+                "publicNetworkAccess": "Disabled",
+                "networkAcls": {"defaultAction": "Deny"},
+                "accessPolicies": [],
+            }
+        )
+        owner_role = (
+            "/providers/Microsoft.Authorization/roleDefinitions/owner"
+        )
+        self.snapshot["role_definitions"] = {
+            owner_role.lower(): {
+                "properties": {
+                    "roleName": "Owner",
+                    "permissions": [
+                        {
+                            "actions": ["*"],
+                            "notActions": [],
+                            "dataActions": [],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        self.snapshot["role_assignments"] = [
+            {
+                "id": f"{vault_id}/owner",
+                "properties": {
+                    "roleDefinitionId": owner_role,
+                    "principalId": "management-owner",
+                    "principalType": "User",
+                    "scope": vault_id,
+                },
+                "observedAtScopes": [vault_id],
+            }
+        ]
+        finding = self._find("Linked vault posture: synthetic-ml-vault")
+        evidence = finding.evidence[0].data
+        self.assertEqual(
+            [],
+            evidence[
+                "rbac_permissions_may_allow_key_or_secret_access"
+            ],
+        )
+        self.assertEqual(
+            ["management-owner"],
+            [
+                item["principal_id"]
+                for item in evidence["management_access_assignments"]
+            ],
+        )
+
+        data_role = f"{vault_id}/roleDefinitions/secret-reader"
+        self.snapshot["role_definitions"] = {
+            data_role.lower(): {
+                "properties": {
+                    "roleName": "Secret reader",
+                    "permissions": [
+                        {
+                            "actions": [],
+                            "notActions": [],
+                            "dataActions": [
+                                "Microsoft.KeyVault/vaults/secrets/read"
+                            ],
+                            "notDataActions": [],
+                        }
+                    ],
+                }
+            }
+        }
+        self.snapshot["role_assignments"] = [
+            {
+                "id": f"{vault_id}/secret-reader",
+                "properties": {
+                    "roleDefinitionId": data_role,
+                    "principalId": "workload-principal",
+                    "principalType": "ServicePrincipal",
+                    "scope": vault_id,
+                },
+                "observedAtScopes": [vault_id],
+            }
+        ]
+        finding = self._find("Linked vault posture: synthetic-ml-vault")
+        grants = finding.evidence[0].data[
+            "rbac_permissions_may_allow_key_or_secret_access"
+        ]
+        self.assertEqual(1, len(grants))
+        self.assertEqual("workload-principal", grants[0]["principal_id"])
+        self.assertEqual("data", grants[0]["permission_plane"])
+
+    def test_legacy_vault_policies_mark_linked_identity_only(self) -> None:
+        self.snapshot = copy.deepcopy(self.snapshot)
+        vault_id = (
+            "/subscriptions/22222222-2222-2222-2222-222222222222/"
+            "resourceGroups/rg-ai-research/providers/"
+            "Microsoft.KeyVault/vaults/synthetic-ml-vault"
+        )
+        workspace = next(
+            item
+            for item in self.snapshot["resources"]
+            if (item.get("properties", {}) or {}).get("keyVault")
+            == vault_id
+        )
+        workspace["identity"] = {
+            "type": "SystemAssigned",
+            "principalId": "workload-principal",
+        }
+        vault = next(
+            item
+            for item in self.snapshot["dependencies"]
+            if item.get("id") == vault_id
+        )
+        vault["properties"].update(
+            {
+                "enableRbacAuthorization": False,
+                "accessPolicies": [
+                    {
+                        "objectId": "unrelated",
+                        "permissions": {
+                            "keys": [],
+                            "secrets": ["get"],
+                            "certificates": [],
+                        },
+                    },
+                    {
+                        "objectId": "workload-principal",
+                        "permissions": {
+                            "keys": ["get"],
+                            "secrets": [],
+                            "certificates": [],
+                        },
+                    },
+                ],
+            }
+        )
+        self.snapshot["role_assignments"] = []
+        self.snapshot["role_definitions"] = {}
+        finding = self._find(
+            "Linked vault posture: synthetic-ml-vault"
+        )
+        policies = finding.evidence[0].data[
+            "access_policy_permission_summary"
+        ]
+        by_principal = {
+            item["object_id"]: item for item in policies
+        }
+        self.assertFalse(
+            by_principal["unrelated"][
+                "matches_linked_workload_identity"
+            ]
+        )
+        self.assertTrue(
+            by_principal["workload-principal"][
+                "matches_linked_workload_identity"
+            ]
+        )
+        self.assertTrue(
+            all(
+                item["authorization_model_applicable"]
+                for item in policies
+            )
+        )
 
     def test_explicit_not_actions_remove_key_permission_inference(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)

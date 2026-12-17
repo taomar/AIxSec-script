@@ -61,6 +61,7 @@ API shapes, versions, permissions, and recommendations were grounded against cur
 - [Microsoft Sentinel REST API versions](https://learn.microsoft.com/azure/sentinel/api-versions)
 - [Microsoft Sentinel analytics rule health](https://learn.microsoft.com/azure/sentinel/monitor-analytics-rule-integrity)
 - [Microsoft Sentinel connector health](https://learn.microsoft.com/azure/sentinel/monitor-data-connector-health)
+- [Microsoft Sentinel health table operations and statuses](https://learn.microsoft.com/azure/sentinel/health-table-reference)
 - [Microsoft Sentinel ingestion delay](https://learn.microsoft.com/azure/sentinel/ingestion-delay)
 - [Defender for Cloud assessments](https://learn.microsoft.com/rest/api/defenderforcloud/assessments/list)
 - [Defender for Cloud AI security posture](https://learn.microsoft.com/azure/defender-for-cloud/ai-security-posture)

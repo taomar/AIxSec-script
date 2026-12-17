@@ -46,6 +46,10 @@ Azure CLI context
 12. Linked resources are associations, not proof of exclusive ownership or use.
 13. Authentication registration is collected once per tenant report, but only targeted privileged-user fields are retained; registration never substitutes for Conditional Access enforcement.
 14. Scanner coverage gaps, historical Activity Log operations, and historical sign-in denials retain distinct origins even when their safe classification is the same.
+15. Every budget or anomaly assessment has a scoped `assessment_id`. Cards, Details, Review selections, JSON, and `budgets.csv` use that same identity; legacy rows receive a deterministic kind/scope/subject fallback rather than a display-name key.
+16. Review state has one authoritative set. Individual and bulk changes update every visible count without rebinding persistent navigation actions or replacing the focused checkbox.
+17. The offline report prints only the current rendered view/page and labels that boundary. Hidden or never-rendered views are not presented as complete print evidence.
+18. Landing-zone evidence alignment owns an explicit area ID, mapping/exclusion metadata, exact distinct finding IDs, status counts, and interpretation. HTML, JSON, and CSV consume that authoritative roll-up rather than recounting it differently.
 
 ## Failure and partial-result behavior
 
@@ -54,6 +58,11 @@ Each source records method, sanitized URL, scope, time, item/page count, and com
 The report remains useful when some collectors fail, but absent findings must not be interpreted as safe until every relevant gap is reviewed.
 
 Successful earlier pages are retained when a later page is denied, throttled, malformed, repeated, or unsafe. The source and coverage manifests mark the collection partial; first-page failures remain distinct errors.
+
+Each paged endpoint validates its required collection field and row shape.
+Missing `value`/`data`, invalid rows, or malformed later pages are not treated
+as successful empty reads. Valid earlier rows remain available with an
+incomplete reason when the endpoint contract allows partial retention.
 
 Explicit subscription selection is enforced inside the collector. It skips tenant-wide management-group reads, then automatically includes each readable, enabled, same-active-tenant destination subscription reached through an enabled diagnostic-log workspace route. Expansion runs to a normalized fixed point, handles cycles, and never includes unrelated, foreign-tenant, disabled, malformed, or unverified destinations. Default discovery compares Azure CLI and ARM visibility; no visible subscriptions produces a coverage-only report rather than a false empty-tenant success.
 
@@ -90,3 +99,9 @@ Queries return counts and last event/arrival timestamps by table/source/category
 ### Decision dashboard
 
 The report serializes canonical subscription labels, per-budget and per-principal decision records, control/subscription summaries, a coverage matrix, and CAF Landing Zone evidence alignment. Operators can act without treating passing observations as a score or expanding raw evidence by default.
+
+The browser workspace uses indexed stable IDs for item lookup and review
+resolution. Text-search serialization is cached only when a nonempty search is
+performed; paging still limits rendered records without limiting filtering,
+selection, or export. Navigation actions are bound once per rendered owner so
+review updates cannot accumulate handlers.

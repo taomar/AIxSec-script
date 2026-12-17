@@ -5,6 +5,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from ..network import resource_network_posture
+
 
 POLICY_IDS = {
     "network_restrict": "037eea7a-bd0a-46c5-9a66-03aea78705d3",
@@ -1581,41 +1583,14 @@ def _current_network_posture(
         "resources": [],
     }
     for resource in relevant:
-        properties = resource.get("properties", {}) or {}
-        public = properties.get("publicNetworkAccess")
-        default_action = (properties.get("networkAcls") or {}).get("defaultAction")
-        search_ip_rules = (properties.get("networkRuleSet") or {}).get("ipRules")
-        if str(public).lower() == "disabled":
-            posture = "public-disabled"
-        elif kind.lower() == "search" and str(public).lower() == "enabled":
-            posture = (
-                "selected-networks"
-                if isinstance(search_ip_rules, list) and bool(search_ip_rules)
-                else "unrestricted-public"
-                if isinstance(search_ip_rules, list)
-                else "unresolved"
-            )
-        elif kind.lower() == "machinelearning" and str(public).lower() == "enabled":
-            posture = "unrestricted-public"
-        elif str(public).lower() == "enabled" and str(default_action).lower() == "deny":
-            posture = "selected-networks"
-        elif str(public).lower() == "enabled" and str(default_action).lower() == "allow":
-            posture = "unrestricted-public"
-        else:
-            posture = "unresolved"
+        network = resource_network_posture(resource)
+        posture = str(network["posture"])
         result[posture.replace("-", "_")] += 1
         result["resources"].append(
             {
                 "id": resource.get("id"),
                 "name": resource.get("name"),
-                "posture": posture,
-                "public_network_access": public,
-                "network_acl_default_action": default_action,
-                "search_ip_rule_count": (
-                    len(search_ip_rules)
-                    if isinstance(search_ip_rules, list)
-                    else None
-                ),
+                **network,
             }
         )
     return result

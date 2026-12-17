@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0",
   "metadata": {
-    "scanner_version": "0.4.1",
+    "scanner_version": "0.4.2",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "cloud": "AzureCloud",
@@ -73,25 +73,25 @@
     "historical_explicit_denial_count": 2,
     "policy_decision_count": 30,
     "decision_counts": {
-      "confirmed_failures": 21,
-      "needs_review": 49,
+      "confirmed_failures": 22,
+      "needs_review": 50,
       "unknown_due_to_coverage": 5,
-      "passing_observations": 28,
+      "passing_observations": 26,
       "not_applicable": 1
     },
     "status_counts": {
-      "PASS": 28,
-      "FAIL": 21,
-      "REVIEW": 49,
+      "PASS": 26,
+      "FAIL": 22,
+      "REVIEW": 50,
       "UNKNOWN": 5,
       "NOT_APPLICABLE": 1
     },
     "severity_counts": {
       "CRITICAL": 6,
-      "HIGH": 26,
-      "MEDIUM": 23,
+      "HIGH": 27,
+      "MEDIUM": 24,
       "LOW": 20,
-      "INFO": 29
+      "INFO": 27
     }
   },
   "priorities": [
@@ -210,17 +210,29 @@
       "status": "FAIL",
       "severity": "HIGH",
       "control": "Cost Management",
-      "action": "Confirm scope, amount, current period, actual/forecast thresholds, and recipient ownership.",
+      "action": "Correct time range, scope, thresholds, recipients, and referenced action groups; verify delivery through the owning operational process.",
       "finding_ids": [
-        "budget-cbc1c5e81d83",
+        "budget-cbc1c5e81d83"
+      ],
+      "affected_assets": [
+        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered"
+      ],
+      "subscription_labels": [
+        "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      ]
+    },
+    {
+      "status": "FAIL",
+      "severity": "HIGH",
+      "control": "Cost Management",
+      "action": "Create an organization-approved budget and notification thresholds.",
+      "finding_ids": [
         "budget-coverage-05f3d04b95de"
       ],
       "affected_assets": [
-        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered",
         "/subscriptions/22222222-2222-2222-2222-222222222222"
       ],
       "subscription_labels": [
-        "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
         "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
       ]
     },
@@ -286,6 +298,21 @@
       ],
       "subscription_labels": [
         "Tenant or shared scope"
+      ]
+    },
+    {
+      "status": "FAIL",
+      "severity": "HIGH",
+      "control": "RBAC and PIM",
+      "action": "Confirm the principal owner, business purpose, role permissions, scope, and inheritance.",
+      "finding_ids": [
+        "rbac-2cf737b4ad85"
+      ],
+      "affected_assets": [
+        "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000002"
+      ],
+      "subscription_labels": [
+        "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
       ]
     },
     {
@@ -483,9 +510,9 @@
       "finding_count": 54,
       "coverage_gap_count": 0,
       "status_counts": {
-        "PASS": 20,
+        "PASS": 18,
         "FAIL": 11,
-        "REVIEW": 22,
+        "REVIEW": 24,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 1
       }
@@ -499,8 +526,8 @@
       "coverage_gap_count": 3,
       "status_counts": {
         "PASS": 6,
-        "FAIL": 7,
-        "REVIEW": 22,
+        "FAIL": 8,
+        "REVIEW": 21,
         "UNKNOWN": 4,
         "NOT_APPLICABLE": 0
       }
@@ -742,9 +769,9 @@
       "control": "Microsoft Sentinel",
       "finding_count": 1,
       "status_counts": {
-        "PASS": 1,
+        "PASS": 0,
         "FAIL": 0,
-        "REVIEW": 0,
+        "REVIEW": 1,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
       }
@@ -754,8 +781,8 @@
       "finding_count": 2,
       "status_counts": {
         "PASS": 0,
-        "FAIL": 1,
-        "REVIEW": 1,
+        "FAIL": 2,
+        "REVIEW": 0,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
       }
@@ -786,9 +813,9 @@
       "control": "Sentinel analytics",
       "finding_count": 4,
       "status_counts": {
-        "PASS": 1,
+        "PASS": 0,
         "FAIL": 3,
-        "REVIEW": 0,
+        "REVIEW": 1,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
       }
@@ -823,9 +850,9 @@
       "resources_with_findings": 2,
       "direct_finding_count": 9,
       "status_counts": {
-        "PASS": 3,
+        "PASS": 1,
         "FAIL": 4,
-        "REVIEW": 2,
+        "REVIEW": 4,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
       }
@@ -1157,17 +1184,17 @@
         "sentinel-rule-64ed3d1f3ae9",
         "sentinel-rule-b1c407422d02",
         "sentinel-rule-02feb1dfdecd",
+        "sentinel-rule-39aee8eab7e1",
+        "sentinel-connectors-a5c6b7d5f46a",
         "workspace-data-export-85d2c47481b8",
         "workspace-retention-a5c6b7d5f46a",
-        "workspace-data-export-10e2656fdbd6",
-        "sentinel-rule-39aee8eab7e1",
-        "sentinel-connectors-a5c6b7d5f46a"
+        "workspace-data-export-10e2656fdbd6"
       ],
       "related_finding_count": 8,
       "related_status_counts": {
-        "PASS": 3,
+        "PASS": 1,
         "FAIL": 3,
-        "REVIEW": 2,
+        "REVIEW": 4,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
       },
@@ -1607,7 +1634,10 @@
           "data": {
             "key_access_allowed_by_resource_setting": true,
             "local_auth_disabled": false,
+            "authentication_setting_status": "FAIL",
             "permission_may_permit_key_access": true,
+            "permission_evidence_complete": true,
+            "permission_coverage_gaps": [],
             "matching_assignments": [
               {
                 "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000001",
@@ -1615,6 +1645,7 @@
                 "principal_type": "User",
                 "role_name": "Owner",
                 "assignment_scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+                "permission_plane": "management",
                 "matching_actions": [
                   "microsoft.cognitiveservices/accounts/listkeys/action",
                   "microsoft.cognitiveservices/accounts/regeneratekey/action"
@@ -1683,7 +1714,10 @@
           "data": {
             "key_access_allowed_by_resource_setting": true,
             "local_auth_disabled": false,
+            "authentication_setting_status": "FAIL",
             "permission_may_permit_key_access": true,
+            "permission_evidence_complete": true,
+            "permission_coverage_gaps": [],
             "matching_assignments": [
               {
                 "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000001",
@@ -1691,6 +1725,7 @@
                 "principal_type": "User",
                 "role_name": "Owner",
                 "assignment_scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+                "permission_plane": "management",
                 "matching_actions": [
                   "microsoft.search/searchservices/createquerykey/action",
                   "microsoft.search/searchservices/listadminkeys/action",
@@ -1704,6 +1739,7 @@
                 "principal_type": "Group",
                 "role_name": "Contributor",
                 "assignment_scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+                "permission_plane": "management",
                 "matching_actions": [
                   "microsoft.search/searchservices/createquerykey/action",
                   "microsoft.search/searchservices/listadminkeys/action",
@@ -1849,7 +1885,10 @@
               "/subscriptions/22222222-2222-2222-2222-222222222222",
               "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod",
               "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
-            ]
+            ],
+            "condition": null,
+            "condition_version": null,
+            "condition_evaluated": false
           }
         },
         {
@@ -1860,6 +1899,26 @@
           "data": {
             "role_name": "Owner",
             "pim_state": "standing-active",
+            "pim_eligibility_observed": false,
+            "pim_active_schedule_observed": false,
+            "pim_duration_state": "NO_SCHEDULE_INSTANCE",
+            "pim_policy_indicators": {
+              "verified": false,
+              "policy_assignment_ids": [],
+              "indicators": {
+                "approval_required": null,
+                "mfa_required": null,
+                "justification_required": null,
+                "maximum_duration": null
+              },
+              "verified_fields": [],
+              "unverified_fields": [
+                "approval_required",
+                "justification_required",
+                "maximum_duration",
+                "mfa_required"
+              ]
+            },
             "inherited_into": [
               "/subscriptions/11111111-1111-1111-1111-111111111111",
               "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod",
@@ -2067,6 +2126,122 @@
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
+      "finding_id": "rbac-2cf737b4ad85",
+      "control": "RBAC and PIM",
+      "title": "Contributor: standing active access",
+      "status": "FAIL",
+      "severity": "HIGH",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000002",
+      "recommendation": "Confirm the principal owner, business purpose, role permissions, scope, and inheritance.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Contributor is assigned to Group 50000000-0000-0000-0000-000000000002.",
+          "source": "Microsoft.Authorization/roleAssignments",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "assignment_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000002",
+            "principal_id": "50000000-0000-0000-0000-000000000002",
+            "principal_type": "Group",
+            "role_definition_id": "/providers/microsoft.authorization/roledefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c",
+            "assignment_scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+            "observed_at_scopes": [
+              "/subscriptions/22222222-2222-2222-2222-222222222222",
+              "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
+            ],
+            "condition": null,
+            "condition_version": null,
+            "condition_evaluated": false
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "The role is privileged because the built-in role name is Contributor.",
+          "source": "AIxSec role permission classification",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "role_name": "Contributor",
+            "pim_state": "standing-active",
+            "pim_eligibility_observed": true,
+            "pim_active_schedule_observed": false,
+            "pim_duration_state": "NO_SCHEDULE_INSTANCE",
+            "pim_policy_indicators": {
+              "verified": true,
+              "policy_assignment_ids": [
+                "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleManagementPolicyAssignments/synthetic-contributor"
+              ],
+              "indicators": {
+                "approval_required": true,
+                "mfa_required": true,
+                "justification_required": true,
+                "maximum_duration": "PT8H"
+              },
+              "verified_fields": [
+                "approval_required",
+                "justification_required",
+                "maximum_duration",
+                "mfa_required"
+              ],
+              "unverified_fields": []
+            },
+            "inherited_into": [
+              "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
+            ]
+          }
+        },
+        {
+          "kind": "OBSERVED",
+          "summary": "A PIM eligibility schedule instance was observed separately from the active assignment.",
+          "source": "Microsoft.Authorization/roleEligibilityScheduleInstances",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "instance_ids": [
+              "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleEligibilityScheduleInstances/60000000-0000-0000-0000-000000000001"
+            ]
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "The active RBAC assignment had no matching readable PIM schedule instance and is classified as standing access.",
+          "source": "AIxSec RBAC/PIM correlation",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/rest/api/authorization/role-assignments/list-for-scope",
+        "https://learn.microsoft.com/rest/api/authorization/role-eligibility-schedule-instances/list-for-scope"
+      ],
+      "tags": [
+        "rbac",
+        "pim",
+        "privileged"
+      ],
+      "guidance": {
+        "disposition": "Action required",
+        "what_was_observed": "Contributor is assigned to Group 50000000-0000-0000-0000-000000000002.",
+        "why_it_matters": "Standing or unresolved privilege can affect every inherited AI resource.",
+        "affected_scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+        "responsible_role": "Identity and Azure RBAC owner",
+        "where_to_go": "Access investigation and the named scope in Access control (IAM) / PIM",
+        "next_steps": [
+          "Confirm the principal owner, business purpose, role permissions, scope, and inheritance.",
+          "Compare active and eligible PIM evidence, approval/MFA requirements, and activation duration.",
+          "Remove or narrow only access that the owner confirms is unnecessary."
+        ],
+        "expected_outcome": "Approved access is scoped, owned, and supported by current PIM/access-review evidence.",
+        "if_unmet": "Escalate the confirmed discrepancy through the owning security/platform process and keep the finding open.",
+        "manual_checklist": false,
+        "detected_incident": false,
+        "severity_note": "HIGH describes potential impact and investigation priority, not confidence that harm occurred.",
+        "status_explanation": "Readable evidence conflicts with the expected condition. Validate the evidence, then track correction through the named owner."
+      },
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
       "finding_id": "defender-plans-bafde89c041e",
       "control": "Defender for Cloud",
       "title": "Defender CSPM and AI threat-protection plans: SYNTHETIC-AI-Production",
@@ -2176,10 +2351,10 @@
       "title": "expired-filtered",
       "status": "FAIL",
       "severity": "HIGH",
-      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered",
-      "recommendation": "Confirm scope, amount, current period, actual/forecast thresholds, and recipient ownership.",
+      "recommendation": "Correct time range, scope, thresholds, recipients, and referenced action groups; verify delivery through the owning operational process.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -2187,10 +2362,11 @@
           "source": "Microsoft.Consumption/budgets and Microsoft.CostManagement/alerts",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
+            "assessment_id": "assessment-de112e7c50c5",
             "kind": "budget",
             "budget_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered",
             "subscription_id": "11111111-1111-1111-1111-111111111111",
-            "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered",
+            "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod",
             "name": "expired-filtered",
             "status": "FAIL",
             "severity": "HIGH",
@@ -2231,6 +2407,7 @@
             "threshold_crossed_or_fired": false,
             "fired_evidence_state": "none-observed",
             "matching_alerts": [],
+            "ambiguous_alerts": [],
             "delivery_verified": false,
             "hard_spending_cap": false,
             "reasons": [
@@ -2256,21 +2433,20 @@
       "guidance": {
         "disposition": "Action required",
         "what_was_observed": "Budget configuration, notification values, referenced action groups, and readable alert evidence were evaluated.",
-        "why_it_matters": "Budgets and notifications provide visibility, not a hard spending cap or proven delivery.",
-        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered",
+        "why_it_matters": "Budget and anomaly configuration provides visibility; it is not a spending cap or proof of notification delivery.",
+        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod",
         "responsible_role": "FinOps or subscription cost owner",
         "where_to_go": "Budgets and anomaly alerts",
         "next_steps": [
-          "Confirm scope, amount, current period, actual/forecast thresholds, and recipient ownership.",
-          "Review referenced action groups and fired-alert attribution.",
-          "Validate a safe notification through the owning process and record the result."
+          "Correct time range, scope, thresholds, recipients, and referenced action groups; verify delivery through the owning operational process.",
+          "Rerun AIxSec, confirm current spend/currency and both threshold types, then validate a known-safe notification test outside AIxSec."
         ],
-        "expected_outcome": "Current budget/anomaly configuration has owned recipients and independently verified delivery.",
-        "if_unmet": "Escalate the confirmed discrepancy through the owning security/platform process and keep the finding open.",
+        "expected_outcome": "Current, appropriately scoped budget with enabled actual and forecast notifications, owned recipients, and readable alert evidence.",
+        "if_unmet": "Keep the item open and assign it to the scoped FinOps owner.",
         "manual_checklist": false,
         "detected_incident": false,
-        "severity_note": "HIGH describes potential impact and investigation priority, not confidence that harm occurred.",
-        "status_explanation": "Readable evidence conflicts with the expected condition. Validate the evidence, then track correction through the named owner."
+        "severity_note": "HIGH describes potential impact, not proof of notification delivery or abnormal spend.",
+        "status_explanation": "The action and verification are derived from the same status-aware assessment shown in the cost evidence."
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
@@ -2397,6 +2573,8 @@
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
             "enable_rbac_authorization": false,
+            "authorization_model": "ACCESS_POLICY",
+            "linked_workload_principal_ids": [],
             "enable_purge_protection": false,
             "enable_soft_delete": true,
             "public_network_access": "Enabled",
@@ -2405,6 +2583,8 @@
               {
                 "object_id": "50000000-0000-0000-0000-000000000003",
                 "application_id": null,
+                "authorization_model_applicable": true,
+                "matches_linked_workload_identity": false,
                 "permissions": {
                   "keys": [
                     "get",
@@ -2419,27 +2599,18 @@
                 }
               }
             ],
-            "rbac_permissions_may_allow_key_or_secret_access": [
+            "rbac_permissions_may_allow_key_or_secret_access": [],
+            "management_access_assignments": [
               {
                 "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000001",
                 "principal_id": "50000000-0000-0000-0000-000000000001",
                 "principal_type": "User",
                 "role_name": "Owner",
                 "assignment_scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+                "permission_plane": "management",
                 "matching_actions": [
-                  "microsoft.keyvault/vaults/keys/backup/action",
-                  "microsoft.keyvault/vaults/keys/decrypt/action",
-                  "microsoft.keyvault/vaults/keys/read",
-                  "microsoft.keyvault/vaults/keys/readmetadata/action",
-                  "microsoft.keyvault/vaults/keys/restore/action",
-                  "microsoft.keyvault/vaults/keys/sign/action",
-                  "microsoft.keyvault/vaults/keys/unwrap/action",
-                  "microsoft.keyvault/vaults/keys/wrap/action",
-                  "microsoft.keyvault/vaults/keys/write",
-                  "microsoft.keyvault/vaults/secrets/getsecret/action",
-                  "microsoft.keyvault/vaults/secrets/read",
-                  "microsoft.keyvault/vaults/secrets/readmetadata/action",
-                  "microsoft.keyvault/vaults/secrets/write"
+                  "microsoft.authorization/roleassignments/write",
+                  "microsoft.keyvault/vaults/write"
                 ]
               },
               {
@@ -2448,23 +2619,13 @@
                 "principal_type": "Group",
                 "role_name": "Contributor",
                 "assignment_scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+                "permission_plane": "management",
                 "matching_actions": [
-                  "microsoft.keyvault/vaults/keys/backup/action",
-                  "microsoft.keyvault/vaults/keys/decrypt/action",
-                  "microsoft.keyvault/vaults/keys/read",
-                  "microsoft.keyvault/vaults/keys/readmetadata/action",
-                  "microsoft.keyvault/vaults/keys/restore/action",
-                  "microsoft.keyvault/vaults/keys/sign/action",
-                  "microsoft.keyvault/vaults/keys/unwrap/action",
-                  "microsoft.keyvault/vaults/keys/wrap/action",
-                  "microsoft.keyvault/vaults/keys/write",
-                  "microsoft.keyvault/vaults/secrets/getsecret/action",
-                  "microsoft.keyvault/vaults/secrets/read",
-                  "microsoft.keyvault/vaults/secrets/readmetadata/action",
-                  "microsoft.keyvault/vaults/secrets/write"
+                  "microsoft.keyvault/vaults/write"
                 ]
               }
             ],
+            "effective_data_access_verified": false,
             "audit_log_destinations": [],
             "secret_or_key_values_collected": false
           }
@@ -2690,8 +2851,12 @@
           "source": "Azure Resource Graph resource properties",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
+            "posture": "unrestricted-public",
             "public_network_access": "Enabled",
             "network_acl_default_action": "Allow",
+            "search_ip_rule_count": null,
+            "ml_ip_rule_count": 0,
+            "ml_ip_allowlist_count": null,
             "private_endpoint_observed": false
           }
         },
@@ -2749,8 +2914,12 @@
           "source": "Azure Resource Graph resource properties",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
+            "posture": "unrestricted-public",
             "public_network_access": "Enabled",
-            "network_acl_default_action": "Unknown",
+            "network_acl_default_action": null,
+            "search_ip_rule_count": 0,
+            "ml_ip_rule_count": null,
+            "ml_ip_allowlist_count": null,
             "private_endpoint_observed": true
           }
         },
@@ -2800,7 +2969,7 @@
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_id": null,
-      "recommendation": "Confirm scope, amount, current period, actual/forecast thresholds, and recipient ownership.",
+      "recommendation": "Create an organization-approved budget and notification thresholds.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -2808,6 +2977,7 @@
           "source": "Microsoft.Consumption/budgets and Microsoft.CostManagement/alerts",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
+            "assessment_id": "assessment-743256aaf73f",
             "kind": "budget-coverage",
             "subscription_id": "22222222-2222-2222-2222-222222222222",
             "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
@@ -2819,7 +2989,7 @@
             ],
             "expected_state": "At least one current budget with owned actual and forecast notifications.",
             "action": "Create an organization-approved budget and notification thresholds.",
-            "verify": "Rerun AIxSec and confirm the budget and notification rows are readable."
+            "verify": "Rerun and confirm the new budget and notification rows are readable."
           }
         }
       ],
@@ -2833,21 +3003,20 @@
       "guidance": {
         "disposition": "Action required",
         "what_was_observed": "Budget configuration, notification values, referenced action groups, and readable alert evidence were evaluated.",
-        "why_it_matters": "Budgets and notifications provide visibility, not a hard spending cap or proven delivery.",
+        "why_it_matters": "Budget and anomaly configuration provides visibility; it is not a spending cap or proof of notification delivery.",
         "affected_scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
         "responsible_role": "FinOps or subscription cost owner",
         "where_to_go": "Budgets and anomaly alerts",
         "next_steps": [
-          "Confirm scope, amount, current period, actual/forecast thresholds, and recipient ownership.",
-          "Review referenced action groups and fired-alert attribution.",
-          "Validate a safe notification through the owning process and record the result."
+          "Create an organization-approved budget and notification thresholds.",
+          "Rerun and confirm the new budget and notification rows are readable."
         ],
-        "expected_outcome": "Current budget/anomaly configuration has owned recipients and independently verified delivery.",
-        "if_unmet": "Escalate the confirmed discrepancy through the owning security/platform process and keep the finding open.",
+        "expected_outcome": "At least one current budget with owned actual and forecast notifications.",
+        "if_unmet": "Keep the item open and assign it to the scoped FinOps owner.",
         "manual_checklist": false,
         "detected_incident": false,
-        "severity_note": "HIGH describes potential impact and investigation priority, not confidence that harm occurred.",
-        "status_explanation": "Readable evidence conflicts with the expected condition. Validate the evidence, then track correction through the named owner."
+        "severity_note": "HIGH describes potential impact, not proof of notification delivery or abnormal spend.",
+        "status_explanation": "The action and verification are derived from the same status-aware assessment shown in the cost evidence."
       },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
@@ -2881,20 +3050,28 @@
                 "ResourceKind": "NRT",
                 "ResourceName": "nrt-failed-rule",
                 "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/nrt-failed-rule",
-                "Operation": "NRT query execution",
+                "Operation": "NRT analytics rule run",
                 "EventCount": 20,
+                "SuccessCount": 18,
+                "InformationalCount": 0,
                 "FailureCount": 2,
                 "LastEvent": "2026-12-16T18:40:00Z",
                 "LastFailure": "2026-12-16T18:30:00Z"
               }
             ],
+            "matching_health_success_count": 18,
             "health_failure_count": 2,
-            "workspace_has_recent_relevant_ingestion": true,
+            "workspace_has_recent_relevant_ingestion": false,
+            "input_attribution_state": "UNRESOLVED",
+            "required_data_types": [],
+            "matching_input_rows": [],
+            "missing_required_data_types": [],
             "ingestion_query_partial": false,
             "rule_collection_partial": false,
             "health_query_partial": false,
             "evaluation_reasons": [
-              "SentinelHealth reported one or more failures."
+              "SentinelHealth reported one or more failures.",
+              "The rule exposes no safe required-data metadata, so arbitrary workspace activity is not credited as relevant input."
             ],
             "saved_rule_query_collected": false
           }
@@ -3007,7 +3184,32 @@
           "data": {
             "principal_id": "50000000-0000-0000-0000-000000000001",
             "matching_enabled_policy_ids": [],
-            "matching_mfa_policy_ids": []
+            "matching_mfa_policy_ids": [],
+            "matching_required_mfa_policy_ids": [],
+            "matching_optional_mfa_policy_ids": [],
+            "unresolved_policy_ids": [],
+            "policy_targeting": [
+              {
+                "policy_id": "a0000000-0000-0000-0000-000000000001",
+                "matched": false,
+                "excluded": true,
+                "unresolved": false,
+                "reasons": [
+                  "USER_EXCLUDED"
+                ],
+                "mfa_requirement": {
+                  "state": "REQUIRED",
+                  "operator": "OR",
+                  "built_in_controls": [
+                    "mfa"
+                  ],
+                  "authentication_strength": null,
+                  "authentication_strength_satisfies_mfa": false,
+                  "custom_authentication_factors": [],
+                  "terms_of_use": []
+                }
+              }
+            ]
           }
         },
         {
@@ -3099,14 +3301,20 @@
             },
             "health_readable": true,
             "matching_health_rows": [],
+            "matching_health_success_count": 0,
             "health_failure_count": 0,
-            "workspace_has_recent_relevant_ingestion": true,
+            "workspace_has_recent_relevant_ingestion": false,
+            "input_attribution_state": "UNRESOLVED",
+            "required_data_types": [],
+            "matching_input_rows": [],
+            "missing_required_data_types": [],
             "ingestion_query_partial": false,
             "rule_collection_partial": false,
             "health_query_partial": false,
             "evaluation_reasons": [
               "Rule is disabled.",
-              "No matching SentinelHealth row was observed in the lookback window."
+              "No exact successful SentinelHealth run row was observed in the lookback window.",
+              "The rule exposes no safe required-data metadata, so arbitrary workspace activity is not credited as relevant input."
             ],
             "saved_rule_query_collected": false
           }
@@ -3172,14 +3380,20 @@
             },
             "health_readable": true,
             "matching_health_rows": [],
+            "matching_health_success_count": 0,
             "health_failure_count": 0,
-            "workspace_has_recent_relevant_ingestion": true,
+            "workspace_has_recent_relevant_ingestion": false,
+            "input_attribution_state": "UNRESOLVED",
+            "required_data_types": [],
+            "matching_input_rows": [],
+            "missing_required_data_types": [],
             "ingestion_query_partial": false,
             "rule_collection_partial": false,
             "health_query_partial": false,
             "evaluation_reasons": [
               "Query period is shorter than query frequency and creates a schedule gap.",
-              "No matching SentinelHealth row was observed in the lookback window."
+              "No exact successful SentinelHealth run row was observed in the lookback window.",
+              "The rule exposes no safe required-data metadata, so arbitrary workspace activity is not credited as relevant input."
             ],
             "saved_rule_query_collected": false
           }
@@ -4007,90 +4221,6 @@
       "subscription_label": "Tenant or shared scope"
     },
     {
-      "finding_id": "rbac-2cf737b4ad85",
-      "control": "RBAC and PIM",
-      "title": "Contributor: eligible access",
-      "status": "REVIEW",
-      "severity": "MEDIUM",
-      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
-      "subscription_id": "22222222-2222-2222-2222-222222222222",
-      "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000002",
-      "recommendation": "Confirm the principal owner, business purpose, role permissions, scope, and inheritance.",
-      "evidence": [
-        {
-          "kind": "OBSERVED",
-          "summary": "Contributor is assigned to Group 50000000-0000-0000-0000-000000000002.",
-          "source": "Microsoft.Authorization/roleAssignments",
-          "collected_at": "2026-12-16T18:45:00Z",
-          "data": {
-            "assignment_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000002",
-            "principal_id": "50000000-0000-0000-0000-000000000002",
-            "principal_type": "Group",
-            "role_definition_id": "/providers/microsoft.authorization/roledefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c",
-            "assignment_scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
-            "observed_at_scopes": [
-              "/subscriptions/22222222-2222-2222-2222-222222222222",
-              "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
-            ]
-          }
-        },
-        {
-          "kind": "INFERRED",
-          "summary": "The role is privileged because the built-in role name is Contributor.",
-          "source": "AIxSec role permission classification",
-          "collected_at": "2026-12-16T18:45:00Z",
-          "data": {
-            "role_name": "Contributor",
-            "pim_state": "eligible",
-            "inherited_into": [
-              "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
-            ]
-          }
-        },
-        {
-          "kind": "OBSERVED",
-          "summary": "A PIM eligibility schedule instance was observed.",
-          "source": "Microsoft.Authorization/roleEligibilityScheduleInstances",
-          "collected_at": "2026-12-16T18:45:00Z",
-          "data": {
-            "instance_ids": [
-              "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleEligibilityScheduleInstances/60000000-0000-0000-0000-000000000001"
-            ]
-          }
-        }
-      ],
-      "references": [
-        "https://learn.microsoft.com/rest/api/authorization/role-assignments/list-for-scope",
-        "https://learn.microsoft.com/rest/api/authorization/role-eligibility-schedule-instances/list-for-scope"
-      ],
-      "tags": [
-        "rbac",
-        "pim",
-        "privileged"
-      ],
-      "guidance": {
-        "disposition": "Owner review",
-        "what_was_observed": "Contributor is assigned to Group 50000000-0000-0000-0000-000000000002.",
-        "why_it_matters": "Standing or unresolved privilege can affect every inherited AI resource.",
-        "affected_scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
-        "responsible_role": "Identity and Azure RBAC owner",
-        "where_to_go": "Access investigation and the named scope in Access control (IAM) / PIM",
-        "next_steps": [
-          "Confirm the principal owner, business purpose, role permissions, scope, and inheritance.",
-          "Compare active and eligible PIM evidence, approval/MFA requirements, and activation duration.",
-          "Remove or narrow only access that the owner confirms is unnecessary."
-        ],
-        "expected_outcome": "Approved access is scoped, owned, and supported by current PIM/access-review evidence.",
-        "if_unmet": "Record risk acceptance or create owned follow-up work with a due date; escalate only confirmed discrepancies.",
-        "manual_checklist": false,
-        "detected_incident": false,
-        "severity_note": "MEDIUM describes potential impact and investigation priority, not confidence that harm occurred.",
-        "status_explanation": "This is a decision/checklist item, not proof of an incident or effective failure."
-      },
-      "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
-    },
-    {
       "finding_id": "sentinel-route-1bf5fb97b87b",
       "control": "Sentinel ingestion",
       "title": "Diagnostic route ingestion: 11111111-1111-1111-1111-111111111111",
@@ -4215,7 +4345,10 @@
           "data": {
             "key_access_allowed_by_resource_setting": false,
             "local_auth_disabled": true,
+            "authentication_setting_status": "PASS",
             "permission_may_permit_key_access": true,
+            "permission_evidence_complete": true,
+            "permission_coverage_gaps": [],
             "matching_assignments": [
               {
                 "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000001",
@@ -4223,6 +4356,7 @@
                 "principal_type": "User",
                 "role_name": "Owner",
                 "assignment_scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+                "permission_plane": "management",
                 "matching_actions": [
                   "microsoft.cognitiveservices/accounts/listkeys/action",
                   "microsoft.cognitiveservices/accounts/regeneratekey/action"
@@ -4281,7 +4415,7 @@
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_id": null,
-      "recommendation": "Confirm scope, amount, current period, actual/forecast thresholds, and recipient ownership.",
+      "recommendation": "Configure a Cost Management anomaly notification if required by the operating model.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -4289,6 +4423,7 @@
           "source": "Microsoft.CostManagement/scheduledActions",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
+            "assessment_id": "assessment-ddb8c7ff85f7",
             "kind": "cost-anomaly",
             "subscription_id": "22222222-2222-2222-2222-222222222222",
             "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
@@ -4314,21 +4449,20 @@
       "guidance": {
         "disposition": "Owner review",
         "what_was_observed": "Cost anomaly scheduled-action configuration was evaluated.",
-        "why_it_matters": "Budgets and notifications provide visibility, not a hard spending cap or proven delivery.",
+        "why_it_matters": "Budget and anomaly configuration provides visibility; it is not a spending cap or proof of notification delivery.",
         "affected_scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
         "responsible_role": "FinOps or subscription cost owner",
         "where_to_go": "Budgets and anomaly alerts",
         "next_steps": [
-          "Confirm scope, amount, current period, actual/forecast thresholds, and recipient ownership.",
-          "Review referenced action groups and fired-alert attribution.",
-          "Validate a safe notification through the owning process and record the result."
+          "Configure a Cost Management anomaly notification if required by the operating model.",
+          "Rerun AIxSec and validate notification delivery separately."
         ],
-        "expected_outcome": "Current budget/anomaly configuration has owned recipients and independently verified delivery.",
-        "if_unmet": "Record risk acceptance or create owned follow-up work with a due date; escalate only confirmed discrepancies.",
+        "expected_outcome": "Enabled daily subscription-scope InsightAlert with owned recipients.",
+        "if_unmet": "Keep the item open and assign it to the scoped FinOps owner.",
         "manual_checklist": false,
         "detected_incident": false,
-        "severity_note": "MEDIUM describes potential impact and investigation priority, not confidence that harm occurred.",
-        "status_explanation": "This is a decision/checklist item, not proof of an incident or effective failure."
+        "severity_note": "MEDIUM describes potential impact, not proof of notification delivery or abnormal spend.",
+        "status_explanation": "The action and verification are derived from the same status-aware assessment shown in the cost evidence."
       },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
@@ -4550,6 +4684,187 @@
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
+      "finding_id": "sentinel-rule-39aee8eab7e1",
+      "control": "Sentinel analytics",
+      "title": "Scheduled rule: SYNTHETIC Privileged role changes",
+      "status": "REVIEW",
+      "severity": "MEDIUM",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/healthy-role-rule",
+      "recommendation": "Confirm rule owner, enabled state, query frequency/period, incident creation, and suppression.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Rule configuration was correlated with aggregate ingestion and SentinelHealth.",
+          "source": "Microsoft.SecurityInsights/alertRules and SentinelHealth",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "kind": "Scheduled",
+            "enabled": true,
+            "schedule": {
+              "query_frequency": "PT5M",
+              "query_period": "PT10M",
+              "five_minute_ingestion_buffer_seconds": 300,
+              "suppression_enabled": false,
+              "suppression_duration": null,
+              "create_incident": true
+            },
+            "health_readable": true,
+            "matching_health_rows": [
+              {
+                "ResourceType": "Analytics Rule",
+                "ResourceKind": "Scheduled",
+                "ResourceName": "healthy-role-rule",
+                "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/healthy-role-rule",
+                "Operation": "Scheduled analytics rule run",
+                "EventCount": 288,
+                "SuccessCount": 288,
+                "InformationalCount": 0,
+                "FailureCount": 0,
+                "LastEvent": "2026-12-16T18:40:00Z",
+                "LastFailure": null
+              }
+            ],
+            "matching_health_success_count": 288,
+            "health_failure_count": 0,
+            "workspace_has_recent_relevant_ingestion": false,
+            "input_attribution_state": "UNRESOLVED",
+            "required_data_types": [],
+            "matching_input_rows": [],
+            "missing_required_data_types": [],
+            "ingestion_query_partial": false,
+            "rule_collection_partial": false,
+            "health_query_partial": false,
+            "evaluation_reasons": [
+              "The rule exposes no safe required-data metadata, so arbitrary workspace activity is not credited as relevant input."
+            ],
+            "saved_rule_query_collected": false
+          }
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/sentinel/monitor-analytics-rule-integrity",
+        "https://learn.microsoft.com/azure/sentinel/ingestion-delay"
+      ],
+      "tags": [
+        "sentinel",
+        "analytics-rule",
+        "scheduled"
+      ],
+      "guidance": {
+        "disposition": "Owner review",
+        "what_was_observed": "Rule configuration was correlated with aggregate ingestion and SentinelHealth.",
+        "why_it_matters": "Enabled configuration, source data, schedule, incident creation, and execution health all affect detection.",
+        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "responsible_role": "SOC analytics-rule owner",
+        "where_to_go": "Named Sentinel workspace > Analytics and Health",
+        "next_steps": [
+          "Confirm rule owner, enabled state, query frequency/period, incident creation, and suppression.",
+          "Review matching SentinelHealth and recent relevant source ingestion.",
+          "Inspect saved KQL/entity mapping through the authorized SOC process."
+        ],
+        "expected_outcome": "The rule is enabled, healthy, fed by relevant data, and supported by approved query/incident evidence.",
+        "if_unmet": "Record risk acceptance or create owned follow-up work with a due date; escalate only confirmed discrepancies.",
+        "manual_checklist": false,
+        "detected_incident": false,
+        "severity_note": "MEDIUM describes potential impact and investigation priority, not confidence that harm occurred.",
+        "status_explanation": "This is a decision/checklist item, not proof of an incident or effective failure."
+      },
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
+      "finding_id": "sentinel-connectors-a5c6b7d5f46a",
+      "control": "Microsoft Sentinel",
+      "title": "Sentinel connector configuration and health: security",
+      "status": "REVIEW",
+      "severity": "MEDIUM",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+      "recommendation": "Confirm whether Sentinel or another SIEM is authoritative for this workspace.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Connector configuration and aggregate SentinelHealth rows were correlated.",
+          "source": "Microsoft.SecurityInsights/dataConnectors and SentinelHealth",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "connector_count": 2,
+            "connector_kinds": [
+              "AzureActiveDirectory",
+              "AzureActivity"
+            ],
+            "health_readable": true,
+            "health_row_count": 1,
+            "health_failure_count": 0,
+            "health_success_count": 24,
+            "connector_health_attribution": [
+              {
+                "connector_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/dataConnectors/azure-activity",
+                "connector_name": "azure-activity",
+                "connector_kind": "AzureActivity",
+                "health_rows": [
+                  {
+                    "ResourceType": "Data Connector",
+                    "ResourceKind": "AzureActivity",
+                    "ResourceName": "azure-activity",
+                    "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/dataConnectors/azure-activity",
+                    "Operation": "Data fetch status change",
+                    "EventCount": 24,
+                    "SuccessCount": 24,
+                    "InformationalCount": 0,
+                    "FailureCount": 0,
+                    "LastEvent": "2026-12-16T18:30:00Z",
+                    "LastFailure": null
+                  }
+                ]
+              },
+              {
+                "connector_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/dataConnectors/entra",
+                "connector_name": "entra",
+                "connector_kind": "AzureActiveDirectory",
+                "health_rows": []
+              }
+            ],
+            "connector_collection_partial": false,
+            "health_query_partial": false,
+            "connector_secrets_collected": false
+          }
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/sentinel/monitor-data-connector-health"
+      ],
+      "tags": [
+        "sentinel",
+        "connectors",
+        "health"
+      ],
+      "guidance": {
+        "disposition": "Owner review",
+        "what_was_observed": "Connector configuration and aggregate SentinelHealth rows were correlated.",
+        "why_it_matters": "Onboarding, connector configuration, and health are separate from Log Analytics routing.",
+        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "responsible_role": "Microsoft Sentinel workspace owner",
+        "where_to_go": "Named workspace > Microsoft Sentinel",
+        "next_steps": [
+          "Confirm whether Sentinel or another SIEM is authoritative for this workspace.",
+          "Review onboarding, connector inventory, and SentinelHealth evidence.",
+          "Document the alternate SIEM path or repair the named unreadable/failed component."
+        ],
+        "expected_outcome": "The authoritative SIEM path, connectors, and health are readable and owned.",
+        "if_unmet": "Record risk acceptance or create owned follow-up work with a due date; escalate only confirmed discrepancies.",
+        "manual_checklist": false,
+        "detected_incident": false,
+        "severity_note": "MEDIUM describes potential impact and investigation priority, not confidence that harm occurred.",
+        "status_explanation": "This is a decision/checklist item, not proof of an incident or effective failure."
+      },
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
       "finding_id": "policy-632df3834e3a",
       "control": "AI policy guardrails",
       "title": "Would policy deny new Azure AI Search with any public access, including selected networks?",
@@ -4581,7 +4896,9 @@
                   "posture": "unrestricted-public",
                   "public_network_access": "Enabled",
                   "network_acl_default_action": null,
-                  "search_ip_rule_count": 0
+                  "search_ip_rule_count": 0,
+                  "ml_ip_rule_count": null,
+                  "ml_ip_allowlist_count": null
                 }
               ]
             },
@@ -4670,7 +4987,9 @@
                   "posture": "unrestricted-public",
                   "public_network_access": "Enabled",
                   "network_acl_default_action": null,
-                  "search_ip_rule_count": 0
+                  "search_ip_rule_count": 0,
+                  "ml_ip_rule_count": null,
+                  "ml_ip_allowlist_count": null
                 }
               ]
             },
@@ -4838,7 +5157,9 @@
                   "posture": "public-disabled",
                   "public_network_access": "Disabled",
                   "network_acl_default_action": null,
-                  "search_ip_rule_count": null
+                  "search_ip_rule_count": null,
+                  "ml_ip_rule_count": null,
+                  "ml_ip_allowlist_count": null
                 }
               ]
             },
@@ -5006,7 +5327,9 @@
                   "posture": "public-disabled",
                   "public_network_access": "Disabled",
                   "network_acl_default_action": null,
-                  "search_ip_rule_count": null
+                  "search_ip_rule_count": null,
+                  "ml_ip_rule_count": null,
+                  "ml_ip_allowlist_count": null
                 }
               ]
             },
@@ -5095,7 +5418,9 @@
                   "posture": "unrestricted-public",
                   "public_network_access": "Enabled",
                   "network_acl_default_action": "Allow",
-                  "search_ip_rule_count": null
+                  "search_ip_rule_count": null,
+                  "ml_ip_rule_count": 0,
+                  "ml_ip_allowlist_count": null
                 }
               ]
             },
@@ -5502,7 +5827,9 @@
                   "posture": "public-disabled",
                   "public_network_access": "Disabled",
                   "network_acl_default_action": "Deny",
-                  "search_ip_rule_count": null
+                  "search_ip_rule_count": null,
+                  "ml_ip_rule_count": null,
+                  "ml_ip_allowlist_count": null
                 }
               ]
             },
@@ -7831,7 +8158,7 @@
       "title": "ai-monthly",
       "status": "PASS",
       "severity": "INFO",
-      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Consumption/budgets/ai-monthly",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Consumption/budgets/ai-monthly",
       "recommendation": "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
@@ -7842,10 +8169,11 @@
           "source": "Microsoft.Consumption/budgets and Microsoft.CostManagement/alerts",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
+            "assessment_id": "assessment-12da0c804fc7",
             "kind": "budget",
             "budget_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Consumption/budgets/ai-monthly",
             "subscription_id": "11111111-1111-1111-1111-111111111111",
-            "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Consumption/budgets/ai-monthly",
+            "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
             "name": "ai-monthly",
             "status": "PASS",
             "severity": "INFO",
@@ -7919,7 +8247,7 @@
                 "alert_type": "Budget",
                 "status": "Active",
                 "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
-                "cost_entity_id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+                "cost_entity_id": "ai-monthly",
                 "creation_time": "2026-12-15T12:00:00Z",
                 "close_time": null,
                 "definition": {
@@ -7929,11 +8257,12 @@
                 }
               }
             ],
+            "ambiguous_alerts": [],
             "delivery_verified": false,
             "hard_spending_cap": false,
             "reasons": [],
             "expected_state": "Current, appropriately scoped budget with enabled actual and forecast notifications, owned recipients, and readable alert evidence.",
-            "action": "Retain the current budget configuration, periodically review ownership, and validate notification delivery outside AIxSec.",
+            "action": "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
             "verify": "Rerun AIxSec, confirm current spend/currency and both threshold types, then validate a known-safe notification test outside AIxSec."
           }
         }
@@ -7948,20 +8277,20 @@
       "guidance": {
         "disposition": "No immediate change",
         "what_was_observed": "Budget configuration, notification values, referenced action groups, and readable alert evidence were evaluated.",
-        "why_it_matters": "Budgets and notifications provide visibility, not a hard spending cap or proven delivery.",
-        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Consumption/budgets/ai-monthly",
+        "why_it_matters": "Budget and anomaly configuration provides visibility; it is not a spending cap or proof of notification delivery.",
+        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
         "responsible_role": "FinOps or subscription cost owner",
         "where_to_go": "Budgets and anomaly alerts",
         "next_steps": [
           "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
-          "Recheck the same condition after material configuration, identity, policy, or service changes."
+          "Rerun AIxSec, confirm current spend/currency and both threshold types, then validate a known-safe notification test outside AIxSec."
         ],
-        "expected_outcome": "The narrow passing evidence remains current and has an owner/review date; dependent controls are evaluated separately.",
-        "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
+        "expected_outcome": "Current, appropriately scoped budget with enabled actual and forecast notifications, owned recipients, and readable alert evidence.",
+        "if_unmet": "Keep the item open and assign it to the scoped FinOps owner.",
         "manual_checklist": false,
         "detected_incident": false,
-        "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
-        "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective."
+        "severity_note": "INFO describes potential impact, not proof of notification delivery or abnormal spend.",
+        "status_explanation": "The action and verification are derived from the same status-aware assessment shown in the cost evidence."
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
@@ -8175,7 +8504,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CostManagement/scheduledActions/daily-anomaly",
-      "recommendation": "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
+      "recommendation": "Make no configuration change from this PASS; retain the cited evidence and verify delivery separately.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -8183,6 +8512,7 @@
           "source": "Microsoft.CostManagement/scheduledActions",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
+            "assessment_id": "assessment-adcdc7c92715",
             "kind": "cost-anomaly",
             "action_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CostManagement/scheduledActions/daily-anomaly",
             "subscription_id": "11111111-1111-1111-1111-111111111111",
@@ -8193,15 +8523,17 @@
             "enabled": true,
             "action_kind": "InsightAlert",
             "frequency": "Daily",
-            "start_date": null,
-            "end_date": null,
+            "start_date": "2026-01-01T00:00:00Z",
+            "end_date": "2027-01-01T00:00:00Z",
+            "schedule_state": "active",
             "recipients": [
               "synthetic-ai-security@example.invalid"
             ],
+            "excluded_non_anomaly_action_count": 0,
             "delivery_verified": false,
             "reasons": [],
             "expected_state": "Enabled daily InsightAlert with owned recipients.",
-            "action": "Correct status, frequency, schedule, and recipient ownership.",
+            "action": "Make no configuration change from this PASS; retain the cited evidence and verify delivery separately.",
             "verify": "Rerun AIxSec and validate a known-safe notification separately."
           }
         }
@@ -8216,20 +8548,20 @@
       "guidance": {
         "disposition": "No immediate change",
         "what_was_observed": "Cost anomaly scheduled-action configuration was evaluated.",
-        "why_it_matters": "Budgets and notifications provide visibility, not a hard spending cap or proven delivery.",
+        "why_it_matters": "Budget and anomaly configuration provides visibility; it is not a spending cap or proof of notification delivery.",
         "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
         "responsible_role": "FinOps or subscription cost owner",
         "where_to_go": "Budgets and anomaly alerts",
         "next_steps": [
-          "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
-          "Recheck the same condition after material configuration, identity, policy, or service changes."
+          "Make no configuration change from this PASS; retain the cited evidence and verify delivery separately.",
+          "Rerun AIxSec and validate a known-safe notification separately."
         ],
-        "expected_outcome": "The narrow passing evidence remains current and has an owner/review date; dependent controls are evaluated separately.",
-        "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
+        "expected_outcome": "Enabled daily InsightAlert with owned recipients.",
+        "if_unmet": "Keep the item open and assign it to the scoped FinOps owner.",
         "manual_checklist": false,
         "detected_incident": false,
-        "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
-        "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective."
+        "severity_note": "INFO describes potential impact, not proof of notification delivery or abnormal spend.",
+        "status_explanation": "The action and verification are derived from the same status-aware assessment shown in the cost evidence."
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
@@ -9824,8 +10156,12 @@
           "source": "Azure Resource Graph resource properties",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
+            "posture": "public-disabled",
             "public_network_access": "Disabled",
             "network_acl_default_action": "Deny",
+            "search_ip_rule_count": null,
+            "ml_ip_rule_count": null,
+            "ml_ip_allowlist_count": null,
             "private_endpoint_observed": false
           }
         },
@@ -9882,8 +10218,12 @@
           "source": "Azure Resource Graph resource properties",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
+            "posture": "public-disabled",
             "public_network_access": "Disabled",
-            "network_acl_default_action": "Unknown",
+            "network_acl_default_action": null,
+            "search_ip_rule_count": null,
+            "ml_ip_rule_count": null,
+            "ml_ip_allowlist_count": null,
             "private_endpoint_observed": false
           }
         },
@@ -9922,147 +10262,6 @@
       },
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
-    },
-    {
-      "finding_id": "sentinel-rule-39aee8eab7e1",
-      "control": "Sentinel analytics",
-      "title": "Scheduled rule: SYNTHETIC Privileged role changes",
-      "status": "PASS",
-      "severity": "INFO",
-      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-      "subscription_id": "11111111-1111-1111-1111-111111111111",
-      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/healthy-role-rule",
-      "recommendation": "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
-      "evidence": [
-        {
-          "kind": "OBSERVED",
-          "summary": "Rule configuration was correlated with aggregate ingestion and SentinelHealth.",
-          "source": "Microsoft.SecurityInsights/alertRules and SentinelHealth",
-          "collected_at": "2026-12-16T18:45:00Z",
-          "data": {
-            "kind": "Scheduled",
-            "enabled": true,
-            "schedule": {
-              "query_frequency": "PT5M",
-              "query_period": "PT10M",
-              "five_minute_ingestion_buffer_seconds": 300,
-              "suppression_enabled": false,
-              "suppression_duration": null,
-              "create_incident": true
-            },
-            "health_readable": true,
-            "matching_health_rows": [
-              {
-                "ResourceType": "Analytics Rule",
-                "ResourceKind": "Scheduled",
-                "ResourceName": "healthy-role-rule",
-                "ResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/providers/Microsoft.SecurityInsights/alertRules/healthy-role-rule",
-                "Operation": "Scheduled query execution",
-                "EventCount": 288,
-                "FailureCount": 0,
-                "LastEvent": "2026-12-16T18:40:00Z",
-                "LastFailure": null
-              }
-            ],
-            "health_failure_count": 0,
-            "workspace_has_recent_relevant_ingestion": true,
-            "ingestion_query_partial": false,
-            "rule_collection_partial": false,
-            "health_query_partial": false,
-            "evaluation_reasons": [],
-            "saved_rule_query_collected": false
-          }
-        }
-      ],
-      "references": [
-        "https://learn.microsoft.com/azure/sentinel/monitor-analytics-rule-integrity",
-        "https://learn.microsoft.com/azure/sentinel/ingestion-delay"
-      ],
-      "tags": [
-        "sentinel",
-        "analytics-rule",
-        "scheduled"
-      ],
-      "guidance": {
-        "disposition": "No immediate change",
-        "what_was_observed": "Rule configuration was correlated with aggregate ingestion and SentinelHealth.",
-        "why_it_matters": "Enabled configuration, source data, schedule, incident creation, and execution health all affect detection.",
-        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-        "responsible_role": "SOC analytics-rule owner",
-        "where_to_go": "Named Sentinel workspace > Analytics and Health",
-        "next_steps": [
-          "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
-          "Recheck the same condition after material configuration, identity, policy, or service changes."
-        ],
-        "expected_outcome": "The narrow passing evidence remains current and has an owner/review date; dependent controls are evaluated separately.",
-        "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
-        "manual_checklist": false,
-        "detected_incident": false,
-        "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
-        "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective."
-      },
-      "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
-    },
-    {
-      "finding_id": "sentinel-connectors-a5c6b7d5f46a",
-      "control": "Microsoft Sentinel",
-      "title": "Sentinel connector configuration and health: security",
-      "status": "PASS",
-      "severity": "INFO",
-      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-      "subscription_id": "11111111-1111-1111-1111-111111111111",
-      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-      "recommendation": "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
-      "evidence": [
-        {
-          "kind": "OBSERVED",
-          "summary": "Connector configuration and aggregate SentinelHealth rows were correlated.",
-          "source": "Microsoft.SecurityInsights/dataConnectors and SentinelHealth",
-          "collected_at": "2026-12-16T18:45:00Z",
-          "data": {
-            "connector_count": 2,
-            "connector_kinds": [
-              "AzureActiveDirectory",
-              "AzureActivity"
-            ],
-            "health_readable": true,
-            "health_row_count": 1,
-            "health_failure_count": 0,
-            "connector_collection_partial": false,
-            "health_query_partial": false,
-            "connector_secrets_collected": false
-          }
-        }
-      ],
-      "references": [
-        "https://learn.microsoft.com/azure/sentinel/monitor-data-connector-health"
-      ],
-      "tags": [
-        "sentinel",
-        "connectors",
-        "health"
-      ],
-      "guidance": {
-        "disposition": "No immediate change",
-        "what_was_observed": "Connector configuration and aggregate SentinelHealth rows were correlated.",
-        "why_it_matters": "Onboarding, connector configuration, and health are separate from Log Analytics routing.",
-        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
-        "responsible_role": "Microsoft Sentinel workspace owner",
-        "where_to_go": "Named workspace > Microsoft Sentinel",
-        "next_steps": [
-          "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
-          "Recheck the same condition after material configuration, identity, policy, or service changes."
-        ],
-        "expected_outcome": "The narrow passing evidence remains current and has an owner/review date; dependent controls are evaluated separately.",
-        "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
-        "manual_checklist": false,
-        "detected_incident": false,
-        "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
-        "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective."
-      },
-      "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
       "finding_id": "policy-7183296eecf8",
@@ -10358,7 +10557,9 @@
                   "posture": "unrestricted-public",
                   "public_network_access": "Enabled",
                   "network_acl_default_action": "Allow",
-                  "search_ip_rule_count": null
+                  "search_ip_rule_count": null,
+                  "ml_ip_rule_count": 0,
+                  "ml_ip_allowlist_count": null
                 }
               ]
             },
@@ -10486,7 +10687,9 @@
                   "posture": "public-disabled",
                   "public_network_access": "Disabled",
                   "network_acl_default_action": "Deny",
-                  "search_ip_rule_count": null
+                  "search_ip_rule_count": null,
+                  "ml_ip_rule_count": null,
+                  "ml_ip_allowlist_count": null
                 }
               ]
             },
@@ -10744,10 +10947,11 @@
   ],
   "budget_assessments": [
     {
+      "assessment_id": "assessment-12da0c804fc7",
       "kind": "budget",
       "budget_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Consumption/budgets/ai-monthly",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
-      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Consumption/budgets/ai-monthly",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
       "name": "ai-monthly",
       "status": "PASS",
       "severity": "INFO",
@@ -10821,7 +11025,7 @@
           "alert_type": "Budget",
           "status": "Active",
           "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
-          "cost_entity_id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "cost_entity_id": "ai-monthly",
           "creation_time": "2026-12-15T12:00:00Z",
           "close_time": null,
           "definition": {
@@ -10831,20 +11035,22 @@
           }
         }
       ],
+      "ambiguous_alerts": [],
       "delivery_verified": false,
       "hard_spending_cap": false,
       "reasons": [],
       "expected_state": "Current, appropriately scoped budget with enabled actual and forecast notifications, owned recipients, and readable alert evidence.",
-      "action": "Retain the current budget configuration, periodically review ownership, and validate notification delivery outside AIxSec.",
+      "action": "Make no configuration change from this PASS; retain the cited evidence, owner, and review date.",
       "verify": "Rerun AIxSec, confirm current spend/currency and both threshold types, then validate a known-safe notification test outside AIxSec.",
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
+      "assessment_id": "assessment-de112e7c50c5",
       "kind": "budget",
       "budget_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
-      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Consumption/budgets/expired-filtered",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod",
       "name": "expired-filtered",
       "status": "FAIL",
       "severity": "HIGH",
@@ -10885,6 +11091,7 @@
       "threshold_crossed_or_fired": false,
       "fired_evidence_state": "none-observed",
       "matching_alerts": [],
+      "ambiguous_alerts": [],
       "delivery_verified": false,
       "hard_spending_cap": false,
       "reasons": [
@@ -10901,6 +11108,7 @@
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
+      "assessment_id": "assessment-adcdc7c92715",
       "kind": "cost-anomaly",
       "action_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CostManagement/scheduledActions/daily-anomaly",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
@@ -10911,20 +11119,23 @@
       "enabled": true,
       "action_kind": "InsightAlert",
       "frequency": "Daily",
-      "start_date": null,
-      "end_date": null,
+      "start_date": "2026-01-01T00:00:00Z",
+      "end_date": "2027-01-01T00:00:00Z",
+      "schedule_state": "active",
       "recipients": [
         "synthetic-ai-security@example.invalid"
       ],
+      "excluded_non_anomaly_action_count": 0,
       "delivery_verified": false,
       "reasons": [],
       "expected_state": "Enabled daily InsightAlert with owned recipients.",
-      "action": "Correct status, frequency, schedule, and recipient ownership.",
+      "action": "Make no configuration change from this PASS; retain the cited evidence and verify delivery separately.",
       "verify": "Rerun AIxSec and validate a known-safe notification separately.",
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
+      "assessment_id": "assessment-743256aaf73f",
       "kind": "budget-coverage",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
@@ -10936,11 +11147,12 @@
       ],
       "expected_state": "At least one current budget with owned actual and forecast notifications.",
       "action": "Create an organization-approved budget and notification thresholds.",
-      "verify": "Rerun AIxSec and confirm the budget and notification rows are readable.",
+      "verify": "Rerun and confirm the new budget and notification rows are readable.",
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
+      "assessment_id": "assessment-ddb8c7ff85f7",
       "kind": "cost-anomaly",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
@@ -10980,11 +11192,36 @@
           ],
           "inherited_scope_count": 4,
           "pim_state": "standing-active",
+          "active_assignment_observed": true,
+          "pim_eligibility_observed": false,
+          "pim_active_schedule_observed": false,
+          "pim_duration_state": "NO_SCHEDULE_INSTANCE",
+          "pim_evidence_complete": true,
+          "pim_policy_indicators": {
+            "verified": false,
+            "policy_assignment_ids": [],
+            "indicators": {
+              "approval_required": null,
+              "mfa_required": null,
+              "justification_required": null,
+              "maximum_duration": null
+            },
+            "verified_fields": [],
+            "unverified_fields": [
+              "approval_required",
+              "justification_required",
+              "maximum_duration",
+              "mfa_required"
+            ]
+          },
+          "role_definition_state": "READABLE",
           "condition": null,
           "condition_version": null,
+          "condition_evaluated": false,
           "high_impact_permissions": [
             "Broad privileged management access",
             "Can grant or define Azure roles",
+            "May read or rotate service keys",
             "Wildcard management actions"
           ],
           "permission_potential_not_use": true,
@@ -10998,6 +11235,7 @@
       "high_impact_permissions": [
         "Broad privileged management access",
         "Can grant or define Azure roles",
+        "May read or rotate service keys",
         "Wildcard management actions"
       ],
       "subscription_id": null,
@@ -11011,6 +11249,82 @@
       "actual_permission_use_verified": false,
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope"
+    },
+    {
+      "principal_id": "50000000-0000-0000-0000-000000000002",
+      "principal_name": null,
+      "principal_type": "Group",
+      "principal_category": "group",
+      "name_resolution": "unknown-or-unreadable",
+      "name_source": null,
+      "assignments": [
+        {
+          "assignment_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000002",
+          "role_name": "Contributor",
+          "role_definition_id": "/providers/microsoft.authorization/roledefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c",
+          "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+          "observed_at_scopes": [
+            "/subscriptions/22222222-2222-2222-2222-222222222222",
+            "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
+          ],
+          "inherited_scope_count": 1,
+          "pim_state": "standing-active",
+          "active_assignment_observed": true,
+          "pim_eligibility_observed": true,
+          "pim_active_schedule_observed": false,
+          "pim_duration_state": "NO_SCHEDULE_INSTANCE",
+          "pim_evidence_complete": true,
+          "pim_policy_indicators": {
+            "verified": true,
+            "policy_assignment_ids": [
+              "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleManagementPolicyAssignments/synthetic-contributor"
+            ],
+            "indicators": {
+              "approval_required": true,
+              "mfa_required": true,
+              "justification_required": true,
+              "maximum_duration": "PT8H"
+            },
+            "verified_fields": [
+              "approval_required",
+              "justification_required",
+              "maximum_duration",
+              "mfa_required"
+            ],
+            "unverified_fields": []
+          },
+          "role_definition_state": "READABLE",
+          "condition": null,
+          "condition_version": null,
+          "condition_evaluated": false,
+          "high_impact_permissions": [
+            "Broad privileged management access",
+            "May read or rotate service keys",
+            "Wildcard management actions"
+          ],
+          "permission_potential_not_use": true,
+          "potentially_redundant": false
+        }
+      ],
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "high_impact_permissions": [
+        "Broad privileged management access",
+        "May read or rotate service keys",
+        "Wildcard management actions"
+      ],
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "status": "FAIL",
+      "severity": "HIGH",
+      "assignment_count": 1,
+      "broad_assignment_count": 1,
+      "eligible_assignment_count": 1,
+      "active_assignment_count": 1,
+      "narrowing_suggestion": "Remove duplicate or unnecessary grants; prefer the smallest resource/project scope, eligible PIM for human privilege, managed identity for workloads, conditions where supported, and separate management from AI data-plane roles.",
+      "actual_permission_use_verified": false,
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
       "principal_id": "50000000-0000-0000-0000-000000000003",
@@ -11031,8 +11345,32 @@
           ],
           "inherited_scope_count": 1,
           "pim_state": "standing-active",
+          "active_assignment_observed": true,
+          "pim_eligibility_observed": false,
+          "pim_active_schedule_observed": false,
+          "pim_duration_state": "NO_SCHEDULE_INSTANCE",
+          "pim_evidence_complete": true,
+          "pim_policy_indicators": {
+            "verified": false,
+            "policy_assignment_ids": [],
+            "indicators": {
+              "approval_required": null,
+              "mfa_required": null,
+              "justification_required": null,
+              "maximum_duration": null
+            },
+            "verified_fields": [],
+            "unverified_fields": [
+              "approval_required",
+              "justification_required",
+              "maximum_duration",
+              "mfa_required"
+            ]
+          },
+          "role_definition_state": "READABLE",
           "condition": null,
           "condition_version": null,
+          "condition_evaluated": false,
           "high_impact_permissions": [
             "Azure AI/Search/ML data actions",
             "Azure AI/Search/ML data-plane access"
@@ -11059,54 +11397,6 @@
       "actual_permission_use_verified": false,
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
-    },
-    {
-      "principal_id": "50000000-0000-0000-0000-000000000002",
-      "principal_name": null,
-      "principal_type": "Group",
-      "principal_category": "group",
-      "name_resolution": "unknown-or-unreadable",
-      "name_source": null,
-      "assignments": [
-        {
-          "assignment_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000002",
-          "role_name": "Contributor",
-          "role_definition_id": "/providers/microsoft.authorization/roledefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c",
-          "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
-          "observed_at_scopes": [
-            "/subscriptions/22222222-2222-2222-2222-222222222222",
-            "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research"
-          ],
-          "inherited_scope_count": 1,
-          "pim_state": "eligible",
-          "condition": null,
-          "condition_version": null,
-          "high_impact_permissions": [
-            "Broad privileged management access",
-            "Wildcard management actions"
-          ],
-          "permission_potential_not_use": true,
-          "potentially_redundant": false
-        }
-      ],
-      "subscription_ids": [
-        "22222222-2222-2222-2222-222222222222"
-      ],
-      "high_impact_permissions": [
-        "Broad privileged management access",
-        "Wildcard management actions"
-      ],
-      "subscription_id": "22222222-2222-2222-2222-222222222222",
-      "status": "REVIEW",
-      "severity": "HIGH",
-      "assignment_count": 1,
-      "broad_assignment_count": 1,
-      "eligible_assignment_count": 1,
-      "active_assignment_count": 0,
-      "narrowing_suggestion": "Remove duplicate or unnecessary grants; prefer the smallest resource/project scope, eligible PIM for human privilege, managed identity for workloads, conditions where supported, and separate management from AI data-plane roles.",
-      "actual_permission_use_verified": false,
-      "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     }
   ],
   "access_events": [
@@ -11331,7 +11621,9 @@
             "posture": "public-disabled",
             "public_network_access": "Disabled",
             "network_acl_default_action": "Deny",
-            "search_ip_rule_count": null
+            "search_ip_rule_count": null,
+            "ml_ip_rule_count": null,
+            "ml_ip_allowlist_count": null
           }
         ]
       },
@@ -11420,7 +11712,9 @@
             "posture": "public-disabled",
             "public_network_access": "Disabled",
             "network_acl_default_action": "Deny",
-            "search_ip_rule_count": null
+            "search_ip_rule_count": null,
+            "ml_ip_rule_count": null,
+            "ml_ip_allowlist_count": null
           }
         ]
       },
@@ -11509,7 +11803,9 @@
             "posture": "unrestricted-public",
             "public_network_access": "Enabled",
             "network_acl_default_action": "Allow",
-            "search_ip_rule_count": null
+            "search_ip_rule_count": null,
+            "ml_ip_rule_count": 0,
+            "ml_ip_allowlist_count": null
           }
         ]
       },
@@ -11598,7 +11894,9 @@
             "posture": "unrestricted-public",
             "public_network_access": "Enabled",
             "network_acl_default_action": "Allow",
-            "search_ip_rule_count": null
+            "search_ip_rule_count": null,
+            "ml_ip_rule_count": 0,
+            "ml_ip_allowlist_count": null
           }
         ]
       },
@@ -12539,7 +12837,9 @@
             "posture": "public-disabled",
             "public_network_access": "Disabled",
             "network_acl_default_action": null,
-            "search_ip_rule_count": null
+            "search_ip_rule_count": null,
+            "ml_ip_rule_count": null,
+            "ml_ip_allowlist_count": null
           }
         ]
       },
@@ -12588,7 +12888,9 @@
             "posture": "public-disabled",
             "public_network_access": "Disabled",
             "network_acl_default_action": null,
-            "search_ip_rule_count": null
+            "search_ip_rule_count": null,
+            "ml_ip_rule_count": null,
+            "ml_ip_allowlist_count": null
           }
         ]
       },
@@ -12637,7 +12939,9 @@
             "posture": "unrestricted-public",
             "public_network_access": "Enabled",
             "network_acl_default_action": null,
-            "search_ip_rule_count": 0
+            "search_ip_rule_count": 0,
+            "ml_ip_rule_count": null,
+            "ml_ip_allowlist_count": null
           }
         ]
       },
@@ -12686,7 +12990,9 @@
             "posture": "unrestricted-public",
             "public_network_access": "Enabled",
             "network_acl_default_action": null,
-            "search_ip_rule_count": 0
+            "search_ip_rule_count": 0,
+            "ml_ip_rule_count": null,
+            "ml_ip_allowlist_count": null
           }
         ]
       },
@@ -12900,12 +13206,32 @@
   ],
   "landing_zone_alignment": [
     {
+      "area_id": "billing-entra",
       "area": "Azure billing and Microsoft Entra tenant",
       "plane": "platform",
+      "classification": "EVIDENCE_ALIGNMENT",
       "state": "PARTIAL",
+      "included_controls": [
+        "Compromised identities",
+        "Cost Management",
+        "MFA and Conditional Access"
+      ],
+      "explicitly_excluded_controls": [
+        "Manual AI security assessment"
+      ],
+      "unmapped_automated_controls": [],
       "automated_evidence": "Subscription visibility, budgets, cost alerts, and permitted Entra evidence.",
       "not_verified": "Billing agreements, invoice ownership, tenant strategy, and Graph checks that were not consented/readable.",
       "finding_count": 7,
+      "finding_ids": [
+        "budget-4c035233ee1a",
+        "budget-cbc1c5e81d83",
+        "budget-coverage-05f3d04b95de",
+        "ca-mfa-ba730172e329",
+        "cost-anomaly-495cd95c1c81",
+        "cost-anomaly-eafa5efce50c",
+        "risky-user-ba730172e329"
+      ],
       "status_counts": {
         "PASS": 2,
         "FAIL": 4,
@@ -12918,16 +13244,41 @@
       "reference": "https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-areas"
     },
     {
+      "area_id": "identity-access",
       "area": "Identity and access management",
       "plane": "platform and workload",
+      "classification": "EVIDENCE_ALIGNMENT",
       "state": "PARTIAL",
+      "included_controls": [
+        "AI data-plane access",
+        "AI key access",
+        "Keyless authentication",
+        "Linked Key Vault",
+        "RBAC and PIM"
+      ],
+      "explicitly_excluded_controls": [
+        "Manual AI security assessment"
+      ],
+      "unmapped_automated_controls": [],
       "automated_evidence": "Role assignments, inheritance, PIM metadata, role potential, and principal aggregation.",
       "not_verified": "Business justification, ownership, access reviews, and unreadable Graph identities.",
-      "finding_count": 7,
+      "finding_count": 10,
+      "finding_ids": [
+        "ai-data-role-ae8dbd10a3d1",
+        "key-access-8a47cd256461",
+        "key-access-cd085c1dfb0c",
+        "key-access-d70704108b9c",
+        "local-auth-8a47cd256461",
+        "local-auth-cd085c1dfb0c",
+        "local-auth-d70704108b9c",
+        "rbac-2cf737b4ad85",
+        "rbac-3095096762fb",
+        "vault-posture-2b5272ba7129"
+      ],
       "status_counts": {
-        "PASS": 0,
-        "FAIL": 4,
-        "REVIEW": 3,
+        "PASS": 1,
+        "FAIL": 7,
+        "REVIEW": 2,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
       },
@@ -12936,12 +13287,24 @@
       "reference": "https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-areas"
     },
     {
+      "area_id": "resource-organization",
       "area": "Resource organization",
       "plane": "platform",
+      "classification": "EVIDENCE_ALIGNMENT",
       "state": "PARTIAL",
+      "included_controls": [
+        "Coverage"
+      ],
+      "explicitly_excluded_controls": [
+        "Manual AI security assessment"
+      ],
+      "unmapped_automated_controls": [],
       "automated_evidence": "Subscriptions, resource groups, resource IDs, and management-group ancestry where readable.",
       "not_verified": "Organizational intent, naming standards, subscription vending, and excluded management-group scope.",
       "finding_count": 1,
+      "finding_ids": [
+        "coverage-partial"
+      ],
       "status_counts": {
         "PASS": 0,
         "FAIL": 0,
@@ -12954,17 +13317,40 @@
       "reference": "https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-areas"
     },
     {
+      "area_id": "network-connectivity",
       "area": "Network topology and connectivity",
       "plane": "platform and workload",
-      "state": "ASSESSED",
+      "classification": "EVIDENCE_ALIGNMENT",
+      "state": "PARTIAL",
+      "included_controls": [
+        "AI gateway ingress",
+        "AI gateway relationship",
+        "AI network exposure"
+      ],
+      "explicitly_excluded_controls": [
+        "Manual AI security assessment"
+      ],
+      "unmapped_automated_controls": [],
       "automated_evidence": "Public access, firewall defaults, private endpoints, and selected linked-resource metadata.",
       "not_verified": "DNS resolution, routing, hub/spoke intent, firewall path, hybrid connectivity, and packet reachability.",
-      "finding_count": 4,
+      "finding_count": 10,
+      "finding_ids": [
+        "apim-ai-relationship-5c883cb1a7fb",
+        "apim-ai-relationship-9434e80848eb",
+        "apim-ai-relationship-e9e3009f71f9",
+        "apim-ingress-5c883cb1a7fb",
+        "apim-ingress-9434e80848eb",
+        "apim-ingress-e9e3009f71f9",
+        "network-8a47cd256461",
+        "network-ace10ac3259b",
+        "network-cd085c1dfb0c",
+        "network-d70704108b9c"
+      ],
       "status_counts": {
-        "PASS": 2,
+        "PASS": 3,
         "FAIL": 2,
-        "REVIEW": 0,
-        "UNKNOWN": 0,
+        "REVIEW": 4,
+        "UNKNOWN": 1,
         "NOT_APPLICABLE": 0
       },
       "certification": false,
@@ -12972,15 +13358,39 @@
       "reference": "https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-areas"
     },
     {
+      "area_id": "security",
       "area": "Security",
       "plane": "platform and workload",
+      "classification": "EVIDENCE_ALIGNMENT",
       "state": "PARTIAL",
+      "included_controls": [
+        "Correlated AI risk",
+        "Defender for Cloud",
+        "Encryption",
+        "Responsible AI configuration"
+      ],
+      "explicitly_excluded_controls": [
+        "Manual AI security assessment"
+      ],
+      "unmapped_automated_controls": [],
       "automated_evidence": "Defender plans/assessments and AI resource security configuration.",
       "not_verified": "Application threats, runtime content behavior, incident response effectiveness, and custom threat models.",
-      "finding_count": 13,
+      "finding_count": 10,
+      "finding_ids": [
+        "cmk-8a47cd256461",
+        "cmk-ace10ac3259b",
+        "cmk-cd085c1dfb0c",
+        "cmk-d70704108b9c",
+        "correlated-risk-8a47cd256461",
+        "correlated-risk-d70704108b9c",
+        "defender-ai-unhealthy-bafde89c041e",
+        "defender-plans-05d17100b346",
+        "defender-plans-bafde89c041e",
+        "defender-unavailable-05d17100b346"
+      ],
       "status_counts": {
-        "PASS": 1,
-        "FAIL": 6,
+        "PASS": 0,
+        "FAIL": 4,
         "REVIEW": 4,
         "UNKNOWN": 2,
         "NOT_APPLICABLE": 0
@@ -12990,16 +13400,65 @@
       "reference": "https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-areas"
     },
     {
+      "area_id": "management-observability",
       "area": "Management",
       "plane": "platform and workload",
+      "classification": "EVIDENCE_ALIGNMENT",
       "state": "PARTIAL",
+      "included_controls": [
+        "Azure Activity Log",
+        "Foundry application observability",
+        "Identity logging",
+        "Log Analytics data export",
+        "Microsoft Sentinel",
+        "Security logging",
+        "Security monitoring",
+        "Sentinel analytics",
+        "Sentinel ingestion",
+        "Sentinel retention"
+      ],
+      "explicitly_excluded_controls": [
+        "Manual AI security assessment"
+      ],
+      "unmapped_automated_controls": [],
       "automated_evidence": "Diagnostics, workspace routing, aggregate ingestion, Sentinel rules/health, alerts, and retention.",
       "not_verified": "Recovery, SLOs, alert delivery, operator response, backup restoration, and payload-level detection quality.",
-      "finding_count": 21,
+      "finding_count": 29,
+      "finding_ids": [
+        "activity-export-05d17100b346",
+        "activity-export-bafde89c041e",
+        "activity-recording-05d17100b346",
+        "activity-recording-bafde89c041e",
+        "activity-review-bafde89c041e",
+        "diagnostics-8a47cd256461",
+        "diagnostics-ace10ac3259b",
+        "diagnostics-bf66c6a0d334",
+        "diagnostics-cd085c1dfb0c",
+        "diagnostics-d70704108b9c",
+        "entra-diagnostic-routing-7ac1b8d7010b",
+        "entra-ingestion-7ac1b8d7010b",
+        "foundry-account-appinsights-085bfca0da39",
+        "foundry-project-appinsights-bf66c6a0d334",
+        "security-alerts-05d17100b346",
+        "security-alerts-bafde89c041e",
+        "sentinel-connectors-a5c6b7d5f46a",
+        "sentinel-route-147bb344e5d0",
+        "sentinel-route-1bf5fb97b87b",
+        "sentinel-route-529fb82f5f0c",
+        "sentinel-route-53a321826bde",
+        "sentinel-route-workspace-unavailable-a4dcca9a33dd",
+        "sentinel-rule-02feb1dfdecd",
+        "sentinel-rule-39aee8eab7e1",
+        "sentinel-rule-64ed3d1f3ae9",
+        "sentinel-rule-b1c407422d02",
+        "workspace-data-export-10e2656fdbd6",
+        "workspace-data-export-85d2c47481b8",
+        "workspace-retention-a5c6b7d5f46a"
+      ],
       "status_counts": {
-        "PASS": 10,
+        "PASS": 15,
         "FAIL": 5,
-        "REVIEW": 5,
+        "REVIEW": 8,
         "UNKNOWN": 1,
         "NOT_APPLICABLE": 0
       },
@@ -13008,30 +13467,82 @@
       "reference": "https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-areas"
     },
     {
+      "area_id": "governance",
       "area": "Governance",
       "plane": "platform",
-      "state": "UNASSESSED",
+      "classification": "EVIDENCE_ALIGNMENT",
+      "state": "PARTIAL",
+      "included_controls": [
+        "AI model lifecycle",
+        "AI policy guardrails"
+      ],
+      "explicitly_excluded_controls": [
+        "Manual AI security assessment"
+      ],
+      "unmapped_automated_controls": [],
       "automated_evidence": "Assignments, effects, enforcement mode, exemptions, and selected actual-resource correlation.",
       "not_verified": "Organization-specific compliance baseline and excluded or unreadable parent scopes.",
-      "finding_count": 0,
+      "finding_count": 32,
+      "finding_ids": [
+        "model-08e097c16d9e",
+        "models-none-cd085c1dfb0c",
+        "policy-03e1f28a57b3",
+        "policy-0509605a2d14",
+        "policy-1434b1ff8780",
+        "policy-16fe84027f40",
+        "policy-1f9d5bfd21c1",
+        "policy-2f4c96f08bab",
+        "policy-39ed5f5d720e",
+        "policy-47aac32ab9a5",
+        "policy-4f1b1f5e2192",
+        "policy-540e8b0c647a",
+        "policy-632df3834e3a",
+        "policy-7183296eecf8",
+        "policy-78fc96a4fe35",
+        "policy-82b817084f42",
+        "policy-88451d3e21b4",
+        "policy-9a641926d3cd",
+        "policy-b68c9882555a",
+        "policy-b6984a79c291",
+        "policy-b96616fcaf20",
+        "policy-b9f2e32194f3",
+        "policy-c039f6b6da92",
+        "policy-c20a04cc8dd2",
+        "policy-cbf12d646e4a",
+        "policy-ce9955be77f0",
+        "policy-d50c8bfc2525",
+        "policy-d72b18ce6d58",
+        "policy-de37171dcaa7",
+        "policy-ed3afff846ed",
+        "policy-eeb0a800065b",
+        "policy-f6392dd6f81b"
+      ],
       "status_counts": {
-        "PASS": 0,
+        "PASS": 5,
         "FAIL": 0,
-        "REVIEW": 0,
+        "REVIEW": 26,
         "UNKNOWN": 0,
-        "NOT_APPLICABLE": 0
+        "NOT_APPLICABLE": 1
       },
       "certification": false,
       "interpretation": "Evidence alignment only. AIxSec does not certify Azure Landing Zone compliance and does not fail custom topology by naming convention.",
       "reference": "https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-areas"
     },
     {
+      "area_id": "platform-automation-devops",
       "area": "Platform automation and DevOps",
       "plane": "platform",
+      "classification": "EVIDENCE_ALIGNMENT",
       "state": "UNASSESSED",
+      "included_controls": [],
+      "explicitly_excluded_controls": [
+        "Manual AI security assessment"
+      ],
+      "unmapped_automated_controls": [],
       "automated_evidence": "No deployment-pipeline or platform automation assessment.",
       "not_verified": "Infrastructure as code, CI/CD identities, policy-as-code, drift control, release governance, and rollback automation.",
       "finding_count": 0,
+      "finding_ids": [],
       "status_counts": {
         "PASS": 0,
         "FAIL": 0,
