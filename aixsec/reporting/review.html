@@ -1,0 +1,1115 @@
+<!doctype html>
+<!--
+AIxSec security review workspace. Rendered by aixsec.reporting.html.render_review_html from the
+run's own report payload: every label is fixed or scanner-provided and every number is computed
+from the embedded data. The classic report is written beside it as classic.html.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="robots" content="noindex,nofollow">
+<title>AIxSec security review</title>
+<style>
+:root{
+  --nav:#0b1d2e;--nav-2:#132b41;--nav-3:#1d3d5a;--nav-line:#22405b;--nav-ink:#eaf1f7;--nav-mute:#a3b7ca;--nav-dim:#8aa1b7;--nav-act:#6fd3e8;
+  --paper:#ffffff;--paper-2:#f4f6f9;--paper-3:#e9eef3;--rule:#dce2e8;--rule-2:#c3ccd6;
+  --ink:#0f1b26;--ink-2:#3d4c59;--ink-3:#5b6875;
+  --act:#0a6e93;--act-2:#075a79;--act-bg:#e4f1f7;
+  --fix:#c0392b;--ev:#5b4b8a;--ver:#8a5a00;--ver-g:#b7791f;--ok:#2e7d4f;--na:#6b7785;
+  --ui:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --display:"Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --num:Bahnschrift,"DIN Alternate","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono",Consolas,"SFMono-Regular",ui-monospace,monospace;
+  --rail:16.5rem;--pad:2.5rem;--top:4rem;--ease:cubic-bezier(.16,1,.3,1);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 1rem/1.5 var(--ui);font-kerning:normal;font-optical-sizing:auto;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+a{color:var(--act)}
+b{font-weight:600}
+.sr{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+:focus-visible{outline:2px solid var(--act);outline-offset:2px}
+.rail :focus-visible{outline-color:var(--nav-act)}
+.skip{position:fixed;left:1rem;top:-4rem;z-index:30;padding:.5rem .875rem;border-radius:6px;background:var(--paper);color:var(--act);font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,.22)}
+.skip:focus{top:1rem}
+
+/* Frame: persistent rail, sticky location bar, one view at a time. */
+.app{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-height:100vh}
+.rail{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;padding:1.25rem .875rem 1rem;background:var(--nav);color:var(--nav-ink);scrollbar-width:thin;scrollbar-color:#2c4a65 transparent}
+.work{min-width:0;display:flex;flex-direction:column}
+.top{position:sticky;top:0;z-index:8;display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:var(--top);padding:.625rem var(--pad);background:var(--paper);border-bottom:1px solid var(--rule)}
+main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline:none}
+
+/* Rail */
+.brand{display:flex;align-items:baseline;gap:.5rem;padding:0 .625rem}
+.brand .mk{font:700 1.25rem/1 var(--num);letter-spacing:.01em;color:#fff}
+.brand .nm{font:500 1rem/1 var(--ui);color:var(--nav-mute)}
+.syn{align-self:flex-start;margin:.75rem .625rem 0;padding:.1875rem .5rem;border:1px solid #3a5975;border-radius:4px;font:600 .75rem/1.2 var(--num);letter-spacing:.06em;text-transform:uppercase;color:#d5e3ef}
+.srch{position:relative;margin:1.125rem 0 .875rem}
+.srch input{width:100%;height:2.5rem;padding:0 2.25rem 0 .75rem;border:1px solid #2e4b66;border-radius:6px;background:#0f2539;color:var(--nav-ink);font-size:1rem;transition:border-color .15s var(--ease)}
+.srch input::placeholder{color:var(--nav-dim);opacity:1}
+.srch input:hover{border-color:#456886}
+.srch input:focus{outline:2px solid var(--nav-act);outline-offset:1px}
+.srch input::-webkit-search-cancel-button{filter:invert(.8)}
+.srch kbd{position:absolute;right:.625rem;top:50%;transform:translateY(-50%);padding:.1875rem .4375rem;border:1px solid #2e4b66;border-radius:4px;font:600 .75rem/1 var(--num);color:var(--nav-dim);pointer-events:none}
+.srch input:focus + kbd,.srch input:not(:placeholder-shown) + kbd{display:none}
+.nav,.nav ul{list-style:none;margin:0;padding:0}
+.nav > li + li{margin-top:.125rem}
+.nav a{display:flex;align-items:center;gap:.625rem;min-height:2.375rem;padding:.375rem .625rem;border-radius:6px;color:var(--nav-ink);font:500 1rem/1.25 var(--ui);text-decoration:none;transition:background-color .15s var(--ease)}
+.nav a:hover{background:var(--nav-2)}
+.nav a[aria-current="page"]{background:var(--nav-3);color:#fff;font-weight:650}
+.nav a .n{margin-left:auto;font:500 .875rem/1 var(--num);font-variant-numeric:tabular-nums;color:var(--nav-mute)}
+.nav a[aria-current="page"] .n{color:#dbe8f3}
+.nav .bands{margin:.125rem 0 .5rem}
+.nav .bands a{min-height:2rem;padding:.25rem .625rem .25rem 1.5rem;font-size:.875rem;font-weight:450;color:#cbd9e6}
+.nav .bands a[aria-current="true"]{background:var(--nav-2);color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px #35577a}
+.nav a.off{color:var(--nav-dim);cursor:default}
+.nav .ext{margin-top:.5rem;padding-top:.5rem;border-top:1px solid var(--nav-line)}
+.nav .ext a{color:var(--nav-mute);font-weight:450}
+.nav a.off:hover{background:none}
+.rfoot{margin-top:auto;padding:1rem .625rem 0;border-top:1px solid var(--nav-line)}
+.rfoot dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.3125rem .75rem;margin:0;font-size:.875rem;line-height:1.35}
+.rfoot dt{color:var(--nav-mute)}
+.rfoot .scan{margin:0 0 .5rem;font-size:.875rem;line-height:1.35;color:var(--nav-mute)}
+.rfoot .scan .x{color:var(--nav-ink);white-space:nowrap}
+.rfoot dd{margin:0;text-align:right;color:var(--nav-ink);font-variant-numeric:tabular-nums}
+.keys{display:flex;flex-wrap:wrap;gap:.375rem .75rem;margin:.875rem 0 0;font-size:.75rem;color:var(--nav-dim)}
+.keys kbd{margin-right:.25rem;padding:.125rem .3125rem;border:1px solid #2e4b66;border-radius:3px;font:600 .75rem/1 var(--num);color:var(--nav-mute)}
+
+/* Location bar */
+.loc{display:flex;align-items:center;flex-wrap:wrap;gap:.375rem 1rem;min-width:0}
+.loc h1{margin:0;font:600 1.5rem/1.2 var(--display);letter-spacing:-.01em;outline:none}
+.chip{display:inline-flex;align-items:center;gap:.5rem;max-width:min(40rem,52vw);min-height:1.875rem;padding:.1875rem .75rem;border:1px solid var(--rule-2);border-radius:999px;font:500 .875rem/1.3 var(--ui);color:var(--ink)}
+.chip .cl{flex:none;color:var(--ink-3)}
+.chip .x{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip.sel{border-color:var(--act);background:var(--act-bg);color:var(--act-2)}
+.chip.sel .cl{color:var(--act-2)}
+.kv{display:inline-flex;align-items:baseline;gap:.3125rem;white-space:nowrap;font-size:.875rem;color:var(--ink-3)}
+.kv b{font:600 1rem/1 var(--num);font-variant-numeric:tabular-nums;color:var(--ink)}
+.tools{display:flex;align-items:center;gap:.5rem;flex:none}
+.btn{display:inline-flex;align-items:center;gap:.4375rem;min-height:2.25rem;padding:.375rem .875rem;border:1px solid var(--act);border-radius:6px;background:var(--act);color:#fff;font:600 .875rem/1.2 var(--ui);text-decoration:none;white-space:nowrap;cursor:pointer;transition:background-color .15s var(--ease),border-color .15s var(--ease)}
+.btn:hover{background:var(--act-2);border-color:var(--act-2)}
+.btn .bn{padding:.125rem .375rem;border-radius:4px;background:rgba(255,255,255,.2);font:600 .875rem/1 var(--num);font-variant-numeric:tabular-nums}
+.btn.ghost{background:var(--paper);border-color:var(--rule-2);color:var(--act-2)}
+.btn.ghost:hover{border-color:var(--act);background:var(--act-bg)}
+.btn .lbl{max-width:20rem;overflow:hidden;text-overflow:ellipsis}
+.btn[disabled]{cursor:default;opacity:.45}
+.btn.ghost[disabled]:hover{background:var(--paper);border-color:var(--rule-2)}
+
+/* Sections */
+.sec + .sec{margin-top:2rem}
+.sech{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1.5rem;margin:0 0 .875rem}
+.sech h2{margin:0;font:600 1.25rem/1.25 var(--display);letter-spacing:-.008em}
+.sech .sm{display:flex;flex-wrap:wrap;gap:.25rem 1.125rem;margin:0}
+.sech .end{margin-left:auto}
+.lnk{display:inline-flex;align-items:baseline;gap:.375rem;padding:0;border:0;background:none;font:600 1rem/1.3 var(--ui);color:var(--act);text-decoration:none;cursor:pointer}
+.lnk:hover{text-decoration:underline;text-underline-offset:3px}
+.lnk b,.lnk .n{font:600 1rem/1 var(--num);font-variant-numeric:tabular-nums}
+
+/* State vocabulary: every decision band has a word and a shape. */
+.g{display:inline-block;flex:none;width:.75rem;height:.75rem;background:center/100% 100% no-repeat}
+.g.FIX_NOW{border-radius:50%;background-color:var(--fix)}
+.g.GET_EVIDENCE{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='.75' y='.75' width='10.5' height='10.5' rx='1.5' fill='none' stroke='%235b4b8a' stroke-width='1.5'/%3E%3Cpath d='M1.5 6.5 6.5 1.5M1.5 10.5 10.5 1.5M5.5 10.5 10.5 5.5' stroke='%235b4b8a' stroke-width='1.4'/%3E%3C/svg%3E")}
+.g.VERIFY_DECIDE{border-radius:50%;border:2.5px solid var(--ver-g)}
+.g.CONFIGURED{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.75 6.5 4.75 9.25 10.25 2.75' fill='none' stroke='%232e7d4f' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.g.NOT_APPLICABLE{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6h8' stroke='%236b7785' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E")}
+.g.COVERAGE_SUMMARY{border-radius:2px;border:1.5px dashed var(--na)}
+.g.none{width:.4375rem;height:.4375rem;border-radius:50%;background-color:var(--rule-2)}
+.g.lg{width:1.125rem;height:1.125rem}
+.g.lg.VERIFY_DECIDE{border-width:3px}
+.g.lg.none{width:.4375rem;height:.4375rem}
+.rail .g.FIX_NOW{background-color:#f06d5e}
+.rail .g.GET_EVIDENCE{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='.75' y='.75' width='10.5' height='10.5' rx='1.5' fill='none' stroke='%23bcb0ee' stroke-width='1.5'/%3E%3Cpath d='M1.5 6.5 6.5 1.5M1.5 10.5 10.5 1.5M5.5 10.5 10.5 5.5' stroke='%23bcb0ee' stroke-width='1.4'/%3E%3C/svg%3E")}
+.rail .g.VERIFY_DECIDE{border-color:#ebb24e}
+.rail .g.CONFIGURED{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.75 6.5 4.75 9.25 10.25 2.75' fill='none' stroke='%2373cc99' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.rail .g.NOT_APPLICABLE{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6h8' stroke='%23a6b6c6' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E")}
+.rail .g.COVERAGE_SUMMARY{border-color:#a6b6c6}
+.st{display:inline-flex;align-items:center;gap:.4375rem;font-weight:600}
+.st.FIX_NOW{color:var(--fix)}
+.st.GET_EVIDENCE{color:var(--ev)}
+.st.VERIFY_DECIDE{color:var(--ver)}
+.st.CONFIGURED{color:var(--ok)}
+.st.NOT_APPLICABLE,.st.COVERAGE_SUMMARY{color:var(--na)}
+
+/* Action map: named subjects by check, one cell per pair, exact drill-down. */
+.tabs{display:inline-flex;gap:.25rem;padding:.1875rem;border:1px solid var(--rule);border-radius:8px;background:var(--paper-2)}
+.tab{display:inline-flex;align-items:center;gap:.5rem;min-height:2rem;padding:.25rem .75rem;border:0;border-radius:6px;background:none;font:500 .875rem/1 var(--ui);color:var(--ink-2);cursor:pointer;transition:background-color .15s var(--ease)}
+.tab .n{font:600 .875rem/1 var(--num);color:var(--ink-3);font-variant-numeric:tabular-nums}
+.tab:hover{background:var(--paper-3)}
+.tab[aria-pressed="true"]{background:var(--paper);color:var(--ink);font-weight:650;box-shadow:0 1px 2px rgba(0,0,0,.12),0 0 0 1px var(--rule-2)}
+.tab[disabled]{opacity:.5;cursor:default}
+.tab[disabled]:hover{background:none}
+.mapwrap{position:relative;overflow-x:auto;border-top:2px solid var(--ink)}
+.map{--lab:21rem;--colw:6.75rem;width:100%;min-width:calc(var(--lab) + var(--cols) * var(--colw));border-collapse:separate;border-spacing:0;table-layout:fixed}
+.map col.c-s{width:var(--lab)}
+.map thead th{padding:.75rem .25rem .5rem;vertical-align:bottom;text-align:center;border-bottom:1px solid var(--rule-2);font:600 .875rem/1.3 var(--ui);color:var(--ink-2);transition:box-shadow .18s var(--ease)}
+.map thead th.corner{padding-left:0;text-align:left;font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.colb{display:block;width:100%;padding:.25rem;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-wrap:balance;overflow-wrap:break-word;hyphens:auto;cursor:pointer}
+.colb:hover{background:var(--paper-2);color:var(--ink)}
+.map thead th.hl{box-shadow:inset 0 -3px 0 var(--act)}
+.map thead th.hl .colb{color:var(--act-2)}
+.map tbody th{padding:.375rem 1rem .375rem 0;text-align:left;font-weight:400;border-bottom:1px solid var(--rule)}
+.rowb{display:flex;flex-direction:column;align-items:flex-start;gap:.0625rem;width:calc(100% + .5rem);margin-left:-.5rem;padding:.375rem .5rem;border:0;border-radius:6px;background:none;text-align:left;cursor:pointer}
+.rowb:hover{background:var(--paper-2)}
+.rowb .nm{font:600 1rem/1.3 var(--ui);color:var(--ink);overflow-wrap:anywhere}
+.rowb .mt{font-size:.875rem;line-height:1.35;color:var(--ink-3);overflow-wrap:anywhere}
+.map tr.hl .rowb .nm{color:var(--act-2)}
+.map td{padding:.3125rem;border-bottom:1px solid var(--rule);border-left:1px solid var(--paper-3);text-align:center;vertical-align:middle}
+.cell{display:flex;align-items:center;justify-content:center;gap:.375rem;width:100%;min-height:2.875rem;border:0;border-radius:6px;background:none;cursor:pointer;transition:background-color .18s var(--ease),box-shadow .18s var(--ease)}
+.cell:hover{background:var(--paper-2)}
+.cell .c{font:600 1rem/1 var(--num);color:var(--ink-2);font-variant-numeric:tabular-nums}
+.cell .alt{display:inline-flex;align-items:center;gap:.25rem;margin-left:.25rem;padding-left:.5rem;border-left:1px solid var(--rule-2)}
+.cell .alt .c{font-size:.875rem;color:var(--ink-3)}
+.cell.hl{background:var(--act-bg);box-shadow:inset 0 0 0 2px var(--act)}
+.cell.none{cursor:default}
+.cell.none:hover{background:none}
+.legend{display:flex;flex-wrap:wrap;gap:.375rem 1.25rem;margin:.75rem 0 0;padding:0;list-style:none;font-size:.875rem;color:var(--ink-2)}
+.legend li{display:inline-flex;align-items:center;gap:.4375rem}
+
+/* Priority detail: subject, what's missing and next step side by side. */
+.pd{padding-top:1rem;border-top:2px solid var(--act)}
+.pdh{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
+.pt{display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .625rem;margin:0;font:600 1.5rem/1.2 var(--display);letter-spacing:-.012em;text-wrap:balance}
+.pt .pl{font:500 1rem/1 var(--ui);letter-spacing:0;color:var(--ink-3)}
+.rank{font:600 1.5rem/1 var(--num);font-variant-numeric:tabular-nums;color:var(--act-2)}
+.pmeta{display:flex;flex-wrap:wrap;align-items:center;gap:.375rem 1.125rem;margin:.625rem 0 1rem;font-size:.875rem;color:var(--ink-2)}
+.ptab{width:100%;border-collapse:collapse;table-layout:fixed}
+.ptab col.c-s{width:28%}
+.ptab col.c-n{width:34%}
+.ptab thead th{padding:0 1rem .5rem 0;text-align:left;border-bottom:1px solid var(--rule-2);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.ptab tbody th,.ptab td{padding:.75rem 1rem .75rem 0;text-align:left;vertical-align:top;font-weight:400;border-bottom:1px solid var(--rule)}
+.ptab td.nx{padding-left:1rem;border-left:1px solid var(--rule)}
+.ptab thead th:last-child{padding-left:1rem}
+.sjl{display:flex;flex-direction:column;align-items:flex-start;gap:.0625rem;width:calc(100% + .5rem);margin:-.25rem 0 0 -.5rem;padding:.25rem .5rem;border:0;border-radius:6px;background:none;text-align:left;cursor:pointer}
+.sjl:hover{background:var(--paper-2)}
+.sjl .nm{font-weight:600;color:var(--act-2);overflow-wrap:anywhere}
+.sjl .mt{font-size:.875rem;line-height:1.35;color:var(--ink-3);overflow-wrap:anywhere}
+.gapl{display:flex;gap:.625rem}
+.gapl + .gapl{margin-top:.625rem}
+.fno{flex:none;min-width:2.5rem;padding:.0625rem .25rem;border-radius:4px;font:600 1rem/1.45 var(--num);font-variant-numeric:tabular-nums;color:var(--act);text-decoration:none}
+.fno:hover{background:var(--act-bg)}
+.caut{display:block;margin-top:.375rem;font-weight:600}
+.pnote{max-width:75ch;margin:.75rem 0 0;font-size:.875rem;color:var(--ink-3)}
+.pq{list-style:none;margin:1.5rem 0 0;padding:0;border-top:1px solid var(--rule-2)}
+.pqr{display:grid;grid-template-columns:2.75rem minmax(11rem,1.1fr) 12.5rem 5rem minmax(12rem,2fr) 6.5rem;align-items:center;gap:1rem;min-height:2.875rem;padding:.375rem .5rem;border-bottom:1px solid var(--rule);color:var(--ink);text-decoration:none;transition:background-color .15s var(--ease)}
+.pqr:hover,.pqr.on{background:var(--act-bg)}
+.pqr .rank{font-size:1rem}
+.pqr .ck{font-weight:600}
+.pqr .sv{font-size:.875rem;color:var(--ink-2)}
+.pqr .sj{font-size:.875rem;color:var(--ink-2);overflow-wrap:anywhere}
+.pqr .kv{justify-self:end}
+
+/* Priorities: list beside the selected item. */
+.split{display:grid;grid-template-columns:minmax(18rem,22rem) minmax(0,1fr);gap:2.5rem;align-items:start}
+.ord{margin:0 0 1rem;font-size:.875rem;color:var(--ink-3)}
+.pgroup + .pgroup{margin-top:1.75rem}
+.pgroup h2{display:flex;align-items:center;flex-wrap:wrap;gap:.375rem .875rem;margin:0 0 .5rem;font:600 1rem/1.3 var(--ui)}
+.pgroup h2 .bl{display:inline-flex;align-items:center;gap:.4375rem}
+.pgroup ol{list-style:none;margin:0;padding:0;border-top:1px solid var(--rule-2)}
+.pli{display:grid;grid-template-columns:2.25rem minmax(0,1fr);gap:.125rem .625rem;padding:.625rem .5rem;border-bottom:1px solid var(--rule);color:var(--ink);text-decoration:none;transition:background-color .15s var(--ease)}
+.pli .rank{grid-row:span 2;align-self:start;padding-top:.125rem;font-size:1rem}
+.pli .ck{font-weight:600;line-height:1.3}
+.pli .sm{font-size:.875rem;line-height:1.4;color:var(--ink-3);overflow-wrap:anywhere}
+.pli:hover{background:var(--paper-2)}
+.pli[aria-current="true"]{background:var(--act-bg);box-shadow:inset 0 0 0 1px var(--act)}
+.unr{margin:1.5rem 0 0;padding-top:1rem;border-top:1px solid var(--rule)}
+.pdet{position:sticky;top:calc(var(--top) + 1.5rem);max-height:calc(100vh - var(--top) - 3rem);overflow:auto;padding:0 .25rem 1rem 0}
+
+/* Findings register */
+.reg{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
+.reg col.c-no{width:4.25rem}
+.reg col.c-sj{width:15rem}
+.reg col.c-ck{width:13.5rem}
+.reg thead th{position:sticky;top:var(--top);z-index:3;padding:.75rem 1rem .5rem 0;background:var(--paper);text-align:left;border-bottom:1px solid var(--ink);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.reg .bandrow th{padding:1.375rem 0 .5rem;text-align:left;font:400 1rem/1.3 var(--ui);color:var(--ink);border-bottom:1px solid var(--rule-2)}
+.bandrow .bh{display:flex;align-items:center;flex-wrap:wrap;gap:.375rem 1rem}
+.bandrow .bt{display:inline-flex;align-items:center;gap:.5rem;font-weight:600;font-size:1rem}
+.bandrow .bd{display:block;margin-top:.125rem;font-size:.875rem;color:var(--ink-3)}
+.reg tr.r{cursor:pointer;transition:background-color .15s var(--ease)}
+.reg tr.r:hover{background:var(--paper-2)}
+.reg tr.r:focus-within{background:var(--act-bg)}
+.reg td{padding:.875rem 1rem .875rem 0;vertical-align:top;border-bottom:1px solid var(--rule)}
+.reg td.no{padding-left:.25rem}
+.open{display:inline-block;padding:.0625rem .3125rem;border-radius:4px;font:600 1rem/1.4 var(--num);font-variant-numeric:tabular-nums;color:var(--act);text-decoration:none}
+.sj .nm{display:block;font-weight:600;overflow-wrap:anywhere}
+.sj .mt{display:block;font-size:.875rem;line-height:1.35;color:var(--ink-3);overflow-wrap:anywhere}
+.ck .cn{display:block;font-weight:600;overflow-wrap:anywhere}
+.ck .st{margin-top:.1875rem;font-size:.875rem}
+.ck .sv{font-weight:400;color:var(--ink-2)}
+.ck .roll{display:block;margin-top:.1875rem;font-size:.875rem;color:var(--ink-3)}
+.reg td.ms,.reg td.nx{font-size:1rem;line-height:1.45}
+.reg td,.ptab td,.lpt td,.idx td,.blk,.pnote,.evt,.pqr > *{overflow-wrap:anywhere}
+.ml{display:block;margin-bottom:.125rem;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
+
+/* Evidence */
+.evbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem 1rem;margin:0 0 1.5rem;padding-bottom:1rem;border-bottom:1px solid var(--rule)}
+.pos{display:inline-flex;align-items:center;flex-wrap:wrap;gap:.375rem;font-size:.875rem;color:var(--ink-3)}
+.pos b{font:600 1rem/1 var(--num);font-variant-numeric:tabular-nums;color:var(--ink)}
+.pn{display:flex;gap:.5rem}
+.evt{display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .75rem;margin:0;font:600 1.5rem/1.2 var(--display);letter-spacing:-.012em}
+.evt .no{font:600 1.5rem/1 var(--num);font-variant-numeric:tabular-nums;color:var(--act-2)}
+.evs{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .875rem;margin:0 0 1.75rem}
+.sjb{padding:0;border:0;background:none;font:600 1rem/1.35 var(--ui);color:var(--act);text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.sjb:hover{text-decoration:underline;text-underline-offset:3px}
+.evs .mt{font-size:.875rem;color:var(--ink-3);overflow-wrap:anywhere}
+.evgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2.5rem;align-items:start}
+.evr{padding-left:2.5rem;border-left:1px solid var(--rule)}
+.blk + .blk,.blk + .evd,.evd + .blk{margin-top:1.5rem}
+.blk h3,.rh{margin:0 0 .4375rem;font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.blk p{max-width:70ch;margin:0}
+.blk.lead p{max-width:62ch;font-size:1.25rem;line-height:1.45}
+.blk ol,.blk ul{margin:.125rem 0 0;padding-left:1.25rem}
+.blk li + li{margin-top:.3125rem}
+.evd{display:grid;grid-template-columns:8.5rem minmax(0,1fr);gap:.625rem 1rem;margin:0;font-size:1rem}
+.evd dt{padding-top:.0625rem;font-size:.875rem;font-weight:600;color:var(--ink-3)}
+.evd dd{margin:0;overflow-wrap:anywhere}
+.evd dd ul{margin:0;padding-left:1.125rem}
+.raw{margin-top:1.5rem}
+.raw summary{width:max-content;font-weight:600;color:var(--act);cursor:pointer}
+.raw pre{max-height:26rem;overflow:auto;margin:.5rem 0 0;padding:.875rem 1rem;border:1px solid var(--rule);border-radius:6px;background:var(--paper-2);font:400 .875rem/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.fid{margin:1rem 0 0;font-size:.875rem;color:var(--ink-3);overflow-wrap:anywhere}
+.mono{font-family:var(--mono);font-size:.875rem}
+.mini + .mini{margin-top:1rem}
+.mini{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:auto auto auto;margin-top:.25rem;container-type:inline-size}
+
+/* Log paths: one route per subject, setting to records. */
+.lpt{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
+.lpt col.c-s{width:17rem}
+.lpt thead th{padding:0 .75rem .5rem 0;text-align:left;border-bottom:1px solid var(--ink);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.lpt tbody th{padding:1rem 1.25rem .375rem 0;text-align:left;vertical-align:top;font-weight:400}
+.lpt td.nd{position:relative;padding:1rem .75rem .375rem 0;vertical-align:top}
+.nd::before{content:"";position:absolute;left:.5625rem;right:0;top:1.5rem;border-top:2px solid var(--ink-2)}
+.nd.cut::before{border-top-style:dashed;border-top-color:var(--rule-2)}
+.nd.end::before{display:none}
+.mini .nd{display:grid;grid-row:1 / span 3;grid-template-rows:subgrid;padding:0 .75rem 0 0}
+.mini .nd::before{display:none}
+.mini .node::after{content:"";position:absolute;left:100%;top:50%;width:calc(25cqw - 1.125rem);border-top:2px solid var(--ink-2);transform:translateY(-1px)}
+.mini .nd.cut .node::after{border-top-style:dashed;border-top-color:var(--rule-2)}
+.mini .nd.end .node::after{display:none}
+.mini .cap{align-self:end;margin-bottom:.375rem;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
+.node{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;width:1.125rem;height:1.125rem;margin-bottom:.5rem;background:var(--paper)}
+.nl{display:block;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere}
+.nl .lb{display:block;font-weight:600}
+.nl .l2{display:block;color:var(--ink-3)}
+.lpt tr.rdr td{padding:0 .75rem 1rem 0;border-bottom:1px solid var(--rule);font-size:.875rem;line-height:1.45;color:var(--ink-2)}
+.lpt tbody th[rowspan]{border-bottom:1px solid var(--rule)}
+
+/* Scope and coverage */
+.facts{display:grid;grid-template-columns:13rem minmax(0,1fr);gap:.625rem 1.5rem;margin:0;font-size:1rem}
+.facts dt{font-size:.875rem;font-weight:600;color:var(--ink-3)}
+.facts dd{margin:0;overflow-wrap:anywhere}
+.idx{width:100%;border-collapse:collapse;table-layout:fixed}
+.idx th,.idx td{padding:.5rem .75rem .5rem 0;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule)}
+.idx thead th{vertical-align:bottom;border-bottom:1px solid var(--ink);font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
+.idx thead th.n span{display:flex;flex-direction:column;align-items:flex-end;gap:.25rem;text-align:right}
+.idx .n{width:5.5rem;text-align:right}
+.ixw{position:relative;overflow-x:auto}
+.idx col.c-nm{width:15rem}
+.idx col.c-ty{width:11rem}
+.idx col.c-sc{width:16rem}
+.idx col.c-h{width:5rem}
+.idx td.nm{font-weight:600;overflow-wrap:anywhere}
+.idx td.ty{font-size:.875rem;color:var(--ink-3);overflow-wrap:anywhere}
+.nb{padding:.125rem .375rem;border:0;border-radius:4px;background:none;font:600 1rem/1.3 var(--num);font-variant-numeric:tabular-nums;color:var(--act);cursor:pointer}
+.nb:hover{background:var(--act-bg)}
+.z{padding:.125rem .375rem;font:400 1rem/1.3 var(--num);color:var(--na)}
+
+.open,.pli,.pqr{scroll-margin-top:calc(var(--top) + 3rem)}
+.lpt th .st{display:flex;margin-top:.375rem;font-size:.875rem}
+.pmeta .x{color:var(--ink-2)}
+
+/* Empty states teach the way back. */
+.empty{max-width:42rem;padding:2.5rem 0}
+.empty .t{margin:0;font:600 1.25rem/1.3 var(--display)}
+.empty p{margin:.5rem 0 0;color:var(--ink-2)}
+.empty .acts{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.125rem}
+
+@media (max-width:1180px){:root{--rail:14.5rem;--pad:1.75rem}.split{grid-template-columns:minmax(16rem,20rem) minmax(0,1fr);gap:1.75rem}.evr{padding-left:1.75rem}}
+@media (max-width:900px){.app{display:block}.rail{position:static;height:auto}.evgrid,.split{grid-template-columns:minmax(0,1fr)}.evr{padding-left:0;border-left:0}.pdet{position:static;max-height:none}.pqr{grid-template-columns:2.5rem minmax(0,1fr)}.pqr > :nth-child(n+3){grid-column:2}}
+@media (max-width:1366px){.map{--lab:15rem;--colw:6rem}}
+@media (max-height:800px){.srch{margin:.75rem 0 .5rem}.nav a{min-height:2.125rem;padding-top:.25rem;padding-bottom:.25rem}.nav .bands a{min-height:1.75rem}.keys{display:none}.rfoot{padding-top:.75rem}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{.rail,.top .tools,.skip{display:none}.app{display:block}.top{position:static}.reg thead th{position:static}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the current view</a>
+<div class="app">
+  <nav class="rail" id="rail" aria-label="Report"></nav>
+  <div class="work">
+    <header class="top" id="top"></header>
+    <main id="main" tabindex="-1"></main>
+  </div>
+</div>
+<noscript><p class="empty">This prototype renders every value from the embedded report data and needs JavaScript.</p></noscript>
+<script id="report-data" type="application/json">__REPORT_DATA__</script>
+<script>
+(function () {
+  'use strict';
+  const SOURCE = { path: 'report.json', sha256: '__SOURCE_HASH__' };
+  const R = JSON.parse(document.getElementById('report-data').textContent);
+  const META = R.metadata || {};
+  const FINDINGS = (Array.isArray(R.findings) ? R.findings : []).filter((f) => f && f.finding_id);
+  const INVENTORY = Array.isArray(R.inventory) ? R.inventory : [];
+  const LOOKBACK = META.lookback_days;
+
+  // Text helpers. Report-provided text is wrapped in .x so authored labels can be audited separately.
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const x = (v) => '<span class="x">' + esc(v) + '</span>';
+  const $ = (id) => document.getElementById(id);
+  const lastSeg = (id) => String(id || '').replace(/\/+$/, '').split('/').pop();
+  const uniq = (xs) => [...new Set(xs.filter((v) => v != null && v !== ''))];
+  const when = (iso) => { const m = String(iso || '').match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/); return m ? m[1] + ' ' + m[2] + ' UTC' : String(iso || ''); };
+  const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
+  const kv = (label, n) => '<span class="kv">' + esc(label) + ' <b>' + n + '</b></span>';
+  // The scanner writes counted nouns as "N item(s)", sometimes with words between ("N failed export attempt(s)");
+  // show proper singular or plural. An uncounted "(s)" stays as written.
+  const pluralize = (s) => String(s == null ? '' : s).replace(/\b(\d[\d,]*)(\s+(?:[a-z]+\s+){0,2})([A-Za-z][A-Za-z-]*)\((s|es|ies)\)/g, (m, n, mid, w, suf) => {
+    if (Number(n.replace(/,/g, '')) === 1) return n + mid + w + (suf === 'ies' ? 'y' : '');
+    if (suf !== 's') return n + mid + w + suf;
+    return n + mid + (/[^aeiou]y$/i.test(w) ? w.slice(0, -1) + 'ies' : /(s|x|z|ch|sh)$/i.test(w) ? w + 'es' : w + 's');
+  });
+  // The lead sentence of an action is the step; a "do not" clause stays visible as a caution.
+  const splitStep = (s) => { const m = String(s).match(/^([\s\S]+?[.!?])\s+(?=[A-Z])([\s\S]+)$/); return m ? [m[1], m[2]] : [String(s), '']; };
+  const cautionOf = (s) => { const m = String(s || '').match(/(?:^|[.;:]\s+)((?:do not|don't|never)\b[^.;]*)/i); return m ? cap(m[1].trim()) + '.' : ''; };
+  // A leading all-caps label scopes the whole action, so it becomes a note in sentence case rather than shouting.
+  function stepHtml(action) {
+    let s = pluralize(String(action || '').trim());
+    if (!s) return '\u2014';
+    const notes = [];
+    const label = s.match(/^([A-Z][A-Z\- ]{2,}[A-Z]):\s+(?=\S)/);
+    if (label) { notes.push(cap(label[1].toLowerCase()) + '.'); s = cap(s.slice(label[0].length)); }
+    const step = splitStep(s)[0];
+    const caution = cautionOf(s);
+    if (caution && !step.toLowerCase().includes(caution.toLowerCase().replace(/\.$/, ''))) notes.push(caution);
+    return x(step) + notes.map((n) => '<span class="caut x">' + esc(n) + '</span>').join('');
+  }
+
+  // Customer decisions use the production report's action bands (labels and descriptions as in aixsec/reporting/app.js).
+  const BANDS = [
+    { key: 'FIX_NOW', label: 'Fix now', description: 'Confirmed gaps that need an owned correction.' },
+    { key: 'GET_EVIDENCE', label: 'Gain access or evidence', description: 'Reads or evidence needed before anyone changes configuration.' },
+    { key: 'VERIFY_DECIDE', label: 'Verify or decide', description: 'Owner decisions, applicability checks, and effectiveness reviews.' },
+    { key: 'CONFIGURED', label: 'Already configured', description: 'Narrow passing observations to retain and recheck after change.' },
+    { key: 'NOT_APPLICABLE', label: 'Not applicable', description: 'Readable reasons why a specific check does not apply.' },
+    { key: 'COVERAGE_SUMMARY', label: 'Scan coverage summary', description: 'A roll-up of underlying read/access records, not another missing control.' },
+  ];
+  const BAND = {};
+  BANDS.forEach((b, i) => { BAND[b.key] = Object.assign({ idx: i }, b); });
+  const STATUS_BAND = { FAIL: 'FIX_NOW', UNKNOWN: 'GET_EVIDENCE', REVIEW: 'VERIFY_DECIDE', PASS: 'CONFIGURED', NOT_APPLICABLE: 'NOT_APPLICABLE' };
+  const bandOf = (f) => { const k = (f.guidance || {}).customer_action_band; return BAND[k] ? k : (STATUS_BAND[f.status] || 'VERIFY_DECIDE'); };
+  const ACTION = ['FIX_NOW', 'GET_EVIDENCE'];
+  const SEV = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
+  const SEV_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low', INFO: 'Info' };
+  const sevIdx = (s) => { const i = SEV.indexOf(s); return i < 0 ? SEV.length : i; };
+  const gl = (b, cls) => '<span class="g ' + b + (cls ? ' ' + cls : '') + '" aria-hidden="true"></span>';
+  const worstBand = (fs) => fs.map(bandOf).sort((a, b) => BAND[a].idx - BAND[b].idx)[0];
+  const worstSev = (fs) => fs.map((f) => f.severity).filter(Boolean).sort((a, b) => sevIdx(a) - sevIdx(b))[0];
+  const KINDS = [
+    { key: 'resource', label: 'Resources', aff: 'Affected resources' },
+    { key: 'subscription', label: 'Subscriptions', aff: 'Affected subscriptions' },
+    { key: 'identity', label: 'Identities', aff: 'Affected identities' },
+    { key: 'tenant', label: 'Tenant', aff: 'Affected tenant' },
+  ];
+  const KIND = {};
+  KINDS.forEach((k, i) => { KIND[k.key] = Object.assign({ idx: i }, k); });
+
+  // Subjects: each finding belongs to exactly one named subject.
+  const subsById = new Map((R.subscriptions || []).map((s) => [s.subscriptionId, s]));
+  const invByFinding = new Map();
+  INVENTORY.forEach((i) => (i.related_finding_ids || []).forEach((fid) => invByFinding.set(fid, i)));
+  function inventoryFor(f) {
+    if (invByFinding.has(f.finding_id)) return invByFinding.get(f.finding_id);
+    const rid = String(f.resource_id || '').toLowerCase();
+    let best = null;
+    INVENTORY.forEach((i) => {
+      const id = String(i.id || '').toLowerCase();
+      if (id && rid && (rid === id || rid.startsWith(id + '/')) && (!best || id.length > String(best.id).length)) best = i;
+    });
+    return best;
+  }
+  const principals = new Map((R.access_reviews || []).filter((a) => a && a.principal_id).map((a) => [a.principal_id, a]));
+  function principalFor(f) {
+    for (const e of f.evidence || []) {
+      const pid = e && e.data && e.data.principal_id;
+      if (pid && principals.has(pid)) return principals.get(pid);
+    }
+    const g = f.guidance || {};
+    if (g.customer_subject_type && g.customer_subject_label) {
+      for (const a of principals.values()) if ([a.principal_id, a.principal_name, a.principal_label].includes(g.customer_subject_label)) return a;
+    }
+    return null;
+  }
+  const subjects = new Map();
+  function subject(id, props) {
+    if (!subjects.has(id)) subjects.set(id, Object.assign({ id, findings: [], nb: {} }, props));
+    return subjects.get(id);
+  }
+  FINDINGS.forEach((f) => {
+    const inv = inventoryFor(f);
+    const who = inv ? null : principalFor(f);
+    let s;
+    if (inv) {
+      const ty = inv.resource_family || inv.classification || lastSeg(inv.type);
+      s = subject('res:' + inv.id, { kind: 'resource', name: inv.name || lastSeg(inv.id), type: ty, meta: [ty, inv.resource_group, inv.subscription_name].filter(Boolean).join(' \u00b7 '), short: [ty, inv.subscription_name].filter(Boolean).join(' \u00b7 ') });
+    } else if (who) {
+      const roles = uniq((who.assignments || []).map((a) => a && a.role_name));
+      s = subject('idn:' + who.principal_id, { kind: 'identity', name: who.principal_label || who.principal_name || who.principal_id, type: who.principal_type_label || 'Identity', meta: [who.principal_type_label].concat(roles).filter(Boolean).join(' \u00b7 ') });
+    } else if (f.subscription_id) {
+      const sb = subsById.get(f.subscription_id) || {};
+      s = subject('sub:' + f.subscription_id, { kind: 'subscription', name: f.subscription_name || sb.displayName || f.subscription_id, type: 'Subscription', meta: f.subscription_id });
+    } else {
+      s = subject('ten', { kind: 'tenant', name: 'Tenant', type: 'Tenant', meta: META.tenant_id || '' });
+    }
+    s.findings.push(f);
+    const b = bandOf(f);
+    s.nb[b] = (s.nb[b] || 0) + 1;
+    f._s = s;
+  });
+  const byKind = {};
+  KINDS.forEach((k) => {
+    byKind[k.key] = [...subjects.values()].filter((s) => s.kind === k.key).sort((a, b) =>
+      BANDS.reduce((d, band) => d || (b.nb[band.key] || 0) - (a.nb[band.key] || 0), 0) || a.name.localeCompare(b.name));
+    byKind[k.key].forEach((s, i) => { s.order = i; });
+  });
+  // Stable finding numbers: decision band, then severity, subject kind and order, then check.
+  const ORDERED = FINDINGS.slice().sort((a, b) => BAND[bandOf(a)].idx - BAND[bandOf(b)].idx || sevIdx(a.severity) - sevIdx(b.severity) ||
+    KIND[a._s.kind].idx - KIND[b._s.kind].idx || a._s.order - b._s.order || String(a.control).localeCompare(String(b.control)) ||
+    String(a.title).localeCompare(String(b.title)) || String(a.finding_id).localeCompare(String(b.finding_id)));
+  ORDERED.forEach((f, i) => { f._no = i + 1; });
+  const FBYID = new Map(FINDINGS.map((f) => [f.finding_id, f]));
+  const byOrder = (a, b) => a._no - b._no;
+  const idsOf = (fs) => fs.slice().sort(byOrder).map((f) => f.finding_id);
+  const countBand = (fs, b) => fs.filter((f) => bandOf(f) === b).length;
+  // Search covers names, types, scopes, checks, numbers and IDs, not the long prose.
+  const HAY = new Map(FINDINGS.map((f) => [f.finding_id, [f._s.name, f._s.meta, f.control, f.title, f.finding_id, '#' + f._no, (f.guidance || {}).customer_action_family,
+    SEV_LABEL[f.severity], BAND[bandOf(f)].label, f.subscription_name].filter(Boolean).join(' ').toLowerCase()]));
+  const field = (f, key) => {
+    if (!f) return undefined;
+    for (const e of f.evidence || []) { const d = e && e.data; if (d && d[key] !== undefined) return d[key]; }
+    return undefined;
+  };
+  // A finding whose evidence lists converging signals is a roll-up of other findings, not a separate fix.
+  const rollupSignals = (f) => { const s = field(f, 'signals'); return Array.isArray(s) ? s : []; };
+
+  // Priorities come from the scanner's own ranked list; without one, action-band findings are grouped by check and identical action.
+  const PRIO = (function () {
+    const src = Array.isArray(R.priorities) ? R.priorities : [];
+    let items = [];
+    src.forEach((p, i) => {
+      const fs = uniq((p && p.finding_ids) || []).map((id) => FBYID.get(id)).filter(Boolean).sort(byOrder);
+      if (fs.length) items.push({ rank: i + 1, control: p.control || fs[0].control, severity: SEV_LABEL[p.severity] ? p.severity : worstSev(fs), action: p.action || '', fs });
+    });
+    const derived = !items.length;
+    if (derived) {
+      const groups = new Map();
+      ORDERED.filter((f) => ACTION.includes(bandOf(f))).forEach((f) => {
+        const k = bandOf(f) + '|' + f.control + '|' + ((f.guidance || {}).customer_short_action || f.recommendation || f.finding_id);
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(f);
+      });
+      items = [...groups.values()].map((fs, i) => ({ rank: i + 1, control: fs[0].control, severity: worstSev(fs), action: '', fs }));
+    }
+    const rankOf = new Map();
+    items.forEach((p) => {
+      p.band = worstBand(p.fs);
+      p.ids = idsOf(p.fs);
+      p.subjects = uniq(p.fs.map((f) => f._s));
+      p.kinds = uniq(p.subjects.map((s) => s.kind));
+      const acts = uniq(p.fs.map((f) => (f.guidance || {}).customer_short_action || f.recommendation));
+      p.step = acts.length === 1 ? acts[0] : (p.action || acts[0] || '');
+      p.ids.forEach((id) => { if (!rankOf.has(id)) rankOf.set(id, p.rank); });
+    });
+    return { items, derived, rankOf, inPrio: new Set(rankOf.keys()), byRank: new Map(items.map((p) => [p.rank, p])) };
+  })();
+  const affLabel = (p) => p.kinds.length === 1 ? KIND[p.kinds[0]].aff : 'Affected subjects';
+  const P1 = PRIO.items.find((p) => ACTION.includes(p.band)) || null;
+
+  // Action map: per subject type, subjects with Fix now or Gain access or evidence findings, by the checks those findings name.
+  const rankFirst = (fs) => fs.reduce((m, f) => Math.min(m, PRIO.rankOf.has(f.finding_id) ? PRIO.rankOf.get(f.finding_id) : Infinity), Infinity);
+  const actOf = (s) => s.findings.filter((f) => ACTION.includes(bandOf(f)));
+  function mapModel(kind) {
+    const rows = byKind[kind].filter((s) => actOf(s).length).map((s) => ({ s, r: rankFirst(actOf(s)) }))
+      .sort((a, b) => a.r - b.r || a.s.order - b.s.order).map((v) => v.s);
+    const colF = new Map();
+    rows.forEach((s) => actOf(s).forEach((f) => { if (!colF.has(f.control)) colF.set(f.control, []); colF.get(f.control).push(f); }));
+    const cols = [...colF.entries()].map(([c, fs]) => ({ c, r: rankFirst(fs) })).sort((a, b) => a.r - b.r || a.c.localeCompare(b.c)).map((v) => v.c);
+    return { kind, rows, cols };
+  }
+  const MAPS = {};
+  KINDS.forEach((k) => { MAPS[k.key] = mapModel(k.key); });
+  const firstMapKind = (KINDS.find((k) => MAPS[k.key].rows.length) || KINDS[0]).key;
+  const DEFAULT_TAB = P1 && P1.subjects.length && MAPS[P1.subjects[0].kind].rows.length ? P1.subjects[0].kind : firstMapKind;
+
+  // Log paths: one row per logging route (subject, diagnostic setting, destination), from the setting to the
+  // records seen. A configured destination (Security logging) and the route check for the same setting and
+  // destination (Sentinel ingestion) share a row; every row keeps its own status, counts and findings.
+  const LOG_CONTROLS = new Set(['Security logging', 'Sentinel ingestion']);
+  const NODE_HEAD = ['Setting', 'Logs', 'Destination', LOOKBACK ? 'Records, last ' + LOOKBACK + ' days' : 'Records'];
+  const armKey = (id) => String(id || '').trim().replace(/\/+$/, '').toLowerCase();
+  const gd = (f) => (f && f.guidance) || {};
+  const NODE_BAND = { FIX_NOW: 'FIX_NOW', GET_EVIDENCE: 'GET_EVIDENCE', VERIFY_DECIDE: 'VERIFY_DECIDE', CONFIGURED: 'CONFIGURED' };
+  function routeRows(s) {
+    const lf = s.findings.filter((f) => LOG_CONTROLS.has(f.control)).sort(byOrder);
+    const rows = [];
+    const byKey = new Map();
+    lf.filter((f) => f.control === 'Security logging').forEach((diag) => {
+      const dests = (field(diag, 'enabled_log_destinations') || []).filter((d) => d && typeof d === 'object');
+      const missing = field(diag, 'missing_security_categories') || [];
+      const reading = gd(diag).customer_missing_summary || gd(diag).concrete_result || '';
+      dests.forEach((d) => {
+        const row = { s, fs: [diag], diag, settingId: d.setting_id, destId: d.destination, destType: d.destination_type, cats: uniq(d.categories || []), reading };
+        rows.push(row);
+        const k = armKey(d.setting_id) + '|' + armKey(d.destination);
+        if (armKey(d.setting_id) && armKey(d.destination) && !byKey.has(k)) byKey.set(k, row);
+      });
+      if (!dests.length || missing.length) rows.push({ s, fs: [diag], diag, gap: true, noSetting: !dests.length && field(diag, 'setting_count') === 0, missing, reading });
+    });
+    lf.filter((f) => f.control === 'Sentinel ingestion').forEach((ing) => {
+      const settingId = field(ing, 'diagnostic_setting_id') || field(ing, 'setting_id');
+      const destId = field(ing, 'workspace_id');
+      const k = armKey(settingId) + '|' + armKey(destId);
+      let row = byKey.get(k);
+      if (!row || row.ing) {
+        row = { s, fs: [], settingId, destId, destType: destId ? 'Log Analytics workspace' : '', cats: [] };
+        rows.push(row);
+        if (armKey(settingId) && armKey(destId)) byKey.set(k, row);
+      }
+      row.ing = ing;
+      row.fs.push(ing);
+      row.settingName = field(ing, 'diagnostic_setting_name');
+      const ingCats = uniq([].concat(field(ing, 'enabled_categories') || [], field(ing, 'enabled_category_groups') || []));
+      if (!row.cats.length) row.cats = ingCats;
+      row.reading = gd(ing).customer_route_compact_result || gd(ing).customer_missing_summary || gd(ing).concrete_result || row.reading || '';
+    });
+    return rows.map(routeNodes);
+  }
+  function recordsNode(ing) {
+    if (!ing) return { st: 'none', l: 'No delivery check' };
+    const ro = field(ing, 'route_outcome') || {};
+    const st = NODE_BAND[bandOf(ing)] || 'none';
+    const counted = Array.isArray(ro.category_counts) ? ro.category_counts : [];
+    const counts = counted.map((c) => c.event_count + ' ' + c.category).join(' \u00b7 ');
+    const unverified = Array.isArray(field(ing, 'unverified_enabled_categories')) ? field(ing, 'unverified_enabled_categories') : [];
+    switch (ro.decision) {
+      case 'POSITIVE_EXACT': return { st, v: counts };
+      case 'POSITIVE_PARTIAL': return { st, v: counts, l2: unverified.join(', ') };
+      case 'NO_EXACT_ROWS': return { st, l: 'No matching records seen' };
+      case 'DESTINATION_UNREADABLE': return { st, l: 'Not checked' };
+      default: return ro.decision ? { st, v: pluralize(ro.display_label || ro.decision) } : { st, l: 'Result not retained' };
+    }
+  }
+  function routeNodes(row) {
+    let nodes;
+    if (row.gap) {
+      nodes = [row.noSetting ? { st: 'FIX_NOW', l: 'No diagnostic setting' } : { st: 'none', l: 'Not reported' },
+        row.missing.length ? { st: 'FIX_NOW', l: 'Not exported', v: row.missing.join(', ') } : { st: 'none', l: '\u2014' },
+        { st: 'none', l: '\u2014' }, { st: 'none', l: '\u2014' }];
+    } else {
+      const setting = row.settingName || lastSeg(row.settingId);
+      const destName = lastSeg(row.destId);
+      let dest = destName ? { st: 'CONFIGURED', v: destName + (row.destType ? ' (' + row.destType + ')' : '') } : { st: 'none', l: '\u2014' };
+      if (row.ing && field(row.ing, 'destination_status') === 'UNREADABLE') dest = Object.assign({}, dest, { st: 'GET_EVIDENCE', l: 'Unreadable' });
+      nodes = [setting ? { st: 'CONFIGURED', v: setting } : { st: 'none', l: 'Not reported' },
+        row.cats.length ? { st: row.diag && row.diag.status === 'REVIEW' ? 'VERIFY_DECIDE' : 'CONFIGURED', v: row.cats.join(', ') } : { st: 'none', l: '\u2014' },
+        dest, recordsNode(row.ing)];
+    }
+    return { s: row.s, nodes, reading: row.reading, ids: idsOf(row.fs), worst: worstBand(row.fs), label: nodes[0].v || nodes[0].l };
+  }
+  const ROUTES = [];
+  subjects.forEach((s) => ROUTES.push(...routeRows(s)));
+  ROUTES.sort((a, b) => BAND[a.worst].idx - BAND[b.worst].idx || KIND[a.s.kind].idx - KIND[b.s.kind].idx || a.s.order - b.s.order || String(a.label).localeCompare(String(b.label)));
+  // Routing: one view at a time, each a hash route, so Back, Forward and reload restore the exact scope.
+  const VIEWS = ['overview', 'priorities', 'findings', 'evidence', 'logs', 'scope'];
+  const VIEW_LABEL = { overview: 'Overview', priorities: 'Priorities', findings: 'Findings', evidence: 'Evidence', logs: 'Log paths', scope: 'Scope and coverage' };
+  const DEF = { v: 'overview', b: 'FIX_NOW', q: '', f: null, id: null, p: null, t: null };
+  const fresh = (o) => Object.assign({}, DEF, o);
+  let state = fresh({});
+  let lastEvidence = null;
+  function parseHash(h) {
+    const m = String(h || '').match(/^#\/([a-z]+)(?:\?(.*))?$/);
+    if (!m || !VIEWS.includes(m[1])) return null;
+    const p = new URLSearchParams(m[2] || '');
+    const b = p.get('b');
+    const s = fresh({ v: m[1], b: b === 'ALL' || BAND[b] ? b : DEF.b, q: (p.get('q') || '').trim() });
+    const ids = uniq((p.get('f') || '').split(',')).filter((id) => FBYID.has(id));
+    if (ids.length) s.f = { ids, label: p.get('l') || 'Selection' };
+    if (s.q && !s.f && !b) s.b = 'ALL';
+    const id = p.get('id');
+    if (id && FBYID.has(id)) s.id = id;
+    if (s.v === 'evidence' && !s.id) s.v = 'findings';
+    const pr = Number(p.get('p'));
+    if (PRIO.byRank.has(pr)) s.p = pr;
+    const t = p.get('t');
+    if (t && MAPS[t] && MAPS[t].rows.length) s.t = t;
+    return s;
+  }
+  function toHash(s) {
+    const p = new URLSearchParams();
+    if (s.v === 'findings' || s.v === 'evidence') {
+      if (s.f) { p.set('f', s.f.ids.join(',')); p.set('l', s.f.label); } else { if (s.b !== DEF.b) p.set('b', s.b); if (s.q) p.set('q', s.q); }
+      if (s.v === 'evidence') p.set('id', s.id);
+    } else if (s.v === 'priorities' && s.p) p.set('p', String(s.p));
+    else if (s.v === 'overview' && s.t && s.t !== DEFAULT_TAB) p.set('t', s.t);
+    const qs = p.toString();
+    return '#/' + s.v + (qs ? '?' + qs : '');
+  }
+  const isDefScope = (s) => !s.f && !s.q && s.b === DEF.b;
+  const scopeLabel = (s) => s.f ? s.f.label : s.q ? 'Search: ' + s.q : s.b === 'ALL' ? 'All findings' : BAND[s.b].label;
+  function labelOf(s) {
+    if (s.v === 'priorities') return s.p ? 'Priority ' + s.p : 'Priorities';
+    if (s.v === 'findings') return scopeLabel(s);
+    if (s.v === 'evidence') { const f = FBYID.get(s.id); return f ? '#' + f._no + ' ' + f.control : 'Evidence'; }
+    return VIEW_LABEL[s.v];
+  }
+  function rowsFor(s) {
+    if (s.f) return s.f.ids.map((id) => FBYID.get(id)).filter(Boolean).sort(byOrder);
+    let rows = ORDERED;
+    if (s.q) {
+      const terms = s.q.toLowerCase().split(/\s+/).filter(Boolean);
+      rows = rows.filter((f) => terms.every((t) => HAY.get(f.finding_id).includes(t)));
+    }
+    return s.b === 'ALL' ? rows : rows.filter((f) => bandOf(f) === s.b);
+  }
+  const scopeOf = (s) => ({ b: s.b, q: s.q, f: s.f });
+  const evHref = (f, sc) => toHash(fresh(Object.assign({ v: 'evidence', id: f.finding_id }, sc)));
+  const fAttr = (ids, label) => ' data-f="' + esc(JSON.stringify({ ids, label })) + '"';
+  function setHistory(push, st, h) {
+    try { history[push ? 'pushState' : 'replaceState'](st, '', h); } catch (e) { if (push) location.hash = h; }
+  }
+  // Each new view or scope is a history entry that remembers where it came from; selections inside a view replace it.
+  function navigate(next, o) {
+    o = o || {};
+    const h = toHash(next);
+    const cur = history.state && typeof history.state.n === 'number' ? history.state : { n: 0, prev: null };
+    if (o.replace || h === location.hash) setHistory(false, cur, h);
+    else setHistory(true, { n: cur.n + 1, prev: labelOf(state) }, h);
+    state = next;
+    render(o);
+  }
+
+  // Rail and location bar
+  function railHtml() {
+    const link = (v, label, n, href) => '<a href="' + (href || '#/' + v) + '" data-view="' + v + '"><span>' + esc(label) + '</span>' + (n != null ? ' <span class="n">' + n + '</span>' : '') + '</a>';
+    const bands = BANDS.map((b) => [b, countBand(FINDINGS, b.key)]).filter(([, n]) => n).map(([b, n]) =>
+      '<li><a href="#/findings?b=' + b.key + '" data-band="' + b.key + '">' + gl(b.key) + '<span>' + esc(b.label) + '</span> <span class="n">' + n + '</span></a></li>').join('');
+    const facts = [['Scan state', META.scan_state ? cap(String(META.scan_state).toLowerCase()) : ''],
+      ['Coverage gaps', (R.coverage_gaps || []).length], ['Subscriptions', (R.subscriptions || []).length]]
+      .filter(([, v]) => v !== '' && v != null).map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('');
+    return '<div class="brand"><span class="mk">AIxSec</span><span class="nm">Security review</span></div>' +
+      (META.synthetic === true ? '<p class="syn">Synthetic sample</p>' : '') +
+      '<div class="srch" role="search"><label class="sr" for="q">Search subjects, scopes and checks</label><input id="q" type="search" placeholder="Search findings" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></div>' +
+      '<ul class="nav"><li>' + link('overview', 'Overview') + '</li><li>' + link('priorities', 'Priorities', PRIO.items.length) + '</li>' +
+      '<li>' + link('findings', 'Findings', FINDINGS.length, '#/findings?b=ALL') + (bands ? '<ul class="bands" aria-label="Findings by decision">' + bands + '</ul>' : '') + '</li>' +
+      '<li>' + link('logs', 'Log paths', ROUTES.length) + '</li>' +
+      '<li><a id="nav-ev" class="off" aria-disabled="true" data-view="evidence"><span>Evidence</span> <span class="n" id="nav-ev-n"></span></a></li>' +
+      '<li>' + link('scope', 'Scope and coverage') + '</li><li class="ext"><a href="classic.html">Classic report</a></li></ul>' +
+      '<div class="rfoot">' + (META.generated_at ? '<p class="scan">Scanned <span class="x">' + esc(when(META.generated_at)) + '</span></p>' : '') + '<dl>' + facts + '</dl><p class="keys"><span><kbd>/</kbd>Search</span><span><kbd>Esc</kbd>Back</span><span><kbd>\u2191</kbd><kbd>\u2193</kbd>Move</span></p></div>';
+  }
+  function syncRail(o) {
+    const v = state.v;
+    document.querySelectorAll('.nav a[data-view]').forEach((a) => { if (a.dataset.view === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    document.querySelectorAll('.nav a[data-band]').forEach((a) => {
+      if (v === 'findings' && !state.f && !state.q && state.b === a.dataset.band) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+    });
+    const ev = $('nav-ev');
+    if (lastEvidence && FBYID.has(lastEvidence.id)) {
+      ev.setAttribute('href', toHash(lastEvidence));
+      ev.classList.remove('off');
+      ev.removeAttribute('aria-disabled');
+      $('nav-ev-n').textContent = '#' + FBYID.get(lastEvidence.id)._no;
+    }
+    const q = $('q');
+    if (!(o && o.focus === 'keep' && document.activeElement === q)) {
+      const want = (v === 'findings' || v === 'evidence') && !state.f ? state.q : '';
+      if (q.value !== want) q.value = want;
+    }
+  }
+  function chip(s) {
+    if (s.f) return '<span class="chip sel" title="' + esc(s.f.label) + '"><span class="cl">Selection</span> <span class="x">' + esc(s.f.label) + '</span></span>';
+    if (s.q) return '<span class="chip"><span class="cl">Search</span> <span class="x">' + esc(s.q) + '</span></span>';
+    if (s.b === 'ALL') return '<span class="chip">All findings</span>';
+    return '<span class="chip">' + gl(s.b) + esc(BAND[s.b].label) + '</span>';
+  }
+  const backBtn = (id) => {
+    const hs = history.state || {};
+    return hs.n > 0 && hs.prev ? '<button type="button" class="btn ghost" data-act="back"' + (id ? ' id="' + id + '"' : '') + ' title="' + esc(hs.prev) + '"><span aria-hidden="true">\u2190</span><span class="sr">Back to </span><span class="lbl x">' + esc(hs.prev) + '</span></button>' : '';
+  };
+  const resetBtn = (cls, id) => '<button type="button" class="btn' + (cls ? ' ' + cls : '') + '" data-act="reset"' + (id ? ' id="' + id + '"' : '') + '>Reset to ' + esc(BAND[DEF.b].label) + '</button>';
+  function topHtml(s) {
+    let ctx = '';
+    if (s.v === 'findings' || s.v === 'evidence') ctx = chip(s) + ' ' + kv('Findings', rowsFor(s).length);
+    else if (s.v === 'priorities') ctx = kv('Items', PRIO.items.length) + ' ' + kv('Findings', PRIO.inPrio.size);
+    else if (s.v === 'logs') ctx = kv('Routes', ROUTES.length);
+    else if (s.v === 'overview') ctx = kv('Findings', FINDINGS.length) + ' ' + kv('Subjects', subjects.size);
+    else if (s.v === 'scope') ctx = kv('Coverage gaps', (R.coverage_gaps || []).length);
+    const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset') : '';
+    return '<div class="loc"><h1 id="vh" tabindex="-1">' + esc(VIEW_LABEL[s.v]) + '</h1> ' + ctx + '</div><div class="tools">' + backBtn('prev') + reset + '</div>';
+  }
+
+  // Overview: action map, then the first action priority with subject, gap and next step side by side.
+  function overviewHtml(s) {
+    const tab = s.t && MAPS[s.t] && MAPS[s.t].rows.length ? s.t : DEFAULT_TAB;
+    return mapSection(tab) + overviewPriorities();
+  }
+  const legend = () => '<ul class="legend" aria-label="Legend">' + BANDS.filter((b) => FINDINGS.some((f) => bandOf(f) === b.key)).map((b) => '<li>' + gl(b.key) + esc(b.label) + '</li>').join('') +
+    '<li>' + gl('none') + 'No finding</li></ul>';
+  const allFindingsBtn = () => '<a class="btn ghost" href="#/findings?b=ALL">All findings <b>' + FINDINGS.length + '</b></a>';
+  const noneAction = () => '<div class="empty" role="status"><p class="t">' + esc(BAND.FIX_NOW.label) + ' <b>0</b> \u00b7 ' + esc(BAND.GET_EVIDENCE.label) + ' <b>0</b></p><div class="acts">' + allFindingsBtn() + '</div></div>';
+  function mapSection(tab) {
+    const tabs = KINDS.map((k) => {
+      const n = MAPS[k.key].rows.length;
+      return '<button type="button" class="tab" data-tab="' + k.key + '" aria-pressed="' + (k.key === tab) + '"' + (n ? '' : ' disabled') + '>' + esc(k.label) + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    const m = MAPS[tab];
+    const head = '<div class="sech"><h2 id="map-h">Action map</h2><div class="tabs" role="group" aria-label="Subject type">' + tabs + '</div></div>';
+    if (!m.rows.length) return '<section class="sec" aria-labelledby="map-h">' + head + noneAction() + '</section>';
+    const cols = m.cols.map((c) => {
+      const fs = m.rows.flatMap((sj) => sj.findings.filter((f) => f.control === c));
+      return '<th scope="col"><button type="button" class="colb"' + fAttr(idsOf(fs), c + ' \u00b7 ' + KIND[tab].label) + '><span class="x">' + esc(c) + '</span></button></th>';
+    }).join('');
+    const rows = m.rows.map((sj) => '<tr><th scope="row"><button type="button" class="rowb"' + fAttr(idsOf(sj.findings), sj.name + ' \u00b7 All findings') + '><span class="nm x">' + esc(sj.name) +
+      '</span> <span class="mt x">' + esc(sj.short || sj.meta) + '</span></button></th>' + m.cols.map((c) => mapCell(sj, c)).join('') + '</tr>').join('');
+    return '<section class="sec" aria-labelledby="map-h">' + head + '<div class="mapwrap"><table class="map" style="--cols:' + m.cols.length + '"><caption class="sr">Action map, ' +
+      esc(KIND[tab].label) + ' by check</caption><colgroup><col class="c-s">' + m.cols.map(() => '<col>').join('') + '</colgroup><thead><tr><th scope="col" class="corner">' + esc(KIND[tab].label) +
+      '</th>' + cols + '</tr></thead><tbody>' + rows + '</tbody></table></div>' + legend() + '</section>';
+  }
+  // A cell shows every decision band it holds, each with its count, so the digits add up to exactly the findings it opens.
+  function mapCell(sj, c) {
+    const fs = sj.findings.filter((f) => f.control === c).sort(byOrder);
+    if (!fs.length) return '<td><span class="cell none">' + gl('none', 'lg') + '<span class="sr">No finding</span></span></td>';
+    const parts = BANDS.map((b) => [b.key, fs.filter((f) => bandOf(f) === b.key).length]).filter(([, n]) => n);
+    const ids = idsOf(fs);
+    const label = sj.name + ' \u00b7 ' + c;
+    const said = parts.map(([b, n]) => BAND[b].label + ' ' + n).join(', ');
+    const shown = parts.map(([b, n], i) => i === 0 ? gl(b, 'lg') + (n > 1 || parts.length > 1 ? '<span class="c">' + n + '</span>' : '') : '<span class="alt">' + gl(b) + '<span class="c">' + n + '</span></span>').join('');
+    return '<td><button type="button" class="cell" data-ids="' + esc(ids.join(' ')) + '"' + fAttr(ids, label) + ' aria-label="' + esc(label + ': ' + said) + '" title="' + esc(said) + '">' +
+      '<span aria-hidden="true" style="display:contents">' + shown + '</span></button></td>';
+  }
+  function overviewPriorities() {
+    const act = PRIO.items.filter((p) => ACTION.includes(p.band));
+    const counts = ACTION.filter((b) => act.some((p) => p.band === b)).map((b) => '<span class="kv">' + gl(b) + esc(BAND[b].label) + ' <b>' + act.filter((p) => p.band === b).length + '</b></span>').join(' ');
+    const head = '<div class="sech"><h2 id="pri-h">Priorities</h2>' + (counts ? '<p class="sm"><span class="kv">Items</span> ' + counts + '</p>' : '') +
+      '<a class="lnk end" href="#/priorities">All priorities <b>' + PRIO.items.length + '</b></a></div>';
+    if (!P1) return '<section class="sec" aria-labelledby="pri-h">' + head + noneAction() + '</section>';
+    const rest = act.filter((p) => p !== P1).slice(0, 6);
+    return '<section class="sec" aria-labelledby="pri-h">' + head + prioDetail(P1) + (rest.length ? '<ol class="pq" aria-label="Next priorities">' + rest.map(pqRow).join('') + '</ol>' : '') + '</section>';
+  }
+  function prioDetail(p) {
+    const statuses = uniq(p.fs.map((f) => (f.guidance || {}).customer_status_label));
+    const notes = uniq(p.fs.map((f) => (f.guidance || {}).severity_note));
+    const ml = uniq(p.fs.map((f) => (f.guidance || {}).customer_missing_label));
+    const missH = ml.length === 1 && ml[0] !== 'Gap' ? ml[0] : 'What\u2019s missing';
+    const sc = { b: 'ALL', q: '', f: { ids: p.ids, label: 'Priority ' + p.rank + ' \u00b7 ' + p.control } };
+    const rows = p.subjects.map((sj, i) => {
+      const fs = p.fs.filter((f) => f._s === sj);
+      return '<tr><th scope="row"><button type="button" class="sjl"' + fAttr(idsOf(sj.findings), sj.name + ' \u00b7 All findings') + '><span class="nm x">' + esc(sj.name) + '</span> <span class="mt x">' + esc(sj.meta) + '</span></button></th><td>' +
+        fs.map((f) => '<div class="gapl"><a class="fno" href="' + esc(evHref(f, sc)) + '" aria-label="Evidence for finding ' + f._no + '">#' + f._no + '</a><span>' +
+          x(pluralize((f.guidance || {}).customer_missing_summary || f.title || '')) + '</span></div>').join('') + '</td>' +
+        (i === 0 ? '<td class="nx" rowspan="' + p.subjects.length + '">' + stepHtml(p.step) + '</td>' : '') + '</tr>';
+    }).join('');
+    return '<article class="pd" data-hl="' + esc(p.ids.join(' ')) + '" aria-labelledby="pd-h"><div class="pdh"><h3 class="pt" id="pd-h"><span class="pl">Priority</span> <span class="rank">' + p.rank +
+      '</span> <span class="x">' + esc(p.control) + '</span></h3><button type="button" class="btn"' + fAttr(p.ids, sc.f.label) + '>Open findings <span class="bn">' + p.ids.length + '</span></button></div>' +
+      '<p class="pmeta">' + ['<span class="st ' + p.band + '">' + gl(p.band) + esc(BAND[p.band].label) + '</span>', '<span>' + esc(SEV_LABEL[p.severity] || p.severity || '') + '</span>']
+        .concat(statuses.map((v) => x(v)), [kv('Findings', p.ids.length), kv(affLabel(p), p.subjects.length)]).join(' ') + '</p>' +
+      '<table class="ptab"><colgroup><col class="c-s"><col><col class="c-n"></colgroup><thead><tr><th scope="col">Subject</th><th scope="col">' + esc(missH) + '</th><th scope="col">Next step</th></tr></thead><tbody>' +
+      rows + '</tbody></table>' + notes.map((n) => '<p class="pnote">' + x(n) + '</p>').join('') + '</article>';
+  }
+  function pqRow(p) {
+    return '<li><a class="pqr" data-rove="pq" href="#/priorities?p=' + p.rank + '" data-hl="' + esc(p.ids.join(' ')) + '"><span class="rank">' + p.rank + '</span> <span class="ck x">' + esc(p.control) +
+      '</span> <span class="st ' + p.band + '">' + gl(p.band) + esc(BAND[p.band].label) + '</span> <span class="sv">' + esc(SEV_LABEL[p.severity] || '') + '</span> <span class="sj x">' +
+      esc(p.subjects.map((sj) => sj.name).join(', ')) + '</span> ' + kv('Findings', p.ids.length) + '</a></li>';
+  }
+  function highlight(ids) {
+    const set = new Set(ids);
+    const hit = (s) => String(s || '').split(' ').some((id) => set.has(id));
+    const cols = new Set();
+    document.querySelectorAll('.map .cell[data-ids]').forEach((c) => { const on = hit(c.dataset.ids); c.classList.toggle('hl', on); if (on) cols.add(c.closest('td').cellIndex); });
+    document.querySelectorAll('.map tbody tr').forEach((tr) => tr.classList.toggle('hl', !!tr.querySelector('.cell.hl')));
+    document.querySelectorAll('.map thead th').forEach((th) => th.classList.toggle('hl', cols.has(th.cellIndex)));
+    document.querySelectorAll('.pqr[data-hl]').forEach((el) => el.classList.toggle('on', hit(el.dataset.hl)));
+  }
+
+  // Priorities: the scanner's list by decision band, beside the selected item.
+  function prioritiesHtml(s) {
+    if (!PRIO.items.length) return '<div class="empty" role="status"><p class="t">Priorities <b>0</b></p><div class="acts">' + allFindingsBtn() + '</div></div>';
+    const sel = PRIO.byRank.get(s.p) || PRIO.items[0];
+    const groups = BANDS.map((b) => {
+      const items = PRIO.items.filter((p) => p.band === b.key);
+      if (!items.length) return '';
+      return '<section class="pgroup"><h2><span class="bl">' + gl(b.key) + esc(b.label) + '</span> ' + kv('Items', items.length) + ' ' + kv('Findings', uniq(items.flatMap((p) => p.ids)).length) + '</h2><ol>' +
+        items.map((p) => '<li><a class="pli" data-rove="pli" data-p="' + p.rank + '" href="#/priorities?p=' + p.rank + '" aria-current="' + (p === sel) + '"><span class="rank">' + p.rank + '</span> <span class="ck x">' +
+          esc(p.control) + '</span> <span class="sm">' + esc(SEV_LABEL[p.severity] || '') + ' \u00b7 ' + x(p.subjects.map((sj) => sj.name).join(', ')) + '</span></a></li>').join('') + '</ol></section>';
+    }).join('');
+    const un = ORDERED.filter((f) => !PRIO.inPrio.has(f.finding_id));
+    const unr = un.length ? '<p class="unr"><button type="button" class="lnk"' + fAttr(idsOf(un), 'Without a scanner priority') + '>Without a scanner priority <b>' + un.length + '</b></button></p>' : '';
+    return '<div class="split"><nav class="plist" aria-label="Priority list"><p class="ord">' + (PRIO.derived ? 'Order: action band, then severity' : 'Order: scanner priorities') + '</p>' + groups + unr +
+      '</nav><div class="pdet">' + prioDetail(sel) + '</div></div>';
+  }
+
+  // Findings register: subject, check, what's missing and next step for the current scope.
+  function findingsHtml(s) {
+    const rows = rowsFor(s);
+    if (!rows.length) {
+      return '<div class="empty" role="status"><p class="t">Findings <b>0</b></p><p>' + chip(s) + '</p><div class="acts">' + backBtn() + resetBtn() + '</div></div>';
+    }
+    const sc = scopeOf(s);
+    let h = '<table class="reg"><caption class="sr">Findings, ' + esc(scopeLabel(s)) + '</caption><colgroup><col class="c-no"><col class="c-sj"><col class="c-ck"><col><col></colgroup>' +
+      '<thead><tr><th scope="col">No.</th><th scope="col">Subject</th><th scope="col">Check</th><th scope="col">What\u2019s missing</th><th scope="col">Next step</th></tr></thead>';
+    BANDS.forEach((b) => {
+      const br = rows.filter((f) => bandOf(f) === b.key);
+      if (!br.length) return;
+      const rolls = br.filter((f) => rollupSignals(f).length).length;
+      h += '<tbody><tr class="bandrow"><th colspan="5" scope="rowgroup"><span class="bh"><span class="bt">' + gl(b.key) + esc(b.label) + '</span> ' + kv('Findings', br.length) + ' ' +
+        (rolls ? kv('Roll-ups', rolls) : '') + '</span><span class="bd">' + esc(b.description) + '</span></th></tr>' + br.map((f) => regRow(f, sc)).join('') + '</tbody>';
+    });
+    return h + '</table>';
+  }
+  function regRow(f, sc) {
+    const g = f.guidance || {};
+    const b = bandOf(f);
+    const ml = g.customer_missing_label && g.customer_missing_label !== 'Gap' ? '<span class="ml x">' + esc(g.customer_missing_label) + '</span>' : '';
+    const sig = rollupSignals(f);
+    return '<tr class="r" data-id="' + esc(f.finding_id) + '"><td class="no"><a class="open" data-rove="reg" href="' + esc(evHref(f, sc)) + '" aria-label="Evidence for finding ' + f._no + '">#' + f._no + '</a></td>' +
+      '<td class="sj"><span class="nm x">' + esc(f._s.name) + '</span> <span class="mt x">' + esc(f._s.meta) + '</span></td>' +
+      '<td class="ck"><span class="cn x">' + esc(f.control) + '</span> <span class="st ' + b + '">' + gl(b) + '<span class="sr">' + esc(BAND[b].label) + ', </span><span class="sv">' + esc(SEV_LABEL[f.severity] || f.severity || '') +
+      '</span></span>' + (sig.length ? '<span class="roll">Roll-up \u00b7 Signals ' + sig.length + '</span>' : '') + '</td>' +
+      '<td class="ms">' + ml + x(pluralize(g.customer_missing_summary || f.title || '')) + '</td><td class="nx">' + stepHtml(g.customer_short_action || f.recommendation) + '</td></tr>';
+  }
+
+  // Evidence: one finding, its gap and next step beside the evidence that supports them.
+  const blk = (t, html, cls) => '<div class="blk' + (cls ? ' ' + cls : '') + '"><h3>' + esc(t) + '</h3>' + html + '</div>';
+  function dl(rows) {
+    const r = rows.filter(([, v]) => v);
+    return r.length ? '<dl class="evd">' + r.map(([k, v, html]) => '<dt>' + esc(k) + '</dt><dd>' + (html ? v : x(pluralize(v))) + '</dd>').join('') + '</dl>' : '';
+  }
+  const conn = (nodes, k) => k === nodes.length - 1 ? ' end' : ['CONFIGURED', 'VERIFY_DECIDE'].includes(nodes[k].st) && nodes[k + 1].st !== 'none' ? '' : ' cut';
+  const nodeHtml = (n, k, capt) => (capt ? '<span class="cap">' + esc(NODE_HEAD[k]) + '</span>' : '') + '<span class="node">' + gl(n.st, 'lg') + '</span><span class="nl">' +
+    (capt ? '' : '<span class="sr">' + esc(NODE_HEAD[k]) + ': </span>') + (n.l ? '<span class="lb">' + esc(n.l) + '</span>' : '') + (n.v ? x(n.v) : '') + (n.l2 ? '<span class="l2">Unverified: ' + x(n.l2) + '</span>' : '') + '</span>';
+  function evidenceHtml(s) {
+    const f = FBYID.get(s.id);
+    const g = f.guidance || {};
+    const b = bandOf(f);
+    const rows = rowsFor(s);
+    const i = rows.indexOf(f);
+    const prev = i > 0 ? rows[i - 1] : null;
+    const next = i >= 0 && i < rows.length - 1 ? rows[i + 1] : null;
+    const pos = '<span class="pos">' + (i >= 0 ? 'Finding <b>' + (i + 1) + '</b> of <b>' + rows.length + '</b> in ' : 'Outside ') + chip(s) + '</span>';
+    const nav = '<span class="pn"><button type="button" class="btn ghost" id="evprev"' + (prev ? ' data-go="' + esc(prev.finding_id) + '"' : ' disabled') + '><span aria-hidden="true">\u2191</span>Previous finding</button>' +
+      '<button type="button" class="btn ghost" id="evnext"' + (next ? ' data-go="' + esc(next.finding_id) + '"' : ' disabled') + '>Next finding<span aria-hidden="true">\u2193</span></button></span>';
+    const rank = PRIO.rankOf.get(f.finding_id);
+    const status = uniq([g.customer_status_label, g.disposition]);
+    const steps = (g.next_steps || []).filter(Boolean);
+    const sig = rollupSignals(f);
+    const lps = LOG_CONTROLS.has(f.control) ? ROUTES.filter((r) => r.ids.includes(f.finding_id)) : [];
+    const sums = uniq((f.evidence || []).map((e) => e && e.summary));
+    const ev0 = (f.evidence || [])[0] || {};
+    const refs = (f.references || []).filter((u) => /^https:\/\//.test(String(u)));
+    const left = blk(g.customer_missing_label && g.customer_missing_label !== 'Gap' ? g.customer_missing_label : 'What\u2019s missing', '<p>' + x(pluralize(g.customer_missing_summary || f.title || '')) + '</p>', 'lead') +
+      blk('Next step', '<p>' + stepHtml(g.customer_short_action || f.recommendation) + '</p>') +
+      (steps.length ? blk('Procedure', '<ol>' + steps.map((v) => '<li>' + x(pluralize(v)) + '</li>').join('') + '</ol>') : '') +
+      dl([['Owner', g.suggested_owner || g.responsible_role], ['Where', g.where_to_go || g.inspect_destination], ['Closed when', g.closure_evidence || g.expected_outcome], ['If unmet', g.if_unmet]]);
+    const right = '<h3 class="rh">Evidence</h3>' + dl([
+      ['Reading', g.concrete_result], ['Observed', g.what_was_observed],
+      ['Summaries', sums.length ? '<ul>' + sums.map((v) => '<li>' + x(v) + '</li>').join('') + '</ul>' : '', true],
+      ['Checked', [g.what_was_checked || ev0.source, ev0.collected_at ? 'Collected ' + when(ev0.collected_at) : ''].filter(Boolean).join(' \u00b7 ')],
+      ['Not checked', g.what_was_not_checked],
+      ['Read blocked', g.customer_exact_blocker_operation ? g.customer_exact_blocker_operation + (g.customer_exact_blocker_scope ? ' \u00b7 ' + g.customer_exact_blocker_scope : '') : ''],
+      ['Severity note', g.severity_note], ['Why it matters', g.why_it_matters],
+    ]) + (sig.length ? blk('Signals', '<ul>' + sig.map((v) => '<li>' + x(v) + '</li>').join('') + '</ul>') : '') +
+      (lps.length ? blk(lps.length > 1 ? 'Log paths' : 'Log path', lps.map((lp) => '<div class="mini">' + lp.nodes.map((n, k) => '<div class="nd' + conn(lp.nodes, k) + '">' + nodeHtml(n, k, true) + '</div>').join('') + '</div>').join('')) : '') +
+      '<details class="raw"><summary>Raw evidence (JSON)</summary><pre class="x">' + esc(JSON.stringify(f.evidence || [], null, 2)) + '</pre></details>' +
+      '<p class="fid">Finding ID <span class="mono x">' + esc(f.finding_id) + '</span>' + (refs.length ? '<br>Sources ' + refs.map((u) => '<a class="x" href="' + esc(u) +
+        '" target="_blank" rel="noopener noreferrer">' + esc(String(u).replace(/^https:\/\//, '')) + '</a>').join(' \u00b7 ') : '') + '</p>';
+    return '<div class="evbar">' + pos + nav + '</div><h2 class="evt"><span class="no">#' + f._no + '</span> <span class="x">' + esc(f.control) + '</span></h2>' +
+      '<p class="pmeta">' + ['<span class="st ' + b + '">' + gl(b) + esc(BAND[b].label) + '</span>', '<span>' + esc(SEV_LABEL[f.severity] || f.severity || '') + '</span>']
+        .concat(status.map((v) => x(v)), rank ? ['<a class="lnk" href="#/priorities?p=' + rank + '">Priority <b>' + rank + '</b></a>'] : []).join(' ') + '</p>' +
+      '<p class="evs"><button type="button" class="sjb"' + fAttr(idsOf(f._s.findings), f._s.name + ' \u00b7 All findings') + '><span class="x">' + esc(f._s.name) + '</span></button><span class="mt x">' + esc(f._s.meta) + '</span></p>' +
+      '<div class="evgrid"><section class="evl" aria-label="Gap and next step">' + left + '</section><section class="evr" aria-label="Evidence">' + right + '</section></div>';
+  }
+
+  // Log paths
+  function logsHtml() {
+    if (!ROUTES.length) return '<div class="empty" role="status"><p class="t">Log paths <b>0</b></p></div>';
+    let h = '<table class="lpt"><caption class="sr">Log paths</caption><colgroup><col class="c-s"><col><col><col><col></colgroup><thead><tr><th scope="col">Subject</th>' +
+      NODE_HEAD.map((t) => '<th scope="col">' + esc(t) + '</th>').join('') + '</tr></thead><tbody>';
+    ROUTES.forEach((r) => {
+      h += '<tr><th scope="row" rowspan="2"><button type="button" class="rowb"' + fAttr(r.ids, r.s.name + ' \u00b7 Log path ' + r.label) + '><span class="nm x">' + esc(r.s.name) + '</span> <span class="mt x">' + esc(r.s.meta) +
+        '</span></button><span class="st ' + r.worst + '">' + gl(r.worst) + esc(BAND[r.worst].label) + '</span></th>' +
+        r.nodes.map((n, k) => '<td class="nd' + conn(r.nodes, k) + '">' + nodeHtml(n, k, false) + '</td>').join('') + '</tr><tr class="rdr"><td colspan="4">' + (r.reading ? x(pluralize(r.reading)) : '') + '</td></tr>';
+    });
+    const key = [['CONFIGURED', 'Observed'], ['FIX_NOW', 'Missing'], ['VERIFY_DECIDE', 'Not confirmed or no matching records seen'], ['GET_EVIDENCE', 'Could not check'], ['none', 'No check']];
+    return h + '</tbody></table><ul class="legend" aria-label="Legend">' + key.map(([c, t]) => '<li>' + gl(c) + esc(t) + '</li>').join('') + '</ul>';
+  }
+
+  // Scope and coverage: report facts, coverage gaps, and every finding indexed by subject and by check.
+  function scopeText(scope) {
+    const m = String(scope || '').match(/^\/subscriptions\/([^/]+)/i);
+    if (m) { const sb = subsById.get(m[1]) || {}; return (sb.displayName ? sb.displayName + ' ' : '') + m[1]; }
+    return lastSeg(scope) || String(scope || '');
+  }
+  function scopeHtml() {
+    const sc = META.scope || {};
+    const subs = R.subscriptions || [];
+    const gaps = R.coverage_gaps || [];
+    const facts = [
+      ['Data', META.synthetic === true ? 'Synthetic sample' : 'Report'],
+      ['Live scan', META.live_scan === true ? 'Yes' : META.live_scan === false ? 'No' : ''],
+      ['Tenant', META.tenant_id ? '<span class="mono x">' + esc(META.tenant_id) + '</span>' + (META.cloud ? ' \u00b7 ' + x(META.cloud) : '') : '', true],
+      ['Subscriptions', subs.map((s) => x(s.displayName || s.subscriptionId) + ' <span class="mono x">' + esc(s.subscriptionId) + '</span>').join('<br>'), true],
+      ['Scope mode', sc.mode || ''],
+      ['Assessed subscriptions', sc.assessed_subscription_count != null ? String(sc.assessed_subscription_count) : ''],
+      ['Inventory', String(INVENTORY.length)],
+      ['Resources with findings', String(byKind.resource.length)],
+      ['Generated', when(META.generated_at)],
+      ['Lookback', LOOKBACK ? LOOKBACK + ' days' : ''],
+      ['Scan state', META.scan_state || ''],
+      ['Scanner', META.scanner_version ? 'AIxSec ' + META.scanner_version : ''],
+      ['Report schema', R.schema_version || ''],
+      ['Source', '<span class="mono x">' + esc(SOURCE.path) + '</span><br>Embedded data SHA-256 <span class="mono x">' + esc(SOURCE.sha256) + '</span>', true],
+    ].filter(([, v]) => v);
+    const present = BANDS.filter((b) => FINDINGS.some((f) => bandOf(f) === b.key));
+    const nHead = present.map((b) => '<th scope="col" class="n"><span>' + gl(b.key) + esc(b.label) + '</span></th>').join('') + '<th scope="col" class="n"><span>Total</span></th>';
+    const nCells = (fs, label) => present.map((b) => {
+      const l = fs.filter((f) => bandOf(f) === b.key);
+      return '<td class="n">' + (l.length ? '<button type="button" class="nb"' + fAttr(idsOf(l), label + ' \u00b7 ' + b.label) + '>' + l.length + '</button>' : '<span class="z">0</span>') + '</td>';
+    }).join('') + '<td class="n"><button type="button" class="nb"' + fAttr(idsOf(fs), label + ' \u00b7 All findings') + '>' + fs.length + '</button></td>';
+    const cg = '<colgroup><col class="c-nm"><col class="c-ty">' + present.map(() => '<col class="n">').join('') + '<col class="n"></colgroup>';
+    const bySubj = KINDS.flatMap((k) => byKind[k.key]).map((sj) => '<tr><td class="nm x">' + esc(sj.name) + '</td><td class="ty x">' + esc(sj.type) + '</td>' + nCells(sj.findings, sj.name) + '</tr>').join('');
+    const checks = uniq(ORDERED.map((f) => f.control)).sort((a, b) => String(a).localeCompare(String(b)));
+    const byCheck = checks.map((c) => {
+      const fs = FINDINGS.filter((f) => f.control === c);
+      return '<tr><td class="nm x">' + esc(c) + '</td><td class="ty x">' + esc((fs[0].guidance || {}).customer_action_family || '') + '</td>' + nCells(fs, c) + '</tr>';
+    }).join('');
+    const gapT = gaps.length ? '<div class="ixw"><table class="idx"><colgroup><col class="c-nm"><col class="c-sc"><col><col class="c-h"></colgroup><thead><tr><th scope="col">Component</th><th scope="col">Scope</th><th scope="col">Reason</th><th scope="col">HTTP</th></tr></thead><tbody>' +
+      gaps.map((c) => '<tr><td class="nm x">' + esc(c.component) + '</td><td class="ty x">' + esc(scopeText(c.scope)) + '</td><td class="x">' + esc(c.reason) + '</td><td class="x">' + esc(c.http_status || '') + '</td></tr>').join('') + '</tbody></table></div>' : '';
+    return '<section class="sec" aria-labelledby="sc-f"><div class="sech"><h2 id="sc-f">Report facts</h2></div><dl class="facts">' +
+      facts.map(([k, v, html]) => '<dt>' + esc(k) + '</dt><dd>' + (html ? v : x(v)) + '</dd>').join('') + '</dl></section>' +
+      '<section class="sec" aria-labelledby="sc-g"><div class="sech"><h2 id="sc-g">Coverage gaps</h2>' + kv('Reads', gaps.length) + '</div>' + gapT + '</section>' +
+      (FINDINGS.length ? '<section class="sec" aria-labelledby="sc-s"><div class="sech"><h2 id="sc-s">Findings by subject</h2>' + kv('Subjects', subjects.size) + '</div><div class="ixw"><table class="idx">' + cg +
+        '<thead><tr><th scope="col">Subject</th><th scope="col">Type</th>' + nHead + '</tr></thead><tbody>' + bySubj + '</tbody></table></div></section>' +
+        '<section class="sec" aria-labelledby="sc-c"><div class="sech"><h2 id="sc-c">Findings by check</h2>' + kv('Checks', checks.length) + '</div><div class="ixw"><table class="idx">' + cg +
+        '<thead><tr><th scope="col">Check</th><th scope="col">Family</th>' + nHead + '</tr></thead><tbody>' + byCheck + '</tbody></table></div></section>' : '');
+  }
+
+  // Rendering
+  const VIEW = { overview: overviewHtml, priorities: prioritiesHtml, findings: findingsHtml, evidence: evidenceHtml, logs: logsHtml, scope: scopeHtml };
+  function rove() {
+    ['reg', 'pli', 'pq'].forEach((grp) => {
+      const items = [...document.querySelectorAll('[data-rove="' + grp + '"]')];
+      if (!items.length) return;
+      const cur = items.find((el) => el.getAttribute('aria-current') === 'true') || items[0];
+      items.forEach((el) => el.setAttribute('tabindex', el === cur ? '0' : '-1'));
+    });
+  }
+  function render(o) {
+    o = o || {};
+    if (state.v === 'evidence') lastEvidence = fresh(Object.assign({ v: 'evidence', id: state.id }, scopeOf(state)));
+    document.body.dataset.view = state.v;
+    document.title = (state.v === 'overview' ? '' : labelOf(state) + ' \u00b7 ') + 'AIxSec security review' + (META.synthetic === true ? ' \u00b7 Synthetic sample' : '');
+    $('top').innerHTML = topHtml(state);
+    $('main').innerHTML = VIEW[state.v](state);
+    syncRail(o);
+    rove();
+    if (state.v === 'overview') highlight(P1 ? P1.ids : []);
+    if (!o.keepScroll) window.scrollTo(0, 0);
+    if (o.focus === 'heading') { const h = $('vh'); if (h) h.focus({ preventScroll: true }); }
+    else if (o.focus && o.focus !== 'keep') { const el = document.querySelector(o.focus); (el && !el.disabled ? el : $('vh')).focus({ preventScroll: true }); }
+  }
+
+  // Interaction
+  function onSearch(e) {
+    const q = e.target.value.trim();
+    if (q) navigate(fresh({ v: 'findings', b: 'ALL', q }), { replace: state.v === 'findings' && !!state.q, focus: 'keep' });
+    else if (state.v === 'findings' && state.q) navigate(fresh({ v: 'findings' }), { replace: true, focus: 'keep' });
+  }
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const t = e.target;
+    if (t.closest('.skip')) { e.preventDefault(); $('main').focus(); return; }
+    const act = t.closest('[data-act]');
+    if (act) {
+      e.preventDefault();
+      if (act.dataset.act === 'back') history.back();
+      else navigate(fresh({ v: 'findings' }), { focus: 'heading' });
+      return;
+    }
+    const fb = t.closest('[data-f]');
+    if (fb) {
+      e.preventDefault();
+      const d = JSON.parse(fb.dataset.f);
+      navigate(fresh({ v: 'findings', b: 'ALL', f: { ids: d.ids, label: d.label } }), { focus: 'heading' });
+      return;
+    }
+    const tab = t.closest('[data-tab]');
+    if (tab) {
+      if (!tab.disabled) navigate(Object.assign({}, state, { t: tab.dataset.tab }), { replace: true, keepScroll: true, focus: '[data-tab="' + tab.dataset.tab + '"]' });
+      return;
+    }
+    const go = t.closest('[data-go]');
+    if (go) { navigate(Object.assign({}, state, { id: go.dataset.go }), { replace: true, focus: '#' + go.id }); return; }
+    const a = t.closest('a[href^="#/"]');
+    if (a) {
+      e.preventDefault();
+      const next = parseHash(a.getAttribute('href'));
+      if (!next) return;
+      if (a.classList.contains('pli') && state.v === 'priorities') navigate(next, { replace: true, keepScroll: true, focus: '.pli[data-p="' + next.p + '"]' });
+      else navigate(next, { focus: 'heading' });
+      return;
+    }
+    const tr = t.closest('tr.r');
+    if (tr && FBYID.has(tr.dataset.id)) navigate(fresh(Object.assign({ v: 'evidence', id: tr.dataset.id }, scopeOf(state))), { focus: 'heading' });
+  });
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); const q = $('q'); q.focus(); q.select(); return; }
+    if (e.key === 'Escape') {
+      const q = $('q');
+      if (t === q && q.value) { e.preventDefault(); q.value = ''; onSearch({ target: q }); return; }
+      const hs = history.state || {};
+      if (state.v === 'evidence') { e.preventDefault(); if (hs.n > 0) history.back(); else navigate(fresh(Object.assign({ v: 'findings' }, scopeOf(state))), { focus: 'heading' }); return; }
+      if (state.v === 'findings' && !isDefScope(state)) { e.preventDefault(); if (hs.n > 0) history.back(); else navigate(fresh({ v: 'findings' }), { focus: 'heading' }); }
+      return;
+    }
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) && !typing) {
+      const item = t.closest && t.closest('[data-rove]');
+      if (!item) return;
+      const list = [...document.querySelectorAll('[data-rove="' + item.dataset.rove + '"]')];
+      const i = list.indexOf(item);
+      const j = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : i + (e.key === 'ArrowDown' ? 1 : -1);
+      if (j < 0 || j >= list.length || j === i) return;
+      e.preventDefault();
+      list.forEach((el) => el.setAttribute('tabindex', '-1'));
+      list[j].setAttribute('tabindex', '0');
+      list[j].focus();
+    }
+  });
+  const mainEl = $('main');
+  const hlFrom = (el) => {
+    const tg = el && el.closest ? el.closest('[data-hl], .cell[data-ids]') : null;
+    highlight(tg ? String(tg.dataset.hl || tg.dataset.ids).split(' ') : (P1 ? P1.ids : []));
+  };
+  mainEl.addEventListener('mouseover', (e) => { if (state.v === 'overview') hlFrom(e.target); });
+  mainEl.addEventListener('focusin', (e) => { if (state.v === 'overview') hlFrom(e.target); });
+  mainEl.addEventListener('mouseleave', () => { if (state.v === 'overview') highlight(P1 ? P1.ids : []); });
+  window.addEventListener('popstate', () => { const next = parseHash(location.hash); if (!next) return; state = next; render({ focus: 'heading' }); });
+  window.addEventListener('hashchange', () => {
+    const next = parseHash(location.hash);
+    if (!next || location.hash === toHash(state)) return;
+    state = next;
+    render({ focus: 'heading' });
+  });
+
+  $('rail').innerHTML = railHtml();
+  $('q').addEventListener('input', onSearch);
+  state = parseHash(location.hash) || fresh({});
+  setHistory(false, history.state && typeof history.state.n === 'number' ? history.state : { n: 0, prev: null }, toHash(state));
+  render({});
+})();
+</script>
+</body>
+</html>

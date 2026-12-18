@@ -4038,6 +4038,33 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(1, legacy["finding_count"])
         self.assertEqual({"FAIL": 1}, legacy["status_counts"])
 
+    def test_bundle_index_is_review_workspace_and_classic_report_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = run_fixture_scan(
+                FIXTURE,
+                Path(temporary),
+                create_zip=False,
+                progress=ProgressReporter(),
+            )
+            saved = json.loads(paths["json"].read_text(encoding="utf-8"))
+            review = paths["html"].read_text(encoding="utf-8")
+            classic = paths["classic_html"].read_text(encoding="utf-8")
+            self.assertEqual("index.html", paths["html"].name)
+            self.assertEqual("classic.html", paths["classic_html"].name)
+            self.assertIn("<title>AIxSec security review</title>", review)
+            self.assertIn('href="classic.html"', review)
+            self.assertIn("<title>AIxSec Investigation Workspace</title>", classic)
+            for html in (review, classic):
+                self.assertNotIn("__REPORT_DATA__", html)
+                self.assertNotIn("__SOURCE_HASH__", html)
+                match = re.search(
+                    r'<script id="report-data" type="application/json">(.*?)</script>',
+                    html,
+                    re.DOTALL,
+                )
+                self.assertIsNotNone(match)
+                self.assertEqual(saved, json.loads(match.group(1)))
+
     def test_offline_bundle_contains_all_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             paths = run_fixture_scan(
@@ -4052,6 +4079,7 @@ class ReportingTests(unittest.TestCase):
                 self.assertEqual(
                     {
                         "index.html",
+                        "classic.html",
                         "report.json",
                         "findings.csv",
                         "inventory.csv",
@@ -4065,7 +4093,9 @@ class ReportingTests(unittest.TestCase):
                     },
                     set(archive.namelist()),
                 )
-            html = paths["html"].read_text(encoding="utf-8")
+            html = paths["classic_html"].read_text(encoding="utf-8")
+            review = paths["html"].read_text(encoding="utf-8")
+            self.assertNotIn("<script src=", review)
             blocked_header = paths["access_events_csv"].read_text(
                 encoding="utf-8"
             ).splitlines()[0]
@@ -6038,9 +6068,10 @@ class ReportingTests(unittest.TestCase):
         report = evaluate_snapshot(snapshot)
         with tempfile.TemporaryDirectory() as temporary:
             paths = write_bundle(report, Path(temporary), create_zip=False)
-            html = paths["html"].read_text(encoding="utf-8")
-            self.assertNotIn("</script><script>alert(1)</script>", html)
-            self.assertIn("\\u003c/script\\u003e", html)
+            for key in ("html", "classic_html"):
+                html = paths[key].read_text(encoding="utf-8")
+                self.assertNotIn("</script><script>alert(1)</script>", html, key)
+                self.assertIn("\\u003c/script\\u003e", html, key)
 
     def test_csv_prefixes_formula_like_resource_names(self) -> None:
         snapshot = load_fixture(FIXTURE)

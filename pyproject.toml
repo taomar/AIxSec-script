@@ -19,4 +19,4 @@ aixsec = "aixsec.cli:main"
 include = ["aixsec*"]
 
 [tool.setuptools.package-data]
-"aixsec.reporting" = ["app.js", "template.html"]
+"aixsec.reporting" = ["app.js", "review.html", "template.html"]

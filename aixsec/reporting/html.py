@@ -11,7 +11,8 @@ from ..assessment.guidance import (
 )
 
 
-def render_html(payload: dict[str, Any]) -> str:
+def _embedded_payload(payload: dict[str, Any]) -> tuple[bytes, str]:
+    """Return the enriched payload as compact JSON and as script-safe text for embedding."""
     prepared = copy.deepcopy(payload)
     enrich_customer_action_payload(prepared)
     raw_json = json.dumps(
@@ -27,6 +28,12 @@ def render_html(payload: dict[str, Any]) -> str:
         .replace("\u2028", "\\u2028")
         .replace("\u2029", "\\u2029")
     )
+    return raw_json, safe_json
+
+
+def render_html(payload: dict[str, Any]) -> str:
+    """Render the classic investigation report (classic.html)."""
+    raw_json, safe_json = _embedded_payload(payload)
     package_files = files(__package__)
     template = package_files.joinpath("template.html").read_text(encoding="utf-8")
     application = package_files.joinpath("app.js").read_text(encoding="utf-8")
@@ -35,3 +42,12 @@ def render_html(payload: dict[str, Any]) -> str:
         .replace("__REPORT_DATA__", safe_json)
         .replace("__APP_JS__", application.replace("</script", "<\\/script"))
     )
+
+
+def render_review_html(payload: dict[str, Any]) -> str:
+    """Render the security review workspace (index.html) from the same embedded payload."""
+    raw_json, safe_json = _embedded_payload(payload)
+    template = files(__package__).joinpath("review.html").read_text(encoding="utf-8")
+    return template.replace(
+        "__SOURCE_HASH__", hashlib.sha256(raw_json).hexdigest()
+    ).replace("__REPORT_DATA__", safe_json)

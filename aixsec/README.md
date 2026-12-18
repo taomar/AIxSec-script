@@ -13,6 +13,8 @@ Use the section that matches where you are now:
 
 Live setup requires Python 3.9+, Git, and Azure CLI. No `pip install` is required. Cloud Shell already provides these tools.
 
+This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.html` opens the desktop security review workspace, and `classic.html` keeps the classic report.
+
 ## Already inside the aixsec folder
 
 If the current directory contains `__main__.py`, you are inside the package folder.
@@ -67,11 +69,20 @@ If the current directory contains `__main__.py`, you are inside the package fold
 
    Pause and confirm the tenant before continuing. This check does not limit the normal scan to the displayed default subscription.
 
-2. Clone once. If `$HOME/AIxSec-script` already exists, skip this step:
+2. Clone this branch once:
 
    ```bash
    cd "$HOME"
-   git clone https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   ```
+
+   If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
+
+   ```bash
+   cd "$HOME/AIxSec-script"
+   git fetch origin
+   git switch taomar-microsoft-aixsec-report-mockup
+   git pull --ff-only
    ```
 
 3. Run now and on later scans:
@@ -81,7 +92,7 @@ If the current directory contains `__main__.py`, you are inside the package fold
    ./run.sh
    ```
 
-4. After success, copy only the full path after `html:`. Select **Manage files** > **Download**, paste the path, and open the downloaded HTML before Cloud Shell files are lost. Download the `zip:` path instead if you want the full bundle.
+4. After success, copy only the full path after `html:`. Select **Manage files** > **Download**, paste the path, and open the downloaded HTML before Cloud Shell files are lost. Download the `zip:` path instead if you want the full bundle; the workspace's **Classic report** link opens `classic.html` from the same folder.
 
 ## Azure Cloud Shell PowerShell
 
@@ -95,11 +106,20 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
 
    Pause and confirm the tenant before continuing. This check does not limit the normal scan to the displayed default subscription.
 
-2. Clone once. If `$HOME/AIxSec-script` already exists, skip this step:
+2. Clone this branch once:
 
    ```powershell
    Set-Location $HOME
-   git clone https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   ```
+
+   If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
+
+   ```powershell
+   Set-Location "$HOME/AIxSec-script"
+   git fetch origin
+   git switch taomar-microsoft-aixsec-report-mockup
+   git pull --ff-only
    ```
 
 3. Run now and on later scans:
@@ -109,7 +129,7 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
    ./run.ps1
    ```
 
-4. After success, copy only the full path after `html:`. Select **Manage files** > **Download**, paste the path, and open the downloaded HTML locally. The printed ZIP is optional.
+4. After success, copy only the full path after `html:`. Select **Manage files** > **Download**, paste the path, and open the downloaded HTML locally. The printed ZIP is optional; extract it when you also want the **Classic report** link to open `classic.html`.
 
 ## Windows PowerShell
 
@@ -145,11 +165,20 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
 
    This check does not limit the normal scan to that default subscription.
 
-5. Clone once. If `$HOME\AIxSec-script` already exists, skip this step:
+5. Clone this branch once:
 
    ```powershell
    Set-Location $HOME
-   git clone https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   ```
+
+   If `$HOME\AIxSec-script` already exists, switch that clone to this branch instead:
+
+   ```powershell
+   Set-Location "$HOME\AIxSec-script"
+   git fetch origin
+   git switch taomar-microsoft-aixsec-report-mockup
+   git pull --ff-only
    ```
 
 6. Run now and on later scans:
@@ -199,7 +228,7 @@ Inside this `aixsec/` folder:
 python3 __main__.py --demo
 ```
 
-Open the path printed after `html:`, or use the [direct synthetic ZIP download](https://github.com/taomar/AIxSec-script/raw/refs/heads/main/samples/synthetic-report/aixsec-report-bundle.zip).
+Open the path printed after `html:`, or use the [direct synthetic ZIP download](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-microsoft-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip).
 
 ## Live scope and access
 
@@ -272,6 +301,7 @@ AIxSec creates a new timestamped `aixsec-output-...` directory for each run and 
 ```text
 AIxSec report generated:
   html: .../aixsec-output-.../index.html
+  classic_html: .../aixsec-output-.../classic.html
   json: .../aixsec-output-.../report.json
   ...
   zip:  .../aixsec-output-.../aixsec-report-bundle.zip
@@ -279,7 +309,8 @@ AIxSec report generated:
 
 | File | Purpose |
 |---|---|
-| `index.html` | Standalone offline investigation report |
+| `index.html` | Standalone offline security review workspace for desktop and laptop screens |
+| `classic.html` | Standalone offline classic investigation report |
 | `aixsec-report-bundle.zip` | Portable report bundle |
 | `report.json` | Complete machine-readable evaluated report |
 | CSV files | Local analysis exports |
@@ -294,7 +325,22 @@ enabled state and recipient path remain separate fields. A public-Azure daily
 InsightAlert establishes notification-rule configuration only; Cost Management
 alerts are not treated as an anomaly-event feed, and delivery is not inferred.
 
-The HTML workspace preserves scoped budget/anomaly assessment IDs through
+`index.html` is the security review workspace. Its persistent navigation
+lists the scanner's customer action bands with exact counts from
+`report.json`, plus direct routes to **Overview**, **Priorities**,
+**Findings**, **Evidence**, **Log paths**, **Scope and coverage**, and the
+**Classic report**. Overview maps affected resources, subscriptions,
+identities, and tenant subjects against checks and shows the scanner's first
+priority with each affected subject, **What's missing**, and **Next step**.
+Counts and map cells open exactly the matching findings; search covers
+subjects, scopes, and checks; browser Back/Forward returns to the previous
+scope; and **Reset** returns to the default view. **Log paths** shows one row
+per logging route, each with its own setting, exported logs, destination,
+records seen in the lookback, and matching findings, and keeps a missing
+export, "No matching records seen", and "Not checked" distinct. Keep
+`classic.html` in the same folder; the ZIP does.
+
+The classic report (`classic.html`) preserves scoped budget/anomaly assessment IDs through
 Details, Review and export, including repeated absence labels in different
 subscriptions. Review counters use one selection set. Browser exports say
 **Download requested** rather than claiming persistence, clipboard failure
@@ -311,7 +357,7 @@ destination inventory merges only exact source/setting/destination
 configuration and route-check records, labels configuration separately from
 measured arrival, and never treats a checked destination as verified delivery.
 
-Findings uses one paged resource-first table with explicit **Affected
+Classic Findings uses one paged resource-first table with explicit **Affected
 resource**, **What's missing**, and **Fix** columns. Resource counts reuse the
 authoritative Resources relation; grants, identities, policies, budgets,
 subscriptions, and tenant findings remain typed non-inventory subjects rather
@@ -468,5 +514,6 @@ Do not change policy. Use `python -m aixsec` from the repository root.
 - [Control semantics](../docs/controls.md)
 - [Architecture and safety](../docs/architecture.md)
 - [Synthetic sample HTML](../samples/synthetic-report/index.html)
+- [Synthetic sample classic report](../samples/synthetic-report/classic.html)
 - [Implementation references](../docs/references.md)
 - [Security policy](../SECURITY.md)

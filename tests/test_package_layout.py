@@ -21,6 +21,14 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertIs(legacy_models.ScanReport, models.ScanReport)
         self.assertTrue(callable(reporting.write_bundle))
         self.assertTrue(callable(reporting.render_html))
+        self.assertTrue(callable(reporting.render_review_html))
+
+    def test_review_workspace_template_ships_as_package_data(self) -> None:
+        from importlib.resources import files
+
+        self.assertTrue(files("aixsec.reporting").joinpath("review.html").is_file())
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('"review.html"', pyproject)
 
     def test_package_readme_is_linked_from_root(self) -> None:
         package_readme = ROOT / "aixsec" / "README.md"
@@ -28,7 +36,7 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertTrue(package_readme.exists())
         self.assertIn("aixsec/README.md", root_readme)
         self.assertIn(
-            "https://github.com/taomar/AIxSec-script/raw/refs/heads/main/",
+            "https://github.com/taomar/AIxSec-script/raw/refs/heads/",
             root_readme,
         )
         text = package_readme.read_text(encoding="utf-8")

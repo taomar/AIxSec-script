@@ -2,6 +2,8 @@
 
 AIxSec is a read-only Azure AI security posture scanner that creates a standalone local HTML report plus JSON, CSV, and ZIP outputs.
 
+This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.html` opens the desktop security review workspace, and the classic report stays available as `classic.html`. Use the branch-specific clone and switch commands below.
+
 - [Azure Cloud Shell Bash](#azure-cloud-shell-bash)
 - [Azure Cloud Shell PowerShell](#azure-cloud-shell-powershell)
 - [Windows PowerShell](#windows-powershell)
@@ -32,11 +34,20 @@ AIxSec is a read-only Azure AI security posture scanner that creates a standalon
 
    This confirms the current context; it does not limit the normal scan to the displayed default subscription.
 
-3. Clone AIxSec once. If `$HOME/AIxSec-script` already exists, skip this step:
+3. Clone this branch once:
 
    ```bash
    cd "$HOME"
-   git clone https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   ```
+
+   If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
+
+   ```bash
+   cd "$HOME/AIxSec-script"
+   git fetch origin
+   git switch taomar-microsoft-aixsec-report-mockup
+   git pull --ff-only
    ```
 
 4. Run the live scan. Use these same two commands for later scans; do not clone again:
@@ -51,6 +62,8 @@ AIxSec is a read-only Azure AI security posture scanner that creates a standalon
    ```text
    AIxSec report generated:
      html: /home/.../AIxSec-script/aixsec-output-.../index.html
+     classic_html: /home/.../AIxSec-script/aixsec-output-.../classic.html
+     ...
      zip:  /home/.../AIxSec-script/aixsec-output-.../aixsec-report-bundle.zip
    ```
 
@@ -61,7 +74,7 @@ AIxSec is a read-only Azure AI security posture scanner that creates a standalon
    - paste the path;
    - open the downloaded HTML on your computer.
 
-   Download the path after `zip:` instead if you want the complete bundle.
+   Download the path after `zip:` instead if you want the complete bundle. The workspace's **Classic report** link opens `classic.html` from the same folder, so extract the ZIP when you also want the classic report.
 
 ## Azure Cloud Shell PowerShell
 
@@ -75,11 +88,20 @@ AIxSec is a read-only Azure AI security posture scanner that creates a standalon
 
    This confirms the current context; it does not limit the normal scan to the displayed default subscription.
 
-3. Clone AIxSec once. If `$HOME/AIxSec-script` already exists, skip this step:
+3. Clone this branch once:
 
    ```powershell
    Set-Location $HOME
-   git clone https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   ```
+
+   If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
+
+   ```powershell
+   Set-Location "$HOME/AIxSec-script"
+   git fetch origin
+   git switch taomar-microsoft-aixsec-report-mockup
+   git pull --ff-only
    ```
 
 4. Run the live scan. Use these same two commands for later scans:
@@ -89,7 +111,7 @@ AIxSec is a read-only Azure AI security posture scanner that creates a standalon
    ./run.ps1
    ```
 
-5. After success, copy the full path after `html:`. Select **Manage files** > **Download**, paste that path, and open the downloaded HTML locally. The printed `zip:` path is optional.
+5. After success, copy the full path after `html:`. Select **Manage files** > **Download**, paste that path, and open the downloaded HTML locally. The printed `zip:` path is optional; download and extract it when you also want the **Classic report** link to open `classic.html`.
 
 ## Windows PowerShell
 
@@ -125,11 +147,20 @@ AIxSec is a read-only Azure AI security posture scanner that creates a standalon
 
    This confirms the current context; it does not limit the normal scan to that default subscription.
 
-4. Clone AIxSec once. If `$HOME\AIxSec-script` already exists, skip this step:
+4. Clone this branch once:
 
    ```powershell
    Set-Location $HOME
-   git clone https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   ```
+
+   If `$HOME\AIxSec-script` already exists, switch that clone to this branch instead:
+
+   ```powershell
+   Set-Location "$HOME\AIxSec-script"
+   git fetch origin
+   git switch taomar-microsoft-aixsec-report-mockup
+   git pull --ff-only
    ```
 
 5. Run the live scan. Use these same two commands for later scans:
@@ -175,7 +206,7 @@ Windows PowerShell:
 .\run.ps1 --demo
 ```
 
-Open the path printed after `html:`, or [download the committed synthetic ZIP directly](https://github.com/taomar/AIxSec-script/raw/refs/heads/main/samples/synthetic-report/aixsec-report-bundle.zip).
+Open the path printed after `html:`, or [download the committed synthetic ZIP directly](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-microsoft-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip).
 
 ## Roles and permissions
 
@@ -278,22 +309,39 @@ AIxSec creates a new timestamped `aixsec-output-...` directory for each run and 
 
 | File | Purpose |
 |---|---|
-| `index.html` | Standalone offline investigation report |
+| `index.html` | Standalone offline security review workspace for desktop and laptop screens |
+| `classic.html` | Standalone offline classic investigation report |
 | `aixsec-report-bundle.zip` | Portable bundle of all report outputs |
 | `report.json` | Complete machine-readable evaluated report |
 | `findings.csv`, `inventory.csv`, and other CSV files | Local analysis exports |
 
 AIxSec does not upload or serve these files.
 
-The top of `index.html` is a customer action plan: **Fix now**, **Gain
-access or evidence**, **Verify or decide**, and **Already configured**.
-Repeated work is grouped by owner/action, while every count and affected scope
-opens the exact underlying finding. The same action, reason, owner, portal
-destination, verification evidence, and limitation are exported in
-`report.json` and `findings.csv`; raw identifiers and technical traces remain
-in Details.
+`index.html` opens the security review workspace. Its persistent navigation
+lists the scanner's customer action bands (**Fix now**, **Gain access or
+evidence**, **Verify or decide**, **Already configured**, **Not applicable**,
+and the scan coverage summary) with exact counts from `report.json`.
+**Overview** maps affected resources, subscriptions, identities, and tenant
+subjects against checks and shows the scanner's first priority with each
+affected subject, **What's missing**, and **Next step**. **Priorities**,
+**Findings**, **Evidence**, **Log paths**, and **Scope and coverage** are direct
+routes. Counts and map cells open exactly the matching findings, search covers
+subjects, scopes, and checks, browser Back/Forward returns to the previous
+scope, and **Reset** returns to the default view. **Log paths** shows one row
+per logging route (diagnostic setting, exported logs, destination, and records
+seen in the lookback) and keeps a missing export, "No matching records seen",
+and "Not checked" distinct. Raw evidence stays one click away in **Evidence**.
 
-The **Findings** view is a paged, resource-first table with dedicated
+`classic.html` keeps the classic report. Its top is a customer action plan:
+**Fix now**, **Gain access or evidence**, **Verify or decide**, and **Already
+configured**. Repeated work is grouped by owner/action, while every count and
+affected scope opens the exact underlying finding. The same action, reason,
+owner, portal destination, verification evidence, and limitation are exported
+in `report.json` and `findings.csv`; raw identifiers and technical traces
+remain in Details. Open it from **Classic report** in the workspace navigation;
+keep it in the same folder as `index.html`, as the ZIP does.
+
+In `classic.html`, the **Findings** view is a paged, resource-first table with dedicated
 **Affected resource**, **What's missing**, and **Fix** columns. It groups
 filtered findings through the same authoritative resource relationships used
 by **Resources**, while identity, policy, budget, tenant, and other
@@ -310,7 +358,7 @@ mapping/exclusions, exact finding IDs, status counts and interpretation.
 
 A custom `--output` path is not automatically ignored by Git.
 
-Inside `index.html`, budget/anomaly cards, Details, Review, JSON and CSV keep
+Inside `classic.html`, budget/anomaly cards, Details, Review, JSON and CSV keep
 the same scoped assessment identity even when labels repeat across
 subscriptions. Review counts update together. Browser exports say
 **Download requested** because an offline page cannot prove the browser saved
@@ -363,5 +411,6 @@ to guess the table.
 - [Control semantics](docs/controls.md)
 - [Architecture and read-only safety](docs/architecture.md)
 - [Synthetic sample HTML](samples/synthetic-report/index.html)
+- [Synthetic sample classic report](samples/synthetic-report/classic.html)
 - [Implementation references](docs/references.md)
 - [Security policy](SECURITY.md)

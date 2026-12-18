@@ -11,7 +11,7 @@ from ..assessment.guidance import (
     enrich_customer_action_payload,
 )
 from ..assessment.models import ScanReport
-from .html import render_html
+from .html import render_html, render_review_html
 
 
 def _normalize_identity_part(value: Any) -> str:
@@ -139,6 +139,7 @@ def write_payload_bundle(
     )
     paths = {
         "html": output_directory / "index.html",
+        "classic_html": output_directory / "classic.html",
         "json": output_directory / "report.json",
         "findings_csv": output_directory / "findings.csv",
         "inventory_csv": output_directory / "inventory.csv",
@@ -347,7 +348,8 @@ def write_payload_bundle(
             "reference",
         ],
     )
-    paths["html"].write_text(render_html(payload), encoding="utf-8")
+    paths["html"].write_text(render_review_html(payload), encoding="utf-8")
+    paths["classic_html"].write_text(render_html(payload), encoding="utf-8")
 
     if create_zip:
         zip_path = output_directory / "aixsec-report-bundle.zip"
