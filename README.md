@@ -186,6 +186,7 @@ Open the path printed after `html:`, or [download the committed synthetic ZIP di
 | Log Analytics query/data | `Log Analytics Data Reader`, plus approved workspace/table/export/metric metadata reads; broader `Log Analytics Reader` is optional |
 | Optional Sentinel configuration | `Microsoft Sentinel Reader`, or equivalent `Microsoft.SecurityInsights/*/read` |
 | Optional Defender evidence | `Security Reader`, or equivalent `Microsoft.Security/*/read` |
+| Optional Responsible AI/content-filter policy metadata | `Microsoft.CognitiveServices/accounts/raiPolicies/read` at the named AI account; an absent, partial, or denied read remains `UNKNOWN` and never means filters are disabled |
 | Optional budgets and cost alerts | `Cost Management Reader`, or equivalent approved reads |
 | Optional management-group evidence | Reader-equivalent access at the intended management-group scope |
 | Optional Conditional Access | Delegated `Policy.Read.All` |
@@ -284,6 +285,23 @@ AIxSec creates a new timestamped `aixsec-output-...` directory for each run and 
 
 AIxSec does not upload or serve these files.
 
+The top of `index.html` is a customer action plan: **Fix now**, **Gain
+access or evidence**, **Verify or decide**, and **Already configured**.
+Repeated work is grouped by owner/action, while every count and affected scope
+opens the exact underlying finding. The same action, reason, owner, portal
+destination, verification evidence, and limitation are exported in
+`report.json` and `findings.csv`; raw identifiers and technical traces remain
+in Details.
+
+The **Findings** view is a paged, resource-first table with dedicated
+**Affected resource**, **What's missing**, and **Fix** columns. It groups
+filtered findings through the same authoritative resource relationships used
+by **Resources**, while identity, policy, budget, tenant, and other
+non-inventory findings remain separate typed subjects. Compact facts and next
+actions come from the evaluated decision—not a second interpretation of raw
+evidence—and are exported in JSON/CSV. Full ARM IDs, raw action lists, evidence,
+owner, portal path, and verification steps remain in Details.
+
 `budgets.csv` preserves scoped `assessment_id`, underlying `budget_id` /
 `action_id`, status-safe actions and verification. `access-reviews.csv`
 exports active/eligible counts plus assignment/PIM evidence distinctions.
@@ -307,7 +325,7 @@ explicitly limited to the current rendered view/page and labels that scope.
 | Foundry logging | Automatic Activity Log recording, account/project diagnostics, Entra routing, and Application Insights metadata/aggregates | A shared connection or component traffic does not prove project or agent trace delivery. |
 | Shared logs | Exact routes, linked scope, retention, aggregate source evidence, and export metrics | Other workspace traffic or an export rule does not prove delivery for this source. |
 | Network | Public settings, firewall metadata, private endpoints, and APIM ingress | A private endpoint does not prove isolation. |
-| Cost | Budgets, thresholds, recipients, and alert metadata | A budget is not a spending cap. |
+| Cost | Budgets, notification state, recipients, daily InsightAlert configuration, and budget-alert metadata | A budget is not a spending cap; a threshold object does not mean its notification is enabled, and scheduled anomaly notification configuration does not prove anomaly occurrence or receipt. |
 | Application AI security | Prompt, agent/tool, RAG, provenance, and supply-chain checklists | Metadata scanning is not a penetration test. |
 
 `PASS`, `FAIL`, `REVIEW`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
@@ -320,9 +338,23 @@ inspection destination, and evidence that closes the item. Logging findings
 add available source/category, destination, table/time-window, query state, and
 matching counts without treating a configured route, zero matches, skipped
 query, partial read, or evidence gap as an incident. The same fields are kept
-in JSON and `findings.csv`; raw technical fields remain secondary. Manual AI
+in JSON and `findings.csv`; raw technical fields remain secondary. Monitoring's
+destination inventory merges only exact source/setting/destination
+configuration and route-check records, labels configuration separately from
+measured arrival, and never treats a checked destination as verified delivery.
+Manual AI
 items are explicitly standard checklists—not detected incidents or proof that
 an application exists.
+
+For accessible Log Analytics routes, AIxSec reads the setting's destination
+mode, resolves enabled log categories/category groups, and queries the
+documented resource-specific or `AzureDiagnostics` table candidates that
+apply to each category. Those table modes are alternatives, not two mandatory
+copies. Denied, wrong-tenant, skipped, unsupported, partial, successful-zero,
+and matched queries remain separate results with their exact source, setting,
+destination, lookback, and blocker. Older reports that did not retain the mode
+or per-category result request a corrected rerun instead of asking the customer
+to guess the table.
 
 ## More help
 

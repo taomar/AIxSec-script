@@ -6,6 +6,10 @@ from enum import Enum
 from typing import Any
 
 from ..scope import evidence_subscription_scope
+from .guidance import (
+    build_priority_actions,
+    enrich_customer_action_payload,
+)
 
 __version__ = "0.4.4"
 
@@ -221,7 +225,7 @@ class ScanReport:
             policy_decisions,
         )
         resource_summary = _resource_summary(inventory, findings)
-        return {
+        payload = {
             "schema_version": "2.0",
             "metadata": self.metadata,
             "subscriptions": subscriptions,
@@ -247,6 +251,7 @@ class ScanReport:
             "sources": sources,
             "references": self.references,
         }
+        return enrich_customer_action_payload(payload)
 
 
 def _with_subscription(
@@ -498,44 +503,4 @@ def _control_summary(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _priority_actions(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    for finding in findings:
-        if finding.get("status") not in {"FAIL", "UNKNOWN", "REVIEW"}:
-            continue
-        if finding.get("severity") not in {"CRITICAL", "HIGH"}:
-            continue
-        key = (
-            str(finding.get("status")),
-            str(finding.get("severity")),
-            str(finding.get("control")),
-            str(finding.get("recommendation")),
-        )
-        entry = grouped.setdefault(
-            key,
-            {
-                "status": finding.get("status"),
-                "severity": finding.get("severity"),
-                "control": finding.get("control"),
-                "action": finding.get("recommendation"),
-                "finding_ids": [],
-                "affected_assets": [],
-                "subscription_labels": [],
-            },
-        )
-        entry["finding_ids"].append(finding.get("finding_id"))
-        asset = finding.get("resource_id") or finding.get("scope")
-        if asset and asset not in entry["affected_assets"]:
-            entry["affected_assets"].append(asset)
-        label = finding.get("subscription_label")
-        if label and label not in entry["subscription_labels"]:
-            entry["subscription_labels"].append(label)
-    order = {"CRITICAL": 0, "HIGH": 1}
-    status_order = {"FAIL": 0, "UNKNOWN": 1, "REVIEW": 2}
-    return sorted(
-        grouped.values(),
-        key=lambda item: (
-            order.get(str(item["severity"]), 9),
-            status_order.get(str(item["status"]), 9),
-            str(item["control"]).lower(),
-        ),
-    )
+    return build_priority_actions(findings)

@@ -11,8 +11,13 @@ from ..collection.azure import (
     APPLICATION_INSIGHTS_TABLES,
     AI_GATEWAY_TYPES,
     AI_PRIMARY_TYPES,
+    DIAGNOSTIC_CATEGORY_DEDICATED_TABLES,
+    DIAGNOSTIC_SOURCE_CATEGORY_DEDICATED_TABLES,
+    DIAGNOSTIC_TABLE_CATEGORIES,
+    DIAGNOSTIC_TABLE_SOURCE_ID_STATES,
     ENTRA_DIAGNOSTIC_CATEGORY_TABLES,
     MONITORED_SECURITY_TABLES,
+    _diagnostic_route_table_candidates,
     normalize_diagnostic_category,
 )
 from ..identity import (
@@ -36,7 +41,11 @@ from ..permissions import (
     role_permission_impacts,
 )
 from .access import build_access_events
-from .guidance import least_privilege_read
+from .guidance import (
+    customer_action_band,
+    customer_action_family,
+    least_privilege_read,
+)
 from .models import (
     ControlStatus,
     CoverageGap,
@@ -51,14 +60,10 @@ from .models import (
 from .policy import build_policy_decisions
 
 DIAGNOSTIC_CATEGORY_TABLES = {
-    "developerportalauditlogs": "apimdevportalauditdiagnosticlog",
-    "gatewayllmlogs": "apimanagementgatewayllmlog",
-    "gatewaylogs": "apimanagementgatewaylogs",
-    "gatewaymcplogs": "apimanagementgatewaymcplog",
-    "websocketconnectionlogs": "apimanagementwebsocketconnectionlogs",
-    "amlonlineendpointconsolelog": "amlonlineendpointconsolelog",
-    "amlonlineendpointeventlog": "amlonlineendpointeventlog",
-    "amlonlineendpointtrafficlog": "amlonlineendpointtrafficlog",
+    category: table.lower()
+    for category, table in (
+        DIAGNOSTIC_CATEGORY_DEDICATED_TABLES.items()
+    )
 }
 
 ACTIVITY_LOG_CATEGORY_CONTRACT = (
@@ -1336,6 +1341,77 @@ def _finding_primary_data(finding: Finding) -> dict[str, Any]:
     )
 
 
+_APIM_RELATIONSHIP_LIMIT_LABELS = {
+    "BACKEND_METADATA_INDEX_NOT_DOCUMENTED": (
+        "backend metadata uses a best-effort projection because the child "
+        "resource index is not documented"
+    ),
+    "EFFECTIVE_POLICY_EXECUTION_NOT_EVALUATED": (
+        "effective policy execution was not evaluated"
+    ),
+    "PRODUCT_POLICY_SCOPE_UNASSESSED": (
+        "product policy scope was not assessed"
+    ),
+    "RUNTIME_TRAFFIC_NOT_OBSERVED": (
+        "runtime traffic was not observed"
+    ),
+}
+
+
+def _apim_relationship_boundaries(
+    data: dict[str, Any],
+) -> tuple[list[str], list[str]]:
+    backend_state = str(
+        data.get("backend_metadata_source_state") or ""
+    ).upper()
+    read_gaps = []
+    if data.get("complete") is not True:
+        read_gaps.append(
+            "one or more explicitly requested APIM relationship reads were "
+            "incomplete"
+        )
+    if backend_state in {
+        "UNAVAILABLE",
+        "FAILED",
+        "PARTIAL",
+        "MALFORMED",
+        "DENIED",
+    }:
+        read_gaps.append(
+            f"backend metadata source was {backend_state.lower()}"
+        )
+    limits = []
+    for value in data.get("blind_spots", []) or []:
+        key = str(value).upper()
+        if key == "POLICY_ROUTING_NOT_REQUESTED":
+            continue
+        if key in _APIM_RELATIONSHIP_LIMIT_LABELS:
+            limits.append(
+                _APIM_RELATIONSHIP_LIMIT_LABELS[key]
+            )
+        elif any(
+            marker in key
+            for marker in (
+                "FAILED",
+                "PARTIAL",
+                "MALFORMED",
+                "DENIED",
+                "UNAVAILABLE",
+            )
+        ):
+            read_gaps.append(
+                str(value).replace("_", " ").lower()
+            )
+        else:
+            limits.append(
+                str(value).replace("_", " ").lower()
+            )
+    return (
+        list(dict.fromkeys(read_gaps)),
+        list(dict.fromkeys(limits)),
+    )
+
+
 def _finding_specific_result(
     finding: Finding,
     context: dict[str, Any],
@@ -1777,34 +1853,21 @@ def _finding_specific_result(
                 "No exact inventoried AI resource match was established from "
                 "the retained APIM API/backend metadata."
             )
-        blind_spots = [
-            str(value)
-            for value in data.get("blind_spots", []) or []
-            if str(value)
-            and str(value) != "POLICY_ROUTING_NOT_REQUESTED"
-        ]
-        backend_state = str(
-            data.get("backend_metadata_source_state") or ""
-        ).upper()
-        read_gaps = [
-            str(value).replace("_", " ").lower()
-            for value in blind_spots
-        ]
-        if backend_state in {
-            "UNAVAILABLE",
-            "FAILED",
-            "PARTIAL",
-            "MALFORMED",
-        }:
-            read_gaps.append(
-                f"backend metadata source was {backend_state.lower()}"
-            )
-        read_gaps = list(dict.fromkeys(read_gaps))
+        read_gaps, inspection_limits = (
+            _apim_relationship_boundaries(data)
+        )
         if read_gaps:
             result += " Read gap: " + "; ".join(read_gaps) + "."
+        if inspection_limits:
+            result += (
+                " Inspection limits: "
+                + "; ".join(inspection_limits)
+                + "."
+            )
         if data.get("policy_routing_opt_in") is False:
             result += (
-                " Policy routing was not part of this scan."
+                " Policy XML routing inspection was not requested; this "
+                "optional boundary does not indicate a failed read."
             )
         elif data.get("policy_routing_opt_in") is not True:
             result += (
@@ -2044,6 +2107,44 @@ def _finding_specific_result(
                 f"component candidate(s) and {len(data.get('workspace_ids') or [])} workspace candidate(s); "
                 "project trace use was not evaluated by this account-level check."
             )
+        direct_connections = (
+            data.get("direct_project_connections") or []
+        )
+        query_state_value = str(
+            data.get("aggregate_query_state") or ""
+        )
+        if (
+            not direct_connections
+            or data.get("selected_link_in_scope") is False
+            or not data.get("workspace_id")
+        ):
+            return (
+                "No direct in-scope Foundry project observability connection "
+                "was established. Project trace use was not assessed; account "
+                "or shared candidates do not prove project tracing."
+            )
+        if query_state_value == "NO_RECENT_EXACT_ROWS":
+            return (
+                "A direct project connection"
+                + (
+                    " to a separate observability workspace"
+                    if data.get("split_workspace") is True
+                    else ""
+                )
+                + " was retained, but no recent exact project trace row "
+                "matched. Quiet activity and unconfigured project tracing "
+                "remain separate possibilities."
+            )
+        if query_state_value in {
+            "TABLE_METADATA_UNREADABLE_OR_PARTIAL",
+            "QUERY_FAILED",
+            "QUERY_PARTIAL",
+        }:
+            return (
+                "A direct project observability connection was retained, but "
+                "the linked table/query evidence was incomplete; project trace "
+                "use was not established."
+            )
         query_state = {
             "POSITIVE_EXACT_ROWS": "positive exact aggregate rows",
             "QUIET_QUERY": "a completed quiet aggregate query",
@@ -2064,8 +2165,7 @@ def _finding_specific_result(
             missing_text="not established",
         )
         return (
-            f"Project observability retained {query_state} at "
-            f"{data.get('workspace_id', 'an unreported workspace')}; "
+            f"Project observability retained {query_state} in the linked workspace; "
             f"project trace use was {trace_state}. Eligible tables: "
             f"{', '.join(map(str, data.get('eligible_analytics_tables') or [])) or 'none'}."
         )
@@ -2443,30 +2543,16 @@ def _finding_specific_first_action(
                 "Confirm the retained API/default/backend relationship and "
                 "owning application, then verify the runtime path separately."
             )
-        backend_state = str(
-            data.get("backend_metadata_source_state") or ""
-        ).upper()
-        actual_read_gaps = bool(
-            data.get("complete") is not True
-            or backend_state
-            in {
-                "UNAVAILABLE",
-                "FAILED",
-                "PARTIAL",
-                "MALFORMED",
-            }
-            or [
-                value
-                for value in data.get("blind_spots", []) or []
-                if str(value)
-                != "POLICY_ROUTING_NOT_REQUESTED"
-            ]
+        actual_read_gaps, _ = (
+            _apim_relationship_boundaries(data)
         )
         if not actual_read_gaps:
             return (
-                "Document that the explicitly reported APIM route sources "
-                "contained no exact inventoried AI match; verify runtime "
-                "routing only if an application owner expects a relationship."
+                "Document that the complete retained APIM API/default and "
+                "best-effort backend evidence contained no exact inventoried "
+                "AI match. Verify policy or runtime routing only when an "
+                "application owner expects a relationship; no access fix is "
+                "implied by the inspection limits."
             )
         return (
             "Resolve the named APIM API/backend read gap and inspect the exact "
@@ -3614,6 +3700,12 @@ def _attach_finding_presentation(
                 "evidence_context": evidence_context,
                 "next_steps": action_sequence,
                 "expected_outcome": closure_evidence,
+                "customer_action_band": (
+                    customer_action_band(finding.status)
+                ),
+                "customer_action_family": (
+                    customer_action_family(finding.control)
+                ),
             }
         )
         finding.recommendation = action_sequence[0]
@@ -6397,6 +6489,14 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             "Monitor Action Groups",
             scope,
         )
+        cost_alerts_partial = _has_gap(
+            snapshot,
+            "Cost Management Alerts",
+            scope,
+        )
+        anomaly_event_state = (
+            "not-assessed-by-cost-management-alerts"
+        )
         action_group_index = {
             str(item.get("id", "")).lower(): item for item in action_groups or []
         }
@@ -6575,6 +6675,48 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                             "recipient_delivery_verified": False,
                         }
                     )
+
+                def notification_state(
+                    *threshold_names: str,
+                ) -> tuple[str, list[str]]:
+                    matching = [
+                        item
+                        for item in notifications
+                        if str(
+                            item.get("threshold_type") or ""
+                        ).lower()
+                        in threshold_names
+                    ]
+                    names = [
+                        str(
+                            item.get("name")
+                            or "unnamed notification"
+                        )
+                        for item in matching
+                    ]
+                    if not matching:
+                        return "absent", names
+                    enabled_count = sum(
+                        item.get("enabled") is True
+                        for item in matching
+                    )
+                    if enabled_count == len(matching):
+                        return "enabled", names
+                    if enabled_count == 0:
+                        return "disabled", names
+                    return "mixed", names
+
+                (
+                    actual_notification_state,
+                    actual_notification_names,
+                ) = notification_state("actual")
+                (
+                    forecast_notification_state,
+                    forecast_notification_names,
+                ) = notification_state(
+                    "forecast",
+                    "forecasted",
+                )
                 budget_scope = str(
                     properties.get("scope")
                     or _budget_scope(budget_id)
@@ -6648,13 +6790,73 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 else:
                     status = ControlStatus.PASS
                     severity = Severity.INFO
+                action_parts = []
+                if time_state != "active":
+                    action_parts.append(
+                        "Set a current budget period."
+                    )
+                if actual_notification_state == "absent":
+                    action_parts.append(
+                        "Add an enabled actual-cost notification with an "
+                        "approved recipient."
+                    )
+                elif actual_notification_state in {
+                    "disabled",
+                    "mixed",
+                }:
+                    action_parts.append(
+                        "Enable the configured actual-cost notification"
+                        + (
+                            "s"
+                            if len(actual_notification_names)
+                            != 1
+                            else ""
+                        )
+                        + " and add an approved recipient where missing."
+                    )
+                if forecast_notification_state == "absent":
+                    action_parts.append(
+                        "Add an enabled forecast notification with an "
+                        "approved recipient."
+                    )
+                elif forecast_notification_state in {
+                    "disabled",
+                    "mixed",
+                }:
+                    action_parts.append(
+                        "Enable the configured forecast notification"
+                        + (
+                            "s"
+                            if len(forecast_notification_names)
+                            != 1
+                            else ""
+                        )
+                        + " and add an approved recipient where missing."
+                    )
+                if any(
+                    reason.startswith(
+                        "Referenced action group"
+                    )
+                    for reason in reasons
+                ):
+                    action_parts.append(
+                        "Repair only the referenced action-group receiver "
+                        "path reported in the evidence."
+                    )
+                if filters:
+                    action_parts.append(
+                        "Confirm that the filtered scope matches the approved "
+                        "cost-control design."
+                    )
                 action = (
-                    "Retain the current budget configuration, periodically review ownership, "
-                    "and validate notification delivery outside AIxSec."
+                    "Retain the current budget configuration and validate a "
+                    "known-safe notification outside AIxSec."
                     if status == ControlStatus.PASS
                     else (
-                        "Correct time range, scope, thresholds, recipients, and referenced "
-                        "action groups; verify delivery through the owning operational process."
+                        " ".join(action_parts)
+                        or "Review the retained budget reasons with the "
+                        "scoped FinOps owner and correct only the confirmed "
+                        "gap."
                     )
                 )
                 result.append(
@@ -6687,6 +6889,18 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                             "forecasted" in threshold_types
                             or "forecast" in threshold_types
                         ),
+                        "actual_notification_state": (
+                            actual_notification_state
+                        ),
+                        "forecast_notification_state": (
+                            forecast_notification_state
+                        ),
+                        "actual_notification_names": (
+                            actual_notification_names
+                        ),
+                        "forecast_notification_names": (
+                            forecast_notification_names
+                        ),
                         "configured": True,
                         "threshold_crossed_or_fired": bool(matching_alerts),
                         "fired_evidence_state": fired_state,
@@ -6716,7 +6930,62 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     }
                 )
 
+        cloud_name = str(
+            snapshot.get("metadata", {}).get(
+                "cloud"
+            )
+            or ""
+        )
+        if cloud_name.lower() != "azurecloud":
+            result.append(
+                {
+                    "assessment_id": _assessment_id(
+                        "cost-anomaly",
+                        scope,
+                        condition="cloud-not-supported",
+                    ),
+                    "kind": "cost-anomaly",
+                    "subscription_id": subscription_id,
+                    "scope": scope,
+                    "name": (
+                        "Cost anomaly notification not assessed in this cloud"
+                    ),
+                    "status": ControlStatus.NOT_APPLICABLE.value,
+                    "severity": Severity.INFO.value,
+                    "anomaly_event_state": (
+                        "not-assessed-by-cost-management-alerts"
+                    ),
+                    "anomaly_event_count": None,
+                    "reasons": [
+                        (
+                            "The documented Cost Management anomaly "
+                            "notification workflow applies to public Azure; "
+                            f"this scan used {cloud_name or 'an unreported cloud'}."
+                        )
+                    ],
+                    "expected_state": (
+                        "Use the cloud-specific cost monitoring and anomaly "
+                        "response process."
+                    ),
+                    "action": (
+                        "Document the cloud-specific cost anomaly monitoring "
+                        "process; do not create a public-Azure scheduled action "
+                        "from this result."
+                    ),
+                    "verify": (
+                        "Confirm the approved cost anomaly process for this "
+                        "cloud."
+                    ),
+                }
+            )
+            continue
+
         scheduled_actions = actions_by_subscription.get(subscription_id)
+        actions_partial = _has_gap(
+            snapshot,
+            "Cost Anomaly Scheduled Actions",
+            scope,
+        )
         if scheduled_actions is None:
             result.append(
                 {
@@ -6726,6 +6995,13 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         condition="unreadable",
                     ),
                     "kind": "cost-anomaly",
+                    "anomaly_event_state": (
+                        anomaly_event_state
+                    ),
+                    "anomaly_event_count": None,
+                    "scheduled_action_inventory_complete": False,
+                    "scheduled_action_inventory_scope": scope,
+                    "scheduled_action_item_count": None,
                     "subscription_id": subscription_id,
                     "scope": scope,
                     "name": "Cost anomaly configuration unavailable",
@@ -6738,11 +7014,6 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 }
             )
         elif not scheduled_actions:
-            actions_partial = _has_gap(
-                snapshot,
-                "Cost Anomaly Scheduled Actions",
-                scope,
-            )
             result.append(
                 {
                     "assessment_id": _assessment_id(
@@ -6755,15 +7026,28 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         ),
                     ),
                     "kind": "cost-anomaly",
+                    "anomaly_event_state": (
+                        anomaly_event_state
+                    ),
+                    "anomaly_event_count": None,
+                    "scheduled_action_inventory_complete": (
+                        not actions_partial
+                    ),
+                    "scheduled_action_inventory_scope": scope,
+                    "scheduled_action_item_count": 0,
                     "subscription_id": subscription_id,
                     "scope": scope,
                     "name": "No cost anomaly scheduled action observed",
                     "status": (
                         ControlStatus.UNKNOWN.value
                         if actions_partial
-                        else ControlStatus.REVIEW.value
+                        else ControlStatus.FAIL.value
                     ),
-                    "severity": Severity.MEDIUM.value,
+                    "severity": (
+                        Severity.MEDIUM.value
+                        if actions_partial
+                        else Severity.HIGH.value
+                    ),
                     "reasons": [
                         (
                             "Scheduled-action pagination was incomplete; absence is unresolved."
@@ -6775,7 +7059,7 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     "action": (
                         "Resolve the incomplete scheduled-action read before creating or changing configuration."
                         if actions_partial
-                        else "Configure a Cost Management anomaly notification if required by the operating model."
+                        else "Configure an enabled daily subscription-scope InsightAlert with an approved recipient."
                     ),
                     "verify": (
                         "Rerun until the complete scheduled-action list is readable for this exact subscription."
@@ -6794,16 +7078,40 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             excluded_action_count = (
                 len(scheduled_actions) - len(anomaly_candidates)
             )
+            unrecognized_action_count = sum(
+                str(action.get("kind") or "").lower()
+                not in {
+                    "email",
+                    "insightalert",
+                }
+                for action in scheduled_actions
+            )
             anomaly_actions = []
             invalid_scope_actions = []
             for action in anomaly_candidates:
                 action_scope = _scheduled_action_scope(action)
+                action_properties = action.get(
+                    "properties"
+                )
+                properties = (
+                    action_properties
+                    if isinstance(
+                        action_properties,
+                        dict,
+                    )
+                    else {}
+                )
                 reported_scope = _canonical_arm_scope(
-                    (action.get("properties", {}) or {}).get(
+                    properties.get(
                         "scope"
                     )
                 )
                 if (
+                    isinstance(
+                        action_properties,
+                        dict,
+                    )
+                    and
                     action_scope == _canonical_arm_scope(scope)
                     and (
                         not reported_scope
@@ -6815,6 +7123,10 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 else:
                     invalid_scope_actions.append(action)
             for action in invalid_scope_actions:
+                malformed_properties = not isinstance(
+                    action.get("properties"),
+                    dict,
+                )
                 result.append(
                     {
                         "assessment_id": _assessment_id(
@@ -6825,6 +7137,17 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                             entity=action,
                         ),
                         "kind": "cost-anomaly",
+                        "anomaly_event_state": (
+                            anomaly_event_state
+                        ),
+                        "anomaly_event_count": None,
+                        "scheduled_action_inventory_complete": (
+                            not actions_partial
+                        ),
+                        "scheduled_action_inventory_scope": scope,
+                        "scheduled_action_item_count": len(
+                            scheduled_actions
+                        ),
                         "action_id": action.get("id"),
                         "subscription_id": subscription_id,
                         "scope": scope,
@@ -6833,23 +7156,33 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         "status": ControlStatus.UNKNOWN.value,
                         "severity": Severity.MEDIUM.value,
                         "reasons": [
-                            "InsightAlert ID or reported scope did not match the exact subscription assessment scope."
+                            (
+                                "Scheduled action properties are malformed."
+                                if malformed_properties
+                                else "InsightAlert ID or reported scope did not "
+                                "match the exact subscription assessment scope."
+                            )
                         ],
                         "expected_state": "Subscription-scoped InsightAlert with consistent ARM ID and scope.",
-                        "action": "Resolve the inconsistent InsightAlert identity before changing configuration.",
+                        "action": (
+                            "Restore a readable scheduled-action properties "
+                            "object before changing configuration."
+                            if malformed_properties
+                            else "Resolve the inconsistent InsightAlert "
+                            "identity before changing configuration."
+                        ),
                         "verify": "Rerun after the action ID and reported scope identify this exact subscription.",
                     }
                 )
             if not anomaly_actions and not invalid_scope_actions:
-                actions_partial = _has_gap(
-                    snapshot,
-                    "Cost Anomaly Scheduled Actions",
-                    scope,
+                inventory_incomplete = (
+                    actions_partial
+                    or unrecognized_action_count > 0
                 )
                 status = (
                     ControlStatus.UNKNOWN
-                    if actions_partial
-                    else ControlStatus.REVIEW
+                    if inventory_incomplete
+                    else ControlStatus.FAIL
                 )
                 result.append(
                     {
@@ -6858,26 +7191,52 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                             scope,
                             condition=(
                                 "partial-no-insight-alert"
-                                if actions_partial
+                                if inventory_incomplete
                                 else "complete-no-insight-alert"
                             ),
                         ),
                         "kind": "cost-anomaly",
+                        "anomaly_event_state": (
+                            anomaly_event_state
+                        ),
+                        "anomaly_event_count": None,
+                        "scheduled_action_inventory_complete": (
+                            not inventory_incomplete
+                        ),
+                        "scheduled_action_inventory_scope": scope,
+                        "scheduled_action_item_count": len(
+                            scheduled_actions
+                        ),
                         "subscription_id": subscription_id,
                         "scope": scope,
                         "name": "No cost anomaly InsightAlert observed",
                         "status": status.value,
-                        "severity": Severity.MEDIUM.value,
+                        "severity": (
+                            Severity.MEDIUM.value
+                            if inventory_incomplete
+                            else Severity.HIGH.value
+                        ),
                         "excluded_non_anomaly_action_count": (
                             excluded_action_count
+                        ),
+                        "unrecognized_action_count": (
+                            unrecognized_action_count
                         ),
                         "reasons": [
                             (
                                 "Scheduled-action collection was incomplete; no retained InsightAlert cannot prove absence."
                                 if actions_partial
                                 else (
-                                    "The complete scheduled-action collection contained no InsightAlert; "
-                                    f"{excluded_action_count} unrelated scheduled action(s) were excluded."
+                                    "Scheduled-action kind evidence was missing "
+                                    "or unrecognized; no retained InsightAlert "
+                                    "cannot prove absence."
+                                    if unrecognized_action_count
+                                    else (
+                                        "The complete scheduled-action "
+                                        "collection contained no InsightAlert; "
+                                        f"{excluded_action_count} unrelated "
+                                        "scheduled action(s) were excluded."
+                                    )
                                 )
                             )
                         ],
@@ -6885,7 +7244,7 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         "action": (
                             "Resolve the incomplete scheduled-action read before creating or changing configuration."
                             if status == ControlStatus.UNKNOWN
-                            else "Configure a Cost Management anomaly InsightAlert if required by the operating model."
+                            else "Configure an enabled daily subscription-scope InsightAlert with an approved recipient."
                         ),
                         "verify": (
                             "Rerun until the complete scheduled-action list is readable for this exact subscription."
@@ -6894,56 +7253,197 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         ),
                     }
                 )
-            for action in anomaly_actions:
-                properties = action.get("properties", {}) or {}
-                raw_recipients = (
-                    properties.get("notification", {}) or {}
-                ).get("to")
-                recipients_well_formed = (
+            def anomaly_action_details(
+                action: dict[str, Any],
+            ) -> dict[str, Any]:
+                properties_value = action.get("properties")
+                properties = (
+                    properties_value
+                    if isinstance(
+                        properties_value,
+                        dict,
+                    )
+                    else {}
+                )
+                reasons: list[str] = []
+                evidence_indeterminate = not isinstance(
+                    properties_value,
+                    dict,
+                )
+                if evidence_indeterminate:
+                    reasons.append(
+                        "Scheduled action properties are malformed."
+                    )
+                notification_value = properties.get(
+                    "notification"
+                )
+                notification = (
+                    notification_value
+                    if isinstance(
+                        notification_value,
+                        dict,
+                    )
+                    else {}
+                )
+                notification_malformed = (
+                    notification_value is not None
+                    and not isinstance(
+                        notification_value,
+                        dict,
+                    )
+                )
+                if notification_malformed:
+                    evidence_indeterminate = True
+                    reasons.append(
+                        "Scheduled action notification evidence is malformed."
+                    )
+                raw_recipients = notification.get("to")
+                if notification_malformed:
+                    recipient_state = "malformed"
+                    recipients_well_formed = False
+                    recipients = []
+                elif (
+                    notification_value is None
+                    or "to" not in notification
+                    or raw_recipients is None
+                ):
+                    recipient_state = "unreported"
+                    recipients_well_formed = False
+                    recipients = []
+                    evidence_indeterminate = True
+                    reasons.append(
+                        "Scheduled action recipient evidence was not reported."
+                    )
+                elif (
                     isinstance(raw_recipients, list)
                     and all(
                         isinstance(item, str)
                         for item in raw_recipients
                     )
-                )
-                recipients = (
-                    [
+                ):
+                    recipients_well_formed = True
+                    recipients = [
                         item.strip()
                         for item in raw_recipients
                         if item.strip()
                     ]
-                    if recipients_well_formed
-                    else []
+                    invalid_recipients = [
+                        item
+                        for item in recipients
+                        if re.fullmatch(
+                            r"[^@\s]+@[^@\s]+\.[^@\s]+",
+                            item,
+                        )
+                        is None
+                    ]
+                    if invalid_recipients:
+                        recipient_state = "malformed"
+                        recipients_well_formed = False
+                        evidence_indeterminate = True
+                        reasons.append(
+                            "Scheduled action recipient email evidence is "
+                            "malformed."
+                        )
+                    else:
+                        recipient_state = (
+                            "configured"
+                            if recipients
+                            else "absent"
+                        )
+                else:
+                    recipient_state = "malformed"
+                    recipients_well_formed = False
+                    recipients = []
+                    evidence_indeterminate = True
+                    reasons.append(
+                        "Scheduled action recipient evidence is malformed."
+                    )
+                raw_status = str(
+                    properties.get("status") or ""
+                ).lower()
+                enabled = (
+                    True
+                    if raw_status == "enabled"
+                    else False
+                    if raw_status
+                    in {"disabled", "expired"}
+                    else None
                 )
-                enabled = str(properties.get("status", "")).lower() == "enabled"
                 kind = str(action.get("kind", ""))
-                schedule = properties.get("schedule", {}) or {}
+                schedule_value = properties.get("schedule")
+                schedule = (
+                    schedule_value
+                    if isinstance(
+                        schedule_value,
+                        dict,
+                    )
+                    else {}
+                )
+                if (
+                    schedule_value is not None
+                    and not isinstance(
+                        schedule_value,
+                        dict,
+                    )
+                ):
+                    evidence_indeterminate = True
+                    reasons.append(
+                        "Scheduled action schedule evidence is malformed."
+                    )
                 frequency = schedule.get("frequency")
+                frequency_state = (
+                    "daily"
+                    if isinstance(
+                        frequency,
+                        str,
+                    )
+                    and frequency.lower() == "daily"
+                    else "unknown"
+                )
                 start_value = schedule.get("startDate")
                 end_value = schedule.get("endDate")
                 start = _parse_datetime(start_value)
                 end = _parse_datetime(end_value)
-                reasons: list[str] = []
-                if not recipients_well_formed:
+                if enabled is False:
                     reasons.append(
-                        "Scheduled action recipient evidence is malformed."
+                        (
+                            "Scheduled action status is Expired."
+                            if raw_status == "expired"
+                            else "Scheduled action is disabled."
+                        )
                     )
-                if not enabled:
-                    reasons.append("Scheduled action is disabled.")
-                if str(frequency).lower() != "daily":
-                    reasons.append("Anomaly InsightAlert frequency is not daily.")
-                if not recipients:
+                elif enabled is None:
+                    evidence_indeterminate = True
+                    reasons.append(
+                        "Scheduled action enabled state was not reported or "
+                        "recognized."
+                    )
+                if frequency_state != "daily":
+                    evidence_indeterminate = True
+                    reasons.append(
+                        "Scheduled action frequency was missing or unsupported."
+                    )
+                if recipient_state == "absent":
                     reasons.append("Scheduled action has no configured recipient.")
                 schedule_state = "active"
                 if not start_value or not end_value:
                     schedule_state = "unknown"
+                    evidence_indeterminate = True
                     reasons.append(
                         "Scheduled action UTC start/end bounds are missing."
                     )
                 elif start is None or end is None:
                     schedule_state = "unknown"
+                    evidence_indeterminate = True
                     reasons.append(
                         "Scheduled action UTC start/end bounds are invalid."
+                    )
+                elif start >= end:
+                    schedule_state = "unknown"
+                    evidence_indeterminate = True
+                    reasons.append(
+                        "Scheduled action UTC start/end bounds are reversed or "
+                        "empty."
                     )
                 elif now < start:
                     schedule_state = "future"
@@ -6951,25 +7451,80 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 elif now > end:
                     schedule_state = "expired"
                     reasons.append("Scheduled action end time has expired.")
-                if (
-                    schedule_state == "unknown"
-                    or not recipients_well_formed
-                ):
+                usable = bool(
+                    recipients_well_formed
+                    and enabled is True
+                    and frequency_state == "daily"
+                    and recipients
+                    and schedule_state == "active"
+                    and not evidence_indeterminate
+                )
+                return {
+                    "properties": properties,
+                    "recipients_well_formed": (
+                        recipients_well_formed
+                    ),
+                    "recipients": recipients,
+                    "recipient_state": (
+                        recipient_state
+                    ),
+                    "enabled": enabled,
+                    "status_state": (
+                        raw_status
+                        or "not-reported"
+                    ),
+                    "kind": kind,
+                    "frequency": frequency,
+                    "frequency_state": (
+                        frequency_state
+                    ),
+                    "start_value": start_value,
+                    "end_value": end_value,
+                    "schedule_state": schedule_state,
+                    "reasons": reasons,
+                    "usable": usable,
+                    "evidence_indeterminate": (
+                        evidence_indeterminate
+                    ),
+                }
+
+            prepared_anomaly_actions = [
+                (
+                    action,
+                    anomaly_action_details(action),
+                )
+                for action in anomaly_actions
+            ]
+            has_usable_anomaly_action = any(
+                details["usable"]
+                for _, details in prepared_anomaly_actions
+            )
+            for action, details in prepared_anomaly_actions:
+                properties = details["properties"]
+                recipients_well_formed = details[
+                    "recipients_well_formed"
+                ]
+                recipients = details["recipients"]
+                enabled = details["enabled"]
+                kind = details["kind"]
+                frequency = details["frequency"]
+                start_value = details["start_value"]
+                end_value = details["end_value"]
+                schedule_state = details[
+                    "schedule_state"
+                ]
+                reasons = details["reasons"]
+                usable = details["usable"]
+                if details[
+                    "evidence_indeterminate"
+                ]:
                     status = ControlStatus.UNKNOWN
-                elif any(
-                    token in reason.lower()
-                    for reason in reasons
-                    for token in (
-                        "disabled",
-                        "no configured recipient",
-                        "expired",
-                    )
-                ):
-                    status = ControlStatus.FAIL
-                elif reasons:
+                elif usable:
+                    status = ControlStatus.PASS
+                elif has_usable_anomaly_action:
                     status = ControlStatus.REVIEW
                 else:
-                    status = ControlStatus.PASS
+                    status = ControlStatus.FAIL
                 result.append(
                     {
                         "assessment_id": _assessment_id(
@@ -6980,6 +7535,10 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                             entity=action,
                         ),
                         "kind": "cost-anomaly",
+                        "anomaly_event_state": (
+                            anomaly_event_state
+                        ),
+                        "anomaly_event_count": None,
                         "action_id": action.get("id"),
                         "subscription_id": subscription_id,
                         "scope": scope,
@@ -6988,15 +7547,45 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         "severity": (
                             Severity.INFO.value
                             if status == ControlStatus.PASS
+                            else Severity.HIGH.value
+                            if status == ControlStatus.FAIL
                             else Severity.MEDIUM.value
                         ),
                         "enabled": enabled,
+                        "status_state": details[
+                            "status_state"
+                        ],
                         "action_kind": kind,
                         "frequency": frequency,
+                        "frequency_state": details[
+                            "frequency_state"
+                        ],
                         "start_date": start_value,
                         "end_date": end_value,
                         "schedule_state": schedule_state,
                         "recipients": recipients,
+                        "recipient_state": details[
+                            "recipient_state"
+                        ],
+                        "configuration_evidence_indeterminate": (
+                            details[
+                                "evidence_indeterminate"
+                            ]
+                        ),
+                        "usable_daily_notification": (
+                            usable
+                        ),
+                        "other_usable_daily_notification": (
+                            has_usable_anomaly_action
+                            and not usable
+                        ),
+                        "scheduled_action_inventory_complete": (
+                            not actions_partial
+                        ),
+                        "scheduled_action_inventory_scope": scope,
+                        "scheduled_action_item_count": len(
+                            scheduled_actions
+                        ),
                         "excluded_non_anomaly_action_count": (
                             excluded_action_count
                         ),
@@ -7004,11 +7593,24 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                         "reasons": reasons,
                         "expected_state": "Enabled daily InsightAlert with owned recipients.",
                         "action": (
-                            "Make no configuration change from this PASS; retain the cited evidence and verify delivery separately."
+                            "Keep this enabled daily InsightAlert and validate "
+                            "a known-safe notification; this proves rule "
+                            "configuration, not anomaly occurrence or receipt."
                             if status == ControlStatus.PASS
-                            else "Resolve the unreadable or invalid schedule evidence before changing configuration."
-                            if status == ControlStatus.UNKNOWN
-                            else "Correct status, frequency, UTC schedule bounds, and recipient ownership."
+                            else (
+                                "Resolve the unreadable or invalid schedule "
+                                "evidence before changing configuration."
+                                if status == ControlStatus.UNKNOWN
+                                else (
+                                    "Another usable daily InsightAlert exists; "
+                                    "document or remove this unusable duplicate "
+                                    "through the owning process."
+                                    if status == ControlStatus.REVIEW
+                                    else "Correct this rule or configure another "
+                                    "enabled daily active InsightAlert with an "
+                                    "approved recipient."
+                                )
+                            )
                         ),
                         "verify": (
                             "Rerun AIxSec and validate a known-safe notification separately."
@@ -10332,36 +10934,317 @@ def _queried_resource_aggregate_tables(
     return set()
 
 
-def _expected_route_tables(
-    source_id: str,
-    route: dict[str, Any],
+def _route_source_category_tables(
+    route: dict[str, Any] | None,
+) -> dict[str, str]:
+    if not route:
+        return DIAGNOSTIC_CATEGORY_TABLES
+    source_type = str(route.get("source_type") or "").casefold()
+    if not source_type:
+        return DIAGNOSTIC_CATEGORY_TABLES
+    return {
+        category: table.casefold()
+        for category, table in (
+            DIAGNOSTIC_SOURCE_CATEGORY_DEDICATED_TABLES.get(
+                source_type,
+                {},
+            ).items()
+        )
+    }
+
+
+def _route_attribution_categories(
+    route: dict[str, Any] | None,
 ) -> set[str]:
-    categories = {
+    if not route:
+        return set()
+    return {
         normalize_diagnostic_category(value)
-        for value in route.get("enabled_categories", []) or []
+        for value in [
+            *(
+                route.get("normalized_enabled_categories")
+                or route.get("enabled_categories", [])
+                or []
+            ),
+            *(route.get("resolved_group_categories", []) or []),
+        ]
         if normalize_diagnostic_category(value)
     }
-    tables = {
-        DIAGNOSTIC_CATEGORY_TABLES[category]
-        for category in categories
-        if category in DIAGNOSTIC_CATEGORY_TABLES
+
+
+def _route_destination_mode(route: dict[str, Any]) -> str:
+    source_type = str(
+        route.get("source_type") or ""
+    ).casefold()
+    raw_destination_type = route.get(
+        "log_analytics_destination_type"
+    )
+    reported = str(
+        route.get("log_analytics_destination_mode") or ""
+    ).upper()
+    if source_type == (
+        "microsoft.machinelearningservices/workspaces"
+    ) and raw_destination_type in {None, ""} and reported == (
+        "DEFAULT_AZUREDIAGNOSTICS"
+    ):
+        return "DEFAULT_DEDICATED"
+    if (
+        isinstance(raw_destination_type, str)
+        and raw_destination_type.strip().casefold()
+        == "azurediagnostics"
+    ):
+        return "AZUREDIAGNOSTICS"
+    if (
+        isinstance(raw_destination_type, str)
+        and raw_destination_type.strip().casefold()
+        == "dedicated"
+    ):
+        return "DEDICATED"
+    if reported:
+        return reported
+    if source_type == (
+        "microsoft.machinelearningservices/workspaces"
+    ):
+        return "DEFAULT_DEDICATED"
+    return "UNREPORTED"
+
+
+def _route_table_categories(
+    route: dict[str, Any] | None,
+    source_table: str,
+) -> frozenset[str]:
+    normalized_table = str(source_table or "").strip().casefold()
+    if not normalized_table:
+        return frozenset()
+    source_type = (
+        str(route.get("source_type") or "").casefold()
+        if route
+        else ""
+    )
+    if not source_type:
+        return DIAGNOSTIC_TABLE_CATEGORIES.get(
+            normalized_table,
+            frozenset(),
+        )
+    return frozenset(
+        category
+        for category, table in _route_source_category_tables(
+            route
+        ).items()
+        if table == normalized_table
+    )
+
+
+def _route_category_table_candidates(
+    route: dict[str, Any],
+) -> tuple[
+    dict[str, list[str]],
+    dict[str, list[str]],
+    dict[str, list[str]],
+]:
+    reported_value = route.get("category_table_candidates")
+    reported = (
+        {
+            str(category): [
+                str(table)
+                for table in tables or []
+                if str(table).strip()
+            ]
+            for category, tables in reported_value.items()
+        }
+        if isinstance(reported_value, dict)
+        else {}
+    )
+    source_type = str(route.get("source_type") or "").casefold()
+    if not source_type:
+        if reported:
+            return reported, reported, {}
+        categories = [
+            str(value)
+            for value in [
+                *(route.get("enabled_categories", []) or []),
+                *(
+                    route.get("resolved_group_categories", [])
+                    or []
+                ),
+            ]
+            if normalize_diagnostic_category(value)
+        ]
+        mode = _route_destination_mode(route)
+        route_source_id = str(route.get("source_id") or "")
+        route_subscription_id = _subscription_id(
+            route_source_id
+        )
+        is_subscription_route = bool(
+            route_subscription_id
+            and route_source_id.strip().rstrip("/").casefold()
+            == f"/subscriptions/{route_subscription_id}".casefold()
+        )
+        effective = {}
+        for category in categories:
+            dedicated = DIAGNOSTIC_CATEGORY_TABLES.get(
+                normalize_diagnostic_category(category)
+            )
+            if mode == "DEDICATED":
+                candidates = [dedicated] if dedicated else []
+            elif mode in {
+                "AZUREDIAGNOSTICS",
+                "DEFAULT_AZUREDIAGNOSTICS",
+            }:
+                candidates = ["AzureDiagnostics"]
+            else:
+                candidates = [
+                    *([dedicated] if dedicated else []),
+                    "AzureDiagnostics",
+                    *(
+                        ["AzureActivity"]
+                        if is_subscription_route
+                        else []
+                    ),
+                ]
+            effective[category] = list(
+                dict.fromkeys(candidates)
+            )
+        return effective, reported, {}
+    categories = [
+        str(value)
+        for value in (
+            route.get("enabled_categories", [])
+            or []
+        )
+        if normalize_diagnostic_category(value)
+    ]
+    resolved_categories = [
+        str(value)
+        for value in (
+            route.get("resolved_group_categories", [])
+            or []
+        )
+        if normalize_diagnostic_category(value)
+    ]
+    if not categories and not resolved_categories and reported:
+        categories = list(reported)
+    effective = _diagnostic_route_table_candidates(
+        source_type,
+        categories,
+        [
+            str(value)
+            for value in (
+                route.get("enabled_category_groups", [])
+                or []
+            )
+            if normalize_diagnostic_category(value)
+        ],
+        _route_destination_mode(route),
+        resolved_categories,
+    )
+    effective_by_category = {
+        normalize_diagnostic_category(category): {
+            str(table).casefold()
+            for table in tables
+        }
+        for category, tables in effective.items()
     }
+    invalid_reported = {
+        category: [
+            table
+            for table in tables
+            if table.casefold() not in effective_by_category.get(
+                normalize_diagnostic_category(category),
+                set(),
+            )
+        ]
+        for category, tables in reported.items()
+    }
+    invalid_reported = {
+        category: tables
+        for category, tables in invalid_reported.items()
+        if tables
+    }
+    return effective, reported, invalid_reported
+
+
+def _route_category_candidate_tables(
+    route: dict[str, Any] | None,
+    category: str,
+) -> set[str]:
+    if not route:
+        table = DIAGNOSTIC_CATEGORY_TABLES.get(
+            normalize_diagnostic_category(category)
+        )
+        return {table} if table else set()
+    effective, _, _ = _route_category_table_candidates(route)
+    normalized_category = normalize_diagnostic_category(category)
+    return {
+        str(table).strip().casefold()
+        for candidate, tables in effective.items()
+        if normalize_diagnostic_category(candidate)
+        == normalized_category
+        for table in tables
+        if str(table).strip()
+    }
+
+
+def _route_table_requirements(
+    source_id: str,
+    route: dict[str, Any],
+) -> list[set[str]]:
+    effective_candidates, _, _ = (
+        _route_category_table_candidates(route)
+    )
+    if effective_candidates:
+        return [
+            {
+                str(table).strip().lower()
+                for table in tables or []
+                if str(table).strip()
+            }
+            for tables in effective_candidates.values()
+        ]
+    categories = _route_attribution_categories(route)
     source_subscription_id = _subscription_id(source_id)
     if (
         source_subscription_id
         and source_id.strip().rstrip("/").lower()
         == f"/subscriptions/{source_subscription_id}".lower()
     ):
-        tables.add("azureactivity")
-    elif (
-        _normalized_route_category_groups(route)
-        or any(
-            category not in DIAGNOSTIC_CATEGORY_TABLES
-            for category in categories
+        return [{"azureactivity"}]
+    requirements = [
+        {
+            *(
+                {
+                    _route_source_category_tables(route)[category]
+                }
+                if category
+                in _route_source_category_tables(route)
+                else set()
+            ),
+            "azurediagnostics",
+        }
+        for category in categories
+    ]
+    if _normalized_route_category_groups(route):
+        requirements.append(
+            {
+                "azurediagnostics",
+                *_route_source_category_tables(route).values(),
+            }
         )
-    ):
-        tables.add("azurediagnostics")
-    return tables
+    return requirements
+
+
+def _expected_route_tables(
+    source_id: str,
+    route: dict[str, Any],
+) -> set[str]:
+    return {
+        table
+        for requirement in _route_table_requirements(
+            source_id,
+            route,
+        )
+        for table in requirement
+    }
 
 
 def _valid_positive_workspace_ingestion_rows(
@@ -10478,6 +11361,66 @@ def _sentinel_route_outcome(
         f"{item['category']}: {item['event_count']} event(s)"
         for item in count_rows
     )
+    shared_table_counts: dict[str, int] = {}
+    seen_shared_rows: set[tuple[str, ...]] = set()
+    shared_table_rows = data.get("shared_table_positive_rows")
+    if isinstance(shared_table_rows, list):
+        for row in shared_table_rows:
+            if not isinstance(row, dict):
+                continue
+            event_count = _validated_event_count(
+                row.get("EventCount")
+            )
+            source_table = str(
+                row.get("SourceTable") or ""
+            ).strip()
+            if (
+                event_count is None
+                or event_count <= 0
+                or not source_table
+            ):
+                continue
+            row_key = (
+                source_table.casefold(),
+                str(
+                    row.get("SourceResourceId")
+                    or row.get("SourceSubscriptionId")
+                    or ""
+                ).casefold(),
+                str(event_count),
+                str(row.get("LastEvent") or ""),
+                str(row.get("LastArrival") or ""),
+            )
+            if row_key in seen_shared_rows:
+                continue
+            seen_shared_rows.add(row_key)
+            shared_table_counts[source_table] = (
+                shared_table_counts.get(source_table, 0)
+                + event_count
+            )
+    shared_count_rows = [
+        {
+            "source_table": source_table,
+            "event_count": count,
+        }
+        for source_table, count in sorted(
+            shared_table_counts.items(),
+            key=lambda item: item[0].casefold(),
+        )
+    ]
+    shared_counts_text = "; ".join(
+        f"{item['source_table']}: {item['event_count']} event(s)"
+        for item in shared_count_rows
+    )
+    shared_unverified_categories = [
+        str(value)
+        for value in data.get(
+            "shared_table_unverified_categories",
+            [],
+        )
+        or []
+        if str(value).strip()
+    ]
     destination_status = str(
         data.get("destination_status") or ""
     ).upper()
@@ -10488,6 +11431,10 @@ def _sentinel_route_outcome(
         data.get("query_state") or ""
     ).upper()
     query_attempted = data.get("query_attempted") is True
+    query_not_attempted_due_to_table_plan = (
+        data.get("query_not_attempted_due_to_table_plan")
+        is True
+    )
     query_completed = (
         data.get("query_completed") is True
         and query_state == "COMPLETED"
@@ -10498,14 +11445,30 @@ def _sentinel_route_outcome(
         for value in data.get("route_tables_not_queried", []) or []
         if str(value).strip()
     ]
+    unqueried_category_plans = [
+        value
+        for value in data.get(
+            "unqueried_category_plans",
+            [],
+        )
+        or []
+        if isinstance(value, dict)
+    ]
     malformed_rows = data.get("malformed_count_rows")
+    shared_malformed_rows = data.get(
+        "shared_table_malformed_count_rows"
+    )
     zero_rows = data.get("zero_count_rows")
+    shared_zero_rows = data.get("shared_table_zero_rows")
     invalid_provenance_rows = data.get(
         "invalid_provenance_rows"
     )
     has_malformed_rows = (
         isinstance(malformed_rows, list)
         and bool(malformed_rows)
+    ) or (
+        isinstance(shared_malformed_rows, list)
+        and bool(shared_malformed_rows)
     )
     has_zero_rows = (
         isinstance(zero_rows, list)
@@ -10570,6 +11533,29 @@ def _sentinel_route_outcome(
         if zero_measurements
         else "the exact measured route"
     )
+    shared_zero_tables = sorted(
+        {
+            str(row.get("SourceTable") or "").strip()
+            for row in (
+                shared_zero_rows
+                if isinstance(shared_zero_rows, list)
+                else []
+            )
+            if isinstance(row, dict)
+            and str(row.get("SourceTable") or "").strip()
+            and _validated_event_count(
+                row.get("EventCount")
+            )
+            == 0
+        },
+        key=str.casefold,
+    )
+    has_shared_zero_rows = bool(shared_zero_tables)
+    shared_zero_text = (
+        ", ".join(shared_zero_tables)
+        if shared_zero_tables
+        else "the documented shared table"
+    )
 
     if destination_status and destination_status != "INCLUDED":
         decision = "DESTINATION_UNREADABLE"
@@ -10625,7 +11611,10 @@ def _sentinel_route_outcome(
             "before changing the route."
         )
         display = f"aggregate query {query_state.lower() or 'incomplete'}"
-    elif not query_attempted:
+    elif (
+        not query_attempted
+        and not query_not_attempted_due_to_table_plan
+    ):
         decision = "QUERY_NOT_ATTEMPTED"
         result = (
             f"The route is configured for {configured_text}, but no "
@@ -10675,24 +11664,172 @@ def _sentinel_route_outcome(
             "before changing the route."
         )
         display = "completed query · invalid event count"
-    elif unqueried_tables:
-        decision = "ROUTE_TABLES_NOT_QUERIED"
-        result = (
-            f"The route expects {', '.join(unqueried_tables)}, but the "
-            "recorded aggregate request did not query those table(s)."
-        )
-        limit = (
-            "Rows from other submitted tables cannot establish either "
-            "delivery or zero events for an unqueried route table."
-        )
-        action = (
-            "Run or restore the exact eligible table query, then rerun "
-            "before changing the route."
-        )
-        display = (
-            "route table not queried · "
-            + ", ".join(unqueried_tables)
-        )
+    elif unqueried_tables or unqueried_category_plans:
+        unresolved_states = {
+            str(item.get("state") or "")
+            for item in unqueried_category_plans
+        }
+        unresolved_categories = []
+        for item in unqueried_category_plans:
+            category = str(
+                item.get("category")
+                or "unreported category"
+            )
+            state = str(item.get("state") or "")
+            if state == "SOURCE_ID_NOT_DOCUMENTED":
+                category += " (table has no documented source ID)"
+            elif state == "SOURCE_TYPE_CATEGORY_MISMATCH":
+                category += " (reported table belongs to another source type)"
+            elif state == "REPORTED_TABLE_MODE_MISMATCH":
+                category += " (reported table conflicts with collection mode)"
+            elif state == "UNSUPPORTED_OR_UNDOCUMENTED_CATEGORY":
+                category += " (not in the published category contract)"
+            unresolved_categories.append(category)
+        unresolved_text = ", ".join(
+            unresolved_categories
+        ) or ", ".join(unqueried_tables)
+        if "SOURCE_ID_NOT_DOCUMENTED" in unresolved_states:
+            unresolved_limit = (
+                "Microsoft publishes the resource-specific table but does "
+                "not document _ResourceId or an equivalent reliable source "
+                "key, so AIxSec did not run an unscoped query or guess from "
+                "cluster names."
+            )
+            unresolved_action = (
+                "Keep the category unverified until Microsoft documents a "
+                "reliable source identifier for source-filtered checks."
+            )
+        elif (
+            "SOURCE_TYPE_CATEGORY_MISMATCH"
+            in unresolved_states
+        ):
+            unresolved_limit = (
+                "A table documented for another resource type cannot "
+                "establish delivery for this source, even when older saved "
+                "evidence reported it as a candidate."
+            )
+            unresolved_action = (
+                "Use only the category/table contract for the exact source "
+                "resource type and rerun the scoped check."
+            )
+        elif (
+            "REPORTED_TABLE_MODE_MISMATCH"
+            in unresolved_states
+        ):
+            unresolved_limit = (
+                "The saved table candidate conflicts with the effective "
+                "collection mode for this source and was not credited."
+            )
+            unresolved_action = (
+                "Use the table selected by the source's effective collection "
+                "mode and rerun the source-filtered check."
+            )
+        elif "TABLE_PLAN_UNSUPPORTED" in unresolved_states:
+            unresolved_limit = (
+                "The configured table is Basic, Auxiliary, or has an "
+                "unreported plan, so AIxSec did not issue a billed /search "
+                "query or treat the skipped table as quiet."
+            )
+            unresolved_action = (
+                "Retain the route as unverified in this scan and use an "
+                "approved query path for that table plan if delivery must be "
+                "validated."
+            )
+        elif "TABLE_NOT_FOUND" in unresolved_states:
+            unresolved_limit = (
+                "The candidate table was absent from the complete workspace "
+                "table inventory, so no query was submitted and no quiet or "
+                "missing-delivery conclusion was inferred."
+            )
+            unresolved_action = (
+                "Confirm expected activity and table creation at the exact "
+                "workspace, then rerun the inventory and scoped check."
+            )
+        elif (
+            "UNSUPPORTED_OR_UNDOCUMENTED_CATEGORY"
+            in unresolved_states
+        ):
+            unresolved_limit = (
+                "An unsupported or undocumented category cannot be treated "
+                "as missing configuration, confirmed delivery, or an access "
+                "denial."
+            )
+            unresolved_action = (
+                "Confirm the category name against the resource's advertised "
+                "capabilities and Microsoft documentation before changing "
+                "the setting."
+            )
+        else:
+            unresolved_limit = (
+                "Rows from other submitted tables cannot establish either "
+                "delivery or zero events for an unqueried route table."
+            )
+            unresolved_action = (
+                "Run or restore the exact eligible table query, then rerun "
+                "before changing the route."
+            )
+        if count_rows:
+            decision = (
+                "POSITIVE_WITH_UNQUERIED_CATEGORIES"
+            )
+            result = (
+                f"The completed query observed {counts_text} at "
+                f"{workspace_id}; other configured category candidate(s) "
+                f"were not measured: {unresolved_text}."
+            )
+            if shared_count_rows:
+                result += (
+                    " It also observed table-level evidence in "
+                    f"{shared_counts_text} without a reliable category "
+                    "discriminator."
+                )
+            limit = (
+                "Observed source/category rows remain valid, but they do not "
+                "establish the categories whose candidate tables were not "
+                f"queried. {unresolved_limit}"
+            )
+            action = (
+                "Retain the observed matches. "
+                + unresolved_action
+            )
+            display = (
+                f"partial source match · {counts_text}; unqueried "
+                + unresolved_text
+            )
+        elif shared_count_rows:
+            decision = "SHARED_TABLE_WITH_UNQUERIED_CATEGORIES"
+            result = (
+                f"The completed query observed exact-source table-level "
+                f"evidence in {shared_counts_text} at {workspace_id}, but "
+                "the rows had no reliable category discriminator and other "
+                f"configured category candidate(s) were not measured: "
+                f"{unresolved_text}."
+            )
+            limit = (
+                "Shared-table traffic is not per-category proof, and it "
+                "cannot establish categories whose candidate tables were "
+                f"not queried. {unresolved_limit}"
+            )
+            action = (
+                "Retain the shared-table evidence. "
+                + unresolved_action
+            )
+            display = (
+                "shared-table evidence with unqueried categories · "
+                + shared_counts_text
+            )
+        else:
+            decision = "ROUTE_TABLES_NOT_QUERIED"
+            result = (
+                f"The route has no completed eligible table check for "
+                f"{unresolved_text}."
+            )
+            limit = unresolved_limit
+            action = unresolved_action
+            display = (
+                "route table not queried · "
+                + unresolved_text
+            )
     elif matching_rows is None:
         decision = "ROWS_UNAVAILABLE"
         result = (
@@ -10734,6 +11871,12 @@ def _sentinel_route_outcome(
                 f"{workspace_id}; {', '.join(unverified_categories)} "
                 "remains unverified."
             )
+            if shared_count_rows:
+                result += (
+                    " Exact-source table-level evidence was also retained "
+                    f"for {shared_counts_text}, but it was not promoted to "
+                    "category proof."
+                )
             limit = (
                 "Positive rows for one category do not establish delivery "
                 "for the other configured categories."
@@ -10762,6 +11905,33 @@ def _sentinel_route_outcome(
                 "recheck it after material route changes."
             )
             display = f"exact match · {counts_text}"
+    elif shared_count_rows:
+        decision = "SHARED_TABLE_ONLY"
+        category_text = (
+            ", ".join(shared_unverified_categories)
+            or configured_text
+        )
+        result = (
+            f"The completed query observed exact-source table-level "
+            f"evidence in {shared_counts_text} at {workspace_id}, but the "
+            "shared table exposed no reliable category discriminator; "
+            f"{category_text} remains unverified."
+        )
+        if has_zero_rows:
+            result += (
+                f" The same query also returned an exact zero for "
+                f"{zero_text}."
+            )
+        limit = (
+            "A shared-table aggregate proves recent traffic only at the "
+            "source/table/destination level and is not counted once for "
+            "every category mapped to that table."
+        )
+        action = (
+            "Retain the table-level evidence and verify category-specific "
+            "delivery only when Azure emits a reliable discriminator."
+        )
+        display = f"shared-table evidence · {shared_counts_text}"
     elif has_zero_rows:
         if data.get("route_attribution_ambiguous") is True:
             decision = "ZERO_AMBIGUOUS"
@@ -10816,6 +11986,24 @@ def _sentinel_route_outcome(
                 "deciding whether a delivery problem exists."
             )
             display = f"completed exact zero · {zero_text}"
+    elif has_shared_zero_rows:
+        decision = "SHARED_TABLE_ZERO"
+        result = (
+            f"The completed query returned zero events for exact-source "
+            f"shared table(s) {shared_zero_text} at {workspace_id}, but the "
+            "rows exposed no reliable category discriminator."
+        )
+        limit = (
+            "A shared-table zero is table-level only and does not establish "
+            "a zero result for every mapped category."
+        )
+        action = (
+            "Confirm expected activity and verify category-specific "
+            "delivery only when Azure emits a reliable discriminator."
+        )
+        display = (
+            f"completed shared-table zero · {shared_zero_text}"
+        )
     elif data.get("workspace_has_any_relevant_data") is True:
         decision = "NO_EXACT_ROWS"
         result = (
@@ -10854,6 +12042,7 @@ def _sentinel_route_outcome(
         "first_action": action,
         "display_label": display,
         "category_counts": count_rows,
+        "shared_table_counts": shared_count_rows,
         "status": status.value,
     }
 
@@ -10868,11 +12057,32 @@ def _evaluate_sentinel_routes(
     findings: list[Finding] = []
     for route in routes:
         source_id = str(route.get("source_id"))
-        queried_route_tables = (
+        (
+            effective_category_table_candidates,
+            reported_category_table_candidates,
+            invalid_reported_category_table_candidates,
+        ) = _route_category_table_candidates(route)
+        invalid_reported_candidates_by_category = {
+            normalize_diagnostic_category(category): tables
+            for category, tables in (
+                invalid_reported_category_table_candidates.items()
+            )
+        }
+        workspace_queried_tables = (
             _queried_resource_aggregate_tables(
                 snapshot,
                 workspace_id,
             )
+        )
+        reported_route_tables = route.get("queried_tables")
+        queried_route_tables = (
+            {
+                str(value).strip().casefold()
+                for value in reported_route_tables
+                if isinstance(value, str) and value.strip()
+            }
+            if isinstance(reported_route_tables, list)
+            else workspace_queried_tables
         )
         row_evidence = _route_ingestion_row_evidence(
             source_id,
@@ -10885,12 +12095,24 @@ def _evaluate_sentinel_routes(
         malformed_count_rows = row_evidence[
             "malformed_count_rows"
         ]
+        shared_table_positive_rows = row_evidence[
+            "shared_table_positive_rows"
+        ]
+        shared_table_zero_rows = row_evidence[
+            "shared_table_zero_rows"
+        ]
+        shared_table_malformed_count_rows = row_evidence[
+            "shared_table_malformed_count_rows"
+        ]
         invalid_provenance_rows = row_evidence[
             "invalid_provenance_rows"
         ]
         enabled_category_map = {
             normalize_diagnostic_category(value): str(value).strip()
-            for value in route.get("enabled_categories", []) or []
+            for value in [
+                *(route.get("enabled_categories", []) or []),
+                *(route.get("resolved_group_categories", []) or []),
+            ]
             if normalize_diagnostic_category(value)
         }
         enabled_categories = sorted(
@@ -10906,7 +12128,11 @@ def _evaluate_sentinel_routes(
             category
             for category in enabled_category_map
             if any(
-                _row_matches_category(row, category)
+                _row_matches_category(
+                    row,
+                    category,
+                    route=route,
+                )
                 for row in matched
             )
         }
@@ -10921,7 +12147,11 @@ def _evaluate_sentinel_routes(
             category
             for category in enabled_category_map
             if any(
-                _row_matches_category(row, category)
+                _row_matches_category(
+                    row,
+                    category,
+                    route=route,
+                )
                 for row in zero_count_rows
             )
         }
@@ -10937,6 +12167,31 @@ def _evaluate_sentinel_routes(
                 enabled_category_map[category]
                 for category in enabled_category_map
                 if category not in zero_category_keys
+            ),
+            key=str.casefold,
+        )
+        shared_table_category_keys = {
+            category
+            for category in enabled_category_map
+            if any(
+                category
+                in _route_table_categories(
+                    route,
+                    str(
+                        row.get("SourceTable") or ""
+                    ),
+                )
+                for row in [
+                    *shared_table_positive_rows,
+                    *shared_table_zero_rows,
+                    *shared_table_malformed_count_rows,
+                ]
+            )
+        }
+        shared_table_unverified_categories = sorted(
+            (
+                enabled_category_map[category]
+                for category in shared_table_category_keys
             ),
             key=str.casefold,
         )
@@ -10963,8 +12218,21 @@ def _evaluate_sentinel_routes(
         normalized_groups = _normalized_route_category_groups(
             route
         )
+        resolved_group_categories = {
+            normalize_diagnostic_category(value)
+            for value in route.get(
+                "resolved_group_categories",
+                [],
+            )
+            or []
+            if normalize_diagnostic_category(value)
+        }
         route_attribution_ambiguous = bool(
-            normalized_groups or overlapping_routes
+            (
+                normalized_groups
+                and not resolved_group_categories
+            )
+            or overlapping_routes
         )
         exact_category_evidence = bool(enabled_categories) and not (
             unverified_categories or route_attribution_ambiguous
@@ -10975,37 +12243,202 @@ def _evaluate_sentinel_routes(
         workspace_has_data = bool(workspace_positive_rows)
         lag_seconds = None
         latest_timestamp_difference_seconds = None
-        skipped_table_names = {
-            str(item.get("name") or "").lower()
-            for item in skipped_tables or []
-            if item.get("name")
-        }
-        route_expected_tables = _expected_route_tables(
+        route_table_requirements = _route_table_requirements(
             source_id,
             route,
         )
-        source_subscription_id = _subscription_id(source_id)
-        subscription_route = bool(
-            source_subscription_id
-            and source_id.strip().rstrip("/").lower()
-            == f"/subscriptions/{source_subscription_id}".lower()
-        )
-        unqueried_route_tables = sorted(
+        route_expected_tables = {
             table
-            for table in route_expected_tables
-            if (
-                table not in queried_route_tables
-                and not (
-                    not subscription_route
-                    and "azurediagnostics"
-                    in queried_route_tables
-                )
-            )
+            for requirement in route_table_requirements
+            for table in requirement
+        }
+        source_subscription_id = _subscription_id(source_id)
+        category_query_plans = route.get(
+            "category_query_plans"
         )
+        category_table_candidates = (
+            effective_category_table_candidates
+        )
+        unqueried_category_plans: list[dict[str, Any]] = []
+        if isinstance(category_table_candidates, dict):
+            for category, candidates_value in (
+                category_table_candidates.items()
+            ):
+                candidates = [
+                    str(value)
+                    for value in candidates_value or []
+                    if str(value).strip()
+                ]
+                plan = (
+                    category_query_plans.get(category)
+                    if isinstance(category_query_plans, dict)
+                    and isinstance(
+                        category_query_plans.get(category),
+                        dict,
+                    )
+                    else {}
+                )
+                planned_tables = {
+                    str(value).strip().casefold()
+                    for value in plan.get(
+                        "queried_tables",
+                        [],
+                    )
+                    or []
+                    if str(value).strip()
+                }
+                candidate_table_names = {
+                    str(value).strip().casefold()
+                    for value in candidates
+                    if str(value).strip()
+                }
+                source_unattributable_tables = sorted(
+                    table
+                    for table in candidate_table_names
+                    if table in DIAGNOSTIC_TABLE_SOURCE_ID_STATES
+                )
+                attributable_candidate_table_names = (
+                    candidate_table_names.difference(
+                        source_unattributable_tables
+                    )
+                )
+                planned_tables.intersection_update(
+                    attributable_candidate_table_names
+                )
+                if not planned_tables and not plan:
+                    planned_tables = {
+                        str(value).strip().casefold()
+                        for value in candidates
+                        if str(value).strip().casefold()
+                        in queried_route_tables
+                        and str(value).strip().casefold()
+                        in attributable_candidate_table_names
+                    }
+                if planned_tables:
+                    continue
+                normalized_category = (
+                    normalize_diagnostic_category(category)
+                )
+                invalid_reported_tables = (
+                    invalid_reported_candidates_by_category.get(
+                        normalized_category,
+                        [],
+                    )
+                )
+                plan_state = str(plan.get("state") or "")
+                if invalid_reported_tables and not candidates:
+                    plan_state = (
+                        "SOURCE_TYPE_CATEGORY_MISMATCH"
+                    )
+                elif invalid_reported_tables:
+                    plan_state = (
+                        "REPORTED_TABLE_MODE_MISMATCH"
+                    )
+                elif (
+                    plan_state == "QUERY_PLANNED"
+                    and not candidates
+                ):
+                    plan_state = (
+                        "UNSUPPORTED_OR_UNDOCUMENTED_CATEGORY"
+                    )
+                elif (
+                    source_unattributable_tables
+                    and not attributable_candidate_table_names
+                    and plan_state
+                    in {
+                        "",
+                        "QUERY_PLANNED",
+                        "SOURCE_ID_NOT_DOCUMENTED",
+                    }
+                ):
+                    plan_state = "SOURCE_ID_NOT_DOCUMENTED"
+                elif (
+                    plan_state
+                    == "NO_DOCUMENTED_RESOURCE_SPECIFIC_TABLE"
+                    and candidates
+                ):
+                    plan_state = "NOT_QUERIED"
+                unqueried_category_plans.append(
+                    {
+                        "category": str(category),
+                        "state": str(
+                            plan_state
+                            or (
+                                "UNMAPPED_CATEGORY"
+                                if not candidates
+                                else "NOT_QUERIED"
+                            )
+                        ),
+                        "candidates": candidates,
+                        "missing_tables": list(
+                            plan.get(
+                                "missing_tables",
+                                [],
+                            )
+                            or []
+                        ),
+                        "skipped_tables": list(
+                            plan.get(
+                                "skipped_tables",
+                                [],
+                            )
+                            or []
+                        ),
+                        "unattributable_tables": (
+                            list(
+                                plan.get(
+                                    "unattributable_tables",
+                                    [],
+                                )
+                                or []
+                            )
+                            or [
+                                {
+                                    "name": table,
+                                    "state": (
+                                        DIAGNOSTIC_TABLE_SOURCE_ID_STATES[
+                                            table
+                                        ]
+                                    ),
+                                }
+                                for table in (
+                                    source_unattributable_tables
+                                )
+                            ]
+                        ),
+                        "invalid_reported_tables": list(
+                            invalid_reported_tables
+                        ),
+                    }
+                )
+        unqueried_route_requirements = [
+            sorted(requirement)
+            for requirement in route_table_requirements
+            if not requirement.intersection(
+                queried_route_tables
+            )
+        ]
         unqueried_route_tables = sorted(
-            set(unqueried_route_tables)
-            | route_expected_tables.intersection(
-                skipped_table_names
+            {
+                table
+                for requirement in unqueried_route_requirements
+                for table in requirement
+            }
+            | (
+                route_expected_tables.intersection(
+                    {
+                        str(item.get("name") or "")
+                        .strip()
+                        .casefold()
+                        for item in skipped_tables or []
+                        if str(item.get("name") or "").strip()
+                    }
+                )
+                if not isinstance(
+                    category_query_plans,
+                    dict,
+                )
+                else set()
             )
         )
         latest_event, event_age_seconds = _latest_observed_time(
@@ -11018,10 +12451,44 @@ def _evaluate_sentinel_routes(
             matched,
             "LastArrival",
         )
+        shared_latest_event, shared_event_age_seconds = (
+            _latest_observed_time(
+                snapshot,
+                shared_table_positive_rows,
+                "LastEvent",
+            )
+        )
+        shared_latest_arrival, shared_arrival_age_seconds = (
+            _latest_observed_time(
+                snapshot,
+                shared_table_positive_rows,
+                "LastArrival",
+            )
+        )
         query_execution = _query_execution_evidence(
             snapshot,
             "Log Analytics Aggregate Ingestion",
             workspace_id,
+        )
+        no_eligible_table_gap = any(
+            gap.get("component")
+            == "Log Analytics Aggregate Ingestion"
+            and _normalized_resource_id(gap.get("scope"))
+            == _normalized_resource_id(workspace_id)
+            and str(gap.get("error_code") or "").upper()
+            == "NO_ELIGIBLE_ANALYTICS_TABLES"
+            for gap in snapshot.get("coverage_gaps", []) or []
+        )
+        query_not_attempted_due_to_table_plan = bool(
+            query_execution["state"] == "NOT_ATTEMPTED"
+            and unqueried_category_plans
+            and (
+                str(
+                    route.get("table_query_state") or ""
+                ).upper()
+                == "NO_SUPPORTED_TABLE"
+                or no_eligible_table_gap
+            )
         )
         query_partial = query_execution["state"] == "PARTIAL"
         diagnostic_component = (
@@ -11050,7 +12517,10 @@ def _evaluate_sentinel_routes(
                 "The source-restricted workspace query was attempted but did not complete; "
                 "retained aggregate rows are disclosed without establishing delivery."
             )
-        elif query_execution["state"] == "NOT_ATTEMPTED":
+        elif (
+            query_execution["state"] == "NOT_ATTEMPTED"
+            and not query_not_attempted_due_to_table_plan
+        ):
             status = ControlStatus.UNKNOWN
             severity = Severity.MEDIUM
             interpretation = (
@@ -11065,21 +12535,69 @@ def _evaluate_sentinel_routes(
                 "incompatible, or unsubmitted SourceTable provenance and "
                 "was not credited."
             )
-        elif malformed_count_rows:
+        elif (
+            malformed_count_rows
+            or shared_table_malformed_count_rows
+        ):
             status = ControlStatus.UNKNOWN
             severity = Severity.HIGH
             interpretation = (
-                "The completed aggregate query returned an exact source/category row with "
-                "a missing, non-finite, negative, or otherwise invalid EventCount."
+                "The completed aggregate query returned an exact source/category "
+                "or shared-table row with a missing, non-finite, negative, or "
+                "otherwise invalid EventCount."
             )
-        elif unqueried_route_tables:
+        elif (
+            unqueried_route_tables
+            or unqueried_category_plans
+        ):
             status = ControlStatus.UNKNOWN
             severity = Severity.MEDIUM
-            interpretation = (
-                "The route includes a Basic, Auxiliary, or unreported-plan table that "
-                "AIxSec did not query through the billed /search endpoint. Other Analytics "
-                "table evidence is retained without claiming complete route verification."
-            )
+            unqueried_states = {
+                str(plan.get("state") or "")
+                for plan in unqueried_category_plans
+            }
+            if "SOURCE_ID_NOT_DOCUMENTED" in unqueried_states:
+                interpretation = (
+                    "Microsoft publishes the configured resource-specific "
+                    "table but not a reliable source identifier. AIxSec did "
+                    "not issue an unscoped query or infer source identity "
+                    "from cluster names."
+                )
+            elif (
+                "SOURCE_TYPE_CATEGORY_MISMATCH"
+                in unqueried_states
+            ):
+                interpretation = (
+                    "Saved route evidence reported a category table that "
+                    "belongs to another resource type. The incompatible "
+                    "candidate was excluded and cannot establish delivery."
+                )
+            elif (
+                "REPORTED_TABLE_MODE_MISMATCH"
+                in unqueried_states
+            ):
+                interpretation = (
+                    "Saved route evidence reported a table that conflicts "
+                    "with the effective collection mode for this source. "
+                    "The incompatible candidate was excluded."
+                )
+            elif (
+                "UNSUPPORTED_OR_UNDOCUMENTED_CATEGORY"
+                in unqueried_states
+            ):
+                interpretation = (
+                    "One or more configured category names is not in the "
+                    "published resource contract. It remains unresolved "
+                    "rather than being treated as missing configuration, "
+                    "confirmed delivery, or access denial."
+                )
+            else:
+                interpretation = (
+                    "The route includes a Basic, Auxiliary, or unreported-plan "
+                    "table that AIxSec did not query through the billed /search "
+                    "endpoint. Other Analytics table evidence is retained "
+                    "without claiming complete route verification."
+                )
         elif ingestion is None:
             status = ControlStatus.UNKNOWN
             severity = Severity.HIGH
@@ -11115,10 +12633,19 @@ def _evaluate_sentinel_routes(
             elif unverified_categories:
                 status = ControlStatus.REVIEW
                 severity = Severity.MEDIUM
-                interpretation = (
-                    "Positive aggregate telemetry matched the exact source, but one or more "
-                    "explicitly enabled categories had no positive category-specific count."
-                )
+                if shared_table_positive_rows:
+                    interpretation = (
+                        "Positive aggregate telemetry matched the exact source and "
+                        "documented shared table, but that table exposed no reliable "
+                        "category discriminator. The shared-table rows are retained "
+                        "without crediting every mapped category."
+                    )
+                else:
+                    interpretation = (
+                        "Positive aggregate telemetry matched the exact source, but "
+                        "one or more explicitly enabled categories had no positive "
+                        "category-specific count."
+                    )
             else:
                 status = ControlStatus.PASS
                 severity = Severity.INFO
@@ -11127,6 +12654,15 @@ def _evaluate_sentinel_routes(
                     "enabled category within the requested lookback. Event freshness and "
                     "ingestion delay are reported separately without an invented threshold."
                 )
+        elif shared_table_positive_rows:
+            status = ControlStatus.REVIEW
+            severity = Severity.MEDIUM
+            interpretation = (
+                "Positive aggregate telemetry matched the exact source and a "
+                "documented shared resource-specific table, but the retained row "
+                "had no reliable category discriminator. Table-level delivery is "
+                "reported separately and is not promoted to per-category proof."
+            )
         elif zero_count_rows:
             status = ControlStatus.REVIEW
             severity = Severity.MEDIUM
@@ -11147,6 +12683,14 @@ def _evaluate_sentinel_routes(
                     "The completed aggregate query returned an exact source/category row with "
                     "a valid zero EventCount; no recent delivery is claimed."
                 )
+        elif shared_table_zero_rows:
+            status = ControlStatus.REVIEW
+            severity = Severity.MEDIUM
+            interpretation = (
+                "The completed aggregate query returned a valid zero count for "
+                "the exact source and a documented shared table, but the row had "
+                "no reliable category discriminator. The zero is table-level only."
+            )
         elif workspace_has_data:
             status = ControlStatus.REVIEW
             severity = Severity.HIGH
@@ -11164,13 +12708,100 @@ def _evaluate_sentinel_routes(
             )
         matching_rows_evidence = (
             None
-            if ingestion is None or unqueried_route_tables
+            if ingestion is None
             else matched
         )
+        query_gap_details = [
+            {
+                "error_code": gap.get("error_code"),
+                "http_status": gap.get("http_status"),
+                "reason": gap.get("reason"),
+                "least_privilege_read": gap.get(
+                    "least_privilege_read"
+                ),
+            }
+            for gap in snapshot.get("coverage_gaps", []) or []
+            if gap.get("component")
+            == "Log Analytics Aggregate Ingestion"
+            and _normalized_resource_id(gap.get("scope"))
+            == _normalized_resource_id(workspace_id)
+        ]
         route_data = {
+            "source_type": route.get("source_type"),
             "workspace_id": workspace_id,
             "diagnostic_setting_id": route.get("setting_id"),
+            "diagnostic_setting_name": route.get(
+                "setting_name"
+            ),
+            "log_analytics_destination_type": route.get(
+                "log_analytics_destination_type"
+            ),
+            "log_analytics_destination_mode": route.get(
+                "log_analytics_destination_mode"
+            ),
+            "effective_log_analytics_destination_mode": (
+                _route_destination_mode(route)
+            ),
+            "category_table_candidates": (
+                effective_category_table_candidates
+            ),
+            "reported_category_table_candidates": (
+                reported_category_table_candidates
+            ),
+            "invalid_reported_category_table_candidates": (
+                invalid_reported_category_table_candidates
+            ),
+            "category_table_unavailable_reasons": route.get(
+                "category_table_unavailable_reasons",
+            ),
+            "category_query_plans": route.get(
+                "category_query_plans",
+            ),
+            "group_category_resolution": route.get(
+                "group_category_resolution"
+            ),
+            "resolved_group_categories": sorted(
+                {
+                    str(value).strip()
+                    for value in (
+                        route.get(
+                            "resolved_group_categories",
+                            [],
+                        )
+                        or []
+                    )
+                    if str(value).strip()
+                },
+                key=str.casefold,
+            ),
+            "effective_attribution_categories": (
+                enabled_categories
+            ),
+            "table_query_state": route.get(
+                "table_query_state"
+            ),
+            "lookback_days": route.get(
+                "lookback_days",
+                snapshot.get("metadata", {}).get(
+                    "lookback_days"
+                ),
+            ),
             "matching_rows": matching_rows_evidence,
+            "shared_table_positive_rows": (
+                None
+                if ingestion is None
+                else shared_table_positive_rows
+            ),
+            "shared_table_zero_rows": (
+                None
+                if ingestion is None
+                else shared_table_zero_rows
+            ),
+            "shared_table_malformed_count_rows": (
+                None
+                if ingestion is None
+                else shared_table_malformed_count_rows
+            ),
             "workspace_has_any_relevant_data": workspace_has_data,
             "workspace_valid_positive_row_count": len(
                 workspace_positive_rows
@@ -11184,6 +12815,9 @@ def _evaluate_sentinel_routes(
             "route_attribution_ambiguous": route_attribution_ambiguous,
             "matched_enabled_categories": matched_categories,
             "unverified_enabled_categories": unverified_categories,
+            "shared_table_unverified_categories": (
+                shared_table_unverified_categories
+            ),
             "unverified_category_groups": enabled_category_groups,
             "zero_enabled_categories": zero_categories,
             "zero_unverified_enabled_categories": (
@@ -11202,10 +12836,25 @@ def _evaluate_sentinel_routes(
             "latest_event_age_seconds": event_age_seconds,
             "latest_arrival_timestamp": latest_arrival,
             "latest_arrival_age_seconds": arrival_age_seconds,
+            "shared_table_latest_event_timestamp": (
+                shared_latest_event
+            ),
+            "shared_table_latest_event_age_seconds": (
+                shared_event_age_seconds
+            ),
+            "shared_table_latest_arrival_timestamp": (
+                shared_latest_arrival
+            ),
+            "shared_table_latest_arrival_age_seconds": (
+                shared_arrival_age_seconds
+            ),
             "query_partial": query_partial,
             "query_state": query_execution["state"],
             "query_attempted": query_execution["attempted"],
             "query_completed": query_execution["completed"],
+            "query_not_attempted_due_to_table_plan": (
+                query_not_attempted_due_to_table_plan
+            ),
             "query_request_record_count": query_execution[
                 "request_record_count"
             ],
@@ -11215,7 +12864,17 @@ def _evaluate_sentinel_routes(
             "diagnostic_settings_partial": diagnostic_partial,
             "workspace_tables_not_queried": skipped_tables or [],
             "queried_route_tables": sorted(queried_route_tables),
+            "workspace_queried_tables": sorted(
+                workspace_queried_tables
+            ),
             "route_tables_not_queried": unqueried_route_tables,
+            "route_table_requirements_not_queried": (
+                unqueried_route_requirements
+            ),
+            "unqueried_category_plans": (
+                unqueried_category_plans
+            ),
+            "query_gap_details": query_gap_details,
             "billed_search_query_executed": False,
             "destination_status": route.get("destination_status"),
             "destination_reason": route.get("destination_reason"),
@@ -13217,8 +14876,29 @@ def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
         network = resource_network_posture(resource)
         signals: list[str] = []
         unscored_logging_context: list[str] = []
+        network_signal = None
         if network["posture"] == "unrestricted-public":
-            signals.append("public network access is enabled without a deny default")
+            if (
+                resource_type
+                == "microsoft.search/searchservices"
+                and network.get("search_ip_rule_count") == 0
+            ):
+                network_signal = (
+                    "public Search access is enabled with zero IP firewall rules"
+                )
+            elif str(
+                network.get("network_acl_default_action")
+                or ""
+            ).lower() == "allow":
+                network_signal = (
+                    "public network access is enabled with firewall default Allow"
+                )
+            else:
+                network_signal = (
+                    "public network access is unrestricted by the observed "
+                    "service firewall configuration"
+                )
+            signals.append(network_signal)
         elif network["posture"] == "public-enabled-firewall-unresolved":
             unscored_logging_context.append(
                 "public network access is enabled but firewall breadth is unresolved"
@@ -13392,13 +15072,11 @@ def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
             continue
         severity = Severity.CRITICAL if len(signals) >= 4 else Severity.HIGH
         signal_actions: list[str] = []
-        if (
-            "public network access is enabled without a deny default"
-            in signals
-        ):
+        if network_signal and network_signal in signals:
             signal_actions.append(
                 "confirm the approved client path and restrict the observed "
-                "public/default-allow network posture"
+                "public network posture using the service-specific firewall "
+                "contract"
             )
         if "local/key authentication is allowed" in signals:
             signal_actions.append(
@@ -14011,16 +15689,30 @@ def _scheduled_action_scope(action: dict[str, Any]) -> str:
 
 def _cost_alert_summary(alert: dict[str, Any]) -> dict[str, Any]:
     properties = alert.get("properties", {}) or {}
+    definition = properties.get("definition", {}) or {}
+    details = properties.get("details", {}) or {}
+    threshold_fraction = _number(
+        details.get("threshold")
+    )
+    threshold_percent = (
+        threshold_fraction * 100
+        if threshold_fraction is not None
+        and math.isfinite(threshold_fraction)
+        and threshold_fraction >= 0
+        else None
+    )
     return {
         "id": alert.get("id"),
         "name": alert.get("name"),
         "alert_type": properties.get("alertType"),
+        "definition_type": definition.get("type"),
         "status": properties.get("status"),
         "scope": properties.get("scope"),
         "cost_entity_id": properties.get("costEntityId"),
         "creation_time": properties.get("creationTime"),
         "close_time": properties.get("closeTime"),
-        "definition": properties.get("definition"),
+        "threshold_fraction": threshold_fraction,
+        "threshold_percent": threshold_percent,
     }
 
 
@@ -14677,11 +16369,10 @@ def _route_ingestion_row_evidence(
         and _ingestion_row_identity_matches(source_id, row)
         and _row_mentions_route_category(row, route)
     ]
-    candidates = [
+    provenance_candidates = [
         row
         for row in possible_rows
         if _ingestion_row_matches_source(source_id, row)
-        and _row_matches_route_category(row, route)
         and (
             normalized_queried_tables is None
             or str(
@@ -14690,8 +16381,22 @@ def _route_ingestion_row_evidence(
             in normalized_queried_tables
         )
     ]
+    candidates = [
+        row
+        for row in provenance_candidates
+        if _row_matches_route_category(row, route)
+    ]
+    shared_table_candidates = [
+        row
+        for row in provenance_candidates
+        if row not in candidates
+        and _row_has_shared_table_route_evidence(row, route)
+    ]
     invalid_provenance_rows = [
-        row for row in possible_rows if row not in candidates
+        row
+        for row in possible_rows
+        if row not in candidates
+        and row not in shared_table_candidates
     ]
     positive_rows = [
         row for row in candidates if _positive_event_count(row)
@@ -14706,10 +16411,31 @@ def _route_ingestion_row_evidence(
         for row in candidates
         if row not in positive_rows and row not in zero_rows
     ]
+    shared_table_positive_rows = [
+        row
+        for row in shared_table_candidates
+        if _positive_event_count(row)
+    ]
+    shared_table_zero_rows = [
+        row
+        for row in shared_table_candidates
+        if _validated_event_count(row.get("EventCount")) == 0
+    ]
+    shared_table_malformed_count_rows = [
+        row
+        for row in shared_table_candidates
+        if row not in shared_table_positive_rows
+        and row not in shared_table_zero_rows
+    ]
     return {
         "positive_rows": positive_rows,
         "zero_rows": zero_rows,
         "malformed_count_rows": malformed_count_rows,
+        "shared_table_positive_rows": shared_table_positive_rows,
+        "shared_table_zero_rows": shared_table_zero_rows,
+        "shared_table_malformed_count_rows": (
+            shared_table_malformed_count_rows
+        ),
         "invalid_provenance_rows": invalid_provenance_rows,
     }
 
@@ -14785,15 +16511,7 @@ def _row_matches_route_category(
 ) -> bool:
     if not route:
         return True
-    categories = {
-        normalize_diagnostic_category(value)
-        for value in (
-            route.get("normalized_enabled_categories")
-            or route.get("enabled_categories", [])
-            or []
-        )
-        if normalize_diagnostic_category(value)
-    }
+    categories = _route_attribution_categories(route)
     category_groups = {
         normalize_diagnostic_category(value)
         for value in (
@@ -14803,21 +16521,31 @@ def _row_matches_route_category(
         )
         if normalize_diagnostic_category(value)
     }
-    if category_groups:
+    if any(
+        _row_matches_category(row, category, route=route)
+        for category in categories
+    ):
+        return True
+    if category_groups and not (
+        route.get("resolved_group_categories") or []
+    ):
         source_table = str(
             row.get("SourceTable") or ""
         ).strip().casefold()
         return source_table in {
             "azureactivity",
             "azurediagnostics",
-            *DIAGNOSTIC_CATEGORY_TABLES.values(),
+            *_route_source_category_tables(route).values(),
         }
-    if not categories:
-        return False
-    return any(_row_matches_category(row, category) for category in categories)
+    return False
 
 
-def _row_matches_category(row: dict[str, Any], category: str) -> bool:
+def _row_matches_category(
+    row: dict[str, Any],
+    category: str,
+    *,
+    route: dict[str, Any] | None = None,
+) -> bool:
     normalized_category = normalize_diagnostic_category(category)
     event_category = normalize_diagnostic_category(
         row.get("EventCategory")
@@ -14825,7 +16553,17 @@ def _row_matches_category(row: dict[str, Any], category: str) -> bool:
     source_table = str(row.get("SourceTable") or "").strip().casefold()
     if not source_table:
         return False
-    dedicated_table = DIAGNOSTIC_CATEGORY_TABLES.get(
+    if (
+        source_table
+        not in {"azureactivity", "azurediagnostics"}
+        and source_table in DIAGNOSTIC_TABLE_SOURCE_ID_STATES
+    ):
+        return False
+    if route and source_table not in (
+        _route_category_candidate_tables(route, category)
+    ):
+        return False
+    dedicated_table = _route_source_category_tables(route).get(
         normalized_category
     )
     if event_category:
@@ -14840,7 +16578,42 @@ def _row_matches_category(row: dict[str, Any], category: str) -> bool:
                 )
             )
         )
-    return dedicated_table == source_table
+    table_categories = _route_table_categories(
+        route,
+        source_table,
+    )
+    return bool(
+        dedicated_table == source_table
+        and table_categories == {normalized_category}
+    )
+
+
+def _row_has_shared_table_route_evidence(
+    row: dict[str, Any],
+    route: dict[str, Any] | None,
+) -> bool:
+    if not route or normalize_diagnostic_category(
+        row.get("EventCategory")
+    ):
+        return False
+    source_table = str(
+        row.get("SourceTable") or ""
+    ).strip().casefold()
+    table_categories = _route_table_categories(
+        route,
+        source_table,
+    )
+    if len(table_categories) < 2:
+        return False
+    categories = _route_attribution_categories(route)
+    matching_categories = categories.intersection(
+        table_categories
+    )
+    return any(
+        source_table
+        in _route_category_candidate_tables(route, category)
+        for category in matching_categories
+    )
 
 
 def _row_mentions_route_category(
@@ -14849,15 +16622,7 @@ def _row_mentions_route_category(
 ) -> bool:
     if not route:
         return True
-    categories = {
-        normalize_diagnostic_category(value)
-        for value in (
-            route.get("normalized_enabled_categories")
-            or route.get("enabled_categories", [])
-            or []
-        )
-        if normalize_diagnostic_category(value)
-    }
+    categories = _route_attribution_categories(route)
     category_groups = {
         normalize_diagnostic_category(value)
         for value in (
@@ -14873,15 +16638,29 @@ def _row_mentions_route_category(
     source_table = str(
         row.get("SourceTable") or ""
     ).strip().casefold()
-    if category_groups:
-        return bool(event_category or source_table)
+    resolved_categories = {
+        normalize_diagnostic_category(value)
+        for value in (
+            route.get("resolved_group_categories", [])
+            or []
+        )
+        if normalize_diagnostic_category(value)
+    }
     if event_category:
-        return event_category in categories
-    return any(
-        DIAGNOSTIC_CATEGORY_TABLES.get(category)
+        if event_category in categories:
+            return True
+        if category_groups and not resolved_categories:
+            return True
+        return False
+    if any(
+        _route_source_category_tables(route).get(category)
         == source_table
         for category in categories
-    )
+    ):
+        return True
+    if category_groups and not resolved_categories:
+        return bool(event_category or source_table)
+    return False
 
 
 def _positive_event_count(row: dict[str, Any]) -> bool:

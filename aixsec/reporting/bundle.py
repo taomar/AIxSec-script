@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import copy
 import csv
 import json
 import zipfile
 from pathlib import Path
 from typing import Any, Iterable
 
+from ..assessment.guidance import (
+    enrich_customer_action_payload,
+)
 from ..assessment.models import ScanReport
 from .html import render_html
 
@@ -110,8 +114,22 @@ def write_bundle(
     *,
     create_zip: bool = True,
 ) -> dict[str, Path]:
+    return write_payload_bundle(
+        report.to_dict(),
+        output_directory,
+        create_zip=create_zip,
+    )
+
+
+def write_payload_bundle(
+    payload: dict[str, Any],
+    output_directory: Path,
+    *,
+    create_zip: bool = True,
+) -> dict[str, Path]:
     output_directory.mkdir(parents=True, exist_ok=True)
-    payload = report.to_dict()
+    payload = copy.deepcopy(payload)
+    enrich_customer_action_payload(payload)
     payload["budget_assessments"] = _with_budget_assessment_ids(
         payload.get("budget_assessments", [])
     )
@@ -192,6 +210,12 @@ def write_bundle(
             "action_id",
             "status",
             "severity",
+            "presentation_status",
+            "presentation_severity",
+            "legacy_interpretation",
+            "legacy_interpretation_note",
+            "presentation_summary",
+            "presentation_destination",
             "subscription_name",
             "subscription_id",
             "scope",
@@ -204,11 +228,25 @@ def write_bundle(
             "end_date",
             "schedule_state",
             "time_state",
+            "enabled",
+            "frequency",
+            "recipients",
+            "usable_daily_notification",
+            "other_usable_daily_notification",
+            "scheduled_action_inventory_complete",
+            "anomaly_event_state",
+            "anomaly_event_count",
             "actual_threshold_present",
             "forecast_threshold_present",
+            "actual_notification_state",
+            "forecast_notification_state",
+            "actual_notification_names",
+            "forecast_notification_names",
             "configured",
             "threshold_crossed_or_fired",
             "fired_evidence_state",
+            "matching_alerts",
+            "ambiguous_alerts",
             "delivery_verified",
             "filters",
             "notifications",
@@ -332,7 +370,22 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
         "scope",
         "resource_id",
         "recommendation",
+        "related_finding_ids",
         "guidance_disposition",
+        "guidance_customer_action_band",
+        "guidance_customer_action_family",
+        "guidance_customer_status_label",
+        "guidance_customer_status_reason",
+        "guidance_customer_derived_status",
+        "guidance_customer_derived_severity",
+        "guidance_customer_legacy_interpretation_note",
+        "guidance_customer_missing_label",
+        "guidance_customer_missing_summary",
+        "guidance_customer_short_action",
+        "guidance_customer_subject_label",
+        "guidance_customer_subject_type",
+        "guidance_customer_subject_scope",
+        "guidance_customer_subject_role",
         "guidance_what_was_checked",
         "guidance_concrete_result",
         "guidance_what_was_not_checked",
@@ -356,8 +409,81 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
         rows.append(
             {
                 **{column: finding.get(column) for column in columns[:10]},
+                "related_finding_ids": finding.get(
+                    "related_finding_ids"
+                ),
                 "guidance_disposition": (
                     finding.get("guidance", {}).get("disposition")
+                ),
+                "guidance_customer_action_band": (
+                    finding.get("guidance", {}).get(
+                        "customer_action_band"
+                    )
+                ),
+                "guidance_customer_action_family": (
+                    finding.get("guidance", {}).get(
+                        "customer_action_family"
+                    )
+                ),
+                "guidance_customer_status_label": (
+                    finding.get("guidance", {}).get(
+                        "customer_status_label"
+                    )
+                ),
+                "guidance_customer_status_reason": (
+                    finding.get("guidance", {}).get(
+                        "customer_status_reason"
+                    )
+                ),
+                "guidance_customer_derived_status": (
+                    finding.get("guidance", {}).get(
+                        "customer_derived_status"
+                    )
+                ),
+                "guidance_customer_derived_severity": (
+                    finding.get("guidance", {}).get(
+                        "customer_derived_severity"
+                    )
+                ),
+                "guidance_customer_legacy_interpretation_note": (
+                    finding.get("guidance", {}).get(
+                        "customer_legacy_interpretation_note"
+                    )
+                ),
+                "guidance_customer_missing_label": (
+                    finding.get("guidance", {}).get(
+                        "customer_missing_label"
+                    )
+                ),
+                "guidance_customer_missing_summary": (
+                    finding.get("guidance", {}).get(
+                        "customer_missing_summary"
+                    )
+                ),
+                "guidance_customer_short_action": (
+                    finding.get("guidance", {}).get(
+                        "customer_short_action"
+                    )
+                ),
+                "guidance_customer_subject_label": (
+                    finding.get("guidance", {}).get(
+                        "customer_subject_label"
+                    )
+                ),
+                "guidance_customer_subject_type": (
+                    finding.get("guidance", {}).get(
+                        "customer_subject_type"
+                    )
+                ),
+                "guidance_customer_subject_scope": (
+                    finding.get("guidance", {}).get(
+                        "customer_subject_scope"
+                    )
+                ),
+                "guidance_customer_subject_role": (
+                    finding.get("guidance", {}).get(
+                        "customer_subject_role"
+                    )
                 ),
                 "guidance_what_was_checked": (
                     finding.get("guidance", {}).get(

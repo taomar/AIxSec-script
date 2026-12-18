@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from importlib.resources import files
 from typing import Any
 
+from ..assessment.guidance import (
+    enrich_customer_action_payload,
+)
+
 
 def render_html(payload: dict[str, Any]) -> str:
+    prepared = copy.deepcopy(payload)
+    enrich_customer_action_payload(prepared)
     raw_json = json.dumps(
-        payload,
+        prepared,
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode("utf-8")

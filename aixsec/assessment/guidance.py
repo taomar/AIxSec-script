@@ -1,5 +1,8586 @@
 from __future__ import annotations
 
+import re
+from urllib.parse import parse_qs, urlparse
+
+
+CUSTOMER_ACTION_FAMILY_BY_CONTROL = {
+    "Coverage": "Coverage and inventory",
+    "RBAC and PIM": "Identity and access",
+    "AI data-plane access": "Identity and access",
+    "Compromised identities": "Identity and access",
+    "MFA and Conditional Access": "Identity and access",
+    "Keyless authentication": "Identity and access",
+    "AI key access": "Identity and access",
+    "AI network exposure": "Network and gateways",
+    "AI gateway ingress": "Network and gateways",
+    "AI gateway relationship": "Network and gateways",
+    "Linked Key Vault": "Data protection and models",
+    "Encryption": "Data protection and models",
+    "AI model lifecycle": "Data protection and models",
+    "Responsible AI configuration": "Data protection and models",
+    "Azure Activity Log": "Logging and telemetry",
+    "Security logging": "Logging and telemetry",
+    "Identity logging": "Logging and telemetry",
+    "Foundry application observability": "Logging and telemetry",
+    "Sentinel ingestion": "Logging and telemetry",
+    "Sentinel retention": "Logging and telemetry",
+    "Log Analytics data export": "Logging and telemetry",
+    "Security monitoring": "Detection and response",
+    "Microsoft Sentinel": "Detection and response",
+    "Sentinel analytics": "Detection and response",
+    "Defender for Cloud": "Detection and response",
+    "AI policy guardrails": "Governance and cost",
+    "Cost Management": "Governance and cost",
+    "Manual AI security assessment": "Manual application review",
+}
+
+
+def customer_action_band(status: object) -> str:
+    value = getattr(status, "value", status)
+    return {
+        "FAIL": "FIX_NOW",
+        "UNKNOWN": "GET_EVIDENCE",
+        "REVIEW": "VERIFY_DECIDE",
+        "PASS": "CONFIGURED",
+        "NOT_APPLICABLE": "NOT_APPLICABLE",
+    }.get(str(value), "VERIFY_DECIDE")
+
+
+def customer_action_family(control: object) -> str:
+    return CUSTOMER_ACTION_FAMILY_BY_CONTROL.get(
+        str(control or ""),
+        "Other security decisions",
+    )
+
+
+def _customer_status(finding: dict) -> tuple[str, str]:
+    status = str(finding.get("status") or "REVIEW")
+    control = str(finding.get("control") or "")
+    data = _first_observed_data(finding)
+    guidance = finding.get("guidance", {}) or {}
+    if status == "FAIL":
+        return (
+            "Confirmed gap",
+            str(
+                guidance.get("concrete_result")
+                or "Readable evidence confirms a required correction."
+            ),
+        )
+    if status == "REVIEW":
+        return (
+            "Verify or decide",
+            str(
+                guidance.get("concrete_result")
+                or "An owner must verify effectiveness or applicability."
+            ),
+        )
+    if status == "PASS":
+        return (
+            "Configured",
+            str(
+                guidance.get("concrete_result")
+                or "The narrow configured condition was observed."
+            ),
+        )
+    if status == "NOT_APPLICABLE":
+        return (
+            "Not applicable",
+            str(
+                guidance.get("concrete_result")
+                or "Readable evidence explains why this check does not apply."
+            ),
+        )
+    if control == "Coverage":
+        gap_count = data.get("gap_count")
+        if gap_count == 0:
+            return (
+                "Scan coverage complete",
+                "The scan recorded no incomplete evidence/access records.",
+            )
+        return (
+            "Scan coverage summary",
+            (
+                f"{data.get('gap_count') or 0} underlying read/access "
+                "record(s) are summarized here; use the linked evidence items "
+                "rather than treating this roll-up as another missing control."
+            ),
+        )
+    if control == "Compromised identities":
+        codes = {
+            str(value).upper()
+            for value in data.get("error_codes", []) or []
+        }
+        if any("403" in code or "FORBIDDEN" in code for code in codes):
+            return (
+                "Risky users: access denied",
+                "The risky-user API could not be read with the current token/"
+                "role/license, so current risky identities were not assessed.",
+            )
+        return (
+            "Risky users: evidence unavailable",
+            "The risky-user source did not return a complete readable result.",
+        )
+    if control == "Sentinel ingestion":
+        route_label = str(
+            guidance.get(
+                "customer_route_missing_label"
+            )
+            or ""
+        )
+        if route_label:
+            return (
+                route_label,
+                str(
+                    guidance.get(
+                        "customer_route_compact_result"
+                    )
+                    or guidance.get(
+                        "concrete_result"
+                    )
+                    or "Open Details for the retained route result."
+                ),
+            )
+        outcome = data.get("route_outcome") or {}
+        decision = str(outcome.get("decision") or "")
+        if decision == "DESTINATION_UNREADABLE":
+            concrete_result = str(
+                guidance.get("concrete_result") or ""
+            )
+            if (
+                "Activity Log export is enabled"
+                in concrete_result
+                and "different Azure tenant"
+                in concrete_result
+            ):
+                return (
+                    "Activity Log export enabled · tenant check blocked",
+                    concrete_result,
+                )
+            return (
+                "Destination not checked",
+                str(
+                    data.get("destination_reason")
+                    or "The configured destination could not be read."
+                ),
+            )
+        if decision in {
+            "ROUTE_TABLES_NOT_QUERIED",
+            "INVALID_TABLE_PROVENANCE",
+        }:
+            if guidance.get(
+                "customer_route_legacy_apim_match"
+            ) is True:
+                return (
+                    "APIM category attribution not retained",
+                    "The saved scan queried APIM-specific tables and observed "
+                    "source activity, but it did not retain the destination "
+                    "mode/per-category result needed to map that activity to "
+                    "each configured category.",
+                )
+            return (
+                "Log table not queried",
+                "The route exists, but its configured/possible table mode was "
+                "not queried with valid provenance.",
+            )
+    return (
+        "Evidence incomplete",
+        str(
+            guidance.get("what_was_not_checked")
+            or guidance.get("concrete_result")
+            or "A required value or read was unavailable."
+        ),
+    )
+
+
+def _first_observed_data(
+    finding: dict,
+) -> dict:
+    for evidence in finding.get("evidence", []) or []:
+        if (
+            evidence.get("kind") == "OBSERVED"
+            and isinstance(evidence.get("data"), dict)
+        ):
+            return evidence["data"]
+    return {}
+
+
+def _merged_evidence_data(finding: dict) -> dict:
+    merged: dict = {}
+    for evidence in finding.get("evidence", []) or []:
+        data = evidence.get("data")
+        if not isinstance(data, dict):
+            continue
+        for key, value in data.items():
+            if key not in merged or merged[key] in (
+                None,
+                "",
+                [],
+                {},
+            ):
+                merged[key] = value
+    return merged
+
+
+def _resource_tail(value: object) -> str:
+    parts = [
+        part
+        for part in str(value or "").strip("/").split("/")
+        if part
+    ]
+    return parts[-1] if parts else "not reported"
+
+
+def _subscription_scope(value: object) -> str:
+    parts = [
+        part
+        for part in str(value or "").strip("/").split("/")
+        if part
+    ]
+    if (
+        len(parts) >= 2
+        and parts[0].lower() == "subscriptions"
+    ):
+        return f"/subscriptions/{parts[1]}".lower()
+    return ""
+
+
+def _friendly_scope(value: object) -> str:
+    text = str(value or "")
+    lower = text.lower().rstrip("/")
+    if lower.startswith("/subscriptions/"):
+        parts = [part for part in text.split("/") if part]
+        if len(parts) == 2:
+            return "the subscription"
+        if "resourcegroups" in [
+            part.lower() for part in parts
+        ]:
+            return _resource_tail(text)
+    if lower.startswith("/providers/microsoft.management/managementgroups/"):
+        return f"management group {_resource_tail(text)}"
+    if lower.startswith("/tenants/"):
+        return "the tenant"
+    return _resource_tail(text)
+
+
+def _scope_key(value: object) -> str:
+    return str(value or "").strip().rstrip("/").lower()
+
+
+def _is_nonnegative_int(value: object) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _concrete_arm_resource_id(
+    value: object,
+) -> str:
+    normalized = _scope_key(value)
+    if (
+        not normalized.startswith("/")
+        or any(
+            character in normalized
+            for character in (
+                " ",
+                "\t",
+                "\r",
+                "\n",
+                ",",
+                "?",
+                "#",
+            )
+        )
+    ):
+        return ""
+    parts = [
+        part
+        for part in normalized.split("/")
+        if part
+    ]
+    if len(parts) < 4:
+        return ""
+    if parts[0] == "subscriptions":
+        try:
+            provider_index = parts.index(
+                "providers",
+                2,
+            )
+        except ValueError:
+            return ""
+        if len(parts) < provider_index + 4:
+            return ""
+        return normalized
+    if parts[0] != "providers":
+        return ""
+    if (
+        parts[1:3]
+        == [
+            "microsoft.management",
+            "managementgroups",
+        ]
+        and len(parts) == 4
+    ):
+        return ""
+    return (
+        normalized
+        if len(parts) >= 4
+        else ""
+    )
+
+
+def _unique_relationship_key(
+    key: str,
+) -> bool:
+    normalized = str(key or "").lower()
+    if normalized in {
+        "action_id",
+        "alert_id",
+        "assignment_id",
+        "budget_id",
+        "connector_id",
+        "policy_assignment_id",
+        "role_assignment_id",
+        "rule_id",
+    }:
+        return True
+    return normalized.endswith(
+        (
+            "_assignment_id",
+            "_budget_id",
+            "_alert_id",
+            "_connector_id",
+            "_rule_id",
+            "_action_id",
+        )
+    ) and not normalized.endswith(
+        "_action_group_id"
+    )
+
+
+def _finding_relationship_facts(
+    finding: dict,
+) -> dict[str, set]:
+    facts: dict[str, set] = {
+        "primary": set(),
+        "references": set(),
+        "routes": set(),
+        "unique": set(),
+    }
+    primary_resource = (
+        _concrete_arm_resource_id(
+            finding.get("resource_id")
+        )
+    )
+    if not primary_resource:
+        primary_resource = (
+            _concrete_arm_resource_id(
+                finding.get("scope")
+            )
+        )
+    if primary_resource:
+        facts["primary"].add(
+            primary_resource
+        )
+
+    def visit(
+        value: object,
+        key: str = "",
+    ) -> None:
+        if isinstance(value, dict):
+            setting_id = (
+                _concrete_arm_resource_id(
+                    value.get(
+                        "diagnostic_setting_id"
+                    )
+                    or value.get("setting_id")
+                )
+            )
+            destination_id = (
+                _concrete_arm_resource_id(
+                    value.get("workspace_id")
+                    or value.get(
+                        "destination_id"
+                    )
+                    or value.get("destination")
+                )
+            )
+            if (
+                setting_id
+                and destination_id
+            ):
+                facts["routes"].add(
+                    (
+                        setting_id,
+                        destination_id,
+                    )
+                )
+            for child_key, child_value in value.items():
+                visit(
+                    child_value,
+                    str(child_key),
+                )
+            return
+        if isinstance(
+            value,
+            (list, tuple, set),
+        ):
+            for item in value:
+                visit(item, key)
+            return
+        resource_id = (
+            _concrete_arm_resource_id(
+                value
+            )
+        )
+        if not resource_id:
+            return
+        normalized_key = str(
+            key or ""
+        ).lower()
+        is_route_destination = bool(
+            normalized_key
+            in {
+                "destination",
+                "destination_id",
+                "workspace_id",
+            }
+            or normalized_key.endswith(
+                "_destination_id"
+            )
+            or normalized_key.endswith(
+                "_workspace_id"
+            )
+        )
+        if not is_route_destination:
+            facts["references"].add(
+                resource_id
+            )
+        if _unique_relationship_key(key):
+            facts["unique"].add(
+                resource_id
+            )
+
+    for evidence in (
+        finding.get("evidence", [])
+        or []
+    ):
+        if isinstance(evidence, dict):
+            visit(evidence.get("data"))
+    return facts
+
+
+def _attach_related_finding_ids(
+    findings: list[dict],
+) -> None:
+    contexts = [
+        _finding_relationship_facts(
+            finding
+        )
+        for finding in findings
+    ]
+    relations = [
+        set()
+        for _ in findings
+    ]
+
+    def index(
+        fact_name: str,
+    ) -> dict[object, set[int]]:
+        result: dict[
+            object,
+            set[int],
+        ] = {}
+        for position, context in enumerate(
+            contexts
+        ):
+            for value in context[
+                fact_name
+            ]:
+                result.setdefault(
+                    value,
+                    set(),
+                ).add(position)
+        return result
+
+    primary = index("primary")
+    references = index("references")
+    for resource_id, positions in primary.items():
+        for position in positions:
+            relations[position].update(
+                positions - {position}
+            )
+        for primary_position in positions:
+            for reference_position in references.get(
+                resource_id,
+                set(),
+            ):
+                if (
+                    primary_position
+                    == reference_position
+                ):
+                    continue
+                relations[
+                    primary_position
+                ].add(reference_position)
+                relations[
+                    reference_position
+                ].add(primary_position)
+    for fact_name in (
+        "routes",
+        "unique",
+    ):
+        for positions in index(
+            fact_name
+        ).values():
+            if len(positions) < 2:
+                continue
+            for position in positions:
+                relations[position].update(
+                    positions - {position}
+                )
+    for position, finding in enumerate(
+        findings
+    ):
+        finding_id = str(
+            finding.get("finding_id")
+            or ""
+        )
+        seen = set()
+        related_ids = []
+        for related_position in sorted(
+            relations[position]
+        ):
+            related_id = str(
+                findings[
+                    related_position
+                ].get("finding_id")
+                or ""
+            )
+            if (
+                not related_id
+                or related_id == finding_id
+                or related_id in seen
+            ):
+                continue
+            seen.add(related_id)
+            related_ids.append(
+                related_id
+            )
+        finding[
+            "related_finding_ids"
+        ] = related_ids
+
+
+def _finding_subscription_id(finding: dict) -> str:
+    direct = str(
+        finding.get("subscription_id") or ""
+    ).strip()
+    if direct:
+        return direct.lower()
+    match = re.search(
+        r"/subscriptions/([^/?]+)",
+        str(
+            finding.get("scope")
+            or finding.get("resource_id")
+            or ""
+        ),
+        flags=re.IGNORECASE,
+    )
+    return match.group(1).lower() if match else ""
+
+
+def _policy_states_gap_scope_kind(
+    gap_scope: object,
+    subscription_id: str,
+) -> str | None:
+    normalized = _scope_key(gap_scope)
+    if not normalized or not subscription_id:
+        return None
+    subscription_scope = (
+        f"/subscriptions/{subscription_id}".lower()
+    )
+    if normalized == subscription_scope:
+        return "subscription-path"
+    if "/" in normalized:
+        return None
+    raw_tokens = normalized.split(",")
+    if any(not token.strip() for token in raw_tokens):
+        return None
+    tokens = [
+        token.strip().lower()
+        for token in raw_tokens
+    ]
+    subscription_pattern = re.compile(
+        r"^[0-9a-f]{8}-[0-9a-f]{4}-"
+        r"[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        flags=re.IGNORECASE,
+    )
+    if (
+        len(set(tokens)) != len(tokens)
+        or not all(
+            subscription_pattern.fullmatch(token)
+            for token in tokens
+        )
+        or subscription_id not in tokens
+    ):
+        return None
+    return "bare-subscription" if len(tokens) == 1 else "batch"
+
+
+def _exact_coverage_gap(
+    finding: dict,
+    context: dict,
+    component: str,
+) -> dict | None:
+    scopes = {
+        _scope_key(finding.get("scope")),
+        _scope_key(finding.get("resource_id")),
+    }
+    if component.casefold() == "azure policy states":
+        subscription_id = _finding_subscription_id(
+            finding
+        )
+        matches = [
+            gap
+            for gap in context.get("coverage_gaps", []) or []
+            if str(gap.get("component") or "").casefold()
+            == component.casefold()
+            and _policy_states_gap_scope_kind(
+                gap.get("scope"),
+                subscription_id,
+            )
+            is not None
+        ]
+    else:
+        matches = [
+            gap
+            for gap in context.get("coverage_gaps", []) or []
+            if str(gap.get("component") or "").casefold()
+            == component.casefold()
+            and _scope_key(gap.get("scope")) in scopes
+        ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _normalize_category(value: object) -> str:
+    return "".join(
+        character
+        for character in str(value or "").lower()
+        if character.isalnum()
+    )
+
+
+def _human_list(values: list[str]) -> str:
+    clean = [
+        str(value)
+        for value in values
+        if value is not None and str(value)
+    ]
+    if not clean:
+        return "none"
+    if len(clean) == 1:
+        return clean[0]
+    if len(clean) == 2:
+        return f"{clean[0]} and {clean[1]}"
+    return ", ".join(clean[:-1]) + f", and {clean[-1]}"
+
+
+def _strip_guidance_fragment(
+    value: object,
+    fragment: object,
+) -> str:
+    text = " ".join(str(value or "").split())
+    target = " ".join(str(fragment or "").split())
+    if not text or not target:
+        return text
+    while target in text:
+        text = " ".join(text.replace(target, " ").split())
+    return text
+
+
+def _unique_guidance_texts(values: list[object]) -> list[str]:
+    result = []
+    seen = set()
+    for value in values:
+        text = " ".join(str(value or "").split())
+        key = text.casefold()
+        if not text or key in seen:
+            continue
+        seen.add(key)
+        result.append(text)
+    return result
+
+
+def _duration_display(seconds: object) -> str:
+    try:
+        numeric = float(seconds)
+    except (TypeError, ValueError):
+        return "reported"
+    if numeric % 3600 == 0:
+        return f"{int(numeric / 3600)} hour(s)"
+    if numeric % 60 == 0:
+        return f"{int(numeric / 60)} minute(s)"
+    return f"{numeric:g} second(s)"
+
+
+_LOG_CATEGORY_LABELS = {
+    "OperationLogs": "Operation logs (OperationLogs)",
+    "Audit": "Audit logs (Audit)",
+    "AuditLogs": "Directory audit logs (AuditLogs)",
+    "SignInLogs": "Interactive user sign-ins (SignInLogs)",
+    "NonInteractiveUserSignInLogs": (
+        "Non-interactive user sign-ins "
+        "(NonInteractiveUserSignInLogs)"
+    ),
+    "ServicePrincipalSignInLogs": (
+        "Service-principal sign-ins "
+        "(ServicePrincipalSignInLogs)"
+    ),
+    "ManagedIdentitySignInLogs": (
+        "Managed-identity sign-ins "
+        "(ManagedIdentitySignInLogs)"
+    ),
+    "Administrative": (
+        "Administrative Activity Log events "
+        "(Administrative)"
+    ),
+    "Security": "Security Activity Log events (Security)",
+    "Policy": "Policy Activity Log events (Policy)",
+    "RequestResponse": (
+        "request/response metadata (RequestResponse)"
+    ),
+    "AzureOpenAIRequestUsage": (
+        "Azure OpenAI request usage "
+        "(AzureOpenAIRequestUsage)"
+    ),
+}
+
+
+def _category_label(value: object) -> str:
+    text = str(value or "")
+    return _LOG_CATEGORY_LABELS.get(text, text)
+
+
+def _category_list(values: list) -> str:
+    return _human_list(
+        [_category_label(value) for value in values]
+    )
+
+
+def _destination_summary(destination: dict) -> str:
+    destination_type = str(
+        destination.get("destination_type")
+        or destination.get("type")
+        or "destination"
+    )
+    destination_value = (
+        destination.get("destination")
+        or destination.get("resource_id")
+        or destination.get("workspace_id")
+    )
+    name = _resource_tail(destination_value)
+    return (
+        f"{destination_type} {name}"
+        if name != "not reported"
+        else destination_type
+    )
+
+
+def _settings_summary(destinations: list[dict]) -> str:
+    summaries = []
+    seen = set()
+    for destination in destinations:
+        setting_name = _resource_tail(
+            destination.get("setting_id")
+        )
+        categories = destination.get("categories") or []
+        category_text = (
+            _category_list(categories)
+            if categories
+            else "configured logs"
+        )
+        summary = (
+            f"setting {setting_name}: {category_text} to "
+            f"{_destination_summary(destination)}"
+        )
+        if summary in seen:
+            continue
+        seen.add(summary)
+        summaries.append(summary)
+    return _human_list(summaries)
+
+
+def _customer_missing_label(finding: dict) -> str:
+    route_label = str(
+        (
+            finding.get("guidance", {})
+            or {}
+        ).get(
+            "customer_route_missing_label"
+        )
+        or ""
+    )
+    if route_label:
+        return route_label
+    return {
+        "FAIL": "Gap",
+        "UNKNOWN": "Could not check",
+        "REVIEW": "Needs verification",
+        "PASS": "Found",
+        "NOT_APPLICABLE": "Not applicable",
+    }.get(
+        str(finding.get("status") or ""),
+        "Observed",
+    )
+
+
+def _policy_customer_decision(
+    finding: dict,
+    data: dict,
+    *,
+    include_policy_state_limit: bool = True,
+) -> tuple[str, str]:
+    decision = str(
+        data.get("decision_state") or ""
+    ).upper()
+    complete = data.get("policy_state_complete") is True
+    would_deny = data.get("would_deny")
+
+    def with_state_limit(
+        result: str,
+        action: str,
+    ) -> tuple[str, str]:
+        if complete or not include_policy_state_limit:
+            return result, action
+        return (
+            result
+            + " Current compliance could not be checked because Azure Policy "
+            "States evidence is incomplete.",
+            action
+            + " Repeat only the scoped Policy States query if "
+            "current compliance must be verified.",
+        )
+
+    if would_deny is True or decision in {
+        "CONFIGURED_UNIVERSAL_DENY",
+        "CONFIGURED_RESTRICTIVE_DENY",
+    }:
+        return with_state_limit(
+            "An effective create-time deny is configured for this scenario.",
+            "Keep the effective constraint and verify its exact assignment "
+            "scope, parameters, exclusions, exemptions, and enforcement mode.",
+        )
+    if decision == "CONFIGURED_DENY_EXEMPTIONS_UNREADABLE":
+        return with_state_limit(
+            "A Deny assignment is configured, but applicable exemptions "
+            "could not be read; effective blocking is not confirmed.",
+            "Complete only the exemption evidence at the exact assignment "
+            "scope before changing the Deny assignment.",
+        )
+    if decision == "CONFIGURED_NOT_ENFORCED":
+        traces = [
+            item
+            for item in data.get("traces", []) or []
+            if isinstance(item, dict)
+        ]
+        effects = {
+            str(
+                item.get("effect")
+                or item.get("base_effect")
+                or ""
+            ).lower()
+            for item in traces
+        }
+        if "audit" in effects:
+            return (
+                "An Audit policy is assigned with DoNotEnforce. Audit records "
+                "or marks non-compliance but never blocks creation; "
+                "DoNotEnforce also prevents the Audit effect during create or "
+                "update.",
+                "Decide whether the baseline needs audit visibility or a "
+                "blocking control. To audit, use enforcement mode Default; to "
+                "block, use an approved Deny effect with enforcement enabled. "
+                "Enabling enforcement alone leaves Audit non-blocking.",
+            )
+        if "disabled" in effects:
+            return (
+                "The matching policy effect is Disabled, so the assignment "
+                "does not evaluate or block this scenario.",
+                "Confirm the approved baseline; choose the required effect and "
+                "enforcement mode through policy change control.",
+            )
+        return (
+            "A matching policy is configured with enforcement disabled "
+            "(DoNotEnforce), so it does not block creation.",
+            "Confirm whether the approved baseline requires enforcement; if "
+            "so, enable it through policy change control after reviewing "
+            "exemptions and impact.",
+        )
+    if decision == "DENY_EFFECT_WITH_NO_RESTRICTION":
+        return (
+            "A Deny effect is configured, but its retained conditions or "
+            "parameters do not restrict this scenario.",
+            "Review the policy conditions and parameter values; correct them "
+            "through policy change control only if the approved baseline "
+            "requires this restriction.",
+        )
+    if decision == "CONFIGURED_TARGETED_DENY":
+        return with_state_limit(
+            "A targeted Deny is configured for the retained target; coverage "
+            "outside that target is not implied.",
+            "Review the target selectors, parameters, exclusions, exemptions, "
+            "and enforcement mode.",
+        )
+    if decision in {
+        "NON_BLOCKING_CONTROL_ONLY",
+        "CONFIGURED_NON_BLOCKING",
+    }:
+        return (
+            "An Audit or other supporting policy is configured; it records or "
+            "assists the scenario but does not block creation.",
+            "Keep the supporting control unless the approved baseline requires "
+            "a blocking policy; document that decision.",
+        )
+    if decision == "NO_EVIDENCE_OPTIONAL_CONTROL":
+        return with_state_limit(
+            (
+                "No matching policy was found for this optional control."
+                if complete
+                else "No matching optional policy assignment was found."
+            ),
+            "Confirm whether the approved baseline requires this optional "
+            "assignment; add it only when required.",
+        )
+    if decision == "NO_DENY_EVIDENCE":
+        return with_state_limit(
+            (
+                "No effective Deny was found in the complete readable policy "
+                "evidence."
+                if complete
+                else "No matching Deny assignment was found."
+            ),
+            "Confirm whether the approved baseline requires a Deny; add one "
+            "only when required.",
+        )
+    if decision == "NO_RESTRICTIVE_DENY_EVIDENCE":
+        return with_state_limit(
+            (
+                "No effective restrictive Deny was found in the complete "
+                "readable policy evidence."
+                if complete
+                else "No matching restrictive Deny assignment was found."
+            ),
+            "Confirm whether the approved baseline requires a restrictive "
+            "Deny; add one only when required.",
+        )
+    if would_deny is False:
+        return with_state_limit(
+            "Readable policy evidence shows this scenario is not blocked at "
+            "creation time.",
+            "Compare the non-blocking result with the approved baseline; "
+            "change policy only if a create-time block is required.",
+        )
+    return (
+        "The effective policy outcome could not be established from the "
+        "retained evidence.",
+        "Complete the unresolved policy-assignment evidence before changing "
+        "policy.",
+    )
+
+
+def _record_count(
+    count: object,
+    subject: object,
+) -> str:
+    value = count if type(count) is int else "unreported"
+    noun = "record" if value == 1 else "records"
+    return f"{value} {subject} {noun}"
+
+
+def _route_plan_reason(
+    item: dict,
+) -> tuple[str, str]:
+    category = _category_label(
+        item.get("category")
+        or "unreported category"
+    )
+    state = str(
+        item.get("state") or ""
+    ).upper()
+    candidates = [
+        str(value)
+        for value in item.get(
+            "candidates",
+            [],
+        )
+        or []
+        if str(value).strip()
+    ]
+    missing = [
+        str(value)
+        for value in item.get(
+            "missing_tables",
+            [],
+        )
+        or []
+        if str(value).strip()
+    ]
+    skipped = [
+        value
+        for value in item.get(
+            "skipped_tables",
+            [],
+        )
+        or []
+        if isinstance(value, dict)
+    ]
+    tables = _human_list(
+        candidates
+        or missing
+        or [
+            str(value.get("name"))
+            for value in skipped
+            if value.get("name")
+        ]
+    )
+    if state == "SOURCE_ID_NOT_DOCUMENTED":
+        return (
+            (
+                f"{category}: {tables or 'the mapped table'} does not expose "
+                "a source ML workspace identifier"
+            ),
+            (
+                f"Use approved source-specific evidence for {category}; do "
+                "not retry this aggregate or change logging until the table "
+                "documents a source identifier."
+            ),
+        )
+    if state == "SOURCE_TYPE_CATEGORY_MISMATCH":
+        return (
+            (
+                f"{category}: the saved source-type/category mapping did not "
+                "match this route's resource type"
+            ),
+            (
+                f"Verify the current source type and advertised category for "
+                f"{category} before changing the setting."
+            ),
+        )
+    if state == "REPORTED_TABLE_MODE_MISMATCH":
+        return (
+            (
+                f"{category}: the saved destination mode did not match "
+                f"{tables or 'the mapped table'}"
+            ),
+            (
+                f"Verify the current diagnostic-setting mode and mapping for "
+                f"{category}; do not select a different table from this saved "
+                "mismatch alone."
+            ),
+        )
+    if state == "NO_DOCUMENTED_RESOURCE_SPECIFIC_TABLE":
+        return (
+            (
+                f"{category}: the saved check retained no resource-specific "
+                "table mapping"
+            ),
+            (
+                f"Confirm the current published mapping for {category} before "
+                "changing logging; do not ask the customer to choose a table "
+                "from this older snapshot."
+            ),
+        )
+    if state == "UNSUPPORTED_OR_UNDOCUMENTED_CATEGORY":
+        return (
+            f"{category}: not in the published category contract",
+            (
+                f"Confirm {category} against the resource's advertised "
+                "categories and Microsoft documentation before changing the "
+                "setting."
+            ),
+        )
+    if state == "TABLE_NOT_FOUND":
+        return (
+            f"{category}: mapped table {tables} was absent from the workspace inventory",
+            (
+                f"After normal approved {category} activity, refresh the "
+                f"workspace table inventory once; repair the existing route "
+                f"only if {tables} should exist and remains absent."
+            ),
+        )
+    if state == "TABLE_PLAN_UNSUPPORTED":
+        table_plans = _human_list(
+            [
+                (
+                    f"{value.get('name')} "
+                    f"({value.get('plan') or 'unreported'} plan)"
+                )
+                for value in skipped
+                if value.get("name")
+            ]
+            or candidates
+        )
+        return (
+            f"{category}: mapped table {table_plans} was not queried because of its plan",
+            (
+                f"Use approved non-billed or manual evidence for {category}; "
+                "do not change the table plan solely to satisfy AIxSec."
+            ),
+        )
+    if state == "UNMAPPED_CATEGORY":
+        return (
+            f"{category}: no documented table mapping was retained",
+            (
+                f"Confirm the supported mapping for {category} before "
+                "changing logging; do not ask the customer to choose a table."
+            ),
+        )
+    return (
+        (
+            f"{category}: eligible table {tables} was not queried"
+            if tables
+            else f"{category}: no eligible table query was recorded"
+        ),
+        (
+            f"Run the exact eligible table check for {category} once; do not "
+            "duplicate the setting or infer a permission denial."
+        ),
+    )
+
+
+def _shared_route_customer_decision(
+    data: dict,
+    *,
+    setting: str,
+    workspace: str,
+    period: str,
+) -> tuple[str, str, str, str] | None:
+    outcome = data.get(
+        "route_outcome",
+        {},
+    ) or {}
+    decision = str(
+        outcome.get("decision") or ""
+    )
+    exact_counts = [
+        row
+        for row in outcome.get(
+            "category_counts",
+            [],
+        )
+        or []
+        if isinstance(row, dict)
+    ]
+    shared_counts = [
+        row
+        for row in outcome.get(
+            "shared_table_counts",
+            [],
+        )
+        or []
+        if isinstance(row, dict)
+    ]
+    shared_zero_tables = sorted(
+        {
+            str(
+                row.get("SourceTable")
+                or ""
+            ).strip()
+            for row in data.get(
+                "shared_table_zero_rows",
+                [],
+            )
+            or []
+            if isinstance(row, dict)
+            and str(
+                row.get("SourceTable")
+                or ""
+            ).strip()
+        },
+        key=str.casefold,
+    )
+    plans = [
+        item
+        for item in data.get(
+            "unqueried_category_plans",
+            [],
+        )
+        or []
+        if isinstance(item, dict)
+    ]
+    relevant = bool(
+        shared_counts
+        or shared_zero_tables
+        or plans
+        or decision
+        in {
+            "SHARED_TABLE_ONLY",
+            "SHARED_TABLE_ZERO",
+            "SHARED_TABLE_WITH_UNQUERIED_CATEGORIES",
+        }
+    )
+    if not relevant:
+        return None
+    intentional_plan_skip = (
+        data.get(
+            "query_not_attempted_due_to_table_plan"
+        )
+        is True
+    )
+    query_state = str(
+        data.get("query_state") or ""
+    ).upper()
+    query_gaps = [
+        item
+        for item in data.get(
+            "query_gap_details",
+            [],
+        )
+        or []
+        if isinstance(item, dict)
+    ]
+    blocking_decisions = {
+        "DESTINATION_UNREADABLE",
+        "DIAGNOSTIC_SETTINGS_PARTIAL",
+        "INVALID_TABLE_PROVENANCE",
+        "MALFORMED_COUNTS",
+        "POSITIVE_AMBIGUOUS",
+        "QUERY_INCOMPLETE",
+        "ROWS_UNAVAILABLE",
+        "ZERO_AMBIGUOUS",
+    }
+    def is_blocking_gap(
+        item: dict,
+    ) -> bool:
+        error_code = str(
+            item.get("error_code")
+            or ""
+        ).strip().upper()
+        if (
+            intentional_plan_skip
+            and error_code
+            in {
+                "NO_ELIGIBLE_ANALYTICS_TABLES",
+                "NO_SUPPORTED_TABLE",
+            }
+        ):
+            return False
+        return bool(
+            item.get("http_status")
+            in {
+                401,
+                403,
+            }
+            or error_code
+        )
+
+    has_blocking_gap = any(
+        is_blocking_gap(item)
+        for item in query_gaps
+    )
+    has_malformed_rows = any(
+        isinstance(
+            data.get(field_name),
+            list,
+        )
+        and bool(data.get(field_name))
+        for field_name in (
+            "malformed_count_rows",
+            "shared_table_malformed_count_rows",
+            "invalid_provenance_rows",
+        )
+    )
+    if (
+        decision in blocking_decisions
+        or data.get(
+            "diagnostic_settings_partial"
+        )
+        is True
+        or data.get("query_partial")
+        is True
+        or query_state
+        in {
+            "FAILED",
+            "PARTIAL",
+        }
+        or has_blocking_gap
+        or has_malformed_rows
+        or data.get(
+            "route_attribution_ambiguous"
+        )
+        is True
+        or (
+            query_state
+            == "NOT_ATTEMPTED"
+            and not intentional_plan_skip
+        )
+        or (
+            data.get("query_attempted")
+            is False
+            and not intentional_plan_skip
+        )
+        or (
+            str(
+                data.get(
+                    "destination_status"
+                )
+                or ""
+            ).upper()
+            not in {
+                "",
+                "INCLUDED",
+            }
+        )
+    ):
+        return None
+
+    observations = []
+    if exact_counts:
+        observations.append(
+            "Exact category evidence: "
+            + _human_list(
+                [
+                    _record_count(
+                        row.get(
+                            "event_count"
+                        ),
+                        (
+                            row.get(
+                                "source_table"
+                            )
+                            or _category_label(
+                                row.get(
+                                    "category"
+                                )
+                            )
+                        ),
+                    )
+                    + (
+                        f" for {_category_label(row.get('category'))}"
+                        if row.get(
+                            "source_table"
+                        )
+                        and str(
+                            row.get(
+                                "source_table"
+                            )
+                        ).casefold()
+                        != str(
+                            row.get(
+                                "category"
+                            )
+                        ).casefold()
+                        else ""
+                    )
+                    for row in exact_counts
+                ]
+            )
+            + "."
+        )
+    if shared_counts:
+        observations.append(
+            _human_list(
+                [
+                    _record_count(
+                        row.get(
+                            "event_count"
+                        ),
+                        row.get(
+                            "source_table"
+                        )
+                        or "unreported table",
+                    )
+                    for row in shared_counts
+                ]
+            )
+            + f" reached {workspace}."
+        )
+    if shared_zero_tables:
+        observations.append(
+            _human_list(
+                [
+                    _record_count(
+                        0,
+                        table,
+                    )
+                    for table in shared_zero_tables
+                ]
+            )
+            + f" were measured at {workspace}."
+        )
+    shared_categories = (
+        [
+            _category_label(value)
+            for value in (
+                data.get(
+                    "shared_table_unverified_categories"
+                )
+                or data.get(
+                    "effective_attribution_categories"
+                )
+                or data.get(
+                    "resolved_group_categories"
+                )
+                or []
+            )
+            or []
+        ]
+        if (
+            shared_counts
+            or shared_zero_tables
+        )
+        else []
+    )
+    if shared_categories:
+        shared_tables = _human_list(
+            [
+                str(
+                    row.get(
+                        "source_table"
+                    )
+                )
+                for row in shared_counts
+                if row.get(
+                    "source_table"
+                )
+            ]
+            or shared_zero_tables
+        )
+        observations.append(
+            f"{shared_tables or 'The shared table'} does not separate "
+            f"{_human_list(shared_categories)}."
+        )
+    latest_event = str(
+        data.get(
+            "shared_table_latest_event_timestamp"
+        )
+        or ""
+    )
+    latest_arrival = str(
+        data.get(
+            "shared_table_latest_arrival_timestamp"
+        )
+        or ""
+    )
+    if latest_event or latest_arrival:
+        timestamps = []
+        if latest_event:
+            timestamps.append(
+                f"latest event {latest_event}"
+            )
+        if latest_arrival:
+            timestamps.append(
+                f"latest arrival {latest_arrival}"
+            )
+        observations.append(
+            "Table-level timestamps: "
+            + ", ".join(timestamps)
+            + "."
+        )
+    plan_facts = []
+    plan_states: dict[
+        str,
+        list[str],
+    ] = {}
+    for item in plans:
+        fact, _ = (
+            _route_plan_reason(item)
+        )
+        if fact not in plan_facts:
+            plan_facts.append(fact)
+        state = str(
+            item.get("state") or ""
+        ).upper()
+        plan_states.setdefault(
+            state,
+            [],
+        ).append(
+            _category_label(
+                item.get("category")
+                or "unreported category"
+            )
+        )
+    if plan_facts:
+        observations.append(
+            "Unresolved category checks: "
+            + "; ".join(plan_facts)
+            + "."
+        )
+
+    result = (
+        f"Configured: setting {setting} sends logs to workspace {workspace}. "
+        f"Observed during {period}: "
+        + " ".join(observations)
+        + (
+            " The unresolved table-plan/source-attribution state is not "
+            "evidence that logging is missing or access was denied."
+            if plan_facts
+            else ""
+        )
+    )
+    actions = []
+    if shared_counts:
+        actions.append(
+            "Retain the observed table-level evidence; do not change healthy "
+            "logging or select another table because the shared table lacks "
+            "a category discriminator."
+        )
+    if shared_zero_tables:
+        actions.append(
+            "Confirm expected activity before treating the table-level zero "
+            "as a delivery issue; do not infer a zero for each mapped category "
+            "or change logging from this zero alone."
+        )
+    if plan_states:
+        all_plan_categories = list(
+            dict.fromkeys(
+                category
+                for categories in plan_states.values()
+                for category in categories
+            )
+        )
+        category_text = _human_list(
+            all_plan_categories
+        )
+        if set(plan_states) == {
+            "SOURCE_ID_NOT_DOCUMENTED"
+        }:
+            actions.append(
+                f"Use approved source-specific evidence for {category_text} "
+                "until the mapped table documents a source identifier; do "
+                "not retry this aggregate or change logging."
+            )
+        elif set(plan_states).issubset(
+            {
+                "REPORTED_TABLE_MODE_MISMATCH",
+                "SOURCE_TYPE_CATEGORY_MISMATCH",
+            }
+        ):
+            actions.append(
+                f"Verify the current source type, advertised category and "
+                f"diagnostic table mode for {category_text} before changing "
+                "the setting."
+            )
+        elif set(plan_states).issubset(
+            {
+                "NO_DOCUMENTED_RESOURCE_SPECIFIC_TABLE",
+                "UNMAPPED_CATEGORY",
+                "UNSUPPORTED_OR_UNDOCUMENTED_CATEGORY",
+            }
+        ):
+            actions.append(
+                f"Confirm the current published mapping and advertised "
+                f"category for {category_text}; do not ask the customer to "
+                "choose a table from this saved result."
+            )
+        elif set(plan_states) == {
+            "TABLE_NOT_FOUND"
+        }:
+            actions.append(
+                f"After normal approved activity, refresh the workspace table "
+                f"inventory once for {category_text}; repair the existing "
+                "route only if the expected table remains absent."
+            )
+        elif set(plan_states) == {
+            "TABLE_PLAN_UNSUPPORTED"
+        }:
+            actions.append(
+                f"Use approved non-billed or manual evidence for "
+                f"{category_text}; do not change the table plan solely for "
+                "AIxSec."
+            )
+        elif set(plan_states).issubset(
+            {
+                "NOT_QUERIED",
+                "QUERY_NOT_ATTEMPTED",
+            }
+        ):
+            actions.append(
+                f"Run the exact eligible table check once for {category_text}; "
+                "do not duplicate the setting or infer a permission denial."
+            )
+        else:
+            actions.append(
+                f"Use the listed reason for {category_text} to verify the "
+                "current mapping, mode or source attribution once; do not "
+                "change healthy logging or choose a table from this result."
+            )
+    action = (
+        f"Keep setting {setting}. "
+        + " ".join(actions)
+    )
+    limit = (
+        "Shared-table counts establish only source/table/destination traffic; "
+        "they do not prove individual categories. Mapping, source-identifier, "
+        "table-mode, table-inventory and plan limits are not access denials "
+        "or proof that logging is missing."
+    )
+    if shared_zero_tables and not shared_counts:
+        label = "Shared-table zero"
+    elif shared_counts:
+        label = (
+            "Observed logs · category detail unavailable"
+        )
+    elif set(plan_states) == {
+        "SOURCE_ID_NOT_DOCUMENTED"
+    }:
+        label = (
+            "Source identification unavailable"
+        )
+    elif set(plan_states).intersection(
+        {
+            "REPORTED_TABLE_MODE_MISMATCH",
+            "SOURCE_TYPE_CATEGORY_MISMATCH",
+        }
+    ):
+        label = "Route mapping mismatch"
+    else:
+        label = "Category table unavailable"
+    return label, result, action, limit
+
+
+def _sentinel_route_compact_decision(
+    finding: dict,
+) -> tuple[str, str]:
+    data = _first_observed_data(finding)
+    guidance = finding.get("guidance", {}) or {}
+    full_result = str(
+        guidance.get("concrete_result")
+        or "Open Details for the retained route result."
+    )
+    full_action = str(
+        guidance.get("first_action")
+        or finding.get("recommendation")
+        or "Keep the existing route and assign a fresh scoped check."
+    )
+    outcome = data.get("route_outcome") or {}
+    decision = str(outcome.get("decision") or "")
+    setting = _resource_tail(
+        data.get("diagnostic_setting_id")
+        or data.get("setting_id")
+    )
+    workspace = _resource_tail(
+        data.get("workspace_id")
+        or guidance.get("customer_route_workspace")
+    )
+    lookback = (
+        data.get("lookback_days")
+        or guidance.get("customer_route_lookback_days")
+    )
+    period = (
+        f"the last {lookback} days"
+        if lookback is not None
+        else "the saved report window"
+    )
+    counts = outcome.get("category_counts") or []
+    count_text = _human_list(
+        [
+            f"{row.get('event_count')} "
+            f"{_category_label(row.get('category'))}"
+            for row in counts
+        ]
+    )
+    unverified = [
+        str(value)
+        for value in data.get(
+            "unverified_enabled_categories",
+            [],
+        )
+        or []
+    ]
+    unqueried = [
+        str(item.get("category"))
+        for item in data.get(
+            "unqueried_category_plans",
+            [],
+        )
+        or []
+        if isinstance(item, dict)
+        and item.get("category")
+    ]
+    unverified_all = list(
+        dict.fromkeys([*unverified, *unqueried])
+    )
+    zero_measured = [
+        str(value)
+        for value in data.get(
+            "zero_enabled_categories",
+            [],
+        )
+        or []
+    ]
+    zero_unmeasured = [
+        str(value)
+        for value in data.get(
+            "zero_unverified_enabled_categories",
+            [],
+        )
+        or []
+    ]
+    configured_categories = [
+        *(data.get("enabled_categories") or []),
+        *[
+            f"{value} category group"
+            for value in data.get(
+                "enabled_category_groups",
+                [],
+            )
+            or []
+        ],
+    ]
+    configured_text = _category_list(
+        configured_categories
+    )
+    shared_decision = (
+        _shared_route_customer_decision(
+            data,
+            setting=setting,
+            workspace=workspace,
+            period=period,
+        )
+    )
+    if shared_decision is not None:
+        _, result, action, _ = (
+            shared_decision
+        )
+        return result, action
+    if guidance.get(
+        "customer_route_legacy_apim_match"
+    ) is True:
+        return (
+            f"Setting {setting} sends APIM logs to workspace {workspace}; "
+            f"source activity was observed during {period}, but the saved scan "
+            "did not retain the destination mode or per-category attribution.",
+            "Keep the existing setting; have the AIxSec operator run a fresh "
+            "APIM route check that records the destination mode and each "
+            "configured category result.",
+        )
+    if decision == "POSITIVE_EXACT":
+        return (
+            f"Setting {setting} sends logs to workspace {workspace}. "
+            f"{count_text} were visible during {period}.",
+            "Keep the existing setting; measured arrival was visible for the "
+            "listed categories, so no logging change is indicated. Repeat the "
+            "source/category check after a material setting or destination "
+            "change.",
+        )
+    if decision in {
+        "POSITIVE_PARTIAL",
+        "POSITIVE_WITH_UNQUERIED_CATEGORIES",
+    }:
+        missing_text = _category_list(
+            unverified_all
+        )
+        return (
+            f"Setting {setting} sends logs to workspace {workspace}. "
+            f"{count_text} were visible during {period}. "
+            f"{missing_text} were not verified.",
+            f"Keep the existing route; have the AIxSec operator recheck "
+            f"{missing_text} now at workspace {workspace}.",
+        )
+    if decision == "POSITIVE_AMBIGUOUS":
+        extra = (
+            f" {_category_list(unverified_all)} were not verified."
+            if unverified_all
+            else ""
+        )
+        return (
+            f"At workspace {workspace}, {count_text} were visible during "
+            f"{period}.{extra} Overlapping settings or category groups "
+            "prevent identifying which setting delivered those events.",
+            "Keep the existing routes; have the AIxSec operator run separate "
+            "source/category checks and resolve the overlapping setting/group "
+            "attribution.",
+        )
+    if decision in {
+        "ZERO_EXACT",
+        "ZERO_PARTIAL",
+        "ZERO_AMBIGUOUS",
+    }:
+        measured_text = _category_list(
+            zero_measured
+        )
+        extra = (
+            f" {_category_list(zero_unmeasured)} were not measured."
+            if zero_unmeasured
+            else ""
+        )
+        ambiguity = (
+            " Overlapping settings or category groups prevent attributing the "
+            "measured zero to one setting."
+            if decision == "ZERO_AMBIGUOUS"
+            else ""
+        )
+        action = (
+            f"Keep the existing route; have the AIxSec operator recheck "
+            f"{_category_list(zero_unmeasured)} now at workspace {workspace}."
+            if zero_unmeasured
+            else (
+                "Keep the existing route; confirm expected activity and have "
+                "the AIxSec operator repeat the measured category check."
+            )
+        )
+        return (
+            f"Setting {setting} sends logs to workspace {workspace}. Zero "
+            f"events were measured for {measured_text} during {period}."
+            f"{extra}{ambiguity}",
+            action,
+        )
+    if decision == "NO_EXACT_ROWS":
+        return (
+            f"Setting {setting} routes {configured_text} to workspace "
+            f"{workspace}; no matching source/category records were visible "
+            f"during {period}. Other workspace traffic was not counted.",
+            "Keep the existing route; after normal approved activity, have the "
+            "AIxSec operator repeat the exact source/category check.",
+        )
+    if decision == "QUIET_COMPLETE":
+        return (
+            f"The completed check for setting {setting} at workspace "
+            f"{workspace} returned no aggregate rows during {period}; this was "
+            "not a measured zero.",
+            "Keep the existing route; confirm expected activity and have the "
+            "AIxSec operator repeat the scoped check.",
+        )
+    if decision == "DESTINATION_UNREADABLE":
+        if guidance.get(
+            "customer_route_tenant_mismatch"
+        ) is True:
+            return (
+                full_result,
+                "Keep the existing export; have the destination tenant's "
+                f"authorized operator check {configured_text} at workspace "
+                f"{workspace} for {period}.",
+            )
+        return full_result, full_action
+    if decision == "QUERY_INCOMPLETE":
+        gap = next(
+            (
+                item
+                for item in data.get(
+                    "query_gap_details",
+                    [],
+                )
+                or []
+                if isinstance(item, dict)
+            ),
+            {},
+        )
+        error_code = (
+            str(gap.get("error_code") or "")
+            .upper()
+            .replace("_", "")
+            .replace("-", "")
+        )
+        if (
+            "INVALIDAUTHENTICATIONTOKENTENANT"
+            in error_code
+            or error_code == "FOREIGNTENANT"
+        ):
+            return (
+                full_result,
+                "Keep the existing route; have an authorized operator in the "
+                "destination tenant repeat the scoped event check.",
+            )
+        if gap.get("http_status") == 403:
+            required_read = str(
+                gap.get("least_privilege_read")
+                or "the recorded workspace query read"
+            )
+            return (
+                full_result,
+                f"Keep the existing route; have the authorized workspace owner "
+                f"repeat the scoped check at workspace {workspace} with "
+                f"{required_read}.",
+            )
+        return full_result, full_action
+    return full_result, full_action
+
+
+def _retention_customer_decision(
+    finding: dict,
+    data: dict,
+    concrete: str,
+) -> tuple[str, str]:
+    guidance = finding.get("guidance", {}) or {}
+    fallback_action = str(
+        guidance.get("first_action")
+        or finding.get("recommendation")
+        or "Complete the retained table evidence before changing retention."
+    )
+    if data.get("readable") is not True:
+        return concrete, fallback_action
+    tables = data.get("table_retention")
+    if not isinstance(tables, list):
+        return (
+            "Workspace retention was readable, but the per-table list was "
+            "not available; table queryability and total retention were not "
+            "established.",
+            "Complete the per-table retention read before changing settings.",
+        )
+    if not tables:
+        return (
+            "No assessed table-retention rows were returned. Scan "
+            "queryability, alert-lookback support, and total retention were "
+            "not established.",
+            "Complete the per-table retention read before changing settings.",
+        )
+
+    scan_gaps = [
+        str(value)
+        for value in data.get(
+            "tables_not_queryable_for_scan_lookback",
+            [],
+        )
+        or []
+    ]
+    alert_gaps = [
+        str(value)
+        for value in data.get(
+            "tables_not_queryable_for_alert_lookback",
+            [],
+        )
+        or []
+    ]
+    advisory = [
+        str(value)
+        for value in data.get(
+            "tables_below_advisory_total_retention",
+            [],
+        )
+        or []
+    ]
+    unresolved = []
+    for row in tables:
+        if not isinstance(row, dict):
+            continue
+        if (
+            row.get("effective_query_retention_days") is None
+            or row.get("effective_total_retention_days") is None
+            or bool(row.get("retention_conflicts"))
+        ):
+            unresolved.append(
+                str(row.get("name") or "unnamed table")
+            )
+    unresolved = list(dict.fromkeys(unresolved))
+    partial = data.get("table_collection_partial") is True
+    uncertain = partial or bool(unresolved)
+    scan_days = data.get("requested_query_lookback_days")
+    alert_seconds = data.get("maximum_alert_lookback_seconds")
+    parts = []
+    if partial:
+        parts.append(
+            "The table-retention read was partial; only returned tables were "
+            "assessed"
+        )
+    if unresolved:
+        parts.append(
+            "Retention metadata is unresolved or conflicting for "
+            f"{_human_list(unresolved)}"
+        )
+    if scan_gaps:
+        parts.append(
+            f"Not queryable for the {scan_days}-day scan: "
+            f"{_human_list(scan_gaps)}"
+        )
+    elif uncertain:
+        parts.append(
+            "No scan-lookback gap was proven in the returned rows; complete "
+            "scan queryability was not established"
+        )
+    else:
+        parts.append(
+            f"All assessed tables are queryable for the {scan_days}-day scan "
+            "lookback"
+        )
+    if alert_seconds is None:
+        parts.append(
+            "No assessed rule lookback was available, so alert queryability "
+            "was not evaluated"
+        )
+    elif alert_gaps:
+        parts.append(
+            "Not queryable for the longest retained alert lookback: "
+            f"{_human_list(alert_gaps)}"
+        )
+    elif uncertain:
+        parts.append(
+            "No alert-lookback gap was proven in the returned rows; complete "
+            "alert queryability was not established"
+        )
+    else:
+        parts.append(
+            "All assessed tables support the retained "
+            f"{_duration_display(alert_seconds)} alert lookback"
+        )
+    if advisory:
+        parts.append(
+            "Below the separate optional 90-day advisory: "
+            f"{_human_list(advisory)}"
+        )
+
+    if uncertain:
+        action = (
+            "Complete the partial or unresolved per-table retention evidence "
+            "before changing settings; preserve the listed proven gaps and "
+            "advisory comparisons separately."
+        )
+    elif scan_gaps or alert_gaps:
+        action = (
+            "Correct queryable retention for the listed scan or alert tables "
+            "and verify the affected lookback; treat listed 90-day items as "
+            "advisory only."
+        )
+    elif advisory:
+        action = (
+            "Compare the listed advisory tables with the approved retention "
+            "policy; change them only if the optional 90-day advisory is "
+            "required."
+        )
+    elif alert_seconds is None:
+        action = (
+            "Establish the applicable alert lookback before claiming alert "
+            "retention support; retain the confirmed scan-retention evidence "
+            "separately."
+        )
+    else:
+        action = (
+            "Keep the current retention settings and recheck after material "
+            "workspace or alert changes."
+        )
+    return ". ".join(parts) + ".", action
+
+
+def _customer_missing_summary(finding: dict) -> str:
+    control = str(finding.get("control") or "")
+    status = str(finding.get("status") or "")
+    data = _merged_evidence_data(finding)
+    guidance = finding.get("guidance", {}) or {}
+    concrete = str(
+        guidance.get("concrete_result")
+        or guidance.get("what_was_observed")
+        or finding.get("title")
+        or "Open details for the retained result."
+    )
+    if control in {"RBAC and PIM", "AI data-plane access"}:
+        subject = str(
+            guidance.get("customer_subject_label")
+            or data.get("principal_name")
+            or data.get("principal_label")
+            or data.get("principal_id")
+            or "the principal"
+        )
+        subject_type = str(
+            guidance.get("customer_subject_type")
+            or data.get("principal_type_label")
+            or data.get("principal_type")
+            or "Principal"
+        )
+        role = str(
+            guidance.get("customer_subject_role")
+            or data.get("role_name")
+            or str(finding.get("title") or "").split(":", 1)[0]
+            or "Role"
+        )
+        scope = str(
+            guidance.get("customer_subject_scope")
+            or _friendly_scope(
+                data.get("assignment_scope")
+                or data.get("scope")
+                or finding.get("scope")
+            )
+        )
+        if control == "AI data-plane access":
+            return (
+                f"{role} grants AI data-plane access to {subject_type} "
+                f"{subject} at {scope}. Full data actions remain in Details."
+            )
+        return concrete
+    if control == "Security logging":
+        if data.get("source_evidence_complete") is False:
+            return concrete
+        missing = data.get(
+            "missing_security_categories"
+        ) or []
+        if missing:
+            missing_text = _category_list(missing)
+            summary = (
+                f"{missing_text} are not exported."
+            )
+            setting_count = data.get("setting_count")
+            destinations = data.get(
+                "enabled_log_destinations"
+            ) or []
+            if setting_count == 0:
+                return summary + " No diagnostic setting exists."
+            if destinations:
+                return (
+                    summary
+                    + " The category is not enabled on the existing route. "
+                    "Already routed: "
+                    + _settings_summary(destinations)
+                    + "."
+                )
+            if isinstance(setting_count, int) and setting_count > 0:
+                enabled = {
+                    _normalize_category(value)
+                    for value in [
+                        *(data.get("enabled_categories") or []),
+                        *(
+                            data.get("enabled_category_groups")
+                            or []
+                        ),
+                    ]
+                    if _normalize_category(value)
+                }
+                missing_keys = {
+                    _normalize_category(value)
+                    for value in missing
+                    if _normalize_category(value)
+                }
+                if missing_keys.intersection(enabled):
+                    return (
+                        summary
+                        + " The category is enabled, but no destination is "
+                        "configured."
+                    )
+                return (
+                    summary
+                    + " A diagnostic setting exists, but the category is not "
+                    "enabled and no destination is configured."
+                )
+            return (
+                summary
+                + " No enabled destination was found; the retained evidence "
+                "did not establish whether a setting exists."
+            )
+        unresolved = (
+            data.get("unresolved_required_categories")
+            or data.get("required_categories_not_advertised")
+            or []
+        )
+        if unresolved:
+            destinations = data.get(
+                "enabled_log_destinations"
+            ) or []
+            groups = data.get(
+                "unresolved_category_groups"
+            ) or []
+            group_text = (
+                " The retained "
+                f"{_category_list([f'{value} category group' for value in groups])} "
+                "membership or "
+                "destination evidence did not establish that coverage."
+                if groups
+                else ""
+            )
+            unresolved_result = (
+                f"Coverage for {_category_list(unresolved)} is unresolved."
+                + group_text
+            )
+            route_result = str(
+                guidance.get(
+                    "customer_security_route_result"
+                )
+                or ""
+            )
+            configured = (
+                f"Configured route: {_settings_summary(destinations)}."
+                if destinations and not route_result
+                else ""
+            )
+            return " ".join(
+                _unique_guidance_texts(
+                    [
+                        route_result,
+                        configured,
+                        unresolved_result,
+                    ]
+                )
+            )
+        route_result = str(
+            guidance.get(
+                "customer_security_route_result"
+            )
+            or ""
+        )
+        if route_result:
+            return route_result
+        destinations = data.get(
+            "enabled_log_destinations"
+        ) or []
+        if destinations:
+            return (
+                f"Configured route: {_settings_summary(destinations)}."
+            )
+        return concrete
+    if control == "Identity logging":
+        if (
+            data.get("routing_evidence_complete") is not True
+            or data.get("settings_partial") is True
+            or data.get("settings_readable") is False
+        ):
+            return concrete
+        missing = data.get("missing_categories") or []
+        if missing:
+            missing_text = _category_list(missing)
+            routed = []
+            for category, destinations in (
+                data.get("category_destinations") or {}
+            ).items():
+                if category in missing:
+                    continue
+                for destination in destinations or []:
+                    routed.append(
+                        f"{_category_label(category)} to "
+                        f"{_destination_summary(destination)}"
+                    )
+            summary = (
+                f"{missing_text} "
+                "are not exported."
+            )
+            if routed:
+                return (
+                    summary
+                    + " Already routed: "
+                    + _human_list(routed)
+                    + "."
+                )
+            if "zero Microsoft Entra diagnostic settings" in concrete:
+                return summary + " No Microsoft Entra diagnostic setting exists."
+            return summary
+        routed = []
+        for category, destinations in (
+            data.get("category_destinations") or {}
+        ).items():
+            for destination in destinations or []:
+                routed.append(
+                    f"{_category_label(category)} to "
+                    f"{_destination_summary(destination)}"
+                )
+        if routed:
+            return (
+                "Configured tenant routes: "
+                + _human_list(list(dict.fromkeys(routed)))
+                + "."
+            )
+        return concrete
+    if control == "MFA and Conditional Access":
+        principal = str(
+            data.get("principal_label")
+            or data.get("principal_id")
+            or "The privileged user"
+        )
+        registered = data.get("is_mfa_registered")
+        required = data.get(
+            "matching_required_mfa_policy_ids"
+        ) or []
+        unresolved = data.get("unresolved_policy_ids") or []
+        exclusions = sum(
+            isinstance(item, dict)
+            and item.get("excluded") is True
+            for item in data.get("policy_targeting", []) or []
+        )
+        if (
+            data.get("registration_evidence_state")
+            == "OBSERVED_VALID"
+            and registered is False
+        ):
+            return (
+                f"{principal} is not registered for MFA. Conditional Access "
+                "targeting and enforcement still require a separate check."
+            )
+        if registered is True and unresolved:
+            return (
+                f"{principal} is MFA-registered and has "
+                f"{len(required)} required-MFA policy match(es); "
+                f"{len(unresolved)} policy targeting result(s) remain "
+                "unresolved."
+            )
+        if registered is True and not required:
+            return (
+                f"{principal} is MFA-registered, but no required-MFA policy "
+                f"match was retained"
+                + (
+                    f"; {exclusions} explicit exclusion(s) were observed."
+                    if exclusions
+                    else "."
+                )
+            )
+        return concrete
+    if control == "Sentinel ingestion":
+        return str(
+            guidance.get(
+                "customer_route_compact_result"
+            )
+            or concrete
+        )
+    if control == "Cost Management":
+        kind = str(data.get("kind") or "").lower()
+        name = str(
+            data.get("name")
+            or finding.get("title")
+            or "Cost control"
+        )
+        reasons = [
+            str(value).rstrip(".")
+            for value in data.get("reasons", []) or []
+            if value is not None and str(value).strip()
+        ]
+        if kind == "budget":
+            return concrete
+        if (
+            "anomaly" in kind
+            or "scheduled" in kind
+        ):
+            return concrete
+        if kind == "budget-coverage":
+            return concrete
+        if reasons:
+            return f"Budget {name}: {_human_list(reasons)}."
+        return concrete
+    if control == "Sentinel analytics":
+        rule_name = re.sub(
+            r"^(?:NRT|Scheduled) rule:\s*",
+            "",
+            str(finding.get("title") or "Analytics rule"),
+        )
+        failures = data.get("health_failure_count")
+        successes = data.get(
+            "matching_health_success_count"
+        )
+        if isinstance(failures, int) and failures > 0:
+            return (
+                f"{rule_name}: {failures} run(s) failed; "
+                f"{successes or 0} succeeded."
+            )
+        if data.get("enabled") is False:
+            return f"{rule_name} is disabled."
+        reasons = data.get("evaluation_reasons") or []
+        if any(
+            "period is shorter than query frequency"
+            in str(reason).lower()
+            for reason in reasons
+        ):
+            return (
+                f"{rule_name} has a query period shorter than its frequency, "
+                "creating a detection gap."
+            )
+        if isinstance(successes, int):
+            return (
+                f"{rule_name}: {successes} run(s) succeeded"
+                + (
+                    "; required input tables were not established."
+                    if data.get("input_attribution_state")
+                    == "UNRESOLVED"
+                    else "."
+                )
+            )
+        return concrete
+    if control == "AI gateway relationship":
+        matched = data.get("matched_resource_ids") or []
+        if matched:
+            return (
+                f"APIM metadata matched {len(matched)} exact inventoried AI "
+                "resource(s); effective policy/runtime routing remains a "
+                "separate check."
+            )
+        if data.get("complete") is True:
+            return (
+                "No exact AI backend match was found in the complete retained "
+                "APIM metadata. Policy and runtime routing remain outside this "
+                "check."
+            )
+        return (
+            "APIM relationship evidence is incomplete; no exact AI backend "
+            "match or no-match conclusion was established."
+        )
+    if control == "Correlated AI risk":
+        return concrete
+    if control == "Compromised identities":
+        principal = str(
+            data.get("principal_name")
+            or data.get("principal_label")
+            or data.get("user_id")
+            or ""
+        )
+        risk_level = str(
+            data.get("risk_level") or ""
+        )
+        risk_state = str(
+            data.get("risk_state") or ""
+        )
+        if principal and (risk_level or risk_state):
+            observed = (
+                f"{principal} was reported"
+                + (
+                    f" at {risk_level} risk"
+                    if risk_level
+                    and risk_level.casefold()
+                    not in {"none", "unknown"}
+                    else ""
+                )
+                + (
+                    f" with state {risk_state}"
+                    if risk_state
+                    else ""
+                )
+            )
+            if risk_state.casefold() == "confirmedcompromised":
+                return (
+                    observed
+                    + ". Microsoft Entra reports this state as confirmed "
+                    "compromised; AIxSec did not independently verify the "
+                    "incident or current account state."
+                )
+            return (
+                observed
+                + ". This is an identity-risk signal, not proof of confirmed "
+                "compromise."
+            )
+        codes = [
+            str(value).upper()
+            for value in data.get("error_codes", []) or []
+        ]
+        if any(
+            "403" in value or "FORBIDDEN" in value
+            for value in codes
+        ):
+            return (
+                "The risky-user read was denied (HTTP 403); current risky "
+                "identities were not assessed."
+            )
+        return concrete
+    if control == "Defender for Cloud":
+        display_names = [
+            str(value)
+            for value in data.get("display_names", []) or []
+            if str(value).strip()
+        ]
+        if display_names:
+            return (
+                "Defender reported unhealthy recommendation(s): "
+                + _human_list(display_names)
+                + "."
+            )
+        return concrete
+    if control == "Azure Activity Log":
+        if data.get("automatic_recording") is True:
+            return (
+                "Azure records this subscription's Activity Log automatically. "
+                "Export to a destination and delivery verification are separate "
+                "checks."
+            )
+        return concrete
+    if control == "Sentinel retention":
+        return _retention_customer_decision(
+            finding,
+            data,
+            concrete,
+        )[0]
+    if control == "AI policy guardrails":
+        return _policy_customer_decision(
+            finding,
+            data,
+        )[0]
+    if control == "Manual AI security assessment":
+        return (
+            f"Manual verification is required: "
+            f"{finding.get('title') or 'application security review'}."
+        )
+    if status == "UNKNOWN":
+        return concrete
+    return concrete
+
+
+def _customer_short_action(finding: dict) -> str:
+    control = str(finding.get("control") or "")
+    status = str(finding.get("status") or "")
+    data = _merged_evidence_data(finding)
+    guidance = finding.get("guidance", {}) or {}
+    if control == "Security logging":
+        if data.get("source_evidence_complete") is False:
+            return str(
+                guidance.get("first_action")
+                or "Complete the exact settings/category read before changing "
+                "logging."
+            )
+        missing = data.get(
+            "missing_security_categories"
+        ) or []
+        if missing:
+            missing_text = _category_list(missing)
+            if data.get("setting_count") == 0:
+                return (
+                    f"Add a diagnostic setting for {missing_text} and select "
+                    "the approved destination."
+                )
+            if data.get("enabled_log_destinations"):
+                return (
+                    f"Add {missing_text} to the existing approved diagnostic "
+                    "route."
+                )
+            return (
+                f"Enable {missing_text} and an approved destination in a "
+                "diagnostic setting."
+            )
+        unresolved = (
+            data.get("unresolved_required_categories")
+            or data.get("required_categories_not_advertised")
+            or []
+        )
+        if unresolved:
+            groups = data.get(
+                "unresolved_category_groups"
+            ) or []
+            group_text = (
+                _category_list(
+                    [
+                        f"{value} category group"
+                        for value in groups
+                    ]
+                )
+                if groups
+                else "the configured category group"
+            )
+            route_action = str(
+                guidance.get(
+                    "customer_security_route_followup"
+                )
+                or ""
+            )
+            unresolved_action = (
+                "Keep the existing setting; resolve whether "
+                f"{group_text} covers {_category_list(unresolved)}"
+                + (
+                    f", then {route_action[0].lower()}{route_action[1:]}"
+                    if route_action
+                    else " and recheck the named destination now."
+                )
+            )
+            return " ".join(
+                _unique_guidance_texts(
+                    [
+                        unresolved_action,
+                    ]
+                )
+            )
+        route_action = str(
+            guidance.get(
+                "customer_security_route_action"
+            )
+            or ""
+        )
+        if route_action:
+            return route_action
+        if data.get("enabled_log_destinations"):
+            if guidance.get(
+                "customer_has_linked_route_outcome"
+            ) is True:
+                return (
+                    "Keep the existing setting, use the linked route outcome, "
+                    "and assign a fresh scoped check after material logging "
+                    "changes."
+                )
+            return (
+                "Keep the existing setting and have the AIxSec operator run a "
+                "fresh scoped check at its configured destination after "
+                "material logging changes."
+            )
+    if control == "Identity logging":
+        if (
+            data.get("routing_evidence_complete") is not True
+            or data.get("settings_partial") is True
+            or data.get("settings_readable") is False
+        ):
+            return str(
+                guidance.get("first_action")
+                or "Complete the Microsoft Entra diagnostic-settings read "
+                "before changing routes."
+            )
+        missing = data.get("missing_categories") or []
+        if missing:
+            setting_count = guidance.get(
+                "customer_identity_setting_count"
+            )
+            existing = guidance.get(
+                "customer_identity_existing_setting"
+            )
+            if setting_count == 0:
+                return (
+                    "Add a Microsoft Entra diagnostic setting for the "
+                    f"{len(missing)} listed categories and select the approved "
+                    "destination."
+                )
+            if existing is True:
+                return (
+                    "Edit the confirmed existing Microsoft Entra diagnostic "
+                    f"setting and add the {len(missing)} listed missing "
+                    "categories."
+                )
+            return (
+                "Open Microsoft Entra diagnostic settings, confirm whether a "
+                f"setting exists, then add the {len(missing)} listed missing "
+                "categories."
+            )
+    if control == "MFA and Conditional Access":
+        principal = str(
+            data.get("principal_label")
+            or data.get("principal_id")
+            or "the privileged user"
+        )
+        if (
+            data.get("registration_evidence_state")
+            == "OBSERVED_VALID"
+            and data.get("is_mfa_registered") is False
+        ):
+            return (
+                f"Enroll {principal} in the required MFA method, then verify "
+                "Conditional Access enforcement with a permitted sign-in."
+            )
+        return (
+            f"Verify Conditional Access targeting, exclusions, device/risk "
+            f"conditions, and a permitted sign-in for {principal}."
+        )
+    if control == "Sentinel ingestion":
+        return str(
+            guidance.get(
+                "customer_route_compact_action"
+            )
+            or guidance.get("first_action")
+            or "Keep the existing route and assign a fresh scoped check."
+        )
+    if control == "Azure Activity Log":
+        if data.get("automatic_recording") is True:
+            return (
+                "Keep built-in Activity Log recording; review export, "
+                "retention, and destination delivery only when central "
+                "monitoring requires them."
+            )
+    if control == "Sentinel retention":
+        return _retention_customer_decision(
+            finding,
+            data,
+            str(
+                guidance.get("concrete_result")
+                or guidance.get("what_was_observed")
+                or finding.get("title")
+                or "Open details for the retained result."
+            ),
+        )[1]
+    if control == "AI network exposure":
+        kind = _resource_kind(finding)
+        if (
+            kind == "Search service"
+            and data.get("search_ip_rule_count") == 0
+            and str(
+                data.get("public_network_access") or ""
+            ).lower()
+            == "enabled"
+        ):
+            return (
+                "Confirm every authorized Search client, then add approved IP "
+                "rules or disable public access."
+            )
+        if status in {"UNKNOWN", "REVIEW"}:
+            return str(
+                guidance.get("first_action")
+                or "Resolve the network evidence and approved client path "
+                "before changing access."
+            )
+        if status == "PASS":
+            return (
+                "Keep the approved network configuration and recheck client "
+                "access after material network changes."
+            )
+        return (
+            "Confirm authorized client paths, then apply the approved service "
+            "firewall or private-access restriction."
+        )
+    if control == "Security monitoring":
+        if (
+            data.get("activity_log_alert_count") == 0
+            and data.get("scheduled_query_rule_count") == 0
+        ):
+            return (
+                "Add the required role, policy, and AI creation alert rules, "
+                "or document equivalent central coverage."
+            )
+    if control == "AI gateway relationship":
+        if data.get("matched_resource_ids"):
+            return (
+                "Confirm the owning application and exact APIM-to-AI "
+                "relationship, then verify policy selection and runtime "
+                "traffic separately."
+            )
+        if data.get("complete") is True:
+            return (
+                "If an owner expects an AI route, use approved policy "
+                "inspection or runtime verification; no access change is "
+                "implied."
+            )
+        return str(
+            guidance.get("first_action")
+            or "Restore only the named incomplete APIM relationship read."
+        )
+    if control == "Correlated AI risk":
+        signals = [
+            str(value).lower()
+            for value in data.get("signals", []) or []
+        ]
+        areas = []
+        for area, markers in (
+            ("network", ("network", "public", "firewall", "ip rule")),
+            ("authentication", ("authentication", "local auth", "key")),
+            ("access", ("role", "rbac", "permission")),
+            ("logging", ("log", "diagnostic", "telemetry")),
+            ("Defender", ("defender", "posture")),
+        ):
+            if any(
+                marker in signal
+                for signal in signals
+                for marker in markers
+            ):
+                areas.append(area)
+        return (
+            f"Open the underlying {_human_list(areas)} findings and complete "
+            "their specific actions; do not create a duplicate fix."
+            if areas
+            else "Open the linked underlying findings and complete their "
+            "specific actions."
+        )
+    if control == "AI policy guardrails":
+        return _policy_customer_decision(
+            finding,
+            data,
+        )[1]
+    if control in {"RBAC and PIM", "AI data-plane access"}:
+        role = str(
+            guidance.get("customer_subject_role")
+            or data.get("role_name")
+            or str(finding.get("title") or "").split(":", 1)[0]
+            or "the role"
+        )
+        principal = str(
+            guidance.get("customer_subject_label")
+            or data.get("principal_name")
+            or data.get("principal_label")
+            or data.get("principal_id")
+            or "the principal"
+        )
+        scope = _friendly_scope(
+            guidance.get("customer_subject_scope")
+            or data.get("assignment_scope")
+            or data.get("scope")
+            or finding.get("scope")
+        )
+        return (
+            f"Review {role} for {principal} at {scope}; narrow or time-limit "
+            "the grant only after dependency testing."
+        )
+    if control == "Cost Management":
+        return str(
+            guidance.get("first_action")
+            or finding.get("recommendation")
+            or "Review the cost control with the scoped FinOps owner."
+        )
+    action = (
+        guidance.get("first_action")
+        or (guidance.get("next_steps") or [""])[0]
+        or finding.get("recommendation")
+    )
+    return (
+        " ".join(str(action or "").split())
+        or "Open details and assign the next action."
+    )
+
+
+def _resource_kind(finding: dict) -> str:
+    resource_id = str(
+        finding.get("resource_id")
+        or finding.get("scope")
+        or ""
+    ).lower()
+    if "microsoft.search/searchservices" in resource_id:
+        return "Search service"
+    if (
+        "microsoft.cognitiveservices/accounts/" in resource_id
+        and "/projects/" in resource_id
+    ):
+        return "Foundry project"
+    if "microsoft.cognitiveservices/accounts" in resource_id:
+        return "Foundry account"
+    if "microsoft.apimanagement/service" in resource_id:
+        return "API Management service"
+    if "microsoft.machinelearningservices/workspaces" in resource_id:
+        return "Azure Machine Learning workspace"
+    if resource_id.rstrip("/").count("/") == 2 and resource_id.startswith(
+        "/subscriptions/"
+    ):
+        return "subscription"
+    return "Azure resource"
+
+
+def _set_customer_action(
+    finding: dict,
+    *,
+    result: str,
+    action: str,
+    steps: list[str],
+    closure: str,
+    owner: str | None = None,
+    destination: str | None = None,
+    reason: str | None = None,
+    limit: str | None = None,
+    if_unmet: str | None = None,
+) -> None:
+    guidance = finding.setdefault("guidance", {})
+    guidance["concrete_result"] = result
+    guidance["first_action"] = action
+    guidance["next_steps"] = steps
+    guidance["closure_evidence"] = closure
+    guidance["expected_outcome"] = closure
+    if owner:
+        guidance["suggested_owner"] = owner
+        guidance["responsible_role"] = owner
+    if destination:
+        guidance["inspect_destination"] = destination
+        guidance["where_to_go"] = destination
+    if reason:
+        guidance["consequence"] = reason
+        guidance["why_it_matters"] = reason
+    if limit:
+        guidance["what_was_not_checked"] = limit
+    if if_unmet:
+        guidance["if_unmet"] = if_unmet
+    finding["recommendation"] = action
+
+
+def _logging_portal(finding: dict) -> str:
+    kind = _resource_kind(finding)
+    if kind == "Search service":
+        return "Search service > Monitoring > Diagnostic settings"
+    if kind == "Foundry account":
+        return "Foundry account > Monitoring > Diagnostic settings"
+    if kind == "Foundry project":
+        return "Foundry project > Monitoring > Diagnostic settings"
+    if kind == "subscription":
+        return "Subscription > Activity log > Export Activity Logs"
+    return f"{kind} > Monitoring > Diagnostic settings"
+
+
+def _logging_verification(
+    finding: dict,
+    categories: list,
+) -> str:
+    kind = _resource_kind(finding)
+    if kind == "Search service":
+        return (
+            "After normal search activity, rerun AIxSec. It reads the setting's "
+            "table mode and checks this Search resource's OperationLogs in "
+            "AzureDiagnostics or the documented resource-specific table; "
+            "record the match, measured zero, or exact blocker."
+        )
+    if kind == "subscription":
+        return (
+            "After a normal management change, rerun AIxSec so it checks the "
+            "configured subscription categories in AzureActivity at the "
+            "approved destination."
+        )
+    if kind in {"Foundry account", "Foundry project"}:
+        return (
+            "After normal service/project activity, rerun AIxSec so it reads "
+            "the setting mode and checks source-specific "
+            f"{_category_list(categories)} rows at the configured destination "
+            "without collecting prompt or response content."
+        )
+    return (
+        "After normal activity, rerun AIxSec so it checks source-specific rows "
+        f"for {_category_list(categories)} at the configured destination."
+    )
+
+
+def _security_route_outcome_decision(
+    route_finding: dict,
+    *,
+    setting_name: str,
+    destination_label: str,
+    category_text: str,
+) -> tuple[str, str, str]:
+    data = _first_observed_data(route_finding)
+    guidance = route_finding.get("guidance", {}) or {}
+    outcome = data.get("route_outcome") or {}
+    decision = str(outcome.get("decision") or "")
+    lookback = (
+        data.get("lookback_days")
+        or guidance.get("customer_route_lookback_days")
+    )
+    period = (
+        f"the last {lookback} days"
+        if lookback is not None
+        else "the saved report window"
+    )
+    configuration = (
+        f"Setting {setting_name} exports {category_text} to "
+        f"{destination_label}."
+    )
+    counts = outcome.get("category_counts") or []
+    count_text = _human_list(
+        [
+            f"{row.get('event_count')} "
+            f"{_category_label(row.get('category'))}"
+            for row in counts
+        ]
+    )
+    unverified = list(
+        dict.fromkeys(
+            [
+                *(
+                    data.get(
+                        "unverified_enabled_categories",
+                        [],
+                    )
+                    or []
+                ),
+                *[
+                    item.get("category")
+                    for item in data.get(
+                        "unqueried_category_plans",
+                        [],
+                    )
+                    or []
+                    if isinstance(item, dict)
+                    and item.get("category")
+                ],
+            ]
+        )
+    )
+    shared_decision = (
+        _shared_route_customer_decision(
+            data,
+            setting=setting_name,
+            workspace=destination_label,
+            period=period,
+        )
+    )
+    if shared_decision is not None:
+        _, fact, action, limit = (
+            shared_decision
+        )
+        return fact, action, limit
+    if decision == "POSITIVE_EXACT":
+        fact = (
+            f"{configuration} {count_text} were visible during {period}."
+        )
+        followup = (
+            "No logging change is indicated; repeat the exact source/category "
+            "check after a material setting or destination change."
+        )
+    elif decision in {
+        "POSITIVE_PARTIAL",
+        "POSITIVE_WITH_UNQUERIED_CATEGORIES",
+    }:
+        missing_text = _category_list(
+            unverified
+        )
+        fact = (
+            f"{configuration} {count_text} were visible during {period}. "
+            f"{missing_text} were not verified."
+        )
+        followup = (
+            f"Have the AIxSec operator recheck {missing_text} now at "
+            f"{destination_label}."
+        )
+    elif decision == "POSITIVE_AMBIGUOUS":
+        extra = (
+            f" {_category_list(unverified)} were not verified."
+            if unverified
+            else ""
+        )
+        fact = (
+            f"{configuration} {count_text} were visible during {period}."
+            f"{extra} Overlapping settings or category groups prevent "
+            "attributing those events to this setting."
+        )
+        followup = (
+            "Have the AIxSec operator run separate source/category checks now "
+            "to resolve the setting/group attribution."
+        )
+    elif decision in {
+        "ZERO_EXACT",
+        "ZERO_PARTIAL",
+        "ZERO_AMBIGUOUS",
+    }:
+        measured = _category_list(
+            data.get(
+                "zero_enabled_categories",
+                [],
+            )
+            or []
+        )
+        unmeasured_values = data.get(
+            "zero_unverified_enabled_categories",
+            [],
+        ) or []
+        unmeasured = (
+            f" {_category_list(unmeasured_values)} were not measured."
+            if unmeasured_values
+            else ""
+        )
+        attribution = (
+            " Overlapping settings or groups prevent assigning that measured "
+            "zero to one setting."
+            if decision == "ZERO_AMBIGUOUS"
+            else ""
+        )
+        fact = (
+            f"{configuration} Zero events were measured for {measured} during "
+            f"{period}.{unmeasured}{attribution}"
+        )
+        followup = (
+            "Confirm expected activity and repeat the exact measured-category "
+            "check; do not change logging from zero alone."
+        )
+    elif decision == "NO_EXACT_ROWS":
+        fact = (
+            f"{configuration} No matching source/category records were visible "
+            f"during {period}; other destination traffic was not counted."
+        )
+        followup = (
+            "After normal approved activity, repeat the exact source/category "
+            "check; repair the existing route only if expected records remain "
+            "absent."
+        )
+    elif decision == "QUIET_COMPLETE":
+        fact = (
+            f"{configuration} The completed check returned no aggregate rows "
+            f"during {period}; this was not a measured zero."
+        )
+        followup = (
+            "Confirm expected activity and repeat the scoped check; do not "
+            "change logging from an empty aggregate result alone."
+        )
+    elif decision == "DESTINATION_UNREADABLE":
+        tenant_mismatch = guidance.get(
+            "customer_route_tenant_mismatch"
+        ) is True
+        reason = str(
+            data.get("destination_reason") or ""
+        ).rstrip(".")
+        if tenant_mismatch:
+            fact = (
+                f"{configuration} The destination could not be checked during "
+                f"{period} because the scan used a different Azure tenant."
+            )
+            followup = (
+                "Have an authorized operator in the destination tenant repeat "
+                "the exact source/category check."
+            )
+        else:
+            fact = (
+                f"{configuration} The destination was unreadable during "
+                f"{period}"
+                + (
+                    f": {reason}."
+                    if reason
+                    else "."
+                )
+            )
+            followup = (
+                "Have the destination owner resolve the recorded destination "
+                "issue and repeat the exact source/category check."
+            )
+    elif decision == "QUERY_INCOMPLETE":
+        gap = next(
+            (
+                item
+                for item in data.get(
+                    "query_gap_details",
+                    [],
+                )
+                or []
+                if isinstance(item, dict)
+            ),
+            {},
+        )
+        error_code = (
+            str(gap.get("error_code") or "")
+            .upper()
+            .replace("_", "")
+            .replace("-", "")
+        )
+        reason = str(
+            gap.get("reason")
+            or outcome.get("summary")
+            or "The query did not complete."
+        ).rstrip(".")
+        if (
+            "INVALIDAUTHENTICATIONTOKENTENANT"
+            in error_code
+            or error_code == "FOREIGNTENANT"
+        ):
+            fact = (
+                f"{configuration} During {period}, the check used the wrong "
+                "Azure tenant, so matching records were not determined."
+            )
+            followup = (
+                "Have an authorized operator in the destination tenant repeat "
+                "the exact source/category check."
+            )
+        elif gap.get("http_status") == 403:
+            fact = (
+                f"{configuration} During {period}, Azure denied the exact "
+                f"destination query: {reason}."
+            )
+            required_read = str(
+                gap.get("least_privilege_read")
+                or "the recorded workspace query read"
+            )
+            followup = (
+                f"Have the authorized destination owner repeat the exact "
+                f"source/category check with {required_read}; do not change "
+                "logging from the denied read."
+            )
+        else:
+            fact = (
+                f"{configuration} During {period}, the destination check did "
+                f"not complete: {reason}."
+            )
+            followup = (
+                "Resolve the recorded query or authentication issue and repeat "
+                "the exact source/category check; do not infer missing logs or "
+                "permissions from this incomplete result."
+            )
+    elif decision in {
+        "ROUTE_TABLES_NOT_QUERIED",
+        "INVALID_TABLE_PROVENANCE",
+    }:
+        fact = (
+            f"{configuration} The source/category delivery check did not "
+            f"complete during {period}; no arrival conclusion was made."
+        )
+        followup = (
+            "Have the AIxSec operator repeat the exact source/category check "
+            "for the retained destination mode; no table selection or logging "
+            "change is indicated."
+        )
+    else:
+        fact = (
+            f"{configuration} The linked route outcome requires review in "
+            "Details; no arrival or missing-log conclusion is made here."
+        )
+        followup = (
+            "Open the linked route evidence and repeat one exact "
+            "source/category check before changing logging."
+        )
+    return (
+        fact,
+        f"Keep setting {setting_name}; "
+        f"{followup[0].lower()}{followup[1:]}",
+        followup,
+    )
+
+
+def _security_logging_route_decision(
+    finding: dict,
+    destinations: list[dict],
+    route_findings: list[dict],
+) -> tuple[str, str, str, int]:
+    finding_data = _first_observed_data(finding)
+    enabled_group_keys = {
+        _normalize_category(value)
+        for value in finding_data.get(
+            "enabled_category_groups",
+            [],
+        )
+        or []
+    }
+    route_index: dict[
+        tuple[str, str],
+        list[dict],
+    ] = {}
+    for route_finding in route_findings:
+        route_data = _first_observed_data(
+            route_finding
+        )
+        key = (
+            _scope_key(
+                route_data.get(
+                    "diagnostic_setting_id"
+                )
+                or route_data.get("setting_id")
+            ),
+            _scope_key(
+                route_data.get("workspace_id")
+            ),
+        )
+        if not all(key):
+            continue
+        route_index.setdefault(key, []).append(
+            route_finding
+        )
+
+    results = []
+    actions = []
+    followups = []
+    linked_count = 0
+    for destination in sorted(
+        destinations,
+        key=lambda item: (
+            _scope_key(item.get("setting_id")),
+            _scope_key(
+                item.get("workspace_id")
+                or item.get("destination")
+                or item.get("resource_id")
+            ),
+        ),
+    ):
+        setting_id = _scope_key(
+            destination.get("setting_id")
+        )
+        destination_id = _scope_key(
+            destination.get("workspace_id")
+            or destination.get("destination")
+            or destination.get("resource_id")
+        )
+        matches = (
+            route_index.get(
+                (setting_id, destination_id),
+                [],
+            )
+            if setting_id and destination_id
+            else []
+        )
+        raw_categories = destination.get(
+            "categories"
+        ) or []
+        categories = [
+            (
+                f"{category} category group"
+                if _normalize_category(category)
+                in enabled_group_keys
+                else category
+            )
+            for category in raw_categories
+        ]
+        configured = _settings_summary(
+            [
+                {
+                    **destination,
+                    "categories": categories,
+                }
+            ]
+        )
+        setting_name = _resource_tail(
+            destination.get("setting_id")
+        )
+        destination_label = _destination_summary(
+            destination
+        )
+        category_text = _category_list(
+            categories or ["configured logs"]
+        )
+        if len(matches) == 1:
+            linked_count += 1
+            (
+                route_result,
+                route_action,
+                route_followup,
+            ) = _security_route_outcome_decision(
+                matches[0],
+                setting_name=setting_name,
+                destination_label=destination_label,
+                category_text=category_text,
+            )
+            results.append(route_result)
+            actions.append(route_action)
+            followups.append(route_followup)
+            continue
+        if len(matches) > 1:
+            results.append(
+                f"Configured route: {configured}. Multiple exact route checks "
+                "matched this setting and destination, so the delivery result "
+                "could not be attributed."
+            )
+            actions.append(
+                f"Keep setting {setting_name}; rerun one exact "
+                f"source/setting/destination check for {category_text} at "
+                f"{destination_label}. Do not change logging from ambiguous "
+                "route attribution."
+            )
+            followups.append(
+                "Rerun one exact source/setting/destination check; do not "
+                "change logging from ambiguous route attribution."
+            )
+            continue
+        results.append(
+            f"Configured route: {configured}. No source-specific delivery "
+            "check was linked to this setting and destination."
+        )
+        if str(
+            destination.get("destination_type")
+            or ""
+        ).casefold() == "log analytics workspace":
+            actions.append(
+                f"Keep setting {setting_name}; after normal approved activity, "
+                f"have the AIxSec operator check {category_text} for this "
+                f"source at {destination_label}. Do not add a duplicate "
+                "setting."
+            )
+            followups.append(
+                f"After normal approved activity, have the AIxSec operator "
+                f"check {category_text} for this source at "
+                f"{destination_label}. Do not add a duplicate setting."
+            )
+        else:
+            actions.append(
+                f"Keep setting {setting_name}; have the destination owner "
+                f"verify receipt of {category_text} at {destination_label} "
+                "using the approved destination-specific method. Do not add a "
+                "duplicate setting."
+            )
+            followups.append(
+                f"Have the destination owner verify receipt of "
+                f"{category_text} at {destination_label} using the approved "
+                "destination-specific method. Do not add a duplicate setting."
+            )
+    return (
+        " ".join(_unique_guidance_texts(results)),
+        " ".join(_unique_guidance_texts(actions)),
+        " ".join(_unique_guidance_texts(followups)),
+        linked_count,
+    )
+
+
+def _enrich_security_logging_action(
+    finding: dict,
+    context: dict,
+) -> None:
+    if finding.get("control") != "Security logging":
+        return
+    data = _first_observed_data(finding)
+    required = data.get("required_security_categories") or []
+    missing = data.get("missing_security_categories") or []
+    unresolved = (
+        data.get("unresolved_required_categories")
+        or data.get("required_categories_not_advertised")
+        or []
+    )
+    enabled_categories = data.get("enabled_categories") or []
+    enabled_groups = data.get("enabled_category_groups") or []
+    destinations = data.get("enabled_log_destinations") or []
+    configured_summary = _settings_summary(destinations)
+    route_findings = context.get(
+        "route_findings_by_source",
+        {},
+    ).get(
+        _scope_key(
+            finding.get("resource_id")
+            or finding.get("scope")
+        ),
+        [],
+    )
+    route_findings = [
+        item
+        for item in route_findings
+        if (
+            item.get("guidance", {}) or {}
+        ).get("concrete_result")
+    ]
+    destination_keys = [
+        (
+            _scope_key(destination.get("setting_id")),
+            _scope_key(
+                destination.get("workspace_id")
+                or destination.get("destination")
+                or destination.get("resource_id")
+            ),
+        )
+        for destination in destinations
+    ]
+    if any(setting or workspace for setting, workspace in destination_keys):
+        route_findings = [
+            item
+            for item in route_findings
+            if any(
+                (
+                    not setting
+                    or setting
+                    == _scope_key(
+                        _first_observed_data(item).get(
+                            "diagnostic_setting_id"
+                        )
+                        or _first_observed_data(item).get(
+                            "setting_id"
+                        )
+                    )
+                )
+                and (
+                    not workspace
+                    or workspace
+                    == _scope_key(
+                        _first_observed_data(item).get(
+                            "workspace_id"
+                        )
+                    )
+                )
+                for setting, workspace in destination_keys
+            )
+        ]
+    route_findings = sorted(
+        route_findings,
+        key=lambda item: (
+            _scope_key(
+                _first_observed_data(item).get(
+                    "diagnostic_setting_id"
+                )
+            ),
+            _scope_key(
+                _first_observed_data(item).get(
+                    "workspace_id"
+                )
+            ),
+            str(item.get("finding_id") or ""),
+        ),
+    )
+    (
+        compact_route_result,
+        compact_route_action,
+        compact_route_followup,
+        linked_route_count,
+    ) = _security_logging_route_decision(
+        finding,
+        destinations,
+        route_findings,
+    )
+    security_guidance = finding.setdefault(
+        "guidance",
+        {},
+    )
+    security_guidance[
+        "customer_has_linked_route_outcome"
+    ] = linked_route_count > 0
+    security_guidance[
+        "customer_security_route_result"
+    ] = compact_route_result
+    security_guidance[
+        "customer_security_route_action"
+    ] = compact_route_action
+    security_guidance[
+        "customer_security_route_followup"
+    ] = compact_route_followup
+    source_complete = (
+        data.get("source_evidence_complete") is True
+        if "source_evidence_complete" in data
+        else bool(
+            data.get("readable") is True
+            and data.get("settings_partial") is not True
+            and data.get("categories_partial") is not True
+            and data.get("settings_inventory_well_formed", True)
+            and data.get("category_inventory_well_formed", True)
+        )
+    )
+    kind = _resource_kind(finding)
+    portal = _logging_portal(finding)
+    owner = "Service owner and SOC logging owner"
+    reason = (
+        "Without the required diagnostic categories, the SOC cannot verify "
+        "service activity or build reliable detections."
+    )
+    if not source_complete:
+        partial_evidence = bool(
+            data.get("settings_partial") is True
+            or data.get("categories_partial") is True
+        )
+        denied_or_unreadable = bool(
+            data.get("readable") is False
+            or data.get("categories_readable") is False
+        )
+        malformed_evidence = bool(
+            data.get("settings_inventory_well_formed") is False
+            or data.get("category_inventory_well_formed") is False
+        )
+        if partial_evidence:
+            incomplete_result = (
+                f"{kind} diagnostic-setting or category collection was partial."
+            )
+        elif denied_or_unreadable:
+            incomplete_result = (
+                f"{kind} diagnostic settings or supported categories were "
+                "not readable."
+            )
+        elif malformed_evidence:
+            incomplete_result = (
+                f"{kind} diagnostic-setting or category evidence was malformed."
+            )
+        else:
+            incomplete_result = f"{kind} logging evidence is incomplete."
+        if denied_or_unreadable:
+            action = (
+                f"Restore the exact denied or unreadable configuration read in "
+                f"{portal}; do not create or edit a setting until the current "
+                "settings are readable."
+            )
+        elif partial_evidence:
+            action = (
+                f"Repeat the partial settings/category collection in {portal} "
+                "and retain all successful pages; do not infer a permission "
+                "grant or edit logging from the partial result."
+            )
+        elif malformed_evidence:
+            action = (
+                f"Re-read the malformed settings/category records in {portal} "
+                "and retain a well-formed result; no access change is implied "
+                "by malformed evidence."
+            )
+        else:
+            action = (
+                f"Repeat the exact settings/category read in {portal}; do not "
+                "create or edit a setting until the existing configuration is "
+                "established."
+            )
+        _set_customer_action(
+            finding,
+            result=(
+                incomplete_result
+                + (
+                    f" Readable configuration: {configured_summary}."
+                    if destinations
+                    else ""
+                )
+            ),
+            action=action,
+            steps=[
+                action,
+                "Rerun the report with the current settings/category reads.",
+                (
+                    "Only after the read is complete, add or edit the specific "
+                    "missing category if one is confirmed."
+                ),
+            ],
+            closure=(
+                "The setting/category inventory is complete and the report "
+                "identifies configured, missing, and delivery-check items "
+                "separately."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=reason,
+            limit=(
+                "Unreadable or partial settings cannot prove that a category "
+                "is missing or configured."
+            ),
+        )
+        return
+    if missing:
+        missing_text = _category_list(missing)
+        setting_count = data.get("setting_count")
+        no_setting = setting_count == 0
+        if no_setting:
+            action = (
+                f"Add one diagnostic setting in {portal}; select "
+                f"{missing_text}, choose the approved destination type "
+                "(an approved Log Analytics workspace when that is the SOC "
+                "design), and save."
+            )
+            steps = [
+                action,
+                (
+                    "Do not copy an unrelated workspace or destination from "
+                    "another resource; use the approved logging design."
+                ),
+                _logging_verification(finding, missing),
+            ]
+            result = (
+                f"Complete read: this {kind} has zero diagnostic settings. "
+                f"Missing required logs: {missing_text}."
+            )
+        elif not destinations:
+            action = (
+                f"Open {portal}; edit an existing setting if present, "
+                f"otherwise add one. Enable only {missing_text}, choose the "
+                "approved destination, and save."
+            )
+            steps = [
+                action,
+                _logging_verification(finding, missing),
+            ]
+            result = (
+                f"No enabled route was found for {missing_text}; the setting "
+                "count was not reported, so duplicate settings must be avoided."
+            )
+        else:
+            action = (
+                f"Edit the existing diagnostic setting in {portal}; add only "
+                f"{missing_text}, keep the existing enabled categories and "
+                "approved destination, then save."
+            )
+            steps = [
+                action,
+                _logging_verification(finding, missing),
+            ]
+            result = (
+                f"Existing configuration: {configured_summary}. Missing "
+                f"required logs: {missing_text}."
+            )
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=steps,
+            closure=(
+                f"{missing_text} are enabled on the intended setting and "
+                "source-specific delivery is verified at the approved "
+                "destination."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=reason,
+            limit=(
+                "The settings read proves configuration only; successful "
+                "delivery and alerting require the separate verification step."
+            ),
+        )
+        return
+    if unresolved:
+        unresolved_text = _category_list(unresolved)
+        group_action = (
+            f"Keep the existing setting; in {portal}, confirm whether its "
+            f"category/group covers {unresolved_text}."
+            + (
+                f" Then {compact_route_followup[0].lower()}"
+                f"{compact_route_followup[1:]}"
+                if compact_route_followup
+                else ""
+            )
+            + " Do not create a duplicate setting while group membership or "
+            "destination evidence is unresolved."
+        )
+        action = group_action
+        result = " ".join(
+            _unique_guidance_texts(
+                [
+                    compact_route_result,
+                    (
+                        (
+                            f"Configured setting: {configured_summary}. "
+                            if not compact_route_result
+                            else ""
+                        )
+                        + f"Coverage for {unresolved_text} could not be "
+                        "confirmed."
+                    ),
+                ]
+            )
+        )
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=[
+                action,
+                _logging_verification(
+                    finding,
+                    unresolved,
+                ),
+            ],
+            closure=(
+                f"The existing setting is documented as covering "
+                f"{unresolved_text}, and its separate delivery check is "
+                "complete."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=reason,
+            limit=(
+                "A configured category group or unreadable destination cannot "
+                "be treated as a missing setting or as proven delivery."
+            ),
+        )
+        return
+    if destinations and not required:
+        observed = [
+            *enabled_categories,
+            *(
+                f"{group} category group"
+                for group in enabled_groups
+            ),
+        ]
+        observed_text = _category_list(
+            observed or ["configured logs"]
+        )
+        action = (
+            compact_route_action
+            or (
+                f"Keep the existing setting. Document the approved "
+                f"security-log baseline for this {kind}, then have the AIxSec "
+                f"operator run a fresh scoped check for {observed_text}; do "
+                "not add a duplicate setting."
+            )
+        )
+        result = " ".join(
+            _unique_guidance_texts(
+                [
+                    compact_route_result
+                    or (
+                        f"Configured setting: {configured_summary}. Observed "
+                        f"logging: {observed_text}."
+                    ),
+                    (
+                        "No required-category baseline was supplied, so this "
+                        "report does not call the configuration sufficient or "
+                        "missing."
+                    ),
+                ]
+            )
+        )
+        steps = [action]
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=steps,
+            closure=(
+                "The approved required-category baseline is documented, the "
+                "existing setting is compared with it, and source-specific "
+                "delivery is checked separately."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=(
+                "A configured route can be described, but sufficiency requires "
+                "an approved service-specific baseline."
+            ),
+            limit=(
+                "No missing-category or sufficient-coverage claim is made "
+                "without a required-category baseline."
+            ),
+        )
+        return
+    if destinations:
+        covered = [
+            *enabled_categories,
+            *(
+                f"{required_category} via {group} category group"
+                for required_category in required
+                for group in enabled_groups
+                if group.lower() == "alllogs"
+            ),
+        ]
+        if not required:
+            covered.extend(
+                f"{group} category group"
+                for group in enabled_groups
+            )
+        covered_text = _category_list(covered or required)
+        action = (
+            compact_route_action
+            or (
+                f"Keep the existing setting; have the AIxSec operator run a "
+                f"fresh scoped delivery check for {covered_text} rather than "
+                "adding another setting."
+            )
+        )
+        result = (
+            compact_route_result
+            or (
+                f"Configured setting: {configured_summary}. Required logs are "
+                f"configured: {covered_text}. Configuration and delivery are "
+                "reported separately."
+            )
+        )
+        steps = [action]
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=steps,
+            closure=(
+                "The current setting remains owned and source-specific delivery "
+                "is verified after normal activity."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=(
+                "The required configuration exists; the remaining task is to "
+                "verify delivery without duplicating logs."
+            ),
+            limit=(
+                "Configuration does not prove recent delivery, retention, or "
+                "alert effectiveness."
+            ),
+        )
+
+
+def _enrich_identity_logging_action(
+    finding: dict,
+    context: dict,
+) -> None:
+    if finding.get("control") != "Identity logging":
+        return
+    data = _first_observed_data(finding)
+    if "missing_categories" not in data:
+        return
+    portal = (
+        "Microsoft Entra admin center > Identity > Monitoring & health > "
+        "Diagnostic settings"
+    )
+    owner = "Microsoft Entra monitoring owner"
+    required = data.get("required_categories") or []
+    missing = data.get("missing_categories") or []
+    destinations = [
+        destination
+        for values in (
+            data.get("category_destinations") or {}
+        ).values()
+        for destination in values or []
+    ]
+    complete = bool(
+        data.get("routing_evidence_complete") is True
+        and data.get("settings_partial") is not True
+        and data.get("settings_readable") is not False
+    )
+    if not complete:
+        action = (
+            f"Restore the tenant diagnostic-settings read in {portal}; do not "
+            "add a setting until the existing settings and destinations are "
+            "completely readable."
+        )
+        _set_customer_action(
+            finding,
+            result=(
+                "Microsoft Entra diagnostic settings were not read completely. "
+                "Some settings evidence was unavailable, partial, or malformed."
+                + (
+                    f" Readable destinations: {_settings_summary(destinations)}."
+                    if destinations
+                    else ""
+                )
+            ),
+            action=action,
+            steps=[
+                action,
+                "Rerun the report and review the exact missing-category list.",
+            ],
+            closure=(
+                "The tenant settings read is complete before any category is "
+                "added or changed."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=(
+                "Incomplete tenant settings cannot prove which audit/sign-in "
+                "logs are already routed."
+            ),
+            limit=(
+                "No missing-category or intentional alternate-destination "
+                "conclusion is made from incomplete settings."
+            ),
+        )
+        return
+    if missing:
+        missing_text = _category_list(missing)
+        setting_count = context.get(
+            "entra_setting_count"
+        )
+        existing = bool(destinations) or (
+            isinstance(setting_count, int)
+            and setting_count > 0
+        )
+        identity_guidance = finding.setdefault(
+            "guidance",
+            {},
+        )
+        identity_guidance[
+            "customer_identity_setting_count"
+        ] = setting_count
+        identity_guidance[
+            "customer_identity_existing_setting"
+        ] = existing
+        if existing:
+            action = (
+                "Edit the existing Microsoft Entra diagnostic setting"
+            )
+        elif setting_count == 0:
+            action = "Add one Microsoft Entra diagnostic setting"
+        else:
+            action = (
+                "Open Microsoft Entra diagnostic settings; edit an existing "
+                "setting if present, otherwise add one"
+            )
+        action += (
+            f" in {portal}; select {missing_text}, choose the approved "
+            "destination, and save. Add only the missing categories."
+        )
+        tables = [
+            {
+                "AuditLogs": "AuditLogs",
+                "SignInLogs": "SigninLogs",
+                "NonInteractiveUserSignInLogs": (
+                    "AADNonInteractiveUserSignInLogs"
+                ),
+                "ServicePrincipalSignInLogs": (
+                    "AADServicePrincipalSignInLogs"
+                ),
+                "ManagedIdentitySignInLogs": (
+                    "AADManagedIdentitySignInLogs"
+                ),
+            }.get(category, category)
+            for category in missing
+        ]
+        _set_customer_action(
+            finding,
+            result=(
+                (
+                    f"Existing configuration: {_settings_summary(destinations)}. "
+                    if existing
+                    else (
+                        "Complete read: zero Microsoft Entra diagnostic settings. "
+                        if setting_count == 0
+                        else (
+                            "No enabled route was found for the missing categories; "
+                            "the setting count was not reported. "
+                        )
+                    )
+                )
+                + f"Missing tenant logs: {missing_text}."
+            ),
+            action=action,
+            steps=[
+                action,
+                (
+                    "If Log Analytics is the approved destination, verify "
+                    f"{_human_list(tables)} with the active tenant ID filter "
+                    "after normal sign-in/directory activity."
+                ),
+            ],
+            closure=(
+                f"{missing_text} are routed to the approved tenant destination "
+                "and tenant-filtered delivery is verified."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=(
+                "These five categories cover directory changes plus human, "
+                "non-interactive, service-principal, and managed-identity "
+                "sign-ins."
+            ),
+            limit=(
+                "A configured destination still needs tenant-specific delivery "
+                "verification; Graph API reads are a separate evidence source."
+            ),
+        )
+        return
+    if destinations:
+        action = (
+            "Keep the existing Microsoft Entra diagnostic setting and verify "
+            "tenant-filtered delivery for each configured audit/sign-in table."
+        )
+        _set_customer_action(
+            finding,
+            result=(
+                f"Configured tenant destinations: {_settings_summary(destinations)}. "
+                f"Required categories are present: {_category_list(required)}."
+            ),
+            action=action,
+            steps=[action],
+            closure=(
+                "Each required category has an owned destination and separate "
+                "tenant-filtered delivery evidence."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=(
+                "The configuration exists; delivery must be checked without "
+                "creating a duplicate tenant setting."
+            ),
+            limit=(
+                "Configuration alone does not prove current ingestion or "
+                "detection coverage."
+            ),
+        )
+
+
+def _enrich_sentinel_route_action(
+    finding: dict,
+    context: dict,
+) -> None:
+    if finding.get("control") != "Sentinel ingestion":
+        return
+    data = _first_observed_data(finding)
+    setting = _resource_tail(
+        data.get("diagnostic_setting_id")
+        or data.get("setting_id")
+    )
+    categories = data.get("enabled_categories") or []
+    groups = data.get("enabled_category_groups") or []
+    configured_values = [
+        *[_category_label(category) for category in categories],
+        *[
+            f"{group} category group"
+            for group in groups
+        ],
+    ]
+    destination = _resource_tail(data.get("workspace_id"))
+    outcome = data.get("route_outcome") or {}
+    decision = str(outcome.get("decision") or "")
+    configured_text = _human_list(configured_values)
+    lookback = (
+        data.get("lookback_days")
+        or context.get("lookback_days")
+    )
+    lookback_text = (
+        f"the last {lookback} days"
+        if lookback is not None
+        else "the saved report window"
+    )
+    route_guidance = finding.setdefault("guidance", {})
+    route_guidance[
+        "customer_route_lookback_days"
+    ] = lookback
+    route_guidance[
+        "customer_route_workspace"
+    ] = destination
+    kind = _resource_kind(finding)
+    event_description = (
+        "subscription Azure Activity Log events"
+        if kind == "subscription"
+        else f"{kind} diagnostic events"
+    )
+    query_plans = data.get("category_query_plans")
+    legacy_route_mapping = bool(
+        not data.get("log_analytics_destination_mode")
+        and not isinstance(query_plans, dict)
+    )
+    queried_tables = sorted(
+        {
+            str(table)
+            for plan in (
+                query_plans.values()
+                if isinstance(query_plans, dict)
+                else []
+            )
+            if isinstance(plan, dict)
+            for table in plan.get("queried_tables", []) or []
+        }
+    )
+    if not queried_tables:
+        queried_tables = [
+            str(table)
+            for table in data.get(
+                "queried_route_tables",
+                [],
+            )
+            or []
+        ]
+    candidate_tables = sorted(
+        {
+            str(table)
+            for values in (
+                (
+                    data.get(
+                        "category_table_candidates"
+                    )
+                    or {}
+                ).values()
+                if isinstance(
+                    data.get(
+                        "category_table_candidates"
+                    ),
+                    dict,
+                )
+                else []
+            )
+            for table in values or []
+        }
+    )
+    unqueried_plan_details = [
+        item
+        for item in data.get(
+            "unqueried_category_plans",
+            [],
+        )
+        or []
+        if isinstance(item, dict)
+    ]
+    unmapped_categories = [
+        str(item.get("category") or "unreported category")
+        for item in unqueried_plan_details
+        if str(item.get("state") or "").upper()
+        == "UNMAPPED_CATEGORY"
+    ]
+    missing_table_categories = [
+        str(item.get("category") or "unreported category")
+        for item in unqueried_plan_details
+        if str(item.get("state") or "").upper()
+        == "TABLE_NOT_FOUND"
+    ]
+    unsupported_plan_categories = [
+        str(item.get("category") or "unreported category")
+        for item in unqueried_plan_details
+        if str(item.get("state") or "").upper()
+        == "TABLE_PLAN_UNSUPPORTED"
+    ]
+    prefix = (
+        f"Configured setting {setting}: {configured_text} to Log Analytics "
+        f"workspace {destination}."
+    )
+    portal = f"{kind} > Monitoring > Diagnostic settings"
+    owner = "Service owner and SOC logging owner"
+    if (
+        data.get("destination_status")
+        and data.get("destination_status") != "INCLUDED"
+    ) or decision == "DESTINATION_UNREADABLE":
+        destination_reason = str(
+            data.get("destination_reason") or ""
+        )
+        destination_subscription = _subscription_scope(
+            data.get("workspace_id")
+        )
+        tenant_gap = next(
+            (
+                gap
+                for gap in context.get(
+                    "coverage_gaps",
+                    [],
+                )
+                if str(gap.get("scope") or "").lower()
+                == destination_subscription
+                and (
+                    "INVALIDAUTHENTICATIONTOKENTENANT"
+                    in str(
+                        gap.get("error_code") or ""
+                    ).upper()
+                    or "FOREIGN_TENANT"
+                    in str(
+                        gap.get("error_code") or ""
+                    ).upper()
+                )
+            ),
+            None,
+        )
+        destination_reason_code = (
+            destination_reason.upper()
+            .replace("_", "")
+            .replace("-", "")
+        )
+        tenant_mismatch = bool(
+            tenant_gap is not None
+            or "INVALIDAUTHENTICATIONTOKENTENANT"
+            in destination_reason_code
+            or destination_reason_code == "FOREIGNTENANT"
+        )
+        destination_scopes = {
+            value
+            for value in (
+                _scope_key(data.get("workspace_id")),
+                _scope_key(destination_subscription),
+            )
+            if value
+        }
+        destination_gaps = [
+            gap
+            for gap in context.get("coverage_gaps", []) or []
+            if _scope_key(gap.get("scope"))
+            in destination_scopes
+            and str(gap.get("component") or "")
+            in {
+                "Log Analytics Aggregate Ingestion",
+                "Log Analytics Query",
+            }
+        ]
+        destination_gap = (
+            destination_gaps[0]
+            if len(destination_gaps) == 1
+            else None
+        )
+        destination_error_code = str(
+            (destination_gap or {}).get("error_code")
+            or data.get("destination_error_code")
+            or ""
+        ).upper()
+        destination_http_status = str(
+            (destination_gap or {}).get("http_status")
+            or data.get("destination_http_status")
+            or ""
+        )
+        confirmed_denial = bool(
+            destination_http_status == "403"
+            and (
+                "AUTHORIZATION" in destination_error_code
+                or "FORBIDDEN" in destination_error_code
+                or "403" in destination_error_code
+            )
+        )
+        route_guidance[
+            "customer_route_tenant_mismatch"
+        ] = tenant_mismatch
+        if tenant_mismatch:
+            action = (
+                (
+                    "Keep the existing Activity Log export. Ask the destination "
+                    f"tenant's authorized workspace owner for {destination} to "
+                    f"check this subscription's "
+                    f"{_human_list(categories or groups)} events in "
+                    f"AzureActivity for {lookback_text} and share the result."
+                )
+                if kind == "subscription"
+                else (
+                    "Keep the existing diagnostic setting. Ask an authorized "
+                    f"operator in the destination tenant to check "
+                    f"{event_description} for {configured_text} at workspace "
+                    f"{destination} over {lookback_text}."
+                )
+            ) + (
+                " Do not change logging, grant a role, or create a new route "
+                "solely from this tenant-mismatch result."
+            )
+        elif kind == "subscription":
+            action = (
+                "Keep the existing Activity Log export. Have the authorized "
+                f"workspace owner for {destination} resolve the recorded "
+                f"destination read blocker ({destination_reason or 'reason not retained'}) "
+                f"and rerun this subscription's {_human_list(categories or groups)} "
+                f"source/category check in AzureActivity for {lookback_text}. "
+                "Do not change logging, grant a role, or create a new route "
+                "from this unreadable-destination result alone."
+            )
+        elif confirmed_denial:
+            required_read = str(
+                (destination_gap or {}).get(
+                    "least_privilege_read"
+                )
+                or "the recorded workspace query read"
+            )
+            action = (
+                "Keep the existing diagnostic setting. Have the authorized "
+                f"workspace owner repeat the {event_description} check at "
+                f"workspace {destination} with {required_read}; do not add "
+                "another route."
+            )
+        else:
+            action = (
+                "Keep the existing diagnostic setting. Have the destination "
+                f"owner resolve the recorded workspace issue"
+                + (
+                    f" ({destination_reason})"
+                    if destination_reason
+                    else ""
+                )
+                + f" and rerun the {event_description} check for "
+                f"{configured_text} at workspace {destination} over "
+                f"{lookback_text}. Do not grant access or add another route "
+                "without a confirmed denial."
+            )
+        _set_customer_action(
+            finding,
+            result=(
+                (
+                    "Activity Log export is enabled. AIxSec could not check "
+                    f"whether {_human_list(categories or groups)} events reached "
+                    f"workspace {destination} during {lookback_text} because "
+                    "the scan used a different Azure tenant."
+                    if kind == "subscription"
+                    and tenant_mismatch
+                    else (
+                        prefix
+                        + f" AIxSec could not check {event_description} during "
+                        f"{lookback_text} because the destination was not "
+                        "readable in this scan"
+                        + (
+                            f": {destination_reason.rstrip('.')}."
+                            if destination_reason
+                            else "."
+                        )
+                    )
+                )
+            ),
+            action=action,
+            steps=[action],
+            closure=(
+                "The existing destination is readable and the configured "
+                "source/category delivery is verified."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=(
+                "The logging route exists; the gap is destination visibility, "
+                "not a missing diagnostic setting."
+            ),
+            limit=(
+                "The route is configured; this result explains why event "
+                "records were not checked and does not say they are missing."
+            ),
+        )
+        return
+    shared_decision = (
+        _shared_route_customer_decision(
+            data,
+            setting=setting,
+            workspace=destination,
+            period=lookback_text,
+        )
+    )
+    if shared_decision is not None:
+        (
+            missing_label,
+            result,
+            action,
+            limit,
+        ) = shared_decision
+        route_guidance[
+            "customer_route_missing_label"
+        ] = missing_label
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=[action],
+            closure=(
+                "The retained exact/shared/table-plan facts remain "
+                "documented, and category-specific closure uses a reliable "
+                "Azure discriminator or approved manual evidence."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=(
+                "The setting exists. The unresolved category detail comes "
+                "from a shared table schema or table availability/plan, not "
+                "from missing logging."
+            ),
+            limit=limit,
+        )
+        return
+    if decision in {
+        "QUERY_INCOMPLETE",
+        "QUERY_NOT_ATTEMPTED",
+        "ROWS_UNAVAILABLE",
+        "DIAGNOSTIC_SETTINGS_PARTIAL",
+        "MALFORMED_COUNTS",
+    } or str(data.get("query_state") or "").upper() in {
+        "FAILED",
+        "PARTIAL",
+        "NOT_ATTEMPTED",
+    }:
+        query_gaps = data.get("query_gap_details") or []
+        gap = query_gaps[0] if query_gaps else {}
+        blocked_reason = str(
+            outcome.get("summary")
+            if decision == "MALFORMED_COUNTS"
+            else (
+                gap.get("reason")
+                or outcome.get("summary")
+                or "the source-specific Log Analytics query did not complete"
+            )
+        ).rstrip(".")
+        least_read = gap.get("least_privilege_read")
+        gap_code = (
+            str(gap.get("error_code") or "")
+            .upper()
+            .replace("_", "")
+            .replace("-", "")
+        )
+        if (
+            "INVALIDAUTHENTICATIONTOKENTENANT" in gap_code
+            or gap_code == "FOREIGNTENANT"
+        ):
+            action = (
+                "Keep the existing route. Have an authorized operator in the "
+                f"destination tenant rerun the {event_description} query for "
+                f"workspace {destination}; do not change logging or grant a "
+                "role from this tenant-token mismatch."
+            )
+            result = (
+                prefix
+                + f" AIxSec could not check {event_description} during "
+                f"{lookback_text} because Azure rejected the query token for "
+                "the destination tenant. Matching records were not determined."
+            )
+        elif gap.get("http_status") == 403:
+            action = (
+                f"Keep the existing route. Have the authorized workspace "
+                f"owner rerun the {event_description} query with "
+                f"{least_read or 'Log Analytics query/read plus table data access'}; "
+                "do not change logging from this denied read."
+            )
+            result = (
+                prefix
+                + f" AIxSec attempted the {event_description} query during "
+                f"{lookback_text}, but Azure denied the exact workspace read: "
+                f"{blocked_reason}. Matching records were not determined."
+            )
+        elif gap.get("http_status") == 401:
+            action = (
+                "Keep the existing route. Refresh authentication for the "
+                f"intended destination workspace and rerun the "
+                f"{event_description} query; a generic 401 is not evidence of "
+                "a wrong tenant, missing role, or missing logging."
+            )
+            result = (
+                prefix
+                + f" AIxSec attempted the {event_description} query during "
+                f"{lookback_text}, but Azure returned 401 without an exact "
+                f"tenant-mismatch code: {blocked_reason}. Matching records "
+                "were not determined."
+            )
+        else:
+            action = (
+                f"Keep the existing route. After resolving {blocked_reason}, "
+                f"have the AIxSec operator run a fresh scoped check for "
+                f"{configured_text} over the last {lookback} days."
+            )
+            result = (
+                prefix
+                + f" AIxSec could not complete the {event_description} query "
+                f"during {lookback_text}: {blocked_reason}. Matching records "
+                "were not determined."
+            )
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=[action],
+            closure=(
+                f"The source/category query completes for {configured_text} "
+                f"at workspace {destination}, and its match/zero result is "
+                "recorded."
+            ),
+            owner=(
+                "Destination workspace owner and AIxSec scan operator"
+            ),
+            destination=portal,
+            reason=(
+                "A failed, denied, skipped, or partial query cannot establish "
+                "that configured records are present or missing."
+            ),
+            limit=(
+                "No recent-match or zero-event conclusion is made from the "
+                "incomplete query."
+            ),
+        )
+        return
+    if decision in {
+        "ROUTE_TABLES_NOT_QUERIED",
+        "INVALID_TABLE_PROVENANCE",
+    }:
+        mode = data.get(
+            "log_analytics_destination_mode"
+        )
+        query_gaps = data.get("query_gap_details") or []
+        tenant_denial = next(
+            (
+                gap
+                for gap in query_gaps
+                if (
+                    "INVALIDAUTHENTICATIONTOKENTENANT"
+                    in str(
+                        gap.get("error_code") or ""
+                    ).upper()
+                    .replace("_", "")
+                    .replace("-", "")
+                    or str(
+                        gap.get("error_code") or ""
+                    ).upper()
+                    .replace("_", "")
+                    .replace("-", "")
+                    == "FOREIGNTENANT"
+                )
+            ),
+            None,
+        )
+        read_denial = next(
+            (
+                gap
+                for gap in query_gaps
+                if gap.get("http_status") == 403
+            ),
+            None,
+        )
+        authentication_failure = next(
+            (
+                gap
+                for gap in query_gaps
+                if gap.get("http_status") == 401
+            ),
+            None,
+        )
+        if decision == "INVALID_TABLE_PROVENANCE":
+            action = (
+                "Keep the existing route. Have the AIxSec operator run a fresh "
+                "scoped check that retains a compatible submitted table for "
+                "each source/category result; do not change logging from this "
+                "scanner evidence gap."
+            )
+            result = (
+                prefix
+                + " AIxSec received source/category rows with missing, "
+                "incompatible, or unsubmitted table provenance. Those rows "
+                "were not counted as delivery evidence."
+            )
+        elif tenant_denial:
+            action = (
+                "Keep the existing route. Have an authorized operator in the "
+                f"destination tenant rerun the {event_description} query for "
+                f"workspace {destination}; do not change logging or grant a "
+                "role from this tenant-token mismatch."
+            )
+            result = (
+                prefix
+                + f" AIxSec could not check {event_description} during "
+                f"{lookback_text} because Azure rejected the query token for "
+                "the destination tenant. No missing-event conclusion was made."
+            )
+        elif read_denial:
+            least_read = read_denial.get(
+                "least_privilege_read"
+            ) or (
+                "Log Analytics Data Reader or equivalent "
+                "workspaces/query/read plus table data access"
+            )
+            action = (
+                f"Keep the existing route. Have the authorized workspace owner "
+                f"rerun the {event_description} query with {least_read}; no "
+                "logging change is justified by this denied query."
+            )
+            result = (
+                prefix
+                + f" AIxSec attempted the {event_description} query for the "
+                f"{lookback_text}, but Azure denied the Log Analytics "
+                "query. No missing-event conclusion was made."
+            )
+        elif authentication_failure:
+            action = (
+                "Keep the existing route. Refresh the intended destination "
+                f"workspace authentication and rerun the {event_description} "
+                "query; a generic 401 is not evidence of a missing role, "
+                "wrong tenant, or missing logging."
+            )
+            result = (
+                prefix
+                + f" AIxSec attempted the {event_description} query during "
+                f"{lookback_text}, but Azure returned 401. The retained "
+                "evidence does not identify a tenant mismatch or missing "
+                "permission, and no missing-event conclusion was made."
+            )
+        elif unqueried_plan_details:
+            facts = []
+            if unmapped_categories:
+                facts.append(
+                    "no documented table mapping was retained for "
+                    + _category_list(unmapped_categories)
+                )
+            if missing_table_categories:
+                facts.append(
+                    "the workspace inventory did not contain the mapped "
+                    "candidate for "
+                    + _category_list(missing_table_categories)
+                )
+            if unsupported_plan_categories:
+                facts.append(
+                    "the mapped table used an unsupported Basic, Auxiliary, "
+                    "or unreported query plan for "
+                    + _category_list(unsupported_plan_categories)
+                )
+            action_parts = [
+                "Keep the existing route and retain any observed "
+                "source/category matches."
+            ]
+            if unmapped_categories:
+                action_parts.append(
+                    "Rerun with a scanner version that documents the service "
+                    "mapping; no table selection or logging change is indicated "
+                    "by this result."
+                )
+            if missing_table_categories:
+                action_parts.append(
+                    "After normal approved activity, rerun the corrected "
+                    "workspace table inventory and source/category check."
+                )
+            if unsupported_plan_categories:
+                action_parts.append(
+                    "Use an approved non-billed verification path for the "
+                    "existing table plan; do not change the plan merely to "
+                    "satisfy AIxSec."
+                )
+            action_parts.append(
+                "Do not duplicate the setting, configure both table modes, "
+                "or grant a role from this result alone."
+            )
+            action = " ".join(action_parts)
+            result = (
+                prefix
+                + " AIxSec did not measure every enabled category because "
+                + _human_list(facts)
+                + ". This is a scanner/table-availability limit, not evidence "
+                "that logging is missing."
+            )
+        elif mode:
+            mode_text = {
+                "DEDICATED": "resource-specific",
+                "AZUREDIAGNOSTICS": "AzureDiagnostics",
+                "DEFAULT_AZUREDIAGNOSTICS": (
+                    "default AzureDiagnostics"
+                ),
+            }.get(str(mode), str(mode).lower())
+            expected = _human_list(
+                candidate_tables
+                or data.get("route_tables_not_queried")
+                or []
+            )
+            action = (
+                "Keep the existing route. Rerun the corrected source/category "
+                f"query for its {mode_text} table candidate(s): {expected}. "
+                "If Azure reports the table missing or on an unsupported plan, "
+                "the workspace/service owner resolves that table state; do not "
+                "configure both table modes."
+            )
+            result = (
+                prefix
+                + f" The setting reports {mode_text} mode. AIxSec did not "
+                f"complete a valid query of {expected} for the last {lookback} "
+                "days, so matching records were not assessed."
+            )
+        else:
+            apim_route_tables = sorted(
+                {
+                    str(table)
+                    for table in data.get(
+                        "queried_route_tables",
+                        [],
+                    )
+                    or []
+                    if str(table).lower().startswith(
+                        "apimanagement"
+                    )
+                    or str(table).lower().startswith(
+                        "apimdevportal"
+                    )
+                }
+            )
+            legacy_apim_match = bool(
+                kind == "API Management service"
+                and data.get("query_state") == "COMPLETED"
+                and data.get("latest_event_timestamp")
+                and apim_route_tables
+            )
+            route_guidance[
+                "customer_route_legacy_apim_match"
+            ] = legacy_apim_match
+            action = (
+                (
+                    "Keep the existing diagnostic setting. Have the AIxSec "
+                    "operator run a fresh APIM route check that records the "
+                    "destination table mode and per-category result"
+                )
+                if kind == "API Management service"
+                else (
+                    "Keep the existing diagnostic setting. Have the AIxSec "
+                    "operator run a fresh source/category route check for this "
+                    f"{kind} that records the destination table mode and each "
+                    "configured category result"
+                )
+            ) + (
+                "; no table selection or logging change is indicated by this "
+                "saved result."
+            )
+            result = (
+                prefix
+                + (
+                    f" During {lookback_text}, the saved scan queried the "
+                    f"APIM-specific tables {_human_list(apim_route_tables)} and "
+                    f"observed APIM source activity at "
+                    f"{data.get('latest_event_timestamp')}, but it did not "
+                    "retain the destination mode or which configured category "
+                    "produced that activity."
+                    if legacy_apim_match
+                    else (
+                        " This older report did not capture the Log Analytics "
+                        "destination table mode or complete the corresponding "
+                        f"{event_description} query during {lookback_text}."
+                    )
+                )
+            )
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=[action],
+            closure=(
+                "The configured table mode is documented and a source/category "
+                "query completes against that mode."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=(
+                "A query or legacy scanner gap is not proof that configured "
+                "events are missing."
+            ),
+            limit=(
+                "Supported services can use AzureDiagnostics or a "
+                "resource-specific table according to the setting mode; both "
+                "are not required."
+            ),
+        )
+        return
+    counts = outcome.get("category_counts") or []
+    counts_text = _human_list(
+        [
+            f"{row.get('category')}: {row.get('event_count')} event(s)"
+            for row in counts
+        ]
+    )
+    if decision == "POSITIVE_EXACT":
+        action = (
+            "Keep the existing route and retain the observed source/category "
+            "counts. Have the AIxSec operator run a fresh scoped route check "
+            "after material logging changes; this older report did not retain "
+            "the route's table mode, and no table or logging change is indicated."
+            if legacy_route_mapping
+            else (
+                f"Keep the existing route. After material logging or "
+                f"destination changes, requery {event_description} for "
+                f"{configured_text} in "
+                f"{_human_list(queried_tables or candidate_tables)} over the "
+                f"last {lookback} days."
+            )
+        )
+        result = (
+            prefix
+            + f" During {lookback_text}, matching records were observed: "
+            f"{counts_text}."
+        )
+    elif decision in {
+        "POSITIVE_AMBIGUOUS",
+        "POSITIVE_PARTIAL",
+        "POSITIVE_WITH_UNQUERIED_CATEGORIES",
+    }:
+        unverified = data.get(
+            "unverified_enabled_categories"
+        ) or []
+        if legacy_route_mapping:
+            action = (
+                "Keep the existing settings and retain the observed "
+                "source/category counts. Have the AIxSec operator run a fresh "
+                "scoped route check to capture the table mode and per-category "
+                "result; no table selection or duplicate logging is needed."
+            )
+        elif unqueried_plan_details:
+            action = (
+                "Keep the existing settings and retain the observed "
+                "source/category matches. Have the AIxSec operator run a fresh "
+                "scoped check for the unmeasured categories; do not select a "
+                "table, duplicate the route, configure both modes, or grant a "
+                "role from this partial result."
+            )
+        else:
+            action = (
+                f"Keep the existing settings. Resolve which setting/category "
+                f"produced the observed {event_description} rows in "
+                f"{_human_list(queried_tables or candidate_tables)} and verify "
+                "each unconfirmed category separately; do not duplicate the "
+                "route."
+            )
+        result = (
+            prefix
+            + f" During {lookback_text}, rows were observed: {counts_text}. "
+            + (
+                f"Unverified category: {_category_list(unverified)}. "
+                if unverified
+                else ""
+            )
+            + (
+                "Some configured category table candidates were not queried. "
+                if decision
+                == "POSITIVE_WITH_UNQUERIED_CATEGORIES"
+                else ""
+            )
+            + (
+                "Overlapping settings or category groups prevent unique route "
+                "attribution. "
+                if decision == "POSITIVE_AMBIGUOUS"
+                else ""
+            )
+            + "Unique setting/category attribution or full category coverage "
+            "was not established."
+        )
+    elif decision in {
+        "ZERO_EXACT",
+        "ZERO_PARTIAL",
+        "ZERO_AMBIGUOUS",
+    }:
+        zero_categories = data.get(
+            "zero_enabled_categories"
+        ) or []
+        unmeasured = data.get(
+            "zero_unverified_enabled_categories"
+        ) or []
+        zero_tables = sorted(
+            {
+                str(row.get("SourceTable"))
+                for row in data.get("zero_count_rows", []) or []
+                if isinstance(row, dict)
+                and row.get("SourceTable")
+            }
+        )
+        action = (
+            "Keep the existing route. Confirm expected activity and have the "
+            "AIxSec operator run a fresh scoped route check; no table or "
+            "logging change is indicated by this saved zero alone."
+            if legacy_route_mapping
+            else (
+                "Keep the existing route. Confirm expected activity for the "
+                f"measured zero category, then query every unmeasured category "
+                f"in {_human_list(queried_tables or candidate_tables)} over "
+                f"the last {lookback} days before deciding that records are "
+                "missing."
+            )
+        )
+        result = (
+            prefix
+            + f" During {lookback_text}, the completed query returned zero "
+            "events for "
+            f"{_category_list(zero_categories) or 'the measured category'} "
+            f"in {_human_list(zero_tables or queried_tables or candidate_tables)}."
+            + (
+                f" Not measured by that zero row: {_category_list(unmeasured)}."
+                if unmeasured
+                else ""
+            )
+            + (
+                " Overlapping settings/category groups prevent unique zero "
+                "attribution."
+                if decision == "ZERO_AMBIGUOUS"
+                else ""
+            )
+        )
+    elif decision == "QUIET_COMPLETE":
+        action = (
+            "Keep the existing route. After normal approved activity, have the "
+            "AIxSec operator run a fresh scoped route check; this saved quiet "
+            "result is not missing configuration, and no table selection is "
+            "needed."
+            if legacy_route_mapping
+            else (
+                f"Keep the existing route. After normal approved activity, "
+                f"query {event_description} for {configured_text} in "
+                f"{_human_list(queried_tables or candidate_tables)} at "
+                f"workspace {destination} during {lookback_text}; document a "
+                "quiet workload or repair the existing route only if records "
+                "remain absent."
+            )
+        )
+        result = (
+            prefix
+            + " The completed source/category query retained no aggregate rows "
+            f"during {lookback_text}; no event absence is inferred without "
+            "expected activity."
+        )
+    else:
+        action = (
+            "Keep the existing route. After normal approved activity, have the "
+            "AIxSec operator run a fresh scoped route check. This saved "
+            "no-match result is not missing configuration; do not select a "
+            "table, duplicate logging, or grant a role."
+            if legacy_route_mapping
+            else (
+                f"Keep the existing route. After normal approved activity, "
+                f"query {event_description} for {configured_text} in "
+                f"{_human_list(queried_tables or candidate_tables)} at "
+                f"workspace {destination} during {lookback_text}; document a "
+                "quiet workload or repair the existing route only if records "
+                "remain absent."
+            )
+        )
+        result = (
+            prefix
+            + f" No source/category match was confirmed during {lookback_text}. "
+            "The existing diagnostic setting remains configured; this "
+            "does not establish missing logging."
+        )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=[action],
+        closure=(
+            "The existing route has source/category delivery evidence or an "
+            "approved quiet-workload explanation."
+        ),
+        owner=owner,
+        destination=portal,
+        reason=(
+            "The setting already exists; the remaining decision is delivery "
+            "of the configured source/category records and attribution, not "
+            "adding another diagnostic setting."
+        ),
+        limit=(
+            "Aggregate counts do not prove payload quality, alert delivery, "
+            "or a unique setting when routes overlap."
+        ),
+    )
+
+
+def _enrich_security_monitoring_action(
+    finding: dict,
+) -> None:
+    if finding.get("control") != "Security monitoring":
+        return
+    data = _first_observed_data(finding)
+    portal = (
+        "Azure Monitor > Alerts > Alert rules; Log Analytics or Microsoft "
+        "Sentinel > Analytics"
+    )
+    owner = "SOC detection owner"
+    if data.get("known_empty_inventory") is True:
+        action = (
+            "Check whether a central platform already covers these detections. "
+            "If not, create separate enabled rules for role-assignment changes, "
+            "policy-assignment changes, and AI resource/deployment creation; "
+            "attach the approved action group and test each rule."
+        )
+        _set_customer_action(
+            finding,
+            result=(
+                "Complete read: zero Activity Log alert rules and zero "
+                "scheduled-query rules were configured in this subscription."
+            ),
+            action=action,
+            steps=[
+                action,
+                (
+                    "Verify each test reaches the intended action group and "
+                    "record the rule owner."
+                ),
+            ],
+            closure=(
+                "Central coverage is documented or the three required "
+                "detection areas have enabled, tested, owned rules."
+            ),
+            owner=owner,
+            destination=portal,
+            reason=(
+                "Logging and detection are separate: an empty rule inventory "
+                "means changes may be recorded without alerting anyone."
+            ),
+            limit=(
+                "The empty Azure rule inventories do not prove another SIEM "
+                "or central detection platform is absent."
+            ),
+        )
+        return
+    if "event_count" in data:
+        count = data.get("event_count")
+        action = (
+            "Match these management operations to approved change records and "
+            "identity context; investigate only the operations that remain "
+            "unexplained."
+        )
+        _set_customer_action(
+            finding,
+            result=(
+                f"{count} privileged, policy, or AI management operation(s) "
+                "were retained for change review. This is not an alert count "
+                "or proof of an incident."
+            ),
+            action=action,
+            steps=[action],
+            closure=(
+                "Every retained operation is matched to an approved change "
+                "record or has an owned investigation/disposition."
+            ),
+            owner="Subscription operations owner and SOC",
+            destination="Azure Monitor > Activity log",
+            reason=(
+                "Management operations need change correlation before they "
+                "can be treated as suspicious."
+            ),
+            limit=(
+                "Activity records do not prove alert coverage or compromise."
+            ),
+        )
+        return
+    if finding.get("status") == "UNKNOWN":
+        action = (
+            "Restore the complete alert-rule inventory read and inspect any "
+            "valid retained rules before creating or changing detections."
+        )
+        result = (
+            "Alert-rule evidence is incomplete. "
+            f"Readable entries: {data.get('activity_log_alert_count') if data.get('activity_log_alert_count') is not None else 'unreported'} "
+            "Activity Log alert(s) and "
+            f"{data.get('scheduled_query_rule_count') if data.get('scheduled_query_rule_count') is not None else 'unreported'} "
+            "scheduled-query rule(s). No complete-empty conclusion was made."
+        )
+    else:
+        action = (
+            "Inspect the existing alert and scheduled-query rules for enabled "
+            "state, conditions/KQL, action-group ownership, and delivery; add "
+            "or change a rule only for a confirmed coverage gap."
+        )
+        result = (
+            f"Configured rules: {data.get('activity_log_alert_count') or 0} "
+            "Activity Log alert(s) and "
+            f"{data.get('scheduled_query_rule_count') or 0} scheduled-query "
+            "rule(s)."
+        )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=[action],
+        closure=(
+            "Existing rules and any confirmed gaps have documented enabled "
+            "state, logic, owner, action group, and test evidence."
+        ),
+        owner=owner,
+        destination=portal,
+        reason=(
+            "Rule names are hints only; enabled logic and delivery determine "
+            "whether a detection works."
+        ),
+        limit=(
+            "Configuration metadata does not prove query correctness or alert "
+            "delivery."
+        ),
+    )
+
+
+def _enrich_access_action(
+    finding: dict,
+    context: dict,
+) -> None:
+    control = finding.get("control")
+    if control not in {
+        "RBAC and PIM",
+        "AI data-plane access",
+    }:
+        return
+    data = _merged_evidence_data(finding)
+    if (
+        control == "AI data-plane access"
+        and not data.get("principal_id")
+    ):
+        assignment_id = str(
+            data.get("assignment_id")
+            or finding.get("resource_id")
+            or ""
+        ).strip().rstrip("/").lower()
+        joined = [
+            item
+            for item in context.get(
+                "access_assignment_index",
+                {},
+            ).get(assignment_id, [])
+            if str(item.get("role_name") or "").casefold()
+            == str(data.get("role_name") or "").casefold()
+            and str(item.get("scope") or "")
+            .strip()
+            .rstrip("/")
+            .casefold()
+            == str(
+                data.get("scope")
+                or finding.get("scope")
+                or ""
+            )
+            .strip()
+            .rstrip("/")
+            .casefold()
+        ]
+        if len(joined) == 1:
+            data = {
+                **data,
+                "principal_id": joined[0].get(
+                    "principal_id"
+                ),
+                "principal_name": joined[0].get(
+                    "principal_name"
+                ),
+                "principal_label": joined[0].get(
+                    "principal_label"
+                ),
+                "principal_type": joined[0].get(
+                    "principal_type"
+                ),
+                "principal_type_label": joined[0].get(
+                    "principal_type_label"
+                ),
+                "principal_category": joined[0].get(
+                    "principal_category"
+                ),
+            }
+    role = str(
+        data.get("role_name")
+        or str(finding.get("title") or "").split(":", 1)[0]
+        or "role"
+    )
+    scope = (
+        data.get("assignment_scope")
+        or data.get("scope")
+        or finding.get("scope")
+    )
+    scope_label = _friendly_scope(scope)
+    principal_id = str(data.get("principal_id") or "")
+    principal_name = str(
+        data.get("principal_name")
+        or data.get("principal_label")
+        or ""
+    )
+    principal_label = (
+        principal_name
+        if principal_name
+        and principal_name.lower() != principal_id.lower()
+        else principal_id
+        or "unnamed principal"
+    )
+    principal_type = str(
+        data.get("principal_type_label")
+        or data.get("principal_type")
+        or "Principal"
+    )
+    category = str(
+        data.get("principal_category") or ""
+    ).lower()
+    inherited = data.get("inherited_into") or []
+    pim_state = str(data.get("pim_state") or "")
+    duration_state = str(
+        data.get("pim_duration_state") or ""
+    )
+    end_dates = [
+        str(value)
+        for value in data.get("end_dates", []) or []
+        if value is not None
+        and str(value).strip()
+        and str(value).strip().lower() != "none"
+    ]
+    pim_label = (
+        pim_state.replace("-", " ")
+        if pim_state
+        else "standing"
+    )
+    if end_dates:
+        duration = (
+            f"{pim_label} assignment; observed end "
+            f"{_human_list(end_dates)}"
+        )
+    elif duration_state == "NO_END_REPORTED":
+        duration = (
+            f"{pim_label} assignment; no end date was reported"
+        )
+    elif duration_state == "NO_SCHEDULE_INSTANCE":
+        duration = (
+            f"{pim_label} assignment; no matching readable PIM schedule "
+            "instance was observed"
+        )
+    elif duration_state:
+        duration = (
+            f"{pim_label} assignment; duration details were "
+            f"{duration_state.replace('_', ' ').lower()}"
+        )
+    else:
+        duration = f"{pim_label} assignment"
+    result = (
+        f"{role} is assigned to {principal_type} {principal_label} at "
+        f"{scope_label}; {duration}."
+        + (
+            f" It is inherited into {len(inherited)} observed child scope(s)."
+            if inherited
+            else ""
+        )
+    )
+    scope_text = str(scope or "").lower()
+    resource_scoped = (
+        "/resourcegroups/" in scope_text
+        and "/providers/" in scope_text
+        and not scope_text.endswith("/resourcegroups")
+    )
+    portal = (
+        f"{scope_label} > Access control (IAM) > Role assignments; "
+        + (
+            "Microsoft Entra admin center > Privileged Identity Management > "
+            "Azure resources for eligible/time-bound access"
+            if resource_scoped
+            else "Microsoft Entra PIM when eligible access is used"
+        )
+    )
+    if category == "human":
+        action = (
+            f"Have the identity owner confirm why {principal_label} needs "
+            f"{role} at {scope_label}. If standing access is not required, "
+            + (
+                "use Microsoft Entra PIM directly where resource eligibility "
+                "is supported (not the resource IAM page), or choose a "
+                "narrower role/scope through access review; "
+                if resource_scoped
+                else (
+                    "move the approved access to PIM/time-bound activation or "
+                    "a narrower role/scope through access review; "
+                )
+            )
+            + "do not remove access automatically."
+        )
+        verification = (
+            "The named user retains only approved role/scope, PIM approval/"
+            "duration is documented where used, and required access still "
+            "works."
+        )
+    elif category == "workload":
+        action = (
+            f"Identify the application/managed-identity owner for "
+            f"{principal_label} and its dependency on {role}. Test the "
+            "workload, then narrow to the smallest working role/scope through "
+            "change control; do not interrupt the service automatically."
+        )
+        verification = (
+            "The workload succeeds with the approved least-privilege role/"
+            "scope and its owner/dependency test is recorded."
+        )
+    else:
+        action = (
+            f"Confirm the owner and membership/use of {principal_type} "
+            f"{principal_label}, then narrow {role} or its scope only after "
+            "an approved access review."
+        )
+        verification = (
+            "Membership/ownership and business need are current, and the "
+            "approved role/scope is documented."
+        )
+    if control == "AI data-plane access":
+        data_actions = data.get("data_actions") or []
+        result = (
+            f"{role} grants AI data actions"
+            + (
+                f" to {principal_type} {principal_label}"
+                if principal_id or principal_name
+                else ""
+            )
+            + f" at {scope_label}: "
+            f"{_human_list(data_actions)}."
+        )
+        action = (
+            (
+                f"Have the owner of {principal_type} {principal_label} confirm "
+                f"the need for {role} at {scope_label}. Test the workload, "
+                "then keep only the required data actions and scope; do not "
+                "interrupt the service automatically."
+            )
+            if principal_id or principal_name
+            else (
+                "Confirm which application or person uses these AI data "
+                f"actions at {scope_label}; keep only the actions and scope "
+                "required for the approved workload, after testing service "
+                "behavior."
+            )
+        )
+        verification = (
+            "The approved caller can perform required AI operations and no "
+            "unneeded data action remains at a wider scope."
+        )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=[
+            action,
+            "Record the owner, business purpose, approval, and verification result.",
+        ],
+        closure=verification,
+        owner="Identity/RBAC owner and affected application owner",
+        destination=portal,
+        reason=(
+            "Broad or standing access can inherit to multiple resources; "
+            "least privilege must be verified without disrupting users or "
+            "workloads."
+        ),
+        limit=(
+            "Role potential and assignment metadata do not prove the "
+            "permission was used or that removal is safe."
+        ),
+    )
+    guidance = finding.setdefault("guidance", {})
+    guidance["customer_subject_label"] = principal_label
+    guidance["customer_subject_type"] = principal_type
+    guidance["customer_subject_scope"] = scope_label
+    guidance["customer_subject_role"] = role
+
+
+def _enrich_network_action(finding: dict) -> None:
+    if finding.get("control") != "AI network exposure":
+        return
+    data = _merged_evidence_data(finding)
+    kind = _resource_kind(finding)
+    posture = str(data.get("posture") or "unresolved")
+    public = data.get("public_network_access")
+    default_action = data.get("network_acl_default_action")
+    private_endpoint = bool(
+        data.get("private_endpoint_observed")
+    )
+    portal = f"{kind} > Networking"
+    if (
+        kind == "Search service"
+        and posture == "unrestricted-public"
+        and (data.get("search_ip_rule_count") or 0) == 0
+    ):
+        result = (
+            "Public Search endpoint is enabled with zero IP firewall rules "
+            f"and {'an observed' if private_endpoint else 'no observed'} "
+            "private endpoint."
+        )
+        action = (
+            "Identify and test every authorized Search client first. Then use "
+            "approved IP rules, selected networks/private endpoints, or "
+            "disable public access according to the design; do not narrow "
+            "access before client validation."
+        )
+        closure = (
+            "Authorized clients still connect through the approved path and "
+            "the Search service no longer has unintended unrestricted public "
+            "access."
+        )
+    elif posture == "unrestricted-public":
+        result = (
+            f"{kind} allows public access"
+            + (
+                f" with firewall default {default_action}"
+                if default_action
+                else " without a confirmed deny/default firewall boundary"
+            )
+            + "."
+        )
+        action = (
+            "Confirm and test authorized client, DNS, and egress paths; then "
+            "restrict the service firewall/public setting through change "
+            "control if unrestricted access is not approved."
+        )
+        closure = (
+            "Authorized clients use the approved network path and management "
+            "metadata matches the intended public/firewall/private-endpoint "
+            "design."
+        )
+    elif finding.get("status") == "PASS":
+        result = (
+            f"{kind} reports {posture.replace('-', ' ')} network posture; "
+            "public and firewall settings match the narrow configured state."
+        )
+        action = (
+            "Keep the approved network configuration and recheck DNS/routing "
+            "and client access after network changes."
+        )
+        closure = (
+            "The approved client path continues to work and configuration/"
+            "routing evidence remains current."
+        )
+    else:
+        result = (
+            f"{kind} network posture is {posture.replace('-', ' ')}; the "
+            "effective client path still needs owner verification."
+        )
+        action = (
+            "Verify the public setting, firewall/default action, private "
+            "endpoint approval, DNS, and authorized client path before "
+            "changing network access."
+        )
+        closure = (
+            "The effective client path and approved network boundary are "
+            "documented with current configuration/routing evidence."
+        )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=[action],
+        closure=closure,
+        owner="Network owner and service/application owner",
+        destination=portal,
+        reason=(
+            "Network restrictions must reduce exposure without blocking "
+            "authorized clients."
+        ),
+        limit=(
+            "Management settings and private-endpoint presence do not prove "
+            "DNS, routing, reachability, authentication, or isolation."
+        ),
+    )
+
+
+def _enrich_gateway_relationship_action(
+    finding: dict,
+) -> None:
+    if finding.get("control") != "AI gateway relationship":
+        return
+    data = _merged_evidence_data(finding)
+    matched = data.get("matched_resource_ids") or []
+    backend_state = str(
+        data.get("backend_metadata_source_state") or ""
+    ).upper()
+    blind_spots = [
+        str(value).upper()
+        for value in data.get("blind_spots", []) or []
+    ]
+    read_gap_markers = (
+        "FAILED",
+        "PARTIAL",
+        "MALFORMED",
+        "DENIED",
+        "UNAVAILABLE",
+    )
+    read_gaps = []
+    if data.get("complete") is not True:
+        read_gaps.append(
+            "one or more requested APIM relationship reads were incomplete"
+        )
+    if backend_state in read_gap_markers:
+        read_gaps.append(
+            f"backend metadata source was {backend_state.lower()}"
+        )
+    read_gaps.extend(
+        value.replace("_", " ").lower()
+        for value in blind_spots
+        if any(marker in value for marker in read_gap_markers)
+    )
+    limits = []
+    limit_labels = {
+        "BACKEND_METADATA_INDEX_NOT_DOCUMENTED": (
+            "backend metadata used a best-effort projection"
+        ),
+        "EFFECTIVE_POLICY_EXECUTION_NOT_EVALUATED": (
+            "effective policy execution was not evaluated"
+        ),
+        "PRODUCT_POLICY_SCOPE_UNASSESSED": (
+            "product policy scope was not assessed"
+        ),
+        "RUNTIME_TRAFFIC_NOT_OBSERVED": (
+            "runtime traffic was not observed"
+        ),
+    }
+    for value in blind_spots:
+        if value in limit_labels:
+            limits.append(limit_labels[value])
+    api_count = data.get("api_count_examined")
+    candidate_count = data.get(
+        "configured_route_candidate_count"
+    )
+    if matched:
+        result = (
+            f"Retained APIM metadata matched {len(matched)} exact inventoried "
+            "AI resource(s)."
+        )
+        action = (
+            "Confirm the owning application and retained API/default/backend "
+            "relationship, then verify policy selection and runtime traffic "
+            "separately."
+        )
+    elif read_gaps:
+        result = (
+            "No exact inventoried AI resource match was established because "
+            "the APIM relationship evidence was incomplete: "
+            + _human_list(list(dict.fromkeys(read_gaps)))
+            + "."
+        )
+        action = (
+            "Restore only the named failed, denied, partial, or malformed APIM "
+            "relationship read, then review the retained metadata before "
+            "asserting a route."
+        )
+    else:
+        result = (
+            "The complete retained APIM relationship evidence"
+            + (
+                f" examined {api_count} API(s)"
+                if isinstance(api_count, int)
+                else ""
+            )
+            + (
+                f" and {candidate_count} configured route candidate(s)"
+                if isinstance(candidate_count, int)
+                else ""
+            )
+            + "; no exact inventoried AI resource matched."
+        )
+        action = (
+            "Document the no-match result. If an application owner expects an "
+            "AI route, use the approved optional policy inspection or an "
+            "independent runtime verification path; no access change is implied."
+        )
+    if limits:
+        result += " Inspection limits: " + _human_list(limits) + "."
+    if data.get("policy_routing_opt_in") is False:
+        result += (
+            " Policy XML routing inspection was not requested; this is an "
+            "optional boundary, not a failed read."
+        )
+    steps = [action]
+    if data.get("policy_routing_opt_in") is not True:
+        steps.append(
+            "If static policy-route evidence is needed and receiving policy "
+            "XML is approved, run a separate scan with "
+            "--include-apim-policy-routing; this opt-in remains configuration "
+            "evidence, not proof of effective runtime routing."
+        )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=steps,
+        closure=(
+            "The expected gateway-to-AI relationship is documented from exact "
+            "configuration or approved runtime evidence, or the complete "
+            "no-match result is accepted by the owning application team."
+        ),
+        owner="API Management and AI backend owner",
+        destination="Named API Management service > APIs / Backends / Policies",
+        reason=(
+            "Management metadata can show exact configured matches or a "
+            "complete no-match, but not effective policy selection or runtime "
+            "traffic."
+        ),
+        limit=(
+            "Best-effort backend projection, optional policy inspection, and "
+            "runtime traffic are disclosed boundaries rather than failed reads."
+        ),
+    )
+
+
+def _enrich_policy_action(finding: dict) -> None:
+    if finding.get("control") != "AI policy guardrails":
+        return
+    data = _merged_evidence_data(finding)
+    result, action = _policy_customer_decision(
+        finding,
+        data,
+    )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=[action],
+        closure=(
+            "The scenario has an approved effective deny/constraint or a "
+            "documented owned exception, verified against the exact scope."
+        ),
+        owner="Azure Policy / landing-zone owner",
+        destination="Azure portal > Policy > Assignments, Exemptions, and Compliance",
+        reason=(
+            "Policy presence alone does not prove that the intended deployment "
+            "is blocked at the assessed scope."
+        ),
+        limit=(
+            "This is an evidence-based create-time decision, not a deployment "
+            "test or a universal organization baseline."
+        ),
+    )
+
+
+def _enrich_model_action(finding: dict) -> None:
+    if finding.get("control") != "AI model lifecycle":
+        return
+    if finding.get("status") == "NOT_APPLICABLE":
+        return
+    data = _merged_evidence_data(finding)
+    if (
+        finding.get("status") == "UNKNOWN"
+        or not data.get("model_name")
+        or not data.get("model_version")
+    ):
+        action = (
+            "Restore the complete model-deployment and safety-policy metadata "
+            "read before making a lifecycle, upgrade, or policy decision."
+        )
+        _set_customer_action(
+            finding,
+            result=(
+                "Model deployment evidence was incomplete; no deployed model, "
+                "version, lifecycle state, or safety-policy configuration is "
+                "asserted."
+            ),
+            action=action,
+            steps=[action],
+            closure=(
+                "The complete deployment read names the model/version and "
+                "safety-policy reference, or confirms no deployment at scope."
+            ),
+            owner="Model / AI platform owner",
+            destination=(
+                "Foundry or AI account > Model deployments and RAI/content "
+                "filters"
+            ),
+            reason=(
+                "Incomplete deployment evidence cannot support an upgrade or "
+                "configuration decision."
+            ),
+            limit=(
+                "No deployment presence, absence, version, or safety-policy "
+                "claim is made from the incomplete read."
+            ),
+        )
+        return
+    model = str(data.get("model_name") or "model")
+    version = str(data.get("model_version") or "version not reported")
+    state = str(
+        data.get("provisioning_state") or "state not reported"
+    )
+    policy = str(
+        data.get("rai_policy_name") or "RAI policy not reported"
+    )
+    result = (
+        f"Deployment uses {model} version {version}; provisioning state "
+        f"{state}; safety policy {policy}."
+    )
+    action = (
+        f"Have the model owner confirm support/retirement for {model} "
+        f"{version}, deployment purpose, and the linked content-filter/RAI "
+        "policy; record the upgrade or exception decision."
+    )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=[action],
+        closure=(
+            f"{model} {version} has an owner, supported-version/retirement "
+            "decision, and approved safety-policy evidence."
+        ),
+        owner="Model / AI platform owner",
+        destination="Foundry or AI account > Model deployments and RAI/content filters",
+        reason=(
+            "Every deployed model/version needs an owner, lifecycle decision, "
+            "and linked safety configuration."
+        ),
+        limit=(
+            "Management metadata does not prove runtime output quality or "
+            "content-filter behavior."
+        ),
+    )
+
+
+def _enrich_rai_action(
+    finding: dict,
+    context: dict,
+) -> None:
+    if (
+        finding.get("control")
+        != "Responsible AI configuration"
+        or not str(
+            finding.get("finding_id") or ""
+        ).startswith("rai-unavailable-")
+    ):
+        return
+    account = _resource_tail(
+        finding.get("resource_id")
+        or finding.get("scope")
+    )
+    result = (
+        f"Content-filter and RAI policy configuration for account {account} "
+        "was not verified because the RAI policy collector did not return a "
+        "readable result. This does not show that content filters are disabled."
+    )
+    action = (
+        f"Retry the content-filter policy check for account {account}. Do not "
+        "change the filters based on this incomplete check."
+    )
+    gap = _exact_coverage_gap(
+        finding,
+        context,
+        "AI RAI Policies",
+    )
+    if gap:
+        reason = str(
+            gap.get("reason")
+            or "The exact RAI policy read did not complete."
+        ).rstrip(".")
+        http_status = gap.get("http_status")
+        error_code = str(
+            gap.get("error_code") or ""
+        ).upper()
+        confirmed_denial = bool(
+            http_status == 403
+            and (
+                "AUTHORIZATION" in error_code
+                or "FORBIDDEN" in error_code
+                or "403" in error_code
+            )
+        )
+        status_text = (
+            f"HTTP {http_status}: "
+            if http_status
+            and f"http {http_status}"
+            not in reason.lower()
+            else ""
+        )
+        result += (
+            f" Exact read failure: {status_text}{reason}."
+        )
+        if confirmed_denial:
+            action = (
+                "Have the scan operator check this scan identity's "
+                "Microsoft.CognitiveServices/accounts/raiPolicies/read at "
+                f"account {account}, then retry the exact RAI policy read; do "
+                "not broaden access beyond that account."
+            )
+        else:
+            action = (
+                f"Resolve the recorded RAI policy read failure for account "
+                f"{account}, then retry that exact account read; do not change "
+                "content-filter configuration from this incomplete result."
+            )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=[action],
+        closure=(
+            f"The exact RAI policy read for account {account} completes and "
+            "the configured content-filter policies are reviewed separately "
+            "from runtime behavior."
+        ),
+        owner="AI safety or model owner",
+        destination=(
+            f"AI account {account} > RAI policies / content filters"
+        ),
+        reason=(
+            "Unreadable policy metadata prevents a configuration conclusion; "
+            "it does not establish that filters are disabled or ineffective."
+        ),
+        limit=(
+            "Management metadata does not prove runtime content-filter "
+            "behavior, prompt-shield effectiveness, or application safety."
+        ),
+    )
+
+
+def _budget_notification_profile(
+    data: dict,
+    *threshold_types: str,
+) -> dict:
+    matching = [
+        item
+        for item in data.get("notifications", []) or []
+        if isinstance(item, dict)
+        and str(
+            item.get("threshold_type") or ""
+        ).lower()
+        in threshold_types
+    ]
+    enabled_count = sum(
+        item.get("enabled") is True
+        for item in matching
+    )
+    state = (
+        "absent"
+        if not matching
+        else "enabled"
+        if enabled_count == len(matching)
+        else "disabled"
+        if enabled_count == 0
+        else "mixed"
+    )
+    return {
+        "state": state,
+        "notifications": matching,
+        "names": [
+            str(
+                item.get("name")
+                or "unnamed notification"
+            )
+            for item in matching
+        ],
+    }
+
+
+def _budget_notification_fact(
+    label: str,
+    profile: dict,
+) -> str:
+    notifications = profile["notifications"]
+    if not notifications:
+        return f"No {label} notification is configured."
+    facts = []
+    for item in notifications:
+        name = str(
+            item.get("name")
+            or f"unnamed {label} notification"
+        )
+        threshold = item.get("threshold")
+        threshold_text = (
+            f" at {threshold:g}%"
+            if isinstance(threshold, (int, float))
+            else ""
+        )
+        recipient_present = bool(
+            item.get("contact_emails")
+            or item.get("contact_roles")
+            or item.get("contact_groups")
+        )
+        facts.append(
+            f"{name}{threshold_text} is "
+            f"{'enabled' if item.get('enabled') is True else 'disabled'}"
+            + (
+                " with a configured recipient path"
+                if recipient_present
+                else " with no recipient"
+            )
+        )
+    prefix = (
+        f"{label.capitalize()} notification"
+        if len(facts) == 1
+        else f"{label.capitalize()} notifications"
+    )
+    return f"{prefix}: {_human_list(facts)}."
+
+
+def _budget_customer_action(
+    data: dict,
+    status: str,
+) -> str:
+    if status == "PASS":
+        base_action = (
+            "Keep the enabled actual-cost and forecast notifications, retain "
+            "the current budget period/scope, and validate a known-safe "
+            "notification outside AIxSec."
+        )
+        _, alert_action = _budget_alert_decision(
+            data
+        )
+        return " ".join(
+            _unique_guidance_texts(
+                [
+                    base_action,
+                    alert_action,
+                ]
+            )
+        )
+    actual = _budget_notification_profile(
+        data,
+        "actual",
+    )
+    forecast = _budget_notification_profile(
+        data,
+        "forecast",
+        "forecasted",
+    )
+    parts = []
+    if data.get("time_state") != "active":
+        parts.append("Set a current budget period.")
+    if actual["state"] == "absent":
+        parts.append(
+            "Add an enabled actual-cost notification with an approved "
+            "recipient."
+        )
+    elif actual["state"] in {"disabled", "mixed"}:
+        parts.append(
+            "Enable the configured actual-cost notification"
+            + (
+                "s"
+                if len(actual["notifications"]) != 1
+                else ""
+            )
+            + " and add an approved recipient where missing."
+        )
+    elif any(
+        not (
+            item.get("contact_emails")
+            or item.get("contact_roles")
+            or item.get("contact_groups")
+        )
+        for item in actual["notifications"]
+    ):
+        parts.append(
+            "Add an approved recipient to each enabled actual-cost "
+            "notification that lacks one."
+        )
+    if forecast["state"] == "absent":
+        parts.append(
+            "Add an enabled forecast notification with an approved recipient."
+        )
+    elif forecast["state"] in {
+        "disabled",
+        "mixed",
+    }:
+        parts.append(
+            "Enable the configured forecast notification"
+            + (
+                "s"
+                if len(forecast["notifications"]) != 1
+                else ""
+            )
+            + " and add an approved recipient where missing."
+        )
+    elif any(
+        not (
+            item.get("contact_emails")
+            or item.get("contact_roles")
+            or item.get("contact_groups")
+        )
+        for item in forecast["notifications"]
+    ):
+        parts.append(
+            "Add an approved recipient to each enabled forecast notification "
+            "that lacks one."
+        )
+    reasons = [
+        str(value)
+        for value in data.get("reasons", []) or []
+    ]
+    if any(
+        value.startswith("Referenced action group")
+        for value in reasons
+    ):
+        parts.append(
+            "Repair only the referenced action-group receiver path reported "
+            "in the evidence."
+        )
+    if data.get("filters"):
+        parts.append(
+            "Confirm that the filtered scope matches the approved cost-control "
+            "design."
+        )
+    if data.get("amount") is None:
+        parts.append("Restore the budget amount evidence.")
+    if data.get("current_spend") is None:
+        parts.append(
+            "Restore current-spend evidence; do not treat missing spend as "
+            "zero."
+        )
+    _, alert_action = _budget_alert_decision(
+        data
+    )
+    if alert_action:
+        parts.append(alert_action)
+    return " ".join(
+        _unique_guidance_texts(parts)
+    ) or (
+        "Review the retained budget reasons with the scoped FinOps owner and "
+        "correct only the confirmed gap."
+    )
+
+
+def _budget_alert_decision(
+    data: dict,
+) -> tuple[str, str]:
+    matching = [
+        item
+        for item in data.get(
+            "matching_alerts",
+            [],
+        )
+        or []
+        if isinstance(item, dict)
+    ]
+    ambiguous = [
+        item
+        for item in data.get(
+            "ambiguous_alerts",
+            [],
+        )
+        or []
+        if isinstance(item, dict)
+    ]
+    state = str(
+        data.get("fired_evidence_state") or ""
+    )
+    if matching:
+        facts = []
+        for item in matching:
+            alert_type = str(
+                item.get("definition_type")
+                or item.get("alert_type")
+                or "type not reported"
+            )
+            status = str(
+                item.get("status")
+                or "status not reported"
+            )
+            threshold = item.get(
+                "threshold_percent"
+            )
+            facts.append(
+                f"{item.get('name') or 'unnamed alert'}: type "
+                f"{alert_type}, status {status}"
+                + (
+                    f", threshold {threshold:g}%"
+                    if isinstance(
+                        threshold,
+                        (int, float),
+                    )
+                    else ""
+                )
+            )
+        return (
+            "Matched budget alert evidence: "
+            + _human_list(facts)
+            + ". This is separate from configured notifications, delivery, "
+            "and actual cost anomalies.",
+            "Review the matched budget alert status"
+            + (
+                " and retained threshold"
+                if any(
+                    item.get(
+                        "threshold_percent"
+                    )
+                    is not None
+                    for item in matching
+                )
+                else ""
+            )
+            + " with the scoped FinOps owner; keep notification delivery and "
+            "actual anomaly investigation separate.",
+        )
+    if state == "unknown":
+        if ambiguous:
+            return (
+                f"{len(ambiguous)} cost alert row(s) were readable but could "
+                "not be attributed exactly to this budget; no firing "
+                "conclusion is made.",
+                "Resolve exact budget/type/scope attribution before acting on "
+                "the alert evidence.",
+            )
+        return (
+            "Budget alert evidence was unreadable or incomplete; no firing "
+            "conclusion is made.",
+            "Complete the exact budget-alert read before acting on firing "
+            "evidence.",
+        )
+    if state == "none-observed":
+        return (
+            "No exact budget alert row matched this budget in the complete "
+            "readable alert inventory; this does not prove notification "
+            "delivery or normal spend.",
+            "",
+        )
+    return (
+        "Budget alert firing evidence was not established.",
+        "",
+    )
+
+
+def _budget_customer_result(
+    data: dict,
+) -> str:
+    name = str(data.get("name") or "unnamed")
+    actual = _budget_notification_profile(
+        data,
+        "actual",
+    )
+    forecast = _budget_notification_profile(
+        data,
+        "forecast",
+        "forecasted",
+    )
+    handled_prefixes = (
+        "Notification ",
+        "No actual-cost threshold",
+        "No forecast threshold",
+    )
+    remaining = [
+        str(value).rstrip(".")
+        for value in data.get("reasons", []) or []
+        if not str(value).startswith(
+            handled_prefixes
+        )
+    ]
+    alert_fact, _ = _budget_alert_decision(data)
+    return " ".join(
+        _unique_guidance_texts(
+            [
+                f"Budget {name}.",
+                alert_fact,
+                _budget_notification_fact(
+                    "actual-cost",
+                    actual,
+                ),
+                _budget_notification_fact(
+                    "forecast",
+                    forecast,
+                ),
+                (
+                    f"Other retained conditions: {_human_list(remaining)}."
+                    if remaining
+                    else ""
+                ),
+                (
+                    "Notification delivery was not verified."
+                    if data.get("delivery_verified")
+                    is not True
+                    else ""
+                ),
+            ]
+        )
+    )
+
+
+def _budget_coverage_customer_decision(
+    data: dict,
+    status: str,
+) -> tuple[str, str, str]:
+    reasons = " ".join(
+        str(value).lower()
+        for value in data.get("reasons", []) or []
+    )
+    if status == "FAIL":
+        return (
+            "No budget is configured for this subscription.",
+            "Open Cost Management > Budgets and create an approved budget "
+            "with enabled actual and forecast notifications and the intended "
+            "recipients.",
+            "Cost Management > Budgets",
+        )
+    if status == "UNKNOWN":
+        if "unreadable" in reasons:
+            result = (
+                "Budget configuration could not be determined because the "
+                "budget inventory was unreadable."
+            )
+        elif (
+            "partial" in reasons
+            or "incomplete" in reasons
+            or "pagination" in reasons
+        ):
+            result = (
+                "Budget configuration could not be determined because the "
+                "budget inventory was incomplete."
+            )
+        else:
+            result = (
+                "Budget configuration could not be determined because exact "
+                "subscription budget inventory evidence was not retained."
+            )
+        return (
+            result,
+            "Retry the exact budget inventory for this subscription. Make no "
+            "budget configuration changes until the inventory is complete.",
+            "Cost Management > Budgets (retry budget inventory)",
+        )
+    return (
+        "Budget coverage requires owner review.",
+        "Review the exact subscription budget inventory with the scoped "
+        "FinOps owner.",
+        "Cost Management > Budgets",
+    )
+
+
+def _enrich_budget_assessment_rows(
+    assessments: list[dict],
+    *,
+    legacy_refresh: bool,
+    cloud_name: str,
+    inventory_evidence: dict[str, dict],
+) -> None:
+    for assessment in assessments:
+        kind = str(
+            assessment.get("kind") or ""
+        ).lower()
+        if kind == "budget":
+            actual = _budget_notification_profile(
+                assessment,
+                "actual",
+            )
+            forecast = _budget_notification_profile(
+                assessment,
+                "forecast",
+                "forecasted",
+            )
+            assessment["actual_notification_state"] = (
+                actual["state"]
+            )
+            assessment["forecast_notification_state"] = (
+                forecast["state"]
+            )
+            assessment["actual_notification_names"] = (
+                actual["names"]
+            )
+            assessment["forecast_notification_names"] = (
+                forecast["names"]
+            )
+            assessment["action"] = _budget_customer_action(
+                assessment,
+                str(assessment.get("status") or ""),
+            )
+            assessment["presentation_summary"] = (
+                _budget_customer_result(
+                    assessment
+                )
+            )
+            continue
+        if kind == "budget-coverage":
+            (
+                coverage_result,
+                coverage_action,
+                coverage_destination,
+            ) = _budget_coverage_customer_decision(
+                assessment,
+                str(
+                    assessment.get("status") or ""
+                ),
+            )
+            assessment["presentation_summary"] = (
+                coverage_result
+            )
+            assessment["action"] = coverage_action
+            assessment[
+                "presentation_destination"
+            ] = coverage_destination
+            continue
+        if (
+            "anomaly" in kind
+            or "scheduled" in kind
+        ):
+            (
+                current_status,
+                current_severity,
+            ) = _cost_anomaly_current_interpretation(
+                assessment,
+                cloud_name,
+                inventory_evidence.get(
+                    str(
+                        assessment.get(
+                            "subscription_id"
+                        )
+                        or ""
+                    ).lower()
+                ),
+            )
+            assessment["action"] = (
+                _cost_anomaly_customer_action(
+                    assessment,
+                    current_status,
+                    inventory_evidence.get(
+                        str(
+                            assessment.get(
+                                "subscription_id"
+                            )
+                            or ""
+                        ).lower()
+                    ),
+                )
+            )
+            assessment["presentation_summary"] = (
+                _cost_anomaly_customer_result(
+                    assessment,
+                    current_status,
+                    inventory_evidence.get(
+                        str(
+                            assessment.get(
+                                "subscription_id"
+                            )
+                            or ""
+                        ).lower()
+                    ),
+                )
+            )
+            if legacy_refresh:
+                assessment[
+                    "legacy_interpretation"
+                ] = True
+                assessment[
+                    "legacy_interpretation_note"
+                ] = (
+                    f"Historic scan status {assessment.get('status')}/"
+                    f"{assessment.get('severity')} retained; presentation "
+                    "refreshed from saved evidence without a new Azure scan."
+                )
+                assessment[
+                    "presentation_status"
+                ] = current_status
+                assessment[
+                    "presentation_severity"
+                ] = current_severity
+
+
+def _cost_anomaly_customer_action(
+    data: dict,
+    status: str,
+    inventory_evidence: dict | None = None,
+) -> str:
+    kind = str(data.get("kind") or "").lower()
+    if status == "NOT_APPLICABLE":
+        return (
+            "Document the cloud-specific cost anomaly monitoring and response "
+            "process; do not create a public-Azure anomaly notification from "
+            "this result."
+        )
+    if data.get("action_id"):
+        if status == "PASS":
+            return (
+                "Keep this enabled daily InsightAlert and validate a "
+                "known-safe notification; this proves rule configuration, "
+                "not anomaly occurrence or receipt."
+            )
+        if status == "UNKNOWN":
+            return (
+                "Resolve the unreadable or invalid rule evidence before "
+                "changing configuration."
+            )
+        if data.get(
+            "other_usable_daily_notification"
+        ) is True:
+            return (
+                "Another usable daily InsightAlert exists; document or remove "
+                "this unusable duplicate through the owning process."
+            )
+        if data.get(
+            "scheduled_action_inventory_complete"
+        ) is False:
+            return (
+                "Correct this retained rule, then complete the scheduled-action "
+                "inventory before concluding that no other usable daily rule "
+                "exists."
+            )
+        return (
+            "In this subscription, open Cost Management > Cost alerts and "
+            "correct this anomaly notification rule, or use + Add > Anomaly "
+            "to create another enabled daily rule with the intended "
+            "recipients."
+        )
+    reasons = " ".join(
+        str(value).lower()
+        for value in data.get("reasons", []) or []
+    )
+    if (
+        status == "UNKNOWN"
+        or "incomplete" in reasons
+        or "unreadable" in reasons
+    ):
+        if (
+            inventory_evidence
+            and inventory_evidence.get(
+                "access_denied"
+            )
+            is True
+        ):
+            return (
+                f"For subscription {data.get('subscription_id')}, have the "
+                "scan operator verify "
+                "Microsoft.CostManagement/scheduledActions/read, then retry "
+                "the scheduled-action list. Do not change configuration from "
+                "this denied read."
+            )
+        return (
+            "Complete the scheduled-action inventory before changing anomaly "
+            "notification configuration."
+        )
+    return (
+        "In this subscription, open Cost Management > Cost alerts > + Add > "
+        "Anomaly, create an enabled daily notification, and add the intended "
+        "recipients."
+    )
+
+
+def _cost_anomaly_current_interpretation(
+    data: dict,
+    cloud_name: str,
+    inventory_evidence: dict | None = None,
+) -> tuple[str, str]:
+    if str(cloud_name or "").lower() != "azurecloud":
+        return "NOT_APPLICABLE", "INFO"
+    if data.get("action_id"):
+        recipients = data.get("recipients")
+        recipient_values = (
+            [
+                str(value).strip()
+                for value in recipients
+                if str(value).strip()
+            ]
+            if isinstance(recipients, list)
+            else []
+        )
+        recipient_shape_invalid = bool(
+            isinstance(recipients, list)
+            and any(
+                re.fullmatch(
+                    r"[^@\s]+@[^@\s]+\.[^@\s]+",
+                    value,
+                )
+                is None
+                for value in recipient_values
+            )
+        )
+        if (
+            data.get(
+                "configuration_evidence_indeterminate"
+            )
+            is True
+            or data.get("enabled") is None
+            or str(
+                data.get("frequency_state")
+                or ""
+            )
+            == "unknown"
+            or (
+                "frequency_state" not in data
+                and str(
+                    data.get("frequency") or ""
+                ).lower()
+                != "daily"
+            )
+            or data.get("schedule_state")
+            == "unknown"
+            or data.get("schedule_state")
+            not in {
+                "active",
+                "future",
+                "expired",
+            }
+            or data.get("recipient_state")
+            == "malformed"
+            or not isinstance(recipients, list)
+            or recipient_shape_invalid
+        ):
+            return "UNKNOWN", "MEDIUM"
+        usable = bool(
+            data.get("enabled") is True
+            and str(
+                data.get("frequency") or ""
+            ).lower()
+            == "daily"
+            and data.get("schedule_state")
+            == "active"
+            and recipient_values
+        )
+        if usable:
+            return "PASS", "INFO"
+        if data.get(
+            "other_usable_daily_notification"
+        ) is True:
+            return "REVIEW", "MEDIUM"
+        return "FAIL", "HIGH"
+    reasons = " ".join(
+        str(value).lower()
+        for value in data.get("reasons", []) or []
+    )
+    if (
+        "unreadable" in reasons
+        or "incomplete" in reasons
+        or str(data.get("status") or "")
+        == "UNKNOWN"
+    ):
+        return "UNKNOWN", "MEDIUM"
+    if str(data.get("status") or "") == "NOT_APPLICABLE":
+        return "NOT_APPLICABLE", "INFO"
+    subscription_id = str(
+        data.get("subscription_id") or ""
+    ).lower()
+    exact_subscription_scope = bool(
+        subscription_id
+        and _scope_key(data.get("scope"))
+        == f"/subscriptions/{subscription_id}"
+        and (
+            not data.get(
+                "scheduled_action_inventory_scope"
+            )
+            or _scope_key(
+                data.get(
+                    "scheduled_action_inventory_scope"
+                )
+            )
+            == f"/subscriptions/{subscription_id}"
+        )
+    )
+    excluded_count = data.get(
+        "excluded_non_anomaly_action_count"
+    )
+    unrecognized_count = data.get(
+        "unrecognized_action_count"
+    )
+    retained_item_count = data.get(
+        "scheduled_action_item_count"
+    )
+    def complete_inventory_proves_absence(
+        *,
+        complete: bool,
+        item_count: object,
+    ) -> bool:
+        if (
+            not complete
+            or not _is_nonnegative_int(
+                item_count
+            )
+        ):
+            return False
+        retained_complete = data.get(
+            "scheduled_action_inventory_complete"
+        )
+        if (
+            retained_complete is not None
+            and retained_complete is not True
+        ):
+            return False
+        if (
+            retained_item_count is not None
+            and (
+                not _is_nonnegative_int(
+                    retained_item_count
+                )
+                or retained_item_count
+                != item_count
+            )
+        ):
+            return False
+        for retained_count in (
+            excluded_count,
+            unrecognized_count,
+        ):
+            if (
+                retained_count is not None
+                and not _is_nonnegative_int(
+                    retained_count
+                )
+            ):
+                return False
+        if item_count == 0:
+            return bool(
+                excluded_count in {None, 0}
+                and unrecognized_count
+                in {None, 0}
+            )
+        return bool(
+            _is_nonnegative_int(
+                excluded_count
+            )
+            and excluded_count == item_count
+            and unrecognized_count == 0
+        )
+    complete_absence = bool(
+        exact_subscription_scope
+        and (
+            complete_inventory_proves_absence(
+                complete=bool(
+                    inventory_evidence
+                    and inventory_evidence.get(
+                        "complete_inventory"
+                    )
+                    is True
+                ),
+                item_count=(
+                    inventory_evidence.get(
+                        "item_count"
+                    )
+                    if inventory_evidence
+                    else None
+                ),
+            )
+            if inventory_evidence is not None
+            else complete_inventory_proves_absence(
+                complete=(
+                    data.get(
+                        "scheduled_action_inventory_complete"
+                    )
+                    is True
+                ),
+                item_count=retained_item_count,
+            )
+        )
+    )
+    return (
+        ("FAIL", "HIGH")
+        if complete_absence
+        else ("UNKNOWN", "MEDIUM")
+    )
+
+
+def _cost_anomaly_customer_result(
+    data: dict,
+    status: str,
+    inventory_evidence: dict | None = None,
+) -> str:
+    name = str(
+        data.get("name") or "unnamed rule"
+    )
+    reasons = [
+        str(value).rstrip(".")
+        for value in data.get("reasons", []) or []
+        if value is not None and str(value).strip()
+    ] or ["no additional configuration reason was retained"]
+    retained_inventory_complete = data.get(
+        "scheduled_action_inventory_complete"
+    )
+    retained_item_count = data.get(
+        "scheduled_action_item_count"
+    )
+    retained_excluded_count = data.get(
+        "excluded_non_anomaly_action_count"
+    )
+    retained_unrecognized_count = data.get(
+        "unrecognized_action_count"
+    )
+    if data.get("action_id"):
+        if status == "PASS":
+            result = (
+                f"Anomaly notification rule {name} is enabled, daily, active, "
+                "and has a configured recipient. This establishes rule "
+                "configuration only, not anomaly occurrence or notification "
+                "receipt."
+            )
+        elif status == "UNKNOWN":
+            result = (
+                f"Whether anomaly notification rule {name} is usable could "
+                f"not be determined: {_human_list(reasons)}."
+            )
+        else:
+            result = (
+                f"Anomaly notification rule {name} is not usable: "
+                f"{_human_list(reasons)}."
+                + (
+                    " Another usable daily notification rule was observed."
+                    if data.get(
+                        "other_usable_daily_notification"
+                    )
+                    is True
+                    else (
+                        " The scheduled-action inventory was incomplete, so "
+                        "another usable rule may exist."
+                        if data.get(
+                            "scheduled_action_inventory_complete"
+                        )
+                        is False
+                        else " No other usable daily notification rule was "
+                        "observed."
+                    )
+                )
+            )
+    elif status == "UNKNOWN":
+        if (
+            inventory_evidence
+            and inventory_evidence.get(
+                "access_denied"
+            )
+            is True
+        ):
+            result = (
+                "The scheduled-action inventory for subscription "
+                f"{data.get('subscription_id')} was denied: "
+                f"{inventory_evidence.get('denial_reason') or 'reason not retained'}."
+            )
+        elif (
+            inventory_evidence
+            and inventory_evidence.get(
+                "incomplete_reason"
+            )
+        ):
+            result = (
+                "The scheduled-action inventory for this subscription was "
+                f"incomplete: {inventory_evidence['incomplete_reason']}."
+            )
+        elif (
+            inventory_evidence
+            and inventory_evidence.get(
+                "complete_inventory"
+            )
+            is True
+            and retained_inventory_complete
+            is not None
+            and retained_inventory_complete
+            is not True
+        ):
+            result = (
+                "Whether this subscription has a usable daily cost-anomaly "
+                "notification could not be determined because the retained "
+                "assessment explicitly marked its scheduled-action inventory "
+                "incomplete."
+            )
+        elif (
+            inventory_evidence
+            and inventory_evidence.get(
+                "complete_inventory"
+            )
+            is True
+            and inventory_evidence.get(
+                "item_count"
+            )
+            == 0
+            and any(
+                value is not None
+                and (
+                    not _is_nonnegative_int(
+                        value
+                    )
+                    or value != 0
+                )
+                for value in (
+                    retained_excluded_count,
+                    retained_unrecognized_count,
+                )
+            )
+        ):
+            result = (
+                "Whether this subscription has a usable daily cost-anomaly "
+                "notification could not be determined because the retained "
+                "zero-item source contradicted the assessment rule counts."
+            )
+        elif (
+            inventory_evidence
+            and inventory_evidence.get(
+                "complete_inventory"
+            )
+            is True
+            and _scope_key(
+                data.get(
+                    "scheduled_action_inventory_scope"
+                )
+            )
+            != (
+                "/subscriptions/"
+                + str(
+                    data.get("subscription_id")
+                    or ""
+                ).lower()
+            )
+        ):
+            result = (
+                "Whether this subscription has a usable daily cost-anomaly "
+                "notification could not be determined because the retained "
+                "assessment scope did not match the exact subscription "
+                "inventory."
+            )
+        elif (
+            inventory_evidence
+            and inventory_evidence.get(
+                "complete_inventory"
+            )
+            is True
+            and (
+                retained_item_count
+                is not None
+                and (
+                    not _is_nonnegative_int(
+                        retained_item_count
+                    )
+                    or retained_item_count
+                    != inventory_evidence.get(
+                        "item_count"
+                    )
+                )
+            )
+        ):
+            result = (
+                "Whether this subscription has a usable daily cost-anomaly "
+                "notification could not be determined because the retained "
+                "assessment item count did not match the exact source count."
+            )
+        elif (
+            inventory_evidence
+            and inventory_evidence.get(
+                "complete_inventory"
+            )
+            is True
+            and (
+                not _is_nonnegative_int(
+                    retained_excluded_count
+                )
+                or not _is_nonnegative_int(
+                    retained_unrecognized_count
+                )
+            )
+        ):
+            result = (
+                "Whether this subscription has a usable daily cost-anomaly "
+                "notification could not be determined because retained rule "
+                "kinds did not reconcile to the complete source inventory."
+            )
+        else:
+            result = (
+                "Whether this subscription has a usable daily cost-anomaly "
+                f"notification could not be determined: {_human_list(reasons)}."
+            )
+    elif status == "NOT_APPLICABLE":
+        result = _human_list(reasons) + "."
+    else:
+        result = (
+            "No daily cost-anomaly notification is configured for this "
+            "subscription."
+        )
+    return result
+
+
+def _enrich_cost_action(
+    finding: dict,
+    context: dict,
+) -> None:
+    if finding.get("control") != "Cost Management":
+        return
+    data = _merged_evidence_data(finding)
+    kind = str(data.get("kind") or "cost control")
+    name = str(data.get("name") or "unnamed")
+    legacy_refresh = context.get(
+        "legacy_presentation_refresh"
+    ) is True
+    effective_status = str(
+        finding.get("status") or ""
+    )
+    effective_severity = str(
+        finding.get("severity") or ""
+    )
+    if legacy_refresh and (
+        "anomaly" in kind.lower()
+        or "scheduled" in kind.lower()
+    ):
+        (
+            effective_status,
+            effective_severity,
+        ) = _cost_anomaly_current_interpretation(
+            data,
+            str(context.get("cloud_name") or ""),
+            (
+                context.get(
+                    "cost_anomaly_inventory_evidence",
+                    {},
+                )
+                or {}
+            ).get(
+                str(
+                    finding.get(
+                        "subscription_id"
+                    )
+                    or ""
+                ).lower()
+            ),
+        )
+    reasons = [
+        str(value).rstrip(".")
+        for value in data.get("reasons", []) or []
+        if value is not None and str(value).strip()
+    ]
+    if not reasons:
+        reasons = [
+            (
+                "readable configuration met the assessed criteria"
+                if finding.get("status") == "PASS"
+                else "owner review remains"
+            )
+        ]
+    if kind.lower() == "budget":
+        result = _budget_customer_result(data)
+        destination = "Cost Management > Budgets"
+    elif kind.lower() == "budget-coverage":
+        (
+            result,
+            coverage_action,
+            destination,
+        ) = _budget_coverage_customer_decision(
+            data,
+            effective_status,
+        )
+    elif "anomaly" in kind.lower() or "scheduled" in kind.lower():
+        result = _cost_anomaly_customer_result(
+            data,
+            effective_status,
+            (
+                context.get(
+                    "cost_anomaly_inventory_evidence",
+                    {},
+                )
+                or {}
+            ).get(
+                str(
+                    finding.get(
+                        "subscription_id"
+                    )
+                    or ""
+                ).lower()
+            ),
+        )
+        destination = (
+            "Cloud-specific cost monitoring and anomaly response process"
+            if effective_status == "NOT_APPLICABLE"
+            else (
+                "Cost Management > Cost alerts > Alert rules"
+                if data.get("action_id")
+                else (
+                    "Cost Management > Cost alerts > + Add > Anomaly"
+                    if effective_status == "FAIL"
+                    else (
+                        "Cost Management > Cost alerts "
+                        "(retry scheduled-action inventory)"
+                    )
+                )
+            )
+        )
+    elif finding.get("status") == "UNKNOWN":
+        result = (
+            f"Cost-control evidence for {name} was incomplete; this report "
+            "does not assert that a budget or anomaly notification is "
+            "configured or absent."
+        )
+        destination = (
+            "Cost Management > Budgets and Cost alerts"
+        )
+    else:
+        result = (
+            f"Cost control {name}: "
+            f"{_human_list(reasons)}."
+        )
+        destination = "Cost Management > Budgets and Cost alerts"
+    action = (
+        _budget_customer_action(
+            data,
+            str(finding.get("status") or ""),
+        )
+        if kind.lower() == "budget"
+        else coverage_action
+        if kind.lower() == "budget-coverage"
+        else _cost_anomaly_customer_action(
+            data,
+            effective_status,
+            (
+                context.get(
+                    "cost_anomaly_inventory_evidence",
+                    {},
+                )
+                or {}
+            ).get(
+                str(
+                    finding.get(
+                        "subscription_id"
+                    )
+                    or ""
+                ).lower()
+            ),
+        )
+        if (
+            "anomaly" in kind.lower()
+            or "scheduled" in kind.lower()
+        )
+        else str(
+            data.get("action")
+            or finding.get("recommendation")
+            or "Review the cost control with the FinOps owner."
+        )
+    )
+    closure = str(
+        data.get("verify")
+        or "The scoped cost control and notification ownership are verified."
+    )
+    evidence_limit = (
+        "Actual cost anomalies were not assessed by this source. Investigate "
+        "actual anomalies in Cost Analysis > Smart views > Insights. "
+        "Configured recipients and fired budget alerts do not prove "
+        "notification delivery; delivery must be validated separately."
+        if (
+            "anomaly" in kind.lower()
+            or "scheduled" in kind.lower()
+        )
+        else (
+            "Configured recipients and fired budget alerts do not prove "
+            "notification delivery; delivery must be validated separately."
+        )
+    )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=[action, closure],
+        closure=closure,
+        owner="FinOps / subscription cost owner",
+        destination=destination,
+        reason=(
+            "Budgets and anomaly notifications provide visibility; they are "
+            "not a hard spending cap or proof of notification delivery."
+        ),
+        limit=evidence_limit,
+    )
+    if legacy_refresh and (
+        "anomaly" in kind.lower()
+        or "scheduled" in kind.lower()
+    ):
+        guidance = finding.setdefault(
+            "guidance",
+            {},
+        )
+        legacy_note = (
+            f"Historic scan status {finding.get('status')} is retained; "
+            "current presentation guidance is derived from saved evidence "
+            "without a new Azure scan."
+        )
+        guidance[
+            "customer_legacy_interpretation"
+        ] = True
+        guidance[
+            "customer_legacy_interpretation_note"
+        ] = legacy_note
+        guidance[
+            "customer_derived_status"
+        ] = effective_status
+        guidance[
+            "customer_derived_severity"
+        ] = effective_severity
+        guidance["disposition"] = {
+            "FAIL": "Action required",
+            "UNKNOWN": "Evidence required",
+            "REVIEW": "Owner review",
+            "PASS": "No immediate change",
+            "NOT_APPLICABLE": "Document not applicable",
+        }.get(
+            effective_status,
+            "Owner review",
+        )
+        guidance["status_explanation"] = (
+            "Current presentation guidance is derived from retained saved "
+            "evidence; the original machine status remains historical."
+        )
+        guidance["severity_note"] = (
+            f"{effective_severity} is the current presentation priority; "
+            f"the historic scan severity {finding.get('severity')} remains "
+            "unchanged in raw evidence."
+        )
+        guidance["what_was_observed"] = (
+            guidance["concrete_result"]
+        )
+
+
+def _enrich_key_action(finding: dict) -> None:
+    control = finding.get("control")
+    data = _merged_evidence_data(finding)
+    if control == "Keyless authentication":
+        disabled = data.get("disable_local_auth")
+        if disabled is True:
+            result = (
+                "Local/key authentication is disabled; Entra-based client "
+                "authentication is required."
+            )
+            action = (
+                "Keep local authentication disabled and verify approved clients "
+                "continue using managed identity or another Entra identity."
+            )
+        elif disabled is False:
+            result = "Local/key authentication is enabled."
+            action = (
+                "Inventory and test every client that still uses local keys; "
+                "migrate approved clients to Entra identity before disabling "
+                "local authentication through change control."
+            )
+        else:
+            result = "The local-authentication setting could not be established."
+            action = (
+                "Restore the exact local-authentication configuration read "
+                "before changing client authentication or keys."
+            )
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=[action],
+            closure=(
+                "Approved clients authenticate through the intended method and "
+                "the resource reports the approved local-auth state."
+            ),
+            owner="Service/application identity owner",
+            destination="Named AI resource > Keys and Endpoint / Identity",
+            reason=(
+                "Authentication settings and client dependencies must be "
+                "changed together to avoid outage."
+            ),
+            limit=(
+                "The setting does not prove every client has migrated or that "
+                "unused keys were rotated."
+            ),
+        )
+    elif control == "AI key access":
+        local_disabled = data.get("local_auth_disabled")
+        permission = data.get(
+            "permission_may_permit_key_access"
+        )
+        assignments = data.get("matching_assignments") or []
+        result = (
+            f"Local authentication is "
+            f"{'disabled' if local_disabled is True else 'enabled' if local_disabled is False else 'unresolved'}; "
+            f"{len(assignments)} assignment(s) may allow key list/regeneration."
+        )
+        evidence_complete = data.get(
+            "permission_evidence_complete"
+        ) is True
+        action = (
+            "Confirm the owning clients and whether key list/regeneration is "
+            "still required. If not, narrow only the confirmed unnecessary "
+            "permission through access change control; do not rotate/remove "
+            "keys or roles automatically."
+            if permission is True
+            else (
+                "No key-permission change is needed from this complete "
+                "negative read; retain the evidence and recheck after RBAC or "
+                "resource-authentication changes."
+            )
+            if permission is False and evidence_complete
+            else (
+                "Resolve the local-authentication and applicable RBAC reads "
+                "before changing keys, roles, or client authentication."
+            )
+        )
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=[action],
+            closure=(
+                "Client authentication and key permissions match the approved "
+                "design without service interruption."
+            ),
+            owner="AI service owner and RBAC owner",
+            destination="Named AI resource > Access control (IAM), Keys and Endpoint, Activity log",
+            reason=(
+                "Disabled local auth and potential key permission are separate "
+                "facts; permissions should be narrowed only after dependency "
+                "validation."
+            ),
+            limit=(
+                "Potential permission does not prove key use; AIxSec does not "
+                "read key values."
+            ),
+        )
+
+
+def _enrich_manual_action(finding: dict) -> None:
+    if finding.get("control") != "Manual AI security assessment":
+        return
+    guidance = finding.get("guidance", {}) or {}
+    question = str(finding.get("title") or "Manual AI security review")
+    action = str(
+        guidance.get("first_action")
+        or (guidance.get("next_steps") or ["Ask the named application owner."])[0]
+    )
+    _set_customer_action(
+        finding,
+        result=(
+            f"Manual review question: {question}. No incident or failed "
+            "runtime control was detected by this metadata check."
+        ),
+        action=action,
+        steps=guidance.get("next_steps") or [action],
+        closure=str(
+            guidance.get("closure_evidence")
+            or guidance.get("expected_outcome")
+            or "The owner records applicable evidence or documents not applicable."
+        ),
+        owner=str(
+            guidance.get("suggested_owner")
+            or guidance.get("responsible_role")
+            or "Application owner"
+        ),
+        destination=str(
+            guidance.get("inspect_destination")
+            or guidance.get("where_to_go")
+            or "Application design and assurance evidence"
+        ),
+        reason=(
+            "Runtime application risks require owner evidence and testing; "
+            "Azure management metadata cannot answer them."
+        ),
+        limit=(
+            "This is a standard manual question, not a detected incident or "
+            "proof that the application exists."
+        ),
+    )
+
+
+def _enrich_context_action(
+    finding: dict,
+    context: dict,
+) -> None:
+    if finding.get("control") == "Correlated AI risk":
+        data = _merged_evidence_data(finding)
+        signals = [
+            str(value)
+            for value in data.get("signals", []) or []
+        ]
+        related = context.get(
+            "related_findings_by_resource",
+            {},
+        ).get(
+            _scope_key(
+                finding.get("resource_id")
+                or finding.get("scope")
+            ),
+            [],
+        )
+        network_data = next(
+            (
+                _merged_evidence_data(item)
+                for item in related
+                if item.get("control")
+                == "AI network exposure"
+            ),
+            {},
+        )
+        signals = [
+            (
+                "public Search access is enabled with zero IP firewall rules"
+                if "without a deny default" in signal.lower()
+                and network_data.get(
+                    "search_ip_rule_count"
+                )
+                == 0
+                and str(
+                    network_data.get(
+                        "public_network_access"
+                    )
+                    or ""
+                ).lower()
+                == "enabled"
+                else signal
+            )
+            for signal in signals
+        ]
+        areas = []
+        for area, markers in (
+            (
+                "network",
+                ("network", "public", "firewall", "ip rule"),
+            ),
+            (
+                "authentication",
+                ("authentication", "local auth", "key"),
+            ),
+            ("access", ("role", "rbac", "permission")),
+            (
+                "logging",
+                ("log", "diagnostic", "telemetry"),
+            ),
+            ("Defender", ("defender", "posture")),
+        ):
+            if any(
+                marker in signal.lower()
+                for signal in signals
+                for marker in markers
+            ):
+                areas.append(area)
+        area_text = (
+            _human_list(areas)
+            if areas
+            else "linked underlying"
+        )
+        action = (
+            "Use this combined-risk record as context. Open and complete the "
+            f"underlying {area_text} "
+            "findings; do not create a second duplicate remediation task."
+        )
+        _set_customer_action(
+            finding,
+            result=(
+                f"{len(signals)} underlying confirmed signal(s) converge on "
+                "the same resource: "
+                f"{_human_list(signals)}."
+            ),
+            action=action,
+            steps=[action],
+            closure=(
+                "Every underlying finding is fixed, accepted, or disproved; "
+                "this context record then needs no separate remediation."
+            ),
+            owner="AI security risk owner and underlying control owners",
+            destination="Findings > linked underlying controls",
+            reason=(
+                "Correlation raises priority but does not add another missing "
+                "control or prove exploitation."
+            ),
+            limit=(
+                "This summary must not duplicate fixes or turn unscored "
+                "context into a confirmed weakness."
+            ),
+        )
+    elif finding.get("control") == "Coverage":
+        data = _merged_evidence_data(finding)
+        gap_count = data.get("gap_count")
+        if not isinstance(gap_count, int) or isinstance(
+            gap_count,
+            bool,
+        ):
+            components = data.get("components") or []
+            gap_count = len(components) if components else None
+        if gap_count == 0 or (
+            str(context.get("scan_state") or "").upper()
+            == "COMPLETE"
+            and not context.get("coverage_gaps")
+        ):
+            action = (
+                "No coverage restoration is needed. Retain the source manifest "
+                "and rerun after scope, permission, or collector changes."
+            )
+            _set_customer_action(
+                finding,
+                result=(
+                    "Scan coverage is complete; no incomplete evidence/access "
+                    "records were retained."
+                ),
+                action=action,
+                steps=[action],
+                closure=(
+                    "The source manifest remains complete for the intended "
+                    "scope."
+                ),
+                owner="AIxSec scan operator",
+                destination=(
+                    "Governance & evidence > Coverage gaps and source manifest"
+                ),
+                reason=(
+                    "Complete coverage describes scanner visibility; it does "
+                    "not certify every control as healthy."
+                ),
+                limit=(
+                    "Complete evidence collection is not a compliance score or "
+                    "proof that every control passes."
+                ),
+            )
+            return
+        record_text = (
+            f"the {gap_count} linked coverage record(s)"
+            if gap_count is not None
+            else "the linked coverage records"
+        )
+        action = (
+            f"Review {record_text}. Restore or repeat only the exact read, "
+            "query, or access path named by each record; do not assume the "
+            "records are distinct missing permissions, and do not count this "
+            "summary as another missing security control."
+        )
+        _set_customer_action(
+            finding,
+            result=(
+                "Scan coverage summary: "
+                + (
+                    f"{gap_count} underlying evidence/access record(s) were "
+                    "incomplete."
+                    if gap_count is not None
+                    else "the linked evidence/access records were incomplete."
+                )
+            ),
+            action=action,
+            steps=[action],
+            closure=(
+                "Each underlying coverage record is resolved or has an "
+                "approved exclusion/owner; the summary then becomes complete."
+            ),
+            owner="AIxSec scan operator and named source owners",
+            destination="Governance & evidence > Coverage gaps and source manifest",
+            reason=(
+                "This roll-up explains scan visibility; it is not an "
+                "independent protection gap."
+            ),
+            limit=(
+                "Coverage gaps can hide both healthy and unhealthy conditions; "
+                "the roll-up does not determine control status."
+            ),
+        )
+
+
+def _enrich_mfa_action(finding: dict) -> None:
+    if (
+        finding.get("control")
+        != "MFA and Conditional Access"
+    ):
+        return
+    data = _merged_evidence_data(finding)
+    if "matching_required_mfa_policy_ids" not in data:
+        return
+    required = data.get(
+        "matching_required_mfa_policy_ids"
+    ) or []
+    optional = data.get(
+        "matching_optional_mfa_policy_ids"
+    ) or []
+    unresolved = data.get("unresolved_policy_ids") or []
+    targeting = data.get("policy_targeting") or []
+    exclusions = sum(
+        isinstance(item, dict)
+        and item.get("excluded") is True
+        for item in targeting
+    )
+    registered = data.get("is_mfa_registered")
+    capable = data.get("is_mfa_capable")
+    registration_valid = bool(
+        data.get("registration_evidence_state")
+        == "OBSERVED_VALID"
+        and isinstance(registered, bool)
+    )
+    principal = str(
+        data.get("principal_label")
+        or data.get("principal_id")
+        or "privileged user"
+    )
+    if registration_valid:
+        unresolved_text = (
+            f", {len(unresolved)} unresolved policy match(es)"
+            if unresolved
+            else ""
+        )
+        result = (
+            f"{principal} has observed MFA registration "
+            f"({'registered' if registered is True else 'not registered'}, "
+            f"{'capable' if capable is True else 'capability not confirmed'}). "
+            f"{len(required)} required-MFA policy match(es), "
+            f"{len(optional)} optional match(es){unresolved_text}, and "
+            f"{exclusions} explicit exclusion(s) were "
+            "retained."
+        )
+        if registered is False:
+            action = (
+                f"The valid registration response says {principal} is not "
+                "registered. Have the authentication-methods owner confirm the "
+                "required method and complete enrollment before privileged use; "
+                "separately verify Conditional Access targeting, exclusions, "
+                "device/risk conditions, and a permitted sign-in result. Do not "
+                "treat this as missing scanner access."
+            )
+        elif unresolved:
+            action = (
+                f"Review the {len(unresolved)} unresolved Conditional Access "
+                f"policy match(es), exclusions, target resources, grant "
+                f"operator, authentication strength, device/risk conditions, "
+                f"and a permitted sign-in result for {principal}. Do not retry "
+                "registration; it was already observed."
+            )
+        else:
+            action = (
+                f"Registration was observed for {principal}. Verify the retained "
+                "Conditional Access targeting, exclusions, target resources, "
+                "grant operator, authentication strength, device/risk "
+                "conditions, and a permitted sign-in result; there are no "
+                "unresolved policy matches to review."
+            )
+    else:
+        result = (
+            f"Conditional Access targeting for {principal} retained "
+            f"{len(required)} required-MFA match(es) and {len(unresolved)} "
+            "unresolved policy match(es); authentication registration evidence "
+            "was not complete."
+        )
+        action = (
+            f"Restore the targeted authentication-registration evidence for "
+            f"{principal}, then review Conditional Access targeting/enforcement "
+            "separately."
+        )
+    _set_customer_action(
+        finding,
+        result=result,
+        action=action,
+        steps=[
+            action,
+            (
+                "Record the exact policy targeting decision and permitted "
+                "sign-in enforcement result."
+            ),
+        ],
+        closure=(
+            "Registration readiness and Conditional Access targeting/"
+            "enforcement are both current, scoped to the named user, and "
+            "independently verified."
+        ),
+        owner="Conditional Access and authentication-methods owner",
+        destination=(
+            "Microsoft Entra admin center > Protection > Conditional Access; "
+            "Monitoring & health > Sign-in logs"
+        ),
+        reason=(
+            "MFA registration is readiness evidence; policy targeting and "
+            "actual sign-in enforcement are separate decisions."
+        ),
+        limit=(
+            "Policy presence does not prove universal enforcement, and one "
+            "user's registration/sign-in cannot be credited to another."
+        ),
+    )
+
+
+def _enrich_foundry_project_action(
+    finding: dict,
+) -> None:
+    if (
+        finding.get("control")
+        != "Foundry application observability"
+    ):
+        return
+    data = _first_observed_data(finding)
+    if data.get("configuration_check_only") is True:
+        return
+    direct_connections = (
+        data.get("direct_project_connections") or []
+    )
+    selected_link = data.get("selected_link_in_scope")
+    workspace_id = data.get("workspace_id")
+    query_state = str(
+        data.get("aggregate_query_state") or ""
+    )
+    connection_read_incomplete = bool(
+        data.get("connection_collection_partial") is True
+        or data.get("component_collection_partial") is True
+        or data.get("ambiguous_or_conflicting_links") is True
+        or data.get("unresolved_connection_records")
+    )
+    if (
+        not direct_connections
+        or selected_link is False
+        or not workspace_id
+    ):
+        if connection_read_incomplete:
+            action = (
+                "Keep the current project configuration unchanged. Restore the "
+                "incomplete connection/component/workspace table reads and "
+                "rerun AIxSec; only then decide whether tracing is required or "
+                "a direct project connection is missing."
+            )
+            result = (
+                "No direct in-scope project connection was retained, but the "
+                "observability evidence was incomplete. Project trace use and "
+                "the need for a new connection were not established."
+            )
+        else:
+            action = (
+                "Confirm whether project tracing is required; if it is, add "
+                "one direct in-scope project Application Insights connection "
+                "and verify its linked component/workspace."
+            )
+            result = (
+                "The complete readable connection inventory contained no "
+                "direct in-scope Foundry project observability connection. "
+                "Project trace use was not assessed; account or shared "
+                "candidates do not prove project tracing."
+            )
+        _set_customer_action(
+            finding,
+            result=result,
+            action=action,
+            steps=[
+                action,
+                (
+                    "Confirm the project/component/workspace owner and the "
+                    "approved trace-content privacy settings."
+                ),
+                (
+                    "After connection, verify an exact project/component trace "
+                    "row without exporting prompt or response content."
+                ),
+            ],
+            closure=(
+                "A direct in-scope project connection, owned component/"
+                "workspace, privacy setting, and exact project trace evidence "
+                "are retained, or tracing is documented as not required."
+            ),
+        )
+        return
+    if query_state == "NO_RECENT_EXACT_ROWS":
+        action = (
+            "Keep the existing project connection; verify SDK tracing and "
+            "exact project/component ingestion in the linked workspace before "
+            "adding or changing connections."
+        )
+        _set_customer_action(
+            finding,
+            result=(
+                "A direct project connection"
+                + (
+                    " to a separate observability workspace"
+                    if data.get("split_workspace") is True
+                    else ""
+                )
+                + " was retained, but no recent exact project trace row "
+                "matched. Quiet activity and unconfigured project tracing "
+                "remain separate possibilities."
+            ),
+            action=action,
+            steps=[
+                action,
+                (
+                    "Inspect the existing component/workspace table and query "
+                    "state plus the project's SDK trace configuration."
+                ),
+                (
+                    "Use normal approved activity or existing test evidence "
+                    "to verify an exact project/component trace row."
+                ),
+            ],
+            closure=(
+                "The existing direct connection remains owned and an exact "
+                "project/component trace row or approved quiet-workload "
+                "explanation is retained."
+            ),
+        )
+
+
+def _apply_exact_coverage_blocker(
+    finding: dict,
+    context: dict,
+) -> None:
+    guidance = finding.setdefault("guidance", {})
+    previous_result = str(
+        guidance.get("customer_exact_blocker_result")
+        or ""
+    )
+    previous_action = str(
+        guidance.get("customer_exact_blocker_action")
+        or ""
+    )
+    control = str(finding.get("control") or "")
+    data = _merged_evidence_data(finding)
+    is_candidate = bool(
+        previous_result
+        or previous_action
+        or (
+            control == "AI gateway relationship"
+            and data.get("complete") is not True
+        )
+        or (
+            control == "Defender for Cloud"
+            and finding.get("status") == "UNKNOWN"
+            and str(
+                finding.get("finding_id") or ""
+            ).startswith("defender-unavailable-")
+        )
+        or (
+            control == "AI policy guardrails"
+            and data.get("policy_state_complete") is False
+        )
+    )
+    if not is_candidate:
+        return
+    base_result = _strip_guidance_fragment(
+        guidance.get("concrete_result")
+        or guidance.get("what_was_observed"),
+        previous_result,
+    )
+    base_observed = _strip_guidance_fragment(
+        guidance.get("what_was_observed")
+        or base_result,
+        previous_result,
+    )
+    base_action = _strip_guidance_fragment(
+        guidance.get("first_action")
+        or finding.get("recommendation"),
+        previous_action,
+    )
+    base_steps = _unique_guidance_texts(
+        [
+            _strip_guidance_fragment(
+                step,
+                previous_action,
+            )
+            for step in guidance.get("next_steps", []) or []
+        ]
+    )
+    guidance["concrete_result"] = base_result
+    guidance["what_was_observed"] = base_observed
+    guidance["first_action"] = base_action
+    guidance["next_steps"] = _unique_guidance_texts(
+        [base_action, *base_steps]
+    )
+    finding["recommendation"] = base_action
+    for key in (
+        "customer_exact_blocker_result",
+        "customer_exact_blocker_action",
+        "customer_exact_blocker_operation",
+        "customer_exact_blocker_scope",
+    ):
+        guidance.pop(key, None)
+
+    component = None
+    operation = None
+    owner = None
+    scope_label = None
+    if (
+        control == "AI gateway relationship"
+        and data.get("complete") is not True
+    ):
+        component = "API Management API Relationships"
+        operation = "Microsoft.ApiManagement/service/apis/read"
+        owner = "an authorized API Management owner"
+        scope_label = (
+            "API Management service "
+            f"{_resource_tail(finding.get('scope'))}"
+        )
+    elif (
+        control == "Defender for Cloud"
+        and finding.get("status") == "UNKNOWN"
+        and str(
+            finding.get("finding_id") or ""
+        ).startswith("defender-unavailable-")
+    ):
+        component = "Defender for Cloud Assessments"
+        operation = "Microsoft.Security/assessments/read"
+        owner = "an authorized security owner"
+    elif (
+        control == "AI policy guardrails"
+        and data.get("policy_state_complete") is False
+    ):
+        component = "Azure Policy States"
+        operation = "Policy States query"
+        owner = "the policy owner"
+    if not component:
+        return
+    if scope_label is None:
+        subscription_label = str(
+            finding.get("subscription_label")
+            or finding.get("subscription_name")
+            or _resource_tail(
+                _subscription_scope(
+                    finding.get("scope")
+                    or finding.get("resource_id")
+                )
+            )
+        )
+        scope_label = f"subscription {subscription_label}"
+    gap = _exact_coverage_gap(
+        finding,
+        context,
+        component,
+    )
+    if not gap:
+        if component == "Azure Policy States":
+            result, action = _policy_customer_decision(
+                finding,
+                data,
+            )
+            guidance["concrete_result"] = result
+            guidance["what_was_observed"] = result
+            guidance["first_action"] = action
+            guidance["next_steps"] = [action]
+            finding["recommendation"] = action
+        return
+    reason = str(
+        gap.get("reason")
+        or "The exact evidence read did not complete."
+    ).rstrip(".")
+    http_status = gap.get("http_status")
+    status_text = (
+        f"HTTP {http_status}: "
+        if http_status
+        and f"http {http_status}"
+        not in reason.lower()
+        else ""
+    )
+    if component == "Azure Policy States":
+        base_result, base_action = _policy_customer_decision(
+            finding,
+            data,
+            include_policy_state_limit=False,
+        )
+        base_observed = base_result
+        base_steps = []
+        error_code = str(
+            gap.get("error_code") or ""
+        ).upper()
+        confirmed_denial = bool(
+            http_status == 403
+            and (
+                "AUTHORIZATION" in error_code
+                or "FORBIDDEN" in error_code
+                or "403" in error_code
+            )
+        )
+        scope_kind = _policy_states_gap_scope_kind(
+            gap.get("scope"),
+            _finding_subscription_id(finding),
+        )
+        if confirmed_denial and scope_kind == "batch":
+            compliance_limit = (
+                "Azure denied the Policy States current-compliance query "
+                "that included "
+                f"{scope_label} (HTTP 403)."
+            )
+        elif confirmed_denial:
+            compliance_limit = (
+                "Azure denied the current-compliance read at "
+                f"{scope_label} (Policy States, HTTP 403)."
+            )
+        elif scope_kind == "batch":
+            compliance_limit = (
+                "The Policy States current-compliance query that included "
+                f"{scope_label} did not complete"
+                + (
+                    f" (HTTP {http_status})."
+                    if http_status
+                    else (
+                        f" ({gap.get('error_code')})."
+                        if gap.get("error_code")
+                        else "."
+                    )
+                )
+            )
+        else:
+            compliance_limit = (
+                "Current compliance could not be checked at "
+                f"{scope_label} (Policy States"
+                + (
+                    f", HTTP {http_status}"
+                    if http_status
+                    else (
+                        f", {gap.get('error_code')}"
+                        if gap.get("error_code")
+                        else ""
+                    )
+                )
+                + ")."
+            )
+        blocker_result = (
+            f"{base_result} {compliance_limit}"
+        )
+        blocker_action = (
+            (
+                "Have the scan operator check this scan identity's Policy "
+                f"States read access at {scope_label}, then retry the scoped "
+                "Policy States query"
+                if confirmed_denial
+                else (
+                    f"Have {owner} resolve the recorded Policy States query "
+                    f"failure at {scope_label}, then retry the scoped Policy "
+                    "States query"
+                )
+            )
+            + "; keep the retained assignment evidence unchanged."
+        )
+        combined_result = " ".join(
+            _unique_guidance_texts(
+                [
+                    blocker_result,
+                    "Exact Azure Policy States diagnostic: "
+                    f"{status_text}{reason}.",
+                ]
+            )
+        )
+    else:
+        blocker_result = (
+            f"{component} could not be read at {scope_label}: "
+            f"{status_text}{reason}."
+        )
+        blocker_action = (
+            f"Have {owner} repeat {operation} at {scope_label}"
+            + (
+                "; keep Defender pricing as separate evidence."
+                if component == "Defender for Cloud Assessments"
+                else "; do not broaden access on another gateway."
+            )
+        )
+        combined_result = " ".join(
+            _unique_guidance_texts(
+                [base_result, blocker_result]
+            )
+        )
+    combined_action = " ".join(
+        _unique_guidance_texts(
+            [base_action, blocker_action]
+        )
+    )
+    guidance["concrete_result"] = combined_result
+    guidance["what_was_observed"] = (
+        combined_result
+        if component == "Azure Policy States"
+        else " ".join(
+            _unique_guidance_texts(
+                [base_observed, blocker_result]
+            )
+        )
+    )
+    guidance["first_action"] = combined_action
+    guidance["next_steps"] = _unique_guidance_texts(
+        [
+            combined_action,
+            blocker_action,
+            base_action,
+            *base_steps,
+        ]
+    )
+    finding["recommendation"] = combined_action
+    guidance["customer_exact_blocker_result"] = (
+        blocker_result
+    )
+    guidance["customer_exact_blocker_action"] = (
+        blocker_action
+    )
+    guidance["customer_exact_blocker_operation"] = (
+        operation
+    )
+    guidance["customer_exact_blocker_scope"] = (
+        scope_label
+    )
+
+
+def enrich_customer_action_findings(
+    findings: list[dict],
+    *,
+    context: dict | None = None,
+) -> list[dict]:
+    context = context or {}
+    for finding in findings:
+        _enrich_sentinel_route_action(
+            finding,
+            context,
+        )
+        if finding.get("control") == "Sentinel ingestion":
+            compact_result, compact_action = (
+                _sentinel_route_compact_decision(
+                    finding,
+                )
+            )
+            route_guidance = finding.setdefault(
+                "guidance",
+                {},
+            )
+            route_guidance[
+                "customer_route_compact_result"
+            ] = compact_result
+            route_guidance[
+                "customer_route_compact_action"
+            ] = compact_action
+    for finding in findings:
+        _enrich_security_logging_action(
+            finding,
+            context,
+        )
+        _enrich_identity_logging_action(
+            finding,
+            context,
+        )
+        _enrich_security_monitoring_action(finding)
+        _enrich_foundry_project_action(finding)
+        _enrich_access_action(
+            finding,
+            context,
+        )
+        _enrich_network_action(finding)
+        _enrich_gateway_relationship_action(finding)
+        _enrich_policy_action(finding)
+        _enrich_model_action(finding)
+        _enrich_rai_action(
+            finding,
+            context,
+        )
+        _enrich_cost_action(
+            finding,
+            context,
+        )
+        _enrich_key_action(finding)
+        _enrich_manual_action(finding)
+        _enrich_mfa_action(finding)
+        _enrich_context_action(
+            finding,
+            context,
+        )
+        _apply_exact_coverage_blocker(
+            finding,
+            context,
+        )
+        guidance = finding.setdefault("guidance", {})
+        derived_status = str(
+            guidance.get(
+                "customer_derived_status"
+            )
+            or ""
+        )
+        customer_status = (
+            derived_status
+            or str(finding.get("status") or "")
+        )
+        guidance[
+            "customer_action_band"
+        ] = (
+            (
+                "CONFIGURED"
+                if _merged_evidence_data(finding).get(
+                    "gap_count"
+                )
+                == 0
+                else "COVERAGE_SUMMARY"
+            )
+            if finding.get("control") == "Coverage"
+            else "VERIFY_DECIDE"
+            if finding.get("control")
+            == "Correlated AI risk"
+            else customer_action_band(
+                customer_status
+            )
+        )
+        guidance[
+            "customer_action_family"
+        ] = customer_action_family(
+            finding.get("control")
+        )
+        if derived_status:
+            status_label = {
+                "FAIL": "Confirmed gap",
+                "UNKNOWN": "Evidence incomplete",
+                "REVIEW": "Verify or decide",
+                "PASS": "Configured",
+                "NOT_APPLICABLE": "Not applicable",
+            }.get(
+                derived_status,
+                "Verify or decide",
+            )
+            guidance["customer_status_label"] = (
+                status_label
+            )
+            guidance["customer_status_reason"] = str(
+                guidance.get("concrete_result")
+                or ""
+            )
+            guidance["customer_missing_label"] = {
+                "FAIL": "Gap",
+                "UNKNOWN": "Could not check",
+                "REVIEW": "Needs verification",
+                "PASS": "Found",
+                "NOT_APPLICABLE": "Not applicable",
+            }.get(
+                derived_status,
+                "Needs verification",
+            )
+        else:
+            (
+                guidance["customer_status_label"],
+                guidance["customer_status_reason"],
+            ) = _customer_status(finding)
+            guidance[
+                "customer_missing_label"
+            ] = _customer_missing_label(finding)
+        blocker_result = str(
+            guidance.get(
+                "customer_exact_blocker_result"
+            )
+            or ""
+        )
+        blocker_action = str(
+            guidance.get(
+                "customer_exact_blocker_action"
+            )
+            or ""
+        )
+        compact_result = (
+            blocker_result
+            or _customer_missing_summary(
+                finding
+            )
+        )
+        compact_action = (
+            blocker_action
+            or _customer_short_action(
+                finding
+            )
+        )
+        guidance[
+            "customer_missing_summary"
+        ] = compact_result
+        guidance[
+            "customer_short_action"
+        ] = compact_action
+    return findings
+
+
+def _cost_anomaly_inventory_evidence(
+    payload: dict,
+) -> dict[str, dict]:
+    sources_by_subscription: dict[
+        str,
+        list[dict],
+    ] = {}
+    for source in payload.get("sources", []) or []:
+        if (
+            str(source.get("component") or "")
+            != "Cost Anomaly Scheduled Actions"
+        ):
+            continue
+        scope = _scope_key(source.get("scope"))
+        match = re.fullmatch(
+            r"/subscriptions/([^/]+)",
+            scope,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            continue
+        sources_by_subscription.setdefault(
+            match.group(1).lower(),
+            [],
+        ).append(source)
+    gaps_by_subscription: dict[
+        str,
+        list[dict],
+    ] = {}
+    for gap in payload.get(
+        "coverage_gaps",
+        [],
+    ) or []:
+        if (
+            str(gap.get("component") or "")
+            != "Cost Anomaly Scheduled Actions"
+        ):
+            continue
+        scope = _scope_key(gap.get("scope"))
+        match = re.fullmatch(
+            r"/subscriptions/([^/]+)",
+            scope,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            continue
+        gaps_by_subscription.setdefault(
+            match.group(1).lower(),
+            [],
+        ).append(gap)
+    component_sources_present = any(
+        str(source.get("component") or "")
+        == "Cost Anomaly Scheduled Actions"
+        for source in payload.get("sources", []) or []
+    )
+    subscription_ids = {
+        str(
+            item.get("subscriptionId")
+            or item.get("subscription_id")
+            or ""
+        ).lower()
+        for item in payload.get(
+            "subscriptions",
+            [],
+        )
+        or []
+        if (
+            item.get("subscriptionId")
+            or item.get("subscription_id")
+        )
+    }
+    keys = (
+        set(sources_by_subscription)
+        | set(gaps_by_subscription)
+        | (
+            subscription_ids
+            if component_sources_present
+            else set()
+        )
+    )
+    index = {}
+    for subscription_id in keys:
+        sources = sources_by_subscription.get(
+            subscription_id,
+            [],
+        )
+        source = (
+            sources[0]
+            if len(sources) == 1
+            else None
+        )
+        url = str(
+            (source or {}).get("url") or ""
+        )
+        parsed_url = urlparse(url)
+        expected_path = (
+            f"/subscriptions/{subscription_id}/providers/"
+            "microsoft.costmanagement/scheduledactions"
+        )
+        query = parse_qs(
+            parsed_url.query,
+            keep_blank_values=True,
+        )
+        source_subscription_id = str(
+            (source or {}).get(
+                "subscription_id"
+            )
+            or ""
+        ).lower()
+        source_subscription_ids = {
+            str(value).lower()
+            for value in (
+                (source or {}).get(
+                    "subscription_ids"
+                )
+                or []
+            )
+            if value
+        }
+        url_matches = bool(
+            parsed_url.path.rstrip("/").lower()
+            == expected_path
+            and set(query) == {"api-version"}
+            and query.get("api-version")
+            == ["2024-08-01"]
+            and (
+                not source_subscription_id
+                or source_subscription_id
+                == subscription_id
+            )
+            and (
+                not source_subscription_ids
+                or source_subscription_ids
+                == {subscription_id}
+            )
+        )
+        gaps = gaps_by_subscription.get(
+            subscription_id,
+            [],
+        )
+        source_issue = None
+        if not sources:
+            source_issue = (
+                "No exact subscription scheduled-action source record was "
+                "retained."
+            )
+        elif len(sources) > 1:
+            source_issue = (
+                "Multiple scheduled-action source records were retained for "
+                "the subscription."
+            )
+        elif str(
+            (source or {}).get("method") or ""
+        ).upper() != "GET":
+            source_issue = (
+                "The retained scheduled-action source was not an exact GET."
+            )
+        elif not url_matches:
+            if (
+                parsed_url.path.rstrip("/").lower()
+                != expected_path
+            ):
+                source_issue = (
+                    "The retained URL was not the exact unfiltered "
+                    "subscription scheduled-actions collection."
+                )
+            elif (
+                set(query) != {"api-version"}
+                or query.get("api-version")
+                != ["2024-08-01"]
+            ):
+                source_issue = (
+                    "The retained scheduled-action request was filtered or "
+                    "did not use the required collection API version."
+                )
+            else:
+                source_issue = (
+                    "The retained source subscription identity conflicted "
+                    "with the assessment subscription."
+                )
+        elif (source or {}).get("complete") is not True:
+            source_issue = (
+                "The retained scheduled-action source did not establish "
+                "complete pagination."
+            )
+        elif (
+            not _is_nonnegative_int(
+                (source or {}).get("item_count"),
+            )
+        ):
+            source_issue = (
+                "The retained scheduled-action source item count was "
+                "missing or invalid."
+            )
+        elif (
+            not _is_nonnegative_int(
+                (source or {}).get("page_count"),
+            )
+            or (source or {}).get("page_count") == 0
+        ):
+            source_issue = (
+                "The retained scheduled-action page count was missing or "
+                "invalid."
+            )
+        elif (source or {}).get("error"):
+            source_issue = (
+                "The retained scheduled-action source reported an error."
+            )
+        complete_inventory = bool(
+            source
+            and str(
+                source.get("method") or ""
+            ).upper()
+            == "GET"
+            and url_matches
+            and source.get("complete") is True
+            and _is_nonnegative_int(
+                source.get("item_count"),
+            )
+            and _is_nonnegative_int(
+                source.get("page_count"),
+            )
+            and source.get("page_count") > 0
+            and not source.get("error")
+            and not gaps
+        )
+        denial_gap = (
+            gaps[0]
+            if len(gaps) == 1
+            else None
+        )
+        denial_code = str(
+            (denial_gap or {}).get(
+                "error_code"
+            )
+            or ""
+        ).upper()
+        index[subscription_id] = {
+            "exact_scope": True,
+            "source_count": len(sources),
+            "gap_count": len(gaps),
+            "complete_inventory": (
+                complete_inventory
+            ),
+            "item_count": (
+                source.get("item_count")
+                if source
+                else None
+            ),
+            "complete_empty": bool(
+                complete_inventory
+                and source.get("item_count") == 0
+            ),
+            "access_denied": bool(
+                denial_gap
+                and denial_gap.get(
+                    "http_status"
+                )
+                == 403
+                and (
+                    "AUTHORIZATION" in denial_code
+                    or "FORBIDDEN" in denial_code
+                    or "403" in denial_code
+                )
+            ),
+            "denial_reason": (
+                (denial_gap or {}).get(
+                    "reason"
+                )
+            ),
+            "incomplete_reason": (
+                (denial_gap or {}).get(
+                    "reason"
+                )
+                if len(gaps) == 1
+                else (
+                    "Multiple scheduled-action coverage gaps were retained."
+                    if gaps
+                    else source_issue
+                )
+            ),
+        }
+    return index
+
+
+def enrich_customer_action_payload(
+    payload: dict,
+) -> dict:
+    metadata = payload.get(
+        "metadata",
+        {},
+    ) or {}
+    raw_presentation_refresh = metadata.get(
+        "presentation_refresh",
+        {},
+    )
+    presentation_refresh = (
+        raw_presentation_refresh
+        if isinstance(
+            raw_presentation_refresh,
+            dict,
+        )
+        else {}
+    )
+    refresh_scan_performed = (
+        presentation_refresh.get(
+            "scan_performed"
+        )
+    )
+    legacy_refresh = bool(
+        refresh_scan_performed is False
+        or (
+            "scan_performed"
+            not in presentation_refresh
+            and presentation_refresh.get("kind")
+            == "customer-first-offline-presentation"
+            and presentation_refresh.get(
+                "evidence_unchanged"
+            )
+            is True
+        )
+    )
+    cloud_name = str(
+        metadata.get("cloud") or ""
+    )
+    cost_anomaly_inventory_evidence = (
+        _cost_anomaly_inventory_evidence(
+            payload
+        )
+    )
+    _enrich_budget_assessment_rows(
+        payload.get(
+            "budget_assessments",
+            [],
+        ),
+        legacy_refresh=legacy_refresh,
+        cloud_name=cloud_name,
+        inventory_evidence=(
+            cost_anomaly_inventory_evidence
+        ),
+    )
+    entra_setting_count = None
+    for source in payload.get("sources", []) or []:
+        if (
+            source.get("component")
+            == "Microsoft Entra Diagnostic Settings"
+            and source.get("complete") is True
+        ):
+            entra_setting_count = source.get("item_count")
+            break
+    access_assignment_index: dict[str, list[dict]] = {}
+    for review in payload.get("access_reviews", []) or []:
+        for assignment in review.get("assignments", []) or []:
+            assignment_id = str(
+                assignment.get("assignment_id") or ""
+            ).strip().rstrip("/").lower()
+            if not assignment_id:
+                continue
+            access_assignment_index.setdefault(
+                assignment_id,
+                [],
+            ).append(
+                {
+                    **assignment,
+                    "principal_id": review.get(
+                        "principal_id"
+                    ),
+                    "principal_name": review.get(
+                        "principal_name"
+                    ),
+                    "principal_label": review.get(
+                        "principal_label"
+                    ),
+                    "principal_type": review.get(
+                        "principal_type"
+                    ),
+                    "principal_type_label": review.get(
+                        "principal_type_label"
+                    ),
+                    "principal_category": review.get(
+                        "principal_category"
+                    ),
+                }
+            )
+    route_findings_by_source: dict[str, list[dict]] = {}
+    related_findings_by_resource: dict[str, list[dict]] = {}
+    for finding in payload.get("findings", []) or []:
+        related_findings_by_resource.setdefault(
+            _scope_key(
+                finding.get("resource_id")
+                or finding.get("scope")
+            ),
+            [],
+        ).append(finding)
+        if finding.get("control") != "Sentinel ingestion":
+            continue
+        route_findings_by_source.setdefault(
+            _scope_key(
+                finding.get("resource_id")
+                or finding.get("scope")
+            ),
+            [],
+        ).append(finding)
+    enrich_customer_action_findings(
+        payload.get("findings", []),
+        context={
+            "entra_setting_count": entra_setting_count,
+            "lookback_days": (
+                payload.get("metadata", {}).get(
+                    "lookback_days"
+                )
+            ),
+            "coverage_gaps": payload.get(
+                "coverage_gaps",
+                [],
+            ),
+            "access_assignment_index": (
+                access_assignment_index
+            ),
+            "scan_state": payload.get(
+                "metadata",
+                {},
+            ).get("scan_state"),
+            "legacy_presentation_refresh": (
+                legacy_refresh
+            ),
+            "cloud_name": cloud_name,
+            "cost_anomaly_inventory_evidence": (
+                cost_anomaly_inventory_evidence
+            ),
+            "route_findings_by_source": (
+                route_findings_by_source
+            ),
+            "related_findings_by_resource": (
+                related_findings_by_resource
+            ),
+        },
+    )
+    _attach_related_finding_ids(
+        payload.get(
+            "findings",
+            [],
+        )
+    )
+    payload["priorities"] = build_priority_actions(
+        payload.get("findings", [])
+    )
+    return payload
+
+
+def build_priority_actions(
+    findings: list[dict],
+) -> list[dict]:
+    grouped: dict[tuple[str, str, str, str], dict] = {}
+    for finding in findings:
+        guidance = finding.get("guidance", {}) or {}
+        status = (
+            guidance.get("customer_derived_status")
+            or finding.get("status")
+        )
+        severity = (
+            guidance.get(
+                "customer_derived_severity"
+            )
+            or finding.get("severity")
+        )
+        if status not in {
+            "FAIL",
+            "UNKNOWN",
+            "REVIEW",
+        }:
+            continue
+        if severity not in {
+            "CRITICAL",
+            "HIGH",
+        }:
+            continue
+        key = (
+            str(status),
+            str(severity),
+            str(finding.get("control")),
+            str(finding.get("recommendation")),
+        )
+        entry = grouped.setdefault(
+            key,
+            {
+                "status": status,
+                "severity": severity,
+                "control": finding.get("control"),
+                "action": finding.get("recommendation"),
+                "finding_ids": [],
+                "affected_assets": [],
+                "subscription_labels": [],
+            },
+        )
+        entry["finding_ids"].append(
+            finding.get("finding_id")
+        )
+        asset = (
+            finding.get("resource_id")
+            or finding.get("scope")
+        )
+        if asset and asset not in entry["affected_assets"]:
+            entry["affected_assets"].append(asset)
+        label = finding.get("subscription_label")
+        if (
+            label
+            and label not in entry["subscription_labels"]
+        ):
+            entry["subscription_labels"].append(label)
+    order = {"CRITICAL": 0, "HIGH": 1}
+    status_order = {
+        "FAIL": 0,
+        "UNKNOWN": 1,
+        "REVIEW": 2,
+    }
+    return sorted(
+        grouped.values(),
+        key=lambda item: (
+            order.get(str(item["severity"]), 9),
+            status_order.get(str(item["status"]), 9),
+            str(item["control"]).lower(),
+        ),
+    )
+
 
 def least_privilege_read(component: str) -> str:
     lowered = component.lower()

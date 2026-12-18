@@ -20,6 +20,59 @@
   });
   const statusRank = { FAIL: 0, UNKNOWN: 1, REVIEW: 2, PASS: 3, NOT_APPLICABLE: 4 };
   const severityRank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+  const customerActionBands = [
+    {
+      key: "FIX_NOW",
+      status: "FAIL",
+      label: "Fix now",
+      description: "Confirmed gaps that need an owned correction.",
+    },
+    {
+      key: "GET_EVIDENCE",
+      status: "UNKNOWN",
+      label: "Gain access or evidence",
+      description:
+        "Reads or evidence needed before anyone changes configuration.",
+    },
+    {
+      key: "VERIFY_DECIDE",
+      status: "REVIEW",
+      label: "Verify or decide",
+      description:
+        "Owner decisions, applicability checks, and effectiveness reviews.",
+    },
+    {
+      key: "CONFIGURED",
+      status: "PASS",
+      label: "Already configured",
+      description:
+        "Narrow passing observations to retain and recheck after change.",
+    },
+    {
+      key: "NOT_APPLICABLE",
+      status: "NOT_APPLICABLE",
+      label: "Not applicable",
+      description: "Readable reasons why a specific check does not apply.",
+    },
+    {
+      key: "COVERAGE_SUMMARY",
+      status: "UNKNOWN",
+      label: "Scan coverage summary",
+      description:
+        "A roll-up of underlying read/access records, not another missing control.",
+    },
+  ];
+  const customerActionFamilyOrder = [
+    "Identity and access",
+    "Network and gateways",
+    "Logging and telemetry",
+    "Detection and response",
+    "Governance and cost",
+    "Data protection and models",
+    "Coverage and inventory",
+    "Manual application review",
+    "Other security decisions",
+  ];
   const navItems = [
     ["overview", "Overview"],
     ["findings", "Findings"],
@@ -43,6 +96,7 @@
     sort: "priority",
     relatedIds: null,
     excludedRelatedIds: null,
+    findingImpactReturn: null,
     review: new Map(),
     accessQuery: "",
     accessCategory: "",
@@ -388,6 +442,204 @@
     return inventoryLinkedFindingIds.cache;
   }
 
+  function inventoryTypeLabel(item) {
+    const type = String(item?.type || "").toLowerCase();
+    const kind = String(item?.kind || "").toLowerCase();
+    if (type === "microsoft.cognitiveservices/accounts/projects")
+      return "Foundry project";
+    if (type === "microsoft.cognitiveservices/accounts") {
+      if (kind === "openai") return "Azure OpenAI account";
+      if (kind === "aiservices") return "Foundry / AI Services account";
+      return "Azure AI Services account";
+    }
+    if (type === "microsoft.search/searchservices")
+      return "Azure AI Search service";
+    if (type === "microsoft.machinelearningservices/workspaces")
+      return "Azure Machine Learning workspace";
+    if (type === "microsoft.operationalinsights/workspaces")
+      return "Log Analytics workspace";
+    if (type === "microsoft.keyvault/vaults") return "Key Vault";
+    if (type === "microsoft.apimanagement/service")
+      return "API Management service";
+    if (type === "microsoft.insights/components")
+      return "Application Insights component";
+    if (type === "microsoft.compute/virtualmachines")
+      return "Virtual machine";
+    if (type === "microsoft.compute/virtualmachinescalesets")
+      return "Virtual machine scale set";
+    return inventoryFamily(item);
+  }
+
+  function findingEvidenceData(finding) {
+    return (finding.evidence || []).reduce(
+      (result, record) => ({
+        ...result,
+        ...(record?.data && typeof record.data === "object"
+          ? record.data
+          : {}),
+      }),
+      {},
+    );
+  }
+
+  function findingById(findingId) {
+    if (!findingById.index)
+      findingById.index = new Map(
+        report.findings.map((finding) => [
+          finding.finding_id,
+          finding,
+        ]),
+      );
+    return findingById.index.get(findingId);
+  }
+
+  function relatedFindingsForFinding(item) {
+    const seen = new Set();
+    return (item.related_finding_ids || [])
+      .map((findingId) =>
+        findingById(findingId),
+      )
+      .filter((finding) => {
+        if (
+          !finding ||
+          finding.finding_id ===
+            item.finding_id ||
+          seen.has(finding.finding_id)
+        )
+          return false;
+        seen.add(finding.finding_id);
+        return true;
+      });
+  }
+
+  function findingInventoryResource(finding) {
+    if (!findingInventoryResource.cache) {
+      const byFinding = new Map();
+      report.inventory.forEach((item) => {
+        directResourceFindings(item).forEach((related) => {
+          if (!byFinding.has(related.finding_id))
+            byFinding.set(related.finding_id, []);
+          byFinding.get(related.finding_id).push(item);
+        });
+      });
+      findingInventoryResource.cache = {
+        results: new Map(),
+        byFinding,
+      };
+    }
+    const cache = findingInventoryResource.cache;
+    if (cache.results.has(finding.finding_id))
+      return cache.results.get(finding.finding_id);
+    const exactPaths = new Set([
+      normalizeArmId(finding.resource_id),
+      normalizeArmId(finding.scope),
+    ].filter(Boolean));
+    const candidates =
+      cache.byFinding.get(finding.finding_id) || [];
+    const exact = candidates.filter((item) =>
+      exactPaths.has(normalizeArmId(item.id)),
+    );
+    const resource =
+      exact.length === 1
+        ? exact[0]
+        : candidates.length === 1
+          ? candidates[0]
+          : null;
+    cache.results.set(
+      finding.finding_id,
+      resource,
+    );
+    return resource;
+  }
+
+  function findingSubject(finding, resource = null) {
+    const data = findingEvidenceData(finding);
+    const guidance = finding.guidance || {};
+    if (
+      ["RBAC and PIM", "AI data-plane access"].includes(
+        finding.control,
+      )
+    ) {
+      const principal =
+        guidance.customer_subject_label ||
+        data.principal_name ||
+        data.principal_label ||
+        data.principal_id ||
+        "Unnamed principal";
+      const role =
+        guidance.customer_subject_role ||
+        data.role_name ||
+        String(finding.title || "").split(":", 1)[0] ||
+        "Role";
+      return `${principal} · ${role}`;
+    }
+    if (finding.control === "MFA and Conditional Access")
+      return (
+        data.principal_label ||
+        data.principal_id ||
+        finding.title
+      );
+    if (finding.control === "Cost Management")
+      return data.name || finding.title;
+    if (finding.control === "AI policy guardrails")
+      return finding.title;
+    if (finding.control === "Coverage")
+      return "Scan coverage";
+    if (resource) {
+      const title = String(finding.title || "");
+      const name = String(resource.name || "");
+      return title.toLowerCase().includes(name.toLowerCase())
+        ? finding.control
+        : title || finding.control;
+    }
+    return findingAffectedLabel(finding);
+  }
+
+  function findingScopeMeta(finding) {
+    const source = String(
+      finding.resource_id || finding.scope || "",
+    );
+    const group =
+      source.match(/\/resourceGroups\/([^/]+)/i)?.[1] || "";
+    return [
+      finding.subscription_name ||
+        finding.subscription_label ||
+        (finding.subscription_id
+          ? subscriptionLabel(finding.subscription_id)
+          : "Tenant/shared scope"),
+      group,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  function findingImpactModel(findings) {
+    const resources = new Map();
+    const otherFindings = [];
+    findings.forEach((finding) => {
+      const resource = findingInventoryResource(finding);
+      if (!resource) {
+        otherFindings.push(finding);
+        return;
+      }
+      const key = normalizeArmId(resource.id);
+      if (!resources.has(key))
+        resources.set(key, {
+          resource,
+          findings: [],
+        });
+      resources.get(key).findings.push(finding);
+    });
+    return {
+      resources: [...resources.values()].sort((left, right) =>
+        String(left.resource.name || "").localeCompare(
+          String(right.resource.name || ""),
+        ),
+      ),
+      otherFindings,
+    };
+  }
+
   function showToast(message) {
     const element = document.getElementById("toast");
     element.textContent = message;
@@ -396,8 +648,57 @@
     showToast.timeout = setTimeout(() => element.classList.remove("show"), 1800);
   }
 
-  function badge(status) {
-    return `<span class="badge ${attr(status)}">${escapeHtml(status)}</span>`;
+  function statusLabel(status) {
+    return (
+      {
+        FAIL: "Confirmed gap",
+        UNKNOWN: "Evidence incomplete",
+        REVIEW: "Verify or decide",
+        PASS: "Configured",
+        NOT_APPLICABLE: "Not applicable",
+        PARTIAL: "Incomplete",
+        UNREADABLE: "Access/read issue",
+        ASSESSED: "Assessed",
+        UNASSESSED: "Not assessed",
+        EXCLUDED: "Excluded",
+      }[status] ||
+      String(status || "")
+        .replaceAll("_", " ")
+        .toLowerCase()
+        .replace(/^./, (value) => value.toUpperCase())
+    );
+  }
+
+  function badge(status, label = statusLabel(status), reason = "") {
+    return `<span class="badge ${attr(status)}"${
+      reason ? ` title="${attr(reason)}"` : ""
+    }>${escapeHtml(label)}</span>`;
+  }
+
+  function findingBadge(finding) {
+    const status =
+      finding.guidance?.customer_derived_status ||
+      finding.status;
+    return badge(
+      status,
+      finding.guidance?.customer_status_label ||
+        statusLabel(status),
+      finding.guidance?.customer_status_reason || "",
+    );
+  }
+
+  function customerFindingStatus(finding) {
+    return (
+      finding.guidance?.customer_derived_status ||
+      finding.status
+    );
+  }
+
+  function customerFindingSeverity(finding) {
+    return (
+      finding.guidance?.customer_derived_severity ||
+      finding.severity
+    );
   }
 
   function metric(label, value, className = "") {
@@ -616,7 +917,7 @@
             ", ",
           )}. A keyword or route is not proof that a rule is enabled, correct, delivered, or effective.`
         : finding.status === "UNKNOWN"
-          ? "Alert/rule configuration evidence is partial or unreadable; detection coverage is unknown."
+          ? "Alert/rule configuration evidence is partial or unreadable; detection coverage was not established."
           : "No retained configuration hint matched the three management-plane patterns in the complete readable source.";
     }
     if (detectionType(finding) === "Analytics rule") {
@@ -769,7 +1070,47 @@
     state.sort = "priority";
     state.relatedIds = null;
     state.excludedRelatedIds = null;
+    state.findingImpactReturn = null;
     state.findingPage = 1;
+  }
+
+  function findingFilterSnapshot(matchCount) {
+    return {
+      query: state.query,
+      statuses: new Set(state.statuses),
+      severities: new Set(state.severities),
+      control: state.control,
+      scopes: new Set(state.scopes),
+      scopeQuery: state.scopeQuery,
+      sort: state.sort,
+      relatedIds: state.relatedIds
+        ? new Set(state.relatedIds)
+        : null,
+      excludedRelatedIds: state.excludedRelatedIds
+        ? new Set(state.excludedRelatedIds)
+        : null,
+      findingPage: state.findingPage,
+      matchCount,
+    };
+  }
+
+  function restoreFindingFilterSnapshot(snapshot) {
+    if (!snapshot) return;
+    state.query = snapshot.query;
+    state.statuses = new Set(snapshot.statuses);
+    state.severities = new Set(snapshot.severities);
+    state.control = snapshot.control;
+    state.scopes = new Set(snapshot.scopes);
+    state.scopeQuery = snapshot.scopeQuery;
+    state.sort = snapshot.sort;
+    state.relatedIds = snapshot.relatedIds
+      ? new Set(snapshot.relatedIds)
+      : null;
+    state.excludedRelatedIds = snapshot.excludedRelatedIds
+      ? new Set(snapshot.excludedRelatedIds)
+      : null;
+    state.findingPage = snapshot.findingPage;
+    state.findingImpactReturn = null;
   }
 
   function openOverviewTarget(target, value, label) {
@@ -1049,7 +1390,12 @@
 
   function renderOverview() {
     const summary = report.summary;
-    const decisions = summary.decision_counts;
+    const presentationRefresh = report.metadata.presentation_refresh;
+    const presentationRefreshNote =
+      report.metadata.presentation_refresh_note ||
+      (typeof presentationRefresh === "string"
+        ? presentationRefresh
+        : presentationRefresh?.note || "");
     const resourceGroupCount =
       summary.resource_group_count ??
       new Set(
@@ -1068,30 +1414,41 @@
     const statusDistribution = [
       {
         status: "FAIL",
-        label: "Failures",
-        count: Number(decisions.confirmed_failures || 0),
+        band: "FIX_NOW",
+        label: "Confirmed gaps",
       },
       {
         status: "REVIEW",
-        label: "Review",
-        count: Number(decisions.needs_review || 0),
+        band: "VERIFY_DECIDE",
+        label: "Verify or decide",
       },
       {
         status: "UNKNOWN",
-        label: "Unknown",
-        count: Number(decisions.unknown_due_to_coverage || 0),
+        band: "GET_EVIDENCE",
+        label: "Evidence or access needed",
       },
       {
         status: "PASS",
-        label: "Pass",
-        count: Number(decisions.passing_observations || 0),
+        band: "CONFIGURED",
+        label: "Configured",
       },
       {
         status: "NOT_APPLICABLE",
+        band: "NOT_APPLICABLE",
         label: "Not applicable",
-        count: Number(decisions.not_applicable || 0),
       },
-    ];
+      {
+        status: "UNKNOWN",
+        band: "COVERAGE_SUMMARY",
+        label: "Scan coverage summary",
+      },
+    ].map((item) => ({
+      ...item,
+      count: report.findings.filter(
+        (finding) =>
+          customerActionBandKey(finding) === item.band,
+      ).length,
+    }));
     const distributionTotal = statusDistribution.reduce(
       (total, item) => total + Number(item.count || 0),
       0,
@@ -1116,8 +1473,8 @@
     const distributionLegend = statusDistribution
       .map(
         (item) =>
-          `<button class="distribution-link" data-overview-target="findings-status" data-overview-value="${attr(
-            item.status,
+          `<button class="distribution-link" data-customer-band="${attr(
+            item.band,
           )}" data-overview-label="${attr(
             `${item.label}: ${countedLabel(item.count, "finding")}`,
           )}"><span class="status-dot ${attr(
@@ -1130,9 +1487,10 @@
     const syntheticWarning = report.metadata.synthetic
       ? '<div class="synthetic-note"><strong>Synthetic demonstration.</strong> Every identifier and finding in this report is fabricated.</div>'
       : "";
-    const priorityRows = report.priorities.map(priorityRow);
-    const priorityLead = priorityRows.slice(0, 4).join("");
-    const priorityRemaining = priorityRows.slice(4).join("");
+    const presentationRefreshWarning =
+      report.metadata.presentation_refresh
+        ? '<div class="warning"><strong>Presentation refresh only.</strong> This customer-first view uses the saved report evidence; no new Azure scan or configuration change was performed.</div>'
+        : "";
     const coverage = report.coverage_matrix
       .map((item, index) => ({ item, index }))
       .filter(
@@ -1183,22 +1541,29 @@
       .join("");
     document.getElementById("view-overview").innerHTML =
       viewHeader(
-        "Investigation overview",
-        "Prioritize confirmed failures, unresolved evidence, and the next owner action.",
+        "Security action plan",
+        "See what to fix, what to verify or gain access to, and what is already configured.",
         '<button class="btn primary" data-view="findings">Open findings</button>',
       ) +
-      `${syntheticWarning}<div class="overview-context-bar">
+      `${syntheticWarning}${presentationRefreshWarning}<div class="overview-context-bar">
         <div class="context-primary"><span class="context-state ${attr(
           report.metadata.scan_state,
-        )}">${escapeHtml(report.metadata.scan_state)}</span><strong>${escapeHtml(
+        )}">${escapeHtml(statusLabel(report.metadata.scan_state))}</span><strong>${escapeHtml(
           scopeSummary,
         )}</strong></div>
         <div class="context-secondary"><time datetime="${attr(
           report.metadata.generated_at,
         )}">${escapeHtml(
           formatUtcTimestamp(report.metadata.generated_at),
-        )}</time><span>Restricted · local-only</span></div>
+        )}</time><span>Restricted · local-only</span>${
+          presentationRefreshNote
+            ? `<span>${escapeHtml(
+                presentationRefreshNote,
+              )}</span>`
+            : ""
+        }</div>
       </div>
+      ${customerActionPlanHtml()}
       <section class="overview-section status-briefing">
         <div class="overview-section-heading"><div><h2>Finding distribution</h2><p><button class="overview-total-link" data-overview-target="findings-all" data-overview-label="${attr(
           `Open all ${countedLabel(distributionTotal, "finding")}`,
@@ -1209,7 +1574,7 @@
           distributionLabel,
         )}">${distributionBar}</div>
         <div class="distribution-legend" aria-label="Finding status links">${distributionLegend}</div>
-        <p class="status-guidance"><strong>FAIL</strong> is confirmed evidence. <strong>REVIEW</strong> needs owner confirmation and is not a confirmed incident. <strong>UNKNOWN</strong> means evidence is incomplete.</p>
+        <p class="status-guidance"><strong>Confirmed gaps</strong> need an owned change. <strong>Verify or decide</strong> items need owner evidence. <strong>Evidence or access needed</strong> means the report could not answer a specific question. The scan coverage summary is a roll-up, not another missing control.</p>
       </section>
       <div class="brief-facts" aria-label="Scope, access, and evidence links">
         ${overviewFactLink(
@@ -1250,24 +1615,6 @@
           "unknown",
         )}
       </div>
-      <section class="overview-section priority-briefing">
-        <div class="overview-section-heading"><div><h2>Priority actions</h2><p>Start with critical and high-priority actions. Select Investigate for evidence and next steps.</p></div></div>
-        <div class="priority-list">${
-          priorityLead ||
-          '<div class="overview-empty subtle">No critical/high priorities.</div>'
-        }</div>
-        ${
-          priorityRemaining
-            ? `<details class="priority-more"><summary><span class="priority-more-closed">Show remaining ${countedLabel(
-                priorityRows.length - 4,
-                "priority group",
-              )}</span><span class="priority-more-open">Hide remaining ${countedLabel(
-                priorityRows.length - 4,
-                "priority group",
-              )}</span></summary><div>${priorityRemaining}</div></details>`
-            : ""
-        }
-      </section>
       <section class="overview-section resource-summary"><div class="overview-section-heading"><h2>Resources in scope</h2><button class="count-link micro" data-overview-target="inventory-resource-groups" data-overview-label="${resourceGroupCount} distinct subscription and resource group paths">${resourceGroupCount} distinct subscription/resource-group paths</button></div>
         <div class="table-wrap table-flush overview-table"><table><thead><tr><th>Resource family</th><th class="numeric-cell">Resources</th><th class="numeric-cell">With direct findings</th><th class="numeric-cell">Direct findings</th></tr></thead><tbody>${
           resourceRows ||
@@ -1290,6 +1637,9 @@
         <div class="table-wrap table-flush overview-table"><table><thead><tr><th>Scope</th><th>Control</th><th>State</th><th>Evidence</th></tr></thead><tbody>${coverage}</tbody></table></div>
       </section>`;
     bindCommon(document.getElementById("view-overview"));
+    bindCustomerActionPlan(
+      document.getElementById("view-overview"),
+    );
     document.querySelectorAll("[data-priority-index]").forEach((button) => {
       button.addEventListener("click", () => {
         const priority = report.priorities[Number(button.dataset.priorityIndex)];
@@ -1334,8 +1684,14 @@
         [...findingSubscriptionIds(finding)].some((id) => state.scopes.has(id));
       return (
         matchesSearch(finding, query) &&
-        (!state.statuses.size || state.statuses.has(finding.status)) &&
-        (!state.severities.size || state.severities.has(finding.severity)) &&
+        (!state.statuses.size ||
+          state.statuses.has(
+            customerFindingStatus(finding),
+          )) &&
+        (!state.severities.size ||
+          state.severities.has(
+            customerFindingSeverity(finding),
+          )) &&
         (!state.control || finding.control === state.control) &&
         scopeMatch &&
         (!state.relatedIds || state.relatedIds.has(finding.finding_id)) &&
@@ -1349,8 +1705,10 @@
         return left.control.localeCompare(right.control) || left.title.localeCompare(right.title);
       if (state.sort === "scope") return String(left.scope).localeCompare(String(right.scope));
       return (
-        statusRank[left.status] - statusRank[right.status] ||
-        severityRank[left.severity] - severityRank[right.severity] ||
+        statusRank[customerFindingStatus(left)] -
+          statusRank[customerFindingStatus(right)] ||
+        severityRank[customerFindingSeverity(left)] -
+          severityRank[customerFindingSeverity(right)] ||
         left.control.localeCompare(right.control)
       );
     });
@@ -1364,7 +1722,9 @@
         }" data-chip-key="${key}" data-chip-value="${attr(
           value,
         )}" aria-pressed="${selected.has(value)}"><span class="chip-check" aria-hidden="true">✓</span>${escapeHtml(
-          value.replaceAll("_", " "),
+          key === "status"
+            ? statusLabel(value)
+            : value.replaceAll("_", " "),
         )}</button>`,
       )
       .join("");
@@ -1375,7 +1735,7 @@
     if (state.query)
       tokens.push({ kind: "query", label: `Search: ${state.query}` });
     [...state.statuses].forEach((value) =>
-      tokens.push({ kind: "status", value, label: `Status: ${value.replaceAll("_", " ")}` }),
+      tokens.push({ kind: "status", value, label: `Status: ${statusLabel(value)}` }),
     );
     [...state.severities].forEach((value) =>
       tokens.push({ kind: "severity", value, label: `Severity: ${value}` }),
@@ -1470,6 +1830,7 @@
   function bindScopeOptions() {
     document.querySelectorAll("#scope-options [data-scope-id]").forEach((checkbox) => {
       checkbox.addEventListener("change", () => {
+        state.findingImpactReturn = null;
         checkbox.checked
           ? state.scopes.add(checkbox.dataset.scopeId)
           : state.scopes.delete(checkbox.dataset.scopeId);
@@ -1616,6 +1977,7 @@
                 : kind === "scope"
                   ? "#scope-picker > summary"
                   : "#reset-filters";
+    state.findingImpactReturn = null;
     if (kind === "query") state.query = "";
     if (kind === "status") state.statuses.delete(value);
     if (kind === "severity") state.severities.delete(value);
@@ -1632,33 +1994,25 @@
 
   function findingTaskSummary(finding) {
     const guidance = finding.guidance || {};
-    const result =
-      guidance.concrete_result ||
-      guidance.what_was_observed ||
-      finding.evidence?.[0]?.summary ||
-      finding.title;
-    const firstAction =
-      guidance.first_action ||
-      (guidance.next_steps || [])[0] ||
-      finding.recommendation;
-    return `<div><strong>${escapeHtml(
-      guidance.disposition || "Review finding",
+    const decision = customerDecision(finding);
+    return `<div class="customer-decision-label"><strong>${escapeHtml(
+      decision.band.label,
     )}</strong>${
       guidance.manual_checklist
         ? ' <span class="badge REVIEW">standard checklist</span>'
         : ""
-    }</div><p><strong>Result:</strong> ${escapeHtml(
-      result,
-    )}</p><p><strong>First action:</strong> ${escapeHtml(
-      firstAction,
+    }</div><p class="customer-decision-gap"><strong>${escapeHtml(
+      decision.missingLabel,
+    )}:</strong> ${escapeHtml(
+      decision.missingSummary,
+    )}</p><p class="customer-decision-action"><strong>Fix / next action:</strong> ${escapeHtml(
+      decision.shortAction,
     )}</p><span class="micro"><strong>Owner:</strong> ${escapeHtml(
-      guidance.suggested_owner ||
-        guidance.responsible_role ||
-        "Named control owner",
-    )} · <strong>Inspect:</strong> ${escapeHtml(
-      guidance.inspect_destination ||
-        guidance.where_to_go ||
-        "Named scope and evidence source",
+      decision.owner,
+    )} · <strong>Go to:</strong> ${escapeHtml(
+      decision.destination,
+    )}<br><strong>Verify:</strong> ${escapeHtml(
+      decision.verification,
     )}</span>`;
   }
 
@@ -1671,9 +2025,604 @@
     const parts = String(finding.scope || "")
       .split("/")
       .filter(Boolean);
-    if (parts.length > 1 && parts[0].toLowerCase() !== "tenants")
-      return parts[parts.length - 1];
+    if (
+      parts.length === 2 &&
+      parts[0].toLowerCase() === "subscriptions"
+    )
+      return finding.subscription_name || "Subscription scope";
+    if (parts.length > 1 && parts[0].toLowerCase() !== "tenants") {
+      const candidate = parts[parts.length - 1];
+      if (
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          candidate,
+        )
+      )
+        return (
+          finding.subscription_name ||
+          `${finding.control} scope`
+        );
+      return candidate;
+    }
     return finding.subscription_name || "Tenant/shared scope";
+  }
+
+  function customerActionBandKey(finding) {
+    return (
+      finding.guidance?.customer_action_band ||
+      "VERIFY_DECIDE"
+    );
+  }
+
+  function customerActionBandDefinition(finding) {
+    const key = customerActionBandKey(finding);
+    return (
+      customerActionBands.find((band) => band.key === key) ||
+      customerActionBands[2]
+    );
+  }
+
+  function customerActionFamily(finding) {
+    return (
+      finding.guidance?.customer_action_family ||
+      "Other security decisions"
+    );
+  }
+
+  function customerReadableResult(finding, value) {
+    let text = String(value || "");
+    const label = findingAffectedLabel(finding);
+    const principalIds = new Set();
+    const retainPrincipalId = (candidate) => {
+      const value = String(candidate || "").trim();
+      if (
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          value,
+        )
+      )
+        principalIds.add(value.toLowerCase());
+    };
+    retainPrincipalId(finding.principal_id);
+    (finding.evidence || []).forEach((record) => {
+      const data = record?.data;
+      if (!data || typeof data !== "object") return;
+      retainPrincipalId(data.principal_id);
+      retainPrincipalId(data.principal_object_id);
+    });
+    for (const identifier of [
+      finding.scope,
+      finding.resource_id,
+    ]) {
+      if (!identifier) continue;
+      text = text.replaceAll(String(identifier), label);
+    }
+    text = text.replace(
+      /\/(?:subscriptions|providers|tenants)\/[A-Za-z0-9._~()\/-]+/gi,
+      (match) => {
+        const parts = match.split("/").filter(Boolean);
+        const candidate = parts[parts.length - 1] || "";
+        return /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(
+          candidate,
+        )
+          ? "the named Azure scope"
+          : candidate;
+      },
+    );
+    return text.replace(
+      /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+      (match) =>
+        principalIds.has(match.toLowerCase())
+          ? match
+          : "object ID in details",
+    );
+  }
+
+  function customerDecision(finding) {
+    const guidance = finding.guidance || {};
+    return {
+      band: customerActionBandDefinition(finding),
+      family: customerActionFamily(finding),
+      result: customerReadableResult(
+        finding,
+        guidance.concrete_result ||
+          guidance.what_was_observed ||
+          finding.evidence?.[0]?.summary ||
+          finding.title,
+      ),
+      missingLabel:
+        guidance.customer_missing_label ||
+        (finding.status === "FAIL"
+          ? "Missing"
+          : finding.status === "UNKNOWN"
+            ? "Could not check"
+            : finding.status === "PASS"
+              ? "Found"
+              : "Needs verification"),
+      missingSummary: customerReadableResult(
+        finding,
+        guidance.customer_missing_summary ||
+          guidance.concrete_result ||
+          guidance.what_was_observed ||
+          finding.evidence?.[0]?.summary ||
+          finding.title,
+      ),
+      action: customerReadableResult(
+        finding,
+        guidance.first_action ||
+          guidance.next_steps?.[0] ||
+          finding.recommendation ||
+          "Open the retained evidence and assign an owner.",
+      ),
+      shortAction: customerReadableResult(
+        finding,
+        guidance.customer_short_action ||
+          guidance.first_action ||
+          guidance.next_steps?.[0] ||
+          finding.recommendation ||
+          "Open details and assign the next action.",
+      ),
+      owner:
+        guidance.suggested_owner ||
+        guidance.responsible_role ||
+        "Named control owner",
+      destination:
+        guidance.inspect_destination ||
+        guidance.where_to_go ||
+        "Named scope and evidence source",
+      reason:
+        guidance.consequence ||
+        guidance.why_it_matters ||
+        "An owner decision is required.",
+      verification: customerReadableResult(
+        finding,
+        guidance.closure_evidence ||
+          guidance.expected_outcome ||
+          "Owner records the verified outcome.",
+      ),
+      limit:
+        guidance.what_was_not_checked ||
+        "No conclusion extends beyond the retained evidence.",
+      ifUnmet:
+        guidance.if_unmet ||
+        "Keep the item open and assign follow-up.",
+      steps: guidance.next_steps || [],
+    };
+  }
+
+  function customerActionClusters(findings) {
+    const clusters = new Map();
+    findings.forEach((finding) => {
+      const decision = customerDecision(finding);
+      const signature = [
+        decision.band.key,
+        decision.family,
+        finding.control,
+        decision.shortAction,
+        decision.missingSummary,
+        decision.owner,
+        decision.destination,
+        decision.reason,
+        decision.verification,
+        decision.limit,
+        decision.ifUnmet,
+        JSON.stringify(decision.steps),
+      ]
+        .map(normalizeIdentityPart)
+        .join("|");
+      if (!clusters.has(signature)) {
+        clusters.set(signature, {
+          ...decision,
+          control: finding.control,
+          findings: [],
+        });
+      }
+      clusters.get(signature).findings.push(finding);
+    });
+    return [...clusters.values()].sort((left, right) => {
+      const familyDelta =
+        customerActionFamilyOrder.indexOf(left.family) -
+        customerActionFamilyOrder.indexOf(right.family);
+      if (familyDelta) return familyDelta;
+      const severityDelta =
+        Math.min(
+          ...left.findings.map(
+            (finding) =>
+              severityRank[
+                customerFindingSeverity(finding)
+              ] ?? 9,
+          ),
+        ) -
+        Math.min(
+          ...right.findings.map(
+            (finding) =>
+              severityRank[
+                customerFindingSeverity(finding)
+              ] ?? 9,
+          ),
+        );
+      if (severityDelta) return severityDelta;
+      return left.action.localeCompare(right.action);
+    });
+  }
+
+  function customerScopeLink(finding) {
+    const decision = customerDecision(finding);
+    return `<li><button class="customer-scope-link" type="button" data-detail-kind="finding" data-detail-id="${attr(
+      finding.finding_id,
+    )}"><strong>${escapeHtml(
+      findingAffectedLabel(finding),
+    )}</strong><span>${escapeHtml(decision.result)}</span></button></li>`;
+  }
+
+  function customerActionClusterHtml(cluster) {
+    const findings = [...cluster.findings].sort(
+      (left, right) =>
+        (severityRank[
+          customerFindingSeverity(left)
+        ] ?? 9) -
+          (severityRank[
+            customerFindingSeverity(right)
+          ] ?? 9) ||
+        findingAffectedLabel(left).localeCompare(
+          findingAffectedLabel(right),
+        ),
+    );
+    const visibleScopes = findings.slice(0, 4)
+      .map(customerScopeLink)
+      .join("");
+    const remainingScopes = findings.slice(4)
+      .map(customerScopeLink)
+      .join("");
+    return `<article class="customer-action-row" data-customer-control="${attr(
+      cluster.control,
+    )}" data-customer-family="${attr(cluster.family)}">
+      <div class="customer-action-copy">
+        <p class="micro">${escapeHtml(
+          cluster.control,
+        )} · <button class="count-link" type="button" data-customer-findings="${attr(
+          findings
+            .map((finding) => finding.finding_id)
+            .join(","),
+        )}">${escapeHtml(
+          countedLabel(findings.length, "finding"),
+        )}</button></p>
+        <h4>${escapeHtml(cluster.shortAction)}</h4>
+        <p><strong>Why this matters:</strong> ${escapeHtml(
+          cluster.reason,
+        )}</p>
+        <dl class="customer-action-meta">
+          <div><dt>Owner</dt><dd>${escapeHtml(cluster.owner)}</dd></div>
+          <div><dt>Go to</dt><dd>${escapeHtml(
+            cluster.destination,
+          )}</dd></div>
+          <div><dt>Verify success</dt><dd>${escapeHtml(
+            cluster.verification,
+          )}</dd></div>
+        </dl>
+        <details class="customer-action-caveat"><summary>Evidence limit and follow-up</summary>
+          <p>${escapeHtml(cluster.limit)}</p>
+          <p><strong>If unresolved:</strong> ${escapeHtml(
+            cluster.ifUnmet,
+          )}</p>
+        </details>
+      </div>
+      <div class="customer-action-scopes">
+        <p class="micro">Affected scope and exact result</p>
+        <ul>${visibleScopes}</ul>
+        ${
+          remainingScopes
+            ? `<details><summary>Show remaining ${countedLabel(
+                findings.length - 4,
+                "finding",
+              )}</summary><ul>${remainingScopes}</ul></details>`
+            : ""
+        }
+      </div>
+    </article>`;
+  }
+
+  function customerCountLabel(cluster) {
+    const count = cluster.findings.length;
+    if (cluster.control === "RBAC and PIM")
+      return countedLabel(count, "assignment");
+    if (cluster.control === "AI model lifecycle")
+      return countedLabel(count, "deployment review");
+    if (cluster.control === "Security monitoring")
+      return countedLabel(count, "monitoring decision");
+    return countedLabel(count, "finding");
+  }
+
+  function customerConfirmedWorkHtml() {
+    const confirmedFamilyOrder = [
+      "Logging and telemetry",
+      "Detection and response",
+      "Network and gateways",
+      "Identity and access",
+      "Cost controls",
+      "Data protection and models",
+      "Application assurance",
+      "Coverage and inventory",
+      "Other security decisions",
+    ];
+    const sections = [
+      {
+        key: "FIX_NOW",
+        title: "Confirmed changes",
+        empty: "No confirmed configuration gaps.",
+      },
+      {
+        key: "GET_EVIDENCE",
+        title: "Evidence or access needed first",
+        empty: "No evidence/access blockers.",
+      },
+    ];
+    return `<div class="customer-confirmed-work">${sections
+      .map((section) => {
+        const findings = report.findings.filter(
+          (finding) =>
+            customerActionBandKey(finding) === section.key,
+        );
+        const clusters = customerActionClusters(findings).sort(
+          (left, right) => {
+            const leftRank = confirmedFamilyOrder.indexOf(
+              left.family,
+            );
+            const rightRank = confirmedFamilyOrder.indexOf(
+              right.family,
+            );
+            return (
+              (leftRank < 0
+                ? confirmedFamilyOrder.length
+                : leftRank) -
+                (rightRank < 0
+                  ? confirmedFamilyOrder.length
+                  : rightRank) ||
+              left.control.localeCompare(right.control) ||
+              left.action.localeCompare(right.action)
+            );
+          },
+        );
+        return `<section><h3>${escapeHtml(
+          section.title,
+        )} <span>${findings.length}</span></h3>${
+          clusters.length
+            ? `<div class="customer-confirmed-rows">${clusters
+                .map((cluster) => {
+                  const sorted = [...cluster.findings].sort(
+                    (left, right) =>
+                      findingAffectedLabel(left).localeCompare(
+                        findingAffectedLabel(right),
+                      ),
+                  );
+                  const affected = [
+                    ...new Set(
+                      sorted.map(findingAffectedLabel),
+                    ),
+                  ];
+                  const results = [
+                    ...new Set(
+                      sorted.map(
+                        (finding) =>
+                          customerDecision(finding).missingSummary,
+                      ),
+                    ),
+                  ];
+                  return `<article class="customer-confirmed-row" data-customer-control="${attr(
+                    cluster.control,
+                  )}"><div><p class="micro">${escapeHtml(
+                    cluster.family,
+                  )} · <button class="count-link" type="button" data-customer-findings="${attr(
+                    sorted
+                      .map((finding) => finding.finding_id)
+                      .join(","),
+                  )}">${escapeHtml(
+                    customerCountLabel(cluster),
+                  )}</button></p><p><strong>Affected:</strong> ${escapeHtml(
+                    affected.join("; "),
+                  )}</p><p><strong>Gap / known result:</strong> ${escapeHtml(
+                    results.join("; "),
+                  )}</p><p><strong>Fix / next action:</strong> ${escapeHtml(
+                    cluster.shortAction,
+                  )}</p></div><details><summary>Owner, portal and verification</summary><dl class="customer-action-meta"><div><dt>Owner</dt><dd>${escapeHtml(
+                    cluster.owner,
+                  )}</dd></div><div><dt>Go to</dt><dd>${escapeHtml(
+                    cluster.destination,
+                  )}</dd></div><div><dt>Verify success</dt><dd>${escapeHtml(
+                    cluster.verification,
+                  )}</dd></div></dl></details></article>`;
+                })
+                .join("")}</div>`
+            : `<p class="overview-empty subtle">${escapeHtml(
+                section.empty,
+              )}</p>`
+        }</section>`;
+      })
+      .join("")}</div>`;
+  }
+
+  function customerActionPlanHtml() {
+    const bandCounts = new Map(
+      customerActionBands.map((band) => [band.key, 0]),
+    );
+    report.findings.forEach((finding) => {
+      const key = customerActionBandKey(finding);
+      bandCounts.set(key, (bandCounts.get(key) || 0) + 1);
+    });
+    const bandLinks = customerActionBands
+      .filter((band) => band.key !== "NOT_APPLICABLE")
+      .filter((band) => band.key !== "COVERAGE_SUMMARY")
+      .map(
+        (band) =>
+          `<button class="customer-band-link ${attr(
+            band.key,
+          )}" type="button" data-customer-band="${attr(
+            band.key,
+          )}"><span>${escapeHtml(
+            band.label,
+          )}</span><strong>${bandCounts.get(band.key) || 0}</strong></button>`,
+      )
+      .join("");
+    const confirmedGapIndex = customerActionFamilyOrder
+      .map((family) => {
+        const findings = report.findings.filter(
+          (finding) =>
+            customerActionBandKey(finding) === "FIX_NOW" &&
+            customerActionFamily(finding) === family,
+        );
+        return { family, findings };
+      })
+      .filter((group) => group.findings.length)
+      .map(
+        (group) =>
+          `<button class="customer-confirmed-link" type="button" data-customer-findings="${attr(
+            group.findings
+              .map((finding) => finding.finding_id)
+              .join(","),
+          )}"><span>${escapeHtml(
+            group.family,
+          )}</span><strong>${group.findings.length}</strong></button>`,
+      )
+      .join("");
+    const bandSections = customerActionBands
+      .map((band) => {
+        const findings = report.findings.filter(
+          (finding) => customerActionBandKey(finding) === band.key,
+        );
+        if (!findings.length) return "";
+        const clusters = customerActionClusters(findings);
+        const families = customerActionFamilyOrder
+          .map((family) => ({
+            family,
+            clusters: clusters.filter(
+              (cluster) => cluster.family === family,
+            ),
+          }))
+          .filter((group) => group.clusters.length);
+        return `<details class="customer-action-band ${attr(
+          band.key,
+        )}">
+          <summary><span><strong>${escapeHtml(
+            band.label,
+          )}</strong><small>${escapeHtml(
+            band.description,
+          )}</small></span><span>${escapeHtml(
+            countedLabel(findings.length, "finding"),
+          )}</span></summary>
+          <div class="customer-family-list">${families
+            .map(
+              (group) =>
+                `<section class="customer-family"><h3>${escapeHtml(
+                  group.family,
+                )} <button class="count-link" type="button" data-customer-findings="${attr(
+                  group.clusters
+                    .flatMap((cluster) => cluster.findings)
+                    .map((finding) => finding.finding_id)
+                    .join(","),
+                )}">${group.clusters.reduce(
+                  (count, cluster) =>
+                    count + cluster.findings.length,
+                  0,
+                )}</button></h3>${group.clusters
+                  .map(customerActionClusterHtml)
+                  .join("")}</section>`,
+            )
+            .join("")}</div>
+        </details>`;
+      })
+      .join("");
+    const notApplicable = bandCounts.get("NOT_APPLICABLE") || 0;
+    const coverageSummary =
+      bandCounts.get("COVERAGE_SUMMARY") || 0;
+    return `<section class="overview-section customer-action-plan" aria-labelledby="customer-action-title">
+      <div class="overview-section-heading"><div><h2 id="customer-action-title">What to do next</h2><p>Start with confirmed fixes and missing evidence. Repeated work is grouped; every affected scope links to its exact finding.</p></div></div>
+      <div class="customer-band-links" aria-label="Customer action finding filters">${bandLinks}</div>
+      ${
+        confirmedGapIndex
+          ? `<nav class="customer-confirmed-index" aria-label="Confirmed gaps by work area"><strong>Confirmed gaps by work area</strong><div>${confirmedGapIndex}</div></nav>`
+          : ""
+      }
+      ${customerConfirmedWorkHtml()}
+      <div class="customer-action-bands">${bandSections}</div>
+      ${
+        notApplicable
+          ? `<p class="overview-section-note">${countedLabel(
+              notApplicable,
+              "finding",
+            )} documented as not applicable and retained below.</p>`
+          : ""
+      }
+      ${
+        coverageSummary
+          ? `<p class="overview-section-note">${countedLabel(
+              coverageSummary,
+              "scan coverage summary",
+              "scan coverage summaries",
+            )} shown separately from the underlying evidence/access findings.</p>`
+          : ""
+      }
+    </section>`;
+  }
+
+  function bindCustomerActionPlan(root) {
+    root.querySelectorAll("[data-customer-band]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const definition = customerActionBands.find(
+          (band) => band.key === button.dataset.customerBand,
+        );
+        if (!definition) return;
+        state.overviewContext = {
+          view: "findings",
+          label: `Action plan: ${definition.label}`,
+        };
+        state.query = "";
+        const bandIds = report.findings
+          .filter(
+            (finding) =>
+              customerActionBandKey(finding) === definition.key,
+          )
+          .map((finding) => finding.finding_id);
+        state.statuses = new Set();
+        state.severities.clear();
+        state.control = "";
+        state.scopes.clear();
+        state.scopeQuery = "";
+        state.sort = "priority";
+        state.relatedIds = new Set(bandIds);
+        state.excludedRelatedIds = null;
+        state.findingImpactReturn = null;
+        state.findingPage = 1;
+        setView("findings");
+      });
+    });
+    root
+      .querySelectorAll("[data-customer-findings]")
+      .forEach((button) => {
+        button.addEventListener("click", () => {
+          const ids = String(
+            button.dataset.customerFindings || "",
+          )
+            .split(",")
+            .filter(Boolean);
+          state.overviewContext = {
+            view: "findings",
+            label: `Action plan group: ${countedLabel(
+              ids.length,
+              "finding",
+            )}`,
+          };
+          state.query = "";
+          state.statuses.clear();
+          state.severities.clear();
+          state.control = "";
+          state.scopes.clear();
+          state.scopeQuery = "";
+          state.sort = "priority";
+          state.relatedIds = new Set(ids);
+          state.excludedRelatedIds = null;
+          state.findingImpactReturn = null;
+          state.findingPage = 1;
+          setView("findings");
+        });
+      });
   }
 
   function guidanceContextHtml(context = {}) {
@@ -1701,57 +2650,275 @@
       : "";
   }
 
+  function findingImpactRowHtml(finding, resource = null) {
+    const decision = customerDecision(finding);
+    const subject = findingSubject(finding, resource);
+    const scopeMeta = resource
+      ? [
+          resource.subscription_name ||
+            resource.subscription_label ||
+            subscriptionLabel(resource.subscription_id),
+          resource.resource_group,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : findingScopeMeta(finding);
+    const resourceCell = resource
+      ? `<button class="impact-resource-link" type="button" data-detail-kind="inventory" data-detail-id="${attr(
+          resource.id,
+        )}">${escapeHtml(resource.name || "Unnamed resource")}</button>
+          <span class="impact-meta">${escapeHtml(
+            inventoryTypeLabel(resource),
+          )}${scopeMeta ? ` · ${escapeHtml(scopeMeta)}` : ""}</span>
+          <span class="impact-subject"><strong>Finding:</strong> ${escapeHtml(
+            subject,
+          )}</span>`
+      : `<strong class="impact-subject-name">${escapeHtml(
+          subject,
+        )}</strong>
+          <span class="impact-meta">${escapeHtml(
+            finding.control,
+          )}${scopeMeta ? ` · ${escapeHtml(scopeMeta)}` : ""}</span>
+          <span class="impact-subject">${escapeHtml(
+            finding.title,
+          )}</span>`;
+    return `<tr class="impact-finding-row" data-finding-id="${attr(
+      finding.finding_id,
+    )}">
+      <td data-label="Status"><div class="impact-cell-content impact-status"><label class="finding-check-target"><input class="finding-check" type="checkbox" aria-label="Add ${attr(
+        finding.title,
+      )} to review" data-review-kind="finding" data-review-id="${attr(
+        finding.finding_id,
+      )}" ${state.review.has(reviewKey("finding", finding.finding_id)) ? "checked" : ""}><span class="sr-only">Select ${escapeHtml(
+        finding.title,
+      )} for Review</span></label>${findingBadge(
+        finding,
+      )}<span class="${attr(
+        customerFindingSeverity(finding),
+      )} impact-severity">${escapeHtml(
+        customerFindingSeverity(finding),
+      )}</span></div></td>
+      <td data-label="Affected resource"><div class="impact-cell-content">${resourceCell}</div></td>
+      <td data-label="What's missing"><div class="impact-cell-content"><strong>${escapeHtml(
+        decision.missingLabel,
+      )}:</strong><p>${escapeHtml(
+        decision.missingSummary,
+      )}</p></div></td>
+      <td data-label="Fix"><div class="impact-cell-content"><p>${escapeHtml(
+        decision.shortAction,
+      )}</p></div></td>
+      <td data-label="Actions"><div class="impact-cell-content"><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+        finding.finding_id,
+      )}">Details</button></div></td>
+    </tr>`;
+  }
+
+  function findingImpactGroupRow(
+    title,
+    meta,
+    findingIds,
+    options = {},
+  ) {
+    const resource = options.resource || null;
+    return `<tr class="impact-group-row"><th colspan="5"><div><strong>${escapeHtml(
+      title,
+    )}</strong>${meta ? `<span>${escapeHtml(meta)}</span>` : ""}</div><div class="result-actions">${
+      resource
+        ? `<button class="btn small" type="button" data-detail-kind="inventory" data-detail-id="${attr(
+            resource.id,
+          )}">Resource details</button>`
+        : ""
+    }<button class="count-link" type="button" data-impact-findings="${attr(
+      findingIds.join(","),
+    )}">Show only ${countedLabel(
+      findingIds.length,
+      "matching finding",
+    )}</button></div></th></tr>`;
+  }
+
   function renderFindingResults() {
     const root = document.getElementById("finding-results");
     if (!root) return;
     const all = filteredFindings();
     const page = pageData(all, state.findingPage);
     state.findingPage = page.page;
-    const list = page.rows
+    const impact = findingImpactModel(all);
+    const pageImpact = findingImpactModel(page.rows);
+    const fullResourceGroups = new Map(
+      impact.resources.map((group) => [
+        normalizeArmId(group.resource.id),
+        group,
+      ]),
+    );
+    const directFindingCount = impact.resources.reduce(
+      (count, group) => count + group.findings.length,
+      0,
+    );
+    const relatedContext =
+      state.relatedIds && state.relatedIds.size !== all.length
+        ? ` from ${countedLabel(
+            state.relatedIds.size,
+            "starting related finding",
+          )}`
+        : "";
+    const impactIndex = `<nav class="impact-resource-index" aria-label="Impacted resources in all filtered findings">${impact.resources
       .map(
-        (finding) => `<article class="finding">
-          <label class="finding-check-target"><input class="finding-check" type="checkbox" aria-label="Add ${attr(
-            finding.title,
-          )} to review" data-review-kind="finding" data-review-id="${attr(
-            finding.finding_id,
-          )}" ${state.review.has(reviewKey("finding", finding.finding_id)) ? "checked" : ""}><span class="sr-only">Select ${escapeHtml(
-            finding.title,
-          )} for Review</span></label>
-          <div>${badge(finding.status)}<br><span class="${attr(
-            finding.severity,
-          )}">${escapeHtml(finding.severity)}</span></div>
-          <div><p class="micro">${escapeHtml(
-            finding.control,
-          )}</p><h3>${escapeHtml(finding.title)}</h3></div>
-          <div class="scope-cell"><span class="micro">Affected resource / scope</span><strong>${escapeHtml(
-            findingAffectedLabel(finding),
-          )}</strong><p><code>${escapeHtml(
-            finding.scope,
-          )}</code></p><span class="micro"><strong>Checked:</strong> ${escapeHtml(
-            finding.guidance?.what_was_checked ||
-              finding.evidence?.[0]?.source ||
-              "Open details for the evidence source",
-          )}</span></div>
-          <div class="action-cell">${findingTaskSummary(finding)}</div>
-          <button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
-            finding.finding_id,
-          )}">Details</button>
-        </article>`,
+        ({ resource, findings }) =>
+          `<button type="button" data-impact-findings="${attr(
+            findings
+              .map((finding) => finding.finding_id)
+              .join(","),
+          )}"><strong>${escapeHtml(
+            resource.name || "Unnamed resource",
+          )}</strong><span>${escapeHtml(
+            inventoryTypeLabel(resource),
+          )} · ${escapeHtml(
+            resource.subscription_name ||
+              resource.subscription_label ||
+              subscriptionLabel(resource.subscription_id),
+          )}${
+            resource.resource_group
+              ? ` · ${escapeHtml(resource.resource_group)}`
+              : ""
+          } · ${findings.length}</span></button>`,
       )
+      .join("")}${
+      impact.otherFindings.length
+        ? `<button type="button" data-impact-findings="${attr(
+            impact.otherFindings
+              .map((finding) => finding.finding_id)
+              .join(","),
+          )}"><strong>Other findings</strong><span>${impact.otherFindings.length} non-inventory findings</span></button>`
+        : ""
+    }</nav>`;
+    const resourceRows = pageImpact.resources
+      .map(({ resource, findings }) => {
+        const fullGroup =
+          fullResourceGroups.get(
+            normalizeArmId(resource.id),
+          ) || { findings };
+        const resourceMeta = [
+          inventoryTypeLabel(resource),
+          resource.subscription_name ||
+            resource.subscription_label ||
+            subscriptionLabel(resource.subscription_id),
+          resource.resource_group,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          findingImpactGroupRow(
+            resource.name || "Unnamed resource",
+            resourceMeta,
+            fullGroup.findings.map(
+              (finding) => finding.finding_id,
+            ),
+            { resource },
+          ) +
+          findings
+            .map((finding) =>
+              findingImpactRowHtml(finding, resource),
+            )
+            .join("")
+        );
+      })
       .join("");
-    const from = all.length ? page.start + 1 : 0;
-    const to = page.start + page.rows.length;
+    const otherRows = pageImpact.otherFindings.length
+      ? findingImpactGroupRow(
+          "Other findings",
+          "Identity, access, policy, budget, subscription, tenant, and other non-inventory matches",
+          impact.otherFindings.map(
+            (finding) => finding.finding_id,
+          ),
+        ) +
+        pageImpact.otherFindings
+          .map((finding) => findingImpactRowHtml(finding))
+          .join("")
+      : "";
+    let tableRows = resourceRows + otherRows;
+    if (state.sort !== "priority") {
+      let previousKey = null;
+      tableRows = page.rows
+        .map((finding) => {
+          const resource = findingInventoryResource(finding);
+          const key = resource
+            ? normalizeArmId(resource.id)
+            : "__other__";
+          let header = "";
+          if (key !== previousKey) {
+            if (resource) {
+              const fullGroup =
+                fullResourceGroups.get(key) || {
+                  findings: [finding],
+                };
+              const resourceMeta = [
+                inventoryTypeLabel(resource),
+                resource.subscription_name ||
+                  resource.subscription_label ||
+                  subscriptionLabel(
+                    resource.subscription_id,
+                  ),
+                resource.resource_group,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              header = findingImpactGroupRow(
+                resource.name || "Unnamed resource",
+                resourceMeta,
+                fullGroup.findings.map(
+                  (item) => item.finding_id,
+                ),
+                { resource },
+              );
+            } else {
+              header = findingImpactGroupRow(
+                "Other findings",
+                "Identity, access, policy, budget, subscription, tenant, and other non-inventory matches",
+                impact.otherFindings.map(
+                  (item) => item.finding_id,
+                ),
+              );
+            }
+          }
+          previousKey = key;
+          return (
+            header +
+            findingImpactRowHtml(
+              finding,
+              resource,
+            )
+          );
+        })
+        .join("");
+    }
     const matchSummary = document.getElementById("finding-match-summary");
     if (matchSummary)
       matchSummary.textContent = `${all.length} of ${
         report.findings.length
       } findings · ${scopeSelectionLabel()}`;
-    root.innerHTML = `<div class="resultbar findings-result-summary">
-        <div><strong>${from}-${to}</strong> shown on this page · <strong>${
-          all.length
-        }</strong> matched</div>
+    root.innerHTML = `${
+      state.findingImpactReturn
+        ? `<div class="impact-return"><button class="btn" id="finding-impact-back" type="button">Back to ${countedLabel(
+            state.findingImpactReturn.matchCount,
+            "filtered finding",
+          )}</button><span>Filters and Review selections will be restored.</span></div>`
+        : ""
+    }<div class="resultbar findings-result-summary" id="finding-impact-summary" tabindex="-1">
+        <div><strong>${all.length}</strong> matched${escapeHtml(
+          relatedContext,
+        )} · showing ${all.length ? page.start + 1 : 0}-${
+          page.start + page.rows.length
+        } · <strong>${impact.resources.length}</strong> Azure ${
+          impact.resources.length === 1 ? "resource" : "resources"
+        } (${countedLabel(
+          directFindingCount,
+          "finding",
+        )        }) · <strong>${impact.otherFindings.length}</strong> other ${
+          impact.otherFindings.length === 1 ? "finding" : "findings"
+        }</div>
         <div><strong id="finding-review-count">${state.review.size}</strong> review items</div>
       </div>
+      ${all.length ? impactIndex : ""}
       <div class="resultbar">
         <div class="result-actions">
           <button class="btn small" id="select-page">Select this page (${page.rows.length})</button>
@@ -1761,20 +2928,26 @@
       </div>
       ${
         all.length
-          ? `<div class="finding-list">${list}</div>`
+          ? `<div class="table-wrap impact-table-wrap"><table class="impact-table"><thead><tr><th>Status</th><th>Affected resource</th><th>What's missing</th><th>Fix</th><th>Actions</th></tr></thead><tbody>${tableRows}</tbody></table></div>`
           : '<div class="no-results"><h2>No findings match</h2><p>Clear one or more filters to recover the result set.</p><button class="btn primary" id="no-results-reset">Clear all filters and show results</button></div>'
       }`;
-    root.querySelector("#select-page")?.addEventListener("click", () => {
-      page.rows.forEach((finding) =>
-        state.review.set(reviewKey("finding", finding.finding_id), {
-          kind: "finding",
-          id: finding.finding_id,
-        }),
-      );
-      updateReviewCounts();
-      renderFindingResults();
-      showToast(`Selected ${page.rows.length} page items`);
-    });
+    root.querySelector("#select-page")?.addEventListener(
+      "click",
+      () => {
+        page.rows.forEach((finding) =>
+          state.review.set(
+            reviewKey("finding", finding.finding_id),
+            {
+              kind: "finding",
+              id: finding.finding_id,
+            },
+          ),
+        );
+        updateReviewCounts();
+        renderFindingResults();
+        showToast(`Selected ${page.rows.length} page items`);
+      },
+    );
     root.querySelector("#select-all-matches")?.addEventListener("click", () => {
       all.forEach((finding) =>
         state.review.set(reviewKey("finding", finding.finding_id), {
@@ -1786,6 +2959,41 @@
       renderFindingResults();
       showToast(`Selected ${all.length} matched items`);
     });
+    root.querySelector("#finding-impact-back")?.addEventListener(
+      "click",
+      () => {
+        const snapshot = state.findingImpactReturn;
+        restoreFindingFilterSnapshot(snapshot);
+        updateFindingFilterUi();
+        renderFindingResults();
+        document
+          .getElementById("finding-impact-summary")
+          ?.focus();
+      },
+    );
+    root
+      .querySelectorAll("[data-impact-findings]")
+      .forEach((button) => {
+        button.addEventListener("click", () => {
+          const ids = String(
+            button.dataset.impactFindings || "",
+          )
+            .split(",")
+            .filter(Boolean);
+          if (!state.findingImpactReturn)
+            state.findingImpactReturn = findingFilterSnapshot(
+              all.length,
+            );
+          state.relatedIds = new Set(ids);
+          state.excludedRelatedIds = null;
+          state.findingPage = 1;
+          updateFindingFilterUi();
+          renderFindingResults();
+          document
+            .getElementById("finding-impact-back")
+            ?.focus();
+        });
+      });
     root.querySelector("#no-results-reset")?.addEventListener("click", resetFindingFilters);
     root.querySelectorAll('[data-review-kind="finding"]').forEach((checkbox) => {
       checkbox.addEventListener("change", () =>
@@ -1831,18 +3039,21 @@
   function bindFindingControls() {
     const root = document.getElementById("view-findings");
     root.querySelector("#finding-search")?.addEventListener("input", (event) => {
+      state.findingImpactReturn = null;
       state.query = event.target.value;
       state.findingPage = 1;
       updateFindingFilterUi();
       renderFindingResults();
     });
     root.querySelector("#control-filter")?.addEventListener("change", (event) => {
+      state.findingImpactReturn = null;
       state.control = event.target.value;
       state.findingPage = 1;
       updateFindingFilterUi();
       renderFindingResults();
     });
     root.querySelector("#sort-filter")?.addEventListener("change", (event) => {
+      state.findingImpactReturn = null;
       state.sort = event.target.value;
       state.findingPage = 1;
       updateFindingFilterUi();
@@ -1854,6 +3065,7 @@
       renderScopeOptions();
     });
     root.querySelector("#scope-select-all")?.addEventListener("click", () => {
+      state.findingImpactReturn = null;
       distinctSubscriptions.forEach((subscription) =>
         state.scopes.add(subscription.subscriptionId),
       );
@@ -1863,6 +3075,7 @@
       renderFindingResults();
     });
     root.querySelector("#scope-clear")?.addEventListener("click", () => {
+      state.findingImpactReturn = null;
       state.scopes.clear();
       state.findingPage = 1;
       renderScopeOptions();
@@ -1872,6 +3085,7 @@
     bindScopeOptions();
     root.querySelectorAll("[data-chip-key]").forEach((button) => {
       button.addEventListener("click", () => {
+        state.findingImpactReturn = null;
         const selected = button.dataset.chipKey === "status" ? state.statuses : state.severities;
         selected.has(button.dataset.chipValue)
           ? selected.delete(button.dataset.chipValue)
@@ -2499,12 +3713,169 @@
       });
   }
 
-  function unresolvedWorkspaceReferences() {
+  function isAzureResourceId(value) {
+    return /^\/subscriptions\/[^/]+(?:\/resourcegroups\/[^/]+)?\/providers\/[^/]+\/[^/]+\/[^/]+(?:\/.*)?$/i.test(
+      String(value || "").trim(),
+    );
+  }
+
+  function routeCheckRecords() {
+    return report.findings
+      .filter(
+        (finding) =>
+          finding.control === "Sentinel ingestion",
+      )
+      .map((finding) => {
+        const data = finding.evidence?.[0]?.data || {};
+        const setting =
+          data.diagnostic_setting_id ||
+          data.setting_id;
+        const destination = data.workspace_id;
+        if (
+          !isAzureResourceId(setting) ||
+          !isAzureResourceId(destination)
+        )
+          return null;
+        return {
+          finding,
+          name: findingAffectedLabel(finding),
+          scope:
+            finding.resource_id ||
+            finding.scope,
+          setting,
+          destination,
+          categories: [
+            ...(data.enabled_categories || []),
+            ...(data.enabled_category_groups || []).map(
+              (group) => `${group} category group`,
+            ),
+          ],
+          result:
+            finding.guidance
+              ?.customer_route_compact_result ||
+            finding.guidance?.customer_missing_summary ||
+            finding.guidance?.concrete_result ||
+            "Route check result not retained.",
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function monitoringDestinationRecords(
+    records,
+    checks,
+  ) {
+    const destinations = new Map();
+    const add = ({
+      destination,
+      source,
+      setting,
+      name,
+      categories,
+      configured,
+      checked,
+      result,
+    }) => {
+      if (!isAzureResourceId(destination)) return;
+      const destinationKey =
+        normalizeArmId(destination);
+      if (!destinationKey) return;
+      if (!destinations.has(destinationKey))
+        destinations.set(destinationKey, {
+          id: destination,
+          sources: new Map(),
+        });
+      const sourceKey = [
+        normalizeArmId(source) ||
+          String(source || "").trim().toLowerCase(),
+        normalizeArmId(setting),
+      ].join("|");
+      if (!sourceKey.replaceAll("|", "")) return;
+      const destinationRecord =
+        destinations.get(destinationKey);
+      if (!destinationRecord.sources.has(sourceKey))
+        destinationRecord.sources.set(sourceKey, {
+          name,
+          source,
+          setting,
+          categories: new Set(),
+          configured: false,
+          checked: false,
+          results: new Set(),
+        });
+      const entry =
+        destinationRecord.sources.get(sourceKey);
+      (categories || []).forEach((category) => {
+        if (category) entry.categories.add(category);
+      });
+      entry.configured ||= configured === true;
+      entry.checked ||= checked === true;
+      if (result) entry.results.add(result);
+    };
+
+    records.forEach((record) => {
+      record.destinations.forEach((destination) => {
+        add({
+          destination:
+            destination.workspace_id ||
+            destination.destination ||
+            destination.resource_id,
+          source: record.scope,
+          setting: destination.setting_id,
+          name: record.name,
+          categories:
+            destination.categories || [],
+          configured: true,
+          checked: false,
+          result: "",
+        });
+      });
+    });
+    checks.forEach((check) => {
+      add({
+        destination: check.destination,
+        source: check.scope,
+        setting: check.setting,
+        name: check.name,
+        categories: check.categories,
+        configured: false,
+        checked: true,
+        result: check.result,
+      });
+    });
+    return [...destinations.values()]
+      .map((destination) => ({
+        id: destination.id,
+        sources: [...destination.sources.values()]
+          .map((source) => ({
+            ...source,
+            categories: [...source.categories].sort(),
+            results: [...source.results],
+          }))
+          .sort(
+            (left, right) =>
+              String(left.name || "").localeCompare(
+                String(right.name || ""),
+              ) ||
+              String(left.setting || "").localeCompare(
+                String(right.setting || ""),
+              ),
+          ),
+      }))
+      .sort((left, right) =>
+        normalizeArmId(left.id).localeCompare(
+          normalizeArmId(right.id),
+        ),
+      );
+  }
+
+  function unresolvedWorkspaceReferences(
+    destinationRecords,
+  ) {
     const enabled = new Set(
-      diagnosticRecords()
-        .flatMap((record) => record.destinations.map((destination) => destination.destination))
-        .filter(Boolean)
-        .map((value) => String(value).toLowerCase()),
+      destinationRecords.map((record) =>
+        normalizeArmId(record.id),
+      ),
     );
     return report.findings
       .filter((finding) => finding.control === "Microsoft Sentinel")
@@ -2514,24 +3885,163 @@
       }))
       .filter(
         (item) =>
-          item.count > 0 && !enabled.has(String(item.finding.scope || "").toLowerCase()),
+          item.count > 0 &&
+          !enabled.has(
+            normalizeArmId(
+              item.finding.scope,
+            ),
+          ),
       );
+  }
+
+  function monitoringInterpretationHtml() {
+    const notes = [];
+    const hasSearchDiagnosticDecision = report.findings.some(
+      (finding) => {
+        if (finding.control !== "Security logging")
+          return false;
+        const resource = itemIndexes.inventory.get(
+          normalizeArmId(
+            finding.resource_id || finding.scope,
+          ),
+        );
+        return (
+          String(resource?.type || "").toLowerCase() ===
+          "microsoft.search/searchservices"
+        );
+      },
+    );
+    if (hasSearchDiagnosticDecision) {
+      notes.push(
+        "Search diagnostic settings are evaluated per Search service; another resource's route is not credited.",
+      );
+    }
+    const hasUnassessedDestination = report.findings.some(
+      (finding) => {
+        if (finding.control !== "Sentinel ingestion")
+          return false;
+        const data = finding.evidence?.[0]?.data || {};
+        return (
+          data.external_destination === true ||
+          (data.destination_status &&
+            data.destination_status !== "INCLUDED")
+        );
+      },
+    );
+    if (hasUnassessedDestination) {
+      notes.push(
+        "Configured destinations outside readable assessed evidence remain separate coverage decisions.",
+      );
+    }
+    return notes.length
+      ? `<div class="warning stack-gap"><strong>Report-specific interpretation:</strong> ${escapeHtml(
+          notes.join(" "),
+        )}</div>`
+      : "";
+  }
+
+  function monitoringCustomerSection(
+    title,
+    description,
+    findings,
+    empty,
+  ) {
+    const rows = findings
+      .sort(
+        (left, right) =>
+          (severityRank[left.severity] ?? 9) -
+            (severityRank[right.severity] ?? 9) ||
+          findingAffectedLabel(left).localeCompare(
+            findingAffectedLabel(right),
+          ),
+      )
+      .map((finding) => {
+        const decision = customerDecision(finding);
+        return `<article class="monitoring-customer-row">
+          <div>${findingBadge(finding)}<span class="${attr(
+            finding.severity,
+          )}">${escapeHtml(finding.severity)}</span></div>
+          <div><p class="micro">${escapeHtml(
+            finding.control,
+          )}</p><h3>${escapeHtml(
+            findingAffectedLabel(finding),
+          )}</h3><p><strong>${escapeHtml(
+            decision.missingLabel,
+          )}:</strong> ${escapeHtml(
+            decision.missingSummary,
+          )}</p></div>
+          <div><p><strong>Fix / next action:</strong> ${escapeHtml(
+            decision.shortAction,
+          )}</p><p class="micro"><strong>Owner:</strong> ${escapeHtml(
+            decision.owner,
+          )}<br><strong>Go to:</strong> ${escapeHtml(
+            decision.destination,
+          )}<br><strong>Verify:</strong> ${escapeHtml(
+            decision.verification,
+          )}</p></div>
+          <button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+            finding.finding_id,
+          )}">Details</button>
+        </article>`;
+      })
+      .join("");
+    return `<section class="monitoring-customer-section"><div class="overview-section-heading"><div><h2>${escapeHtml(
+      title,
+    )}</h2><p>${escapeHtml(
+      description,
+    )}</p></div><span class="micro">${escapeHtml(
+      countedLabel(findings.length, "finding"),
+    )}</span></div>${
+      rows ||
+      `<p class="overview-empty subtle">${escapeHtml(
+        empty,
+      )}</p>`
+    }</section>`;
   }
 
   function renderMonitoring() {
     const records = diagnosticRecords();
-    const destinations = {};
-    for (const record of records) {
-      for (const destination of record.destinations) {
-        const key = destination.destination || "Unknown destination";
-        (destinations[key] ??= []).push({
-          name: record.name,
-          scope: record.scope,
-          categories: destination.categories || [],
-        });
-      }
-    }
-    const unresolved = unresolvedWorkspaceReferences();
+    const routeChecks = routeCheckRecords();
+    const destinationRecords =
+      monitoringDestinationRecords(
+        records,
+        routeChecks,
+      );
+    const confirmedLoggingChanges = report.findings.filter(
+      (finding) =>
+        ["Security logging", "Identity logging"].includes(
+          finding.control,
+        ) && customerActionBandKey(finding) === "FIX_NOW",
+    );
+    const alertChanges = report.findings.filter(
+      (finding) =>
+        [
+          "Security monitoring",
+          "Sentinel analytics",
+          "Microsoft Sentinel",
+        ].includes(finding.control) &&
+        ["FIX_NOW", "GET_EVIDENCE"].includes(
+          customerActionBandKey(finding),
+        ),
+    );
+    const deliveryChecks = report.findings.filter(
+      (finding) =>
+        customerActionFamily(finding) ===
+          "Logging and telemetry" &&
+        ["GET_EVIDENCE", "VERIFY_DECIDE"].includes(
+          customerActionBandKey(finding),
+        ),
+    );
+    const configuredAndObservedRoutes =
+      report.findings.filter(
+      (finding) =>
+        customerActionFamily(finding) ===
+          "Logging and telemetry" &&
+        customerActionBandKey(finding) === "CONFIGURED",
+    );
+    const unresolved = unresolvedWorkspaceReferences(
+      destinationRecords,
+    );
     const unresolvedHtml = unresolved.length
       ? `<div class="warning"><strong>Unresolved workspace references.</strong> ${unresolved
           .map(
@@ -2543,22 +4053,36 @@
           )}. This is ambiguous configuration evidence, not proof of log failure or ingestion.</div>`
       : "";
     const routeCards =
-      Object.entries(destinations)
+      destinationRecords
         .map(
-          ([destination, sources]) => `<article class="route">
-            <h3>${escapeHtml(shortId(destination))}</h3>
-            <p><strong>${sources.length}</strong> configured source/resource routes</p>
-            <ul>${sources
+          (destination) => `<article class="route">
+            <h3>${escapeHtml(shortId(destination.id))}</h3>
+            <p><strong>${destination.sources.length}</strong> exact source/setting record(s)</p>
+            <ul>${destination.sources
               .map(
                 (source) =>
-                  `<li><strong>${escapeHtml(source.name)}</strong> · ${escapeHtml(
+                  `<li><strong>${escapeHtml(
+                    source.name || "Named source",
+                  )}</strong> · setting ${escapeHtml(
+                    shortId(source.setting),
+                  )} · ${escapeHtml(
                     source.categories.join(", ") || "category not reported",
-                  )}</li>`,
+                  )} · ${
+                    source.configured
+                      ? "configured"
+                      : "configuration not represented in Security logging findings"
+                  }${
+                    source.checked
+                      ? ` · checked result: ${escapeHtml(
+                          source.results.join(" "),
+                        )}`
+                      : " · no linked route check"
+                  }</li>`,
               )
               .join("")}</ul>
-            <p class="micro">Shared destination configuration is not per-source ingestion verification.</p>
+            <p class="micro">Observed destination inventory combines exact configuration and source/setting/workspace checks. A configured or checked destination is not automatically verified delivery.</p>
             <button class="btn small copy-id" data-copy="${attr(
-              destination,
+              destination.id,
             )}">Copy destination ID</button>
           </article>`,
         )
@@ -2728,6 +4252,9 @@
                             : "completed query · no exact route row";
           const matchLabel =
             routeOutcome.display_label || fallbackMatchLabel;
+          const customerRouteResult =
+            finding.guidance?.customer_route_compact_result ||
+            "";
           const destinationBadge =
             data.external_destination === true
               ? badge("EXTERNAL")
@@ -2741,7 +4268,93 @@
                 .filter(Boolean),
             ),
           ];
-          return `<tr><td>${badge(finding.status)}</td><td><strong>${escapeHtml(
+          const sharedSourceTables = [
+            ...new Set(
+              [
+                ...(routeOutcome.shared_table_counts || []).map(
+                  (row) => row?.source_table,
+                ),
+                ...(data.shared_table_zero_rows || []).map(
+                  (row) => row?.SourceTable,
+                ),
+              ].filter(Boolean),
+            ),
+          ];
+          const routeDecision = String(
+            routeOutcome.decision || "",
+          ).toUpperCase();
+          const queryState = String(
+            data.query_state || "",
+          ).toUpperCase();
+          const outcomeBlocksTimestamps =
+            [
+              "DESTINATION_UNREADABLE",
+              "DIAGNOSTIC_SETTINGS_PARTIAL",
+              "INVALID_TABLE_PROVENANCE",
+              "MALFORMED_COUNTS",
+              "QUERY_INCOMPLETE",
+              "ROWS_UNAVAILABLE",
+            ].includes(routeDecision) ||
+            ["FAILED", "PARTIAL"].includes(queryState) ||
+            data.query_partial === true;
+          const timestampLines = [];
+          const customerIncludesTableTimestamps =
+            customerRouteResult.includes(
+              "Table-level timestamps:",
+            );
+          if (!outcomeBlocksTimestamps) {
+            if (data.latest_event_timestamp)
+              timestampLines.push(
+                `exact-category event ${data.latest_event_timestamp}`,
+              );
+            if (data.latest_arrival_timestamp)
+              timestampLines.push(
+                `exact-category arrival ${data.latest_arrival_timestamp}`,
+              );
+            if (
+              data.shared_table_latest_event_timestamp &&
+              !customerIncludesTableTimestamps
+            )
+              timestampLines.push(
+                `table-level event ${data.shared_table_latest_event_timestamp}`,
+              );
+            if (
+              data.shared_table_latest_arrival_timestamp &&
+              !customerIncludesTableTimestamps
+            )
+              timestampLines.push(
+                `table-level arrival ${data.shared_table_latest_arrival_timestamp}`,
+              );
+          }
+          if (!timestampLines.length) {
+            if (
+              data.query_not_attempted_due_to_table_plan === true
+            )
+              timestampLines.push(
+                "source/category query intentionally not run for the retained table-plan limit",
+              );
+            else if (
+              outcomeBlocksTimestamps &&
+              queryAttempted &&
+              (routeDecision === "QUERY_INCOMPLETE" ||
+                ["FAILED", "PARTIAL"].includes(queryState))
+            )
+              timestampLines.push(
+                "query incomplete; event and arrival timestamps are not complete evidence",
+              );
+            else if (
+              routeDecision.startsWith("ZERO_") ||
+              routeDecision === "SHARED_TABLE_ZERO"
+            )
+              timestampLines.push(
+                "measured zero; no positive event timestamp",
+              );
+            else if (!customerRouteResult)
+              timestampLines.push(
+                "event and arrival timestamps not retained",
+              );
+          }
+          return `<tr><td>${findingBadge(finding)}</td><td><strong>${escapeHtml(
             finding.title.replace(/^Diagnostic route ingestion:\s*/, ""),
           )}</strong><br><code>${escapeHtml(finding.scope)}</code></td><td><code>${escapeHtml(
             shortId(workspaceId),
@@ -2749,17 +4362,29 @@
             data.destination_status || "Unresolved",
           )}<br><span class="micro">${escapeHtml(
             data.destination_reason || "No destination decision was exported.",
-          )}</span></td><td>${escapeHtml(matchLabel)}${
+          )}</span></td><td>${escapeHtml(
+            customerRouteResult || matchLabel,
+          )}${
+            !customerRouteResult &&
             sourceTables.length
               ? `<br><span class="micro">table ${escapeHtml(
                   sourceTables.join(", "),
                 )}</span>`
               : ""
-          }<br><span class="micro">event ${escapeHtml(
-            data.latest_event_timestamp || "not observed",
-          )}<br>arrival ${escapeHtml(
-            data.latest_arrival_timestamp || "not observed",
-          )}</span></td><td><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+          }${
+            !customerRouteResult &&
+            sharedSourceTables.length
+              ? `<br><span class="micro">shared table ${escapeHtml(
+                  sharedSourceTables.join(", "),
+                )}</span>`
+              : ""
+          }${
+            timestampLines.length
+              ? `<br><span class="micro">${timestampLines
+                  .map((value) => escapeHtml(value))
+                  .join("<br>")}</span>`
+              : ""
+          }</td><td><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
             finding.finding_id,
           )}">Evidence</button></td></tr>`;
         })
@@ -2922,7 +4547,6 @@
             .map(escapeHtml)
             .join("<br>");
         }
-        const guidance = finding.guidance || {};
         return `<article class="item-card"><div>${badge(
           finding.status,
         )} <span class="${attr(finding.severity)}">${escapeHtml(
@@ -2931,24 +4555,9 @@
           findingAffectedLabel(finding),
         )}</h3><p>${escapeHtml(
           finding.title,
-        )}</p><p><strong>Result:</strong> ${escapeHtml(
-          guidance.concrete_result ||
-            guidance.what_was_observed ||
-            finding.evidence?.[0]?.summary ||
-            finding.title,
-        )}</p><p><strong>First action:</strong> ${escapeHtml(
-          guidance.first_action ||
-            guidance.next_steps?.[0] ||
-            finding.recommendation,
-        )}</p><p class="micro"><strong>Owner:</strong> ${escapeHtml(
-          guidance.suggested_owner ||
-            guidance.responsible_role ||
-            "Monitoring owner",
-        )}<br><strong>Inspect:</strong> ${escapeHtml(
-          guidance.inspect_destination ||
-            guidance.where_to_go ||
-            "Named monitoring destination",
-        )}<br><code>${escapeHtml(
+        )}</p>${findingTaskSummary(
+          finding,
+        )}<p class="micro"><code>${escapeHtml(
           finding.scope,
         )}</code></p>${
           evidenceSummary
@@ -2963,10 +4572,38 @@
       .join("");
     document.getElementById("view-monitoring").innerHTML =
       viewHeader(
-        "Monitoring and detections",
-        "Start with detection decisions and retained activity, then trace the supporting routes, source evidence, health, retention, and exports below.",
+        "Monitoring actions",
+        "Start with logging changes, then alert changes and delivery checks. Configured routes and measured arrival remain separate evidence.",
       ) +
-      `${overviewBanner("monitoring")}<section class="panel detection-panel"><div class="panel-head"><div><h2>Detection decisions and retained activity</h2><p class="micro">Configuration hints, analytics rules, connector health, and retained management activity are separate evidence. None is automatically an incident or proof of detection effectiveness.</p></div><span class="micro">${detectionFindings().length} finding records</span></div>
+      `${overviewBanner("monitoring")}<div class="monitoring-customer-plan">
+        ${monitoringCustomerSection(
+          "Confirmed logging changes",
+          "Add or edit logging only where a complete read confirmed a missing route or category.",
+          confirmedLoggingChanges,
+          "No confirmed logging configuration change.",
+        )}
+        ${monitoringCustomerSection(
+          "Alert and detection changes",
+          "Keep alert configuration separate from log routing and from retained management operations.",
+          alertChanges,
+          "No confirmed alert/detection change.",
+        )}
+        ${monitoringCustomerSection(
+          "Delivery, access and owner checks",
+          "Existing routes or optional controls that need delivery evidence, access, attribution, or an owner decision.",
+          deliveryChecks,
+          "No pending delivery/access check.",
+        )}
+        ${monitoringCustomerSection(
+          "Configured logging and observed route results",
+          "Read each condition for configuration versus measured arrival; do not duplicate a setting or treat another source's traffic as verification.",
+          configuredAndObservedRoutes,
+          "No configured logging or observed route result.",
+        )}
+      </div>
+      ${monitoringInterpretationHtml()}
+      <details class="monitoring-technical"><summary>Open technical monitoring evidence, filters and route tables</summary>
+      <section class="panel detection-panel"><div class="panel-head"><div><h2>Detection decisions and retained activity</h2><p class="micro">Configuration hints, analytics rules, connector health, and retained management activity are separate evidence. None is automatically an incident or proof of detection effectiveness.</p></div><span class="micro">${detectionFindings().length} finding records</span></div>
         <div class="panel-body"><div class="toolbar filter-toolbar detection-toolbar">
           <div class="field"><label for="detection-status">Status</label><select id="detection-status"><option value="">All statuses</option>${[
             "FAIL",
@@ -2981,7 +4618,7 @@
                   state.monitoringDetectionStatus === value
                     ? "selected"
                     : ""
-                }>${value.replaceAll("_", " ")}</option>`,
+                }>${escapeHtml(statusLabel(value))}</option>`,
             )
             .join("")}</select></div>
           <div class="field"><label for="detection-scope">Scope</label><select id="detection-scope"><option value="">All scopes</option>${distinctSubscriptions
@@ -3000,20 +4637,16 @@
           <button class="btn filter-reset" id="detection-reset">Reset filters</button>
         </div><div id="monitoring-detection-results"></div></div>
       </section>
-      <div class="warning stack-gap"><strong>Interpretation rule:</strong> Aggregate manifest rows are not source counts or proof that each configured source is fresh. Missing Search diagnostics and out-of-scope Activity Log destinations remain separate decisions.</div>
       ${unresolvedHtml}
-      <div class="panel panel-gap"><div class="panel-head"><h2>Other monitoring findings and evidence gaps</h2><span class="micro">${other ? "Finding records, not event counts" : "No additional findings"}</span></div><div class="panel-body cards">${
-        other ||
-        '<div class="no-results">No additional monitoring findings were emitted. This does not prove complete monitoring coverage.</div>'
-      }</div></div>
-      <div class="panel"><div class="panel-head"><h2>Configured shared destinations</h2><span>${
-        Object.keys(destinations).length
+      <div class="panel"><div class="panel-head"><h2>Observed destination inventory</h2><span>${
+        destinationRecords.length
       } destinations</span></div><div class="panel-body route-grid">${routeCards}</div></div>
       <div class="panel stack-gap"><div class="panel-head"><h2>Per-source diagnostic posture</h2><span>${
         records.length
       } sources/scopes</span></div><div class="table-wrap table-flush"><table><thead><tr><th>Status</th><th>Source/account/project</th><th>Required / advertised</th><th>Enabled categories/groups</th><th>Confirmed missing</th><th>Unresolved / not advertised</th><th>Missing recommended</th><th>Destination</th><th>Actions</th></tr></thead><tbody>${diagnosticRows}</tbody></table></div></div>
       <div class="panel stack-gap"><div class="panel-head"><h2>Linked workspace decisions and source evidence</h2></div><div class="table-wrap table-flush"><table><thead><tr><th>Assessment</th><th>Source</th><th>Workspace</th><th>Destination decision</th><th>Recent source match</th><th>Action</th></tr></thead><tbody>${routeDecisions}</tbody></table></div></div>
-      <div class="panel stack-gap"><div class="panel-head"><h2>Aggregate workspace evidence</h2></div><div class="table-wrap table-flush"><table><thead><tr><th>Aggregate source</th><th>Subscription</th><th>Workspace</th><th>Rows</th><th>State</th></tr></thead><tbody>${manifest}</tbody></table></div></div>`;
+      <div class="panel stack-gap"><div class="panel-head"><h2>Aggregate workspace evidence</h2></div><div class="table-wrap table-flush"><table><thead><tr><th>Aggregate source</th><th>Subscription</th><th>Workspace</th><th>Rows</th><th>State</th></tr></thead><tbody>${manifest}</tbody></table></div></div>
+      </details>`;
     const monitoringRoot = document.getElementById("view-monitoring");
     const refreshDetections = () => {
       state.monitoringDetectionPage = 1;
@@ -3054,13 +4687,8 @@
     state.monitoringDetectionPage = page.page;
     const rows = page.rows
       .map((finding) => {
-        const guidance = finding.guidance || {};
-        const firstAction =
-          guidance.first_action ||
-          guidance.next_steps?.[0] ||
-          finding.recommendation;
         return `<article class="detection-item">
-          <div>${badge(finding.status)}<br><span class="${attr(
+          <div>${findingBadge(finding)}<br><span class="${attr(
             finding.severity,
           )}">${escapeHtml(finding.severity)}</span></div>
           <div><span class="micro">${escapeHtml(
@@ -3072,29 +4700,13 @@
           )}</p><p class="micro"><code>${escapeHtml(
             finding.scope,
           )}</code></p></div>
-          <div><strong>Concrete result</strong><p>${escapeHtml(
-            guidance.concrete_result ||
-              detectionSignal(finding),
-          )}</p><span class="micro"><strong>Checked:</strong> ${escapeHtml(
-            guidance.what_was_checked ||
-              finding.evidence?.[0]?.source ||
-              "Retained monitoring evidence",
-          )}</span></div>
-          <div><strong>First useful action</strong><p>${escapeHtml(
-            firstAction,
-          )}</p><p class="micro"><strong>Owner:</strong> ${escapeHtml(
-            guidance.suggested_owner ||
-              guidance.responsible_role ||
-              "Monitoring owner",
-          )}<br><strong>Inspect:</strong> ${escapeHtml(
-            guidance.inspect_destination ||
-              guidance.where_to_go ||
-              "Named monitoring destination",
-          )}</p><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+          <div class="customer-decision-cell">${findingTaskSummary(
+            finding,
+          )}<div class="customer-decision-actions"><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
             finding.finding_id,
           )}">Evidence</button><button class="btn small" data-review-kind="finding" data-review-id="${attr(
             finding.finding_id,
-          )}">Add to review</button></div>
+          )}">Add to review</button></div></div>
         </article>`;
       })
       .join("");
@@ -3220,7 +4832,9 @@
         ]
           .map(
             (value) =>
-              `<option ${state.accessStatus === value ? "selected" : ""}>${value}</option>`,
+              `<option value="${value}" ${
+                state.accessStatus === value ? "selected" : ""
+              }>${escapeHtml(statusLabel(value))}</option>`,
           )
           .join("")}</select></div>
         <button class="btn filter-reset" id="access-reset">Reset filters</button>
@@ -3329,6 +4943,16 @@
     bindCommon(root);
   }
 
+  function roleDefinitionSegment(value) {
+    return String(value || "")
+      .trim()
+      .replace(/\/+$/g, "")
+      .split("/")
+      .filter(Boolean)
+      .pop()
+      ?.toLowerCase() || "";
+  }
+
   function budgetRoleDependencies(budget) {
     const dependencies = new Map();
     for (const notification of budget.notifications || []) {
@@ -3337,23 +4961,35 @@
         if (!groupSubscription) continue;
         for (const receiver of group.receivers || []) {
           if (receiver.kind !== "arm-role" || !receiver.role_id) continue;
-          const roleId = receiver.role_id.toLowerCase();
-          for (const principal of report.access_reviews.filter((item) =>
-            ["human", "group"].includes(principalCategory(item)),
+          const roleId = roleDefinitionSegment(
+            receiver.role_id,
+          );
+          if (!roleId) continue;
+          for (const principal of report.access_reviews.filter(
+            (item) =>
+              ["user", "group"].includes(
+                String(
+                  item.principal_type || "",
+                ).toLowerCase(),
+              ),
           )) {
             const exactDirect = principal.assignments.filter(
               (assignment) =>
-                String(assignment.role_definition_id || "")
-                  .toLowerCase()
-                  .endsWith(roleId) &&
+                roleDefinitionSegment(
+                  assignment.role_definition_id,
+                ) === roleId &&
+                assignment.active_assignment_observed ===
+                  true &&
                 String(assignment.scope || "").toLowerCase() ===
                   `/subscriptions/${groupSubscription}`,
             );
             const inherited = principal.assignments.filter(
               (assignment) =>
-                String(assignment.role_definition_id || "")
-                  .toLowerCase()
-                  .endsWith(roleId) &&
+                roleDefinitionSegment(
+                  assignment.role_definition_id,
+                ) === roleId &&
+                assignment.active_assignment_observed ===
+                  true &&
                 String(assignment.scope || "").toLowerCase().includes("/managementgroups/") &&
                 (assignment.observed_at_scopes || []).some(
                   (scope) =>
@@ -3387,6 +5023,145 @@
     })}${currency ? ` ${currency}` : " (currency unavailable)"}`;
   }
 
+  function budgetNotificationLabel(
+    budget,
+    ...thresholdTypes
+  ) {
+    if (String(budget.kind || "").toLowerCase() !== "budget")
+      return "Not applicable";
+    const matching = (budget.notifications || []).filter(
+      (item) =>
+        thresholdTypes.includes(
+          String(
+            item.threshold_type || "",
+          ).toLowerCase(),
+        ),
+    );
+    const stateKey = thresholdTypes.includes("actual")
+      ? "actual_notification_state"
+      : "forecast_notification_state";
+    const enabled = matching.filter(
+      (item) => item.enabled === true,
+    ).length;
+    const state =
+      budget[stateKey] ||
+      (!matching.length
+        ? "absent"
+        : enabled === matching.length
+          ? "enabled"
+          : enabled === 0
+            ? "disabled"
+            : "mixed");
+    const thresholds = [
+      ...new Set(
+        matching
+          .map((item) => item.threshold)
+          .filter(
+            (value) =>
+              value !== null &&
+              value !== undefined,
+          )
+          .map(
+            (value) =>
+              `${Number(value).toLocaleString(
+                undefined,
+                {
+                  maximumFractionDigits: 2,
+                },
+              )}%`,
+          ),
+      ),
+    ];
+    const label = {
+      absent: "Absent",
+      disabled: "Disabled",
+      enabled: "Enabled",
+      mixed: "Mixed enabled/disabled",
+    }[state] || "Not reported";
+    return thresholds.length
+      ? `${label} · ${thresholds.join(", ")}`
+      : label;
+  }
+
+  function budgetAlertLabel(budget) {
+    const matching = budget.matching_alerts || [];
+    if (matching.length) {
+      return matching
+        .map((alert) => {
+          const type =
+            alert.definition_type ||
+            alert.alert_type ||
+            "type not reported";
+          const status =
+            alert.status ||
+            "status not reported";
+          return `${alert.name || "unnamed alert"} · ${type} · ${status}${
+            alert.threshold_percent == null
+              ? ""
+              : ` · ${Number(
+                  alert.threshold_percent,
+                ).toLocaleString(
+                  undefined,
+                  {
+                    maximumFractionDigits: 2,
+                  },
+                )}%`
+          }`;
+        })
+        .join("; ");
+    }
+    if ((budget.ambiguous_alerts || []).length)
+      return `${budget.ambiguous_alerts.length} readable row(s) had ambiguous budget/type/scope attribution`;
+    return {
+      unknown: "Unreadable or incomplete",
+      "none-observed":
+        "No exact matching row in the readable inventory",
+      observed: "Observed",
+    }[budget.fired_evidence_state] || "Not established";
+  }
+
+  function anomalyRuleStatusLabel(budget) {
+    const state = String(
+      budget.status_state || "",
+    ).toLowerCase();
+    if (state === "enabled") return "Enabled";
+    if (state === "disabled") return "Disabled";
+    if (state === "expired") return "Expired";
+    if (
+      state === "not-reported" ||
+      !state
+    )
+      return budget.enabled === true
+        ? "Enabled"
+        : budget.enabled === false
+          ? "Disabled"
+          : "Not reported";
+    return `Unrecognized (${state})`;
+  }
+
+  function anomalyRecipientLabel(budget) {
+    const state = String(
+      budget.recipient_state || "",
+    ).toLowerCase();
+    if (state === "configured")
+      return countedLabel(
+        (budget.recipients || []).length,
+        "recipient",
+      );
+    if (state === "absent")
+      return "0 recipients (explicit empty set)";
+    if (state === "malformed")
+      return "Malformed evidence";
+    if (state === "unreported")
+      return "Not reported";
+    if (Array.isArray(budget.recipients))
+      return countedLabel(
+        budget.recipients.length,
+        "recipient",
+      );
+    return "Not reported";
+  }
+
   function renderBudgets() {
     const cards = report.budget_assessments
       .map((budget) => {
@@ -3395,10 +5170,12 @@
           (dependency) => dependency.direct,
         ).length;
         const inheritedDependencyCount = dependencies.filter(
-          (dependency) => dependency.inherited,
+          (dependency) =>
+            dependency.inherited &&
+            !dependency.direct,
         ).length;
         const dependencyWarning = dependencies.length
-          ? `<div class="warning"><strong>Role-based delivery dependency:</strong> ${directDependencyCount} direct subscription candidate(s) and ${inheritedDependencyCount} inherited parent-evidence candidate(s) match the configured ARM-role receiver by exact role ID and action-group subscription scope (${dependencies.length} unique human/group candidates). ${dependencies
+          ? `<div class="warning"><strong>Role-based delivery dependency:</strong> ${directDependencyCount} eligible direct subscription User/Group candidate(s) match the configured ARM-role receiver by exact role ID and action-group subscription. ${inheritedDependencyCount} inherited-only context record(s) are shown but are not eligible recipients. ${dependencies
               .map(
                 (dependency) =>
                   `${escapeHtml(
@@ -3411,58 +5188,133 @@
               )
               .join(
                 "; ",
-              )}. Review this dependency before role cleanup; it does not prove recipient resolution or delivery.</div>`
+              )}. This does not prove recipient resolution or delivery.</div>`
           : "";
-        return `<article class="item-card">
-          <div>${badge(budget.status)} <span class="${attr(
-            budget.severity,
-          )}">${escapeHtml(budget.severity)}</span></div>
-          <h3>${escapeHtml(budget.name)}</h3>
-          <p class="micro">${escapeHtml(budget.kind)} · ${escapeHtml(
-            budget.subscription_label || subscriptionLabel(budget.subscription_id),
-          )}</p>
-          <dl class="kvs">
-            <div><dt>Budget</dt><dd>${escapeHtml(money(budget.amount, budget.currency))}</dd></div>
+        const displayStatus =
+          budget.presentation_status ||
+          budget.status;
+        const displaySeverity =
+          budget.presentation_severity ||
+          budget.severity;
+        const kind = String(
+          budget.kind || "",
+        ).toLowerCase();
+        const anomalyEvidenceLabel =
+          budget.legacy_interpretation === true &&
+          displayStatus === "UNKNOWN"
+            ? "Historic scan reason (not a current conclusion)"
+            : "Configuration evidence";
+        const details =
+          kind === "budget"
+            ? `<dl class="kvs">
+            <div><dt>Matched budget alert</dt><dd>${escapeHtml(
+              budgetAlertLabel(budget),
+            )}</dd></div>
+            <div><dt>Budget</dt><dd>${escapeHtml(
+              money(budget.amount, budget.currency),
+            )}</dd></div>
             <div><dt>Current spend</dt><dd>${escapeHtml(
               money(budget.current_spend, budget.currency),
             )}</dd></div>
             <div><dt>Utilization</dt><dd>${
               budget.utilization_percent == null
                 ? "Not reported"
-                : `${Number(budget.utilization_percent).toFixed(2)}%`
+                : `${Number(
+                    budget.utilization_percent,
+                  ).toFixed(2)}%`
             }</dd></div>
             <div><dt>Fired evidence</dt><dd>${escapeHtml(
-              budget.fired_evidence_state || "Not applicable",
+              budget.fired_evidence_state ||
+                "Not applicable",
             )}</dd></div>
-            <div><dt>Actual threshold</dt><dd>${
-              budget.actual_threshold_present === true
-                ? "Yes"
-                : budget.actual_threshold_present === false
-                  ? "No"
-                  : "Not reported"
-            }</dd></div>
-            <div><dt>Forecast threshold</dt><dd>${
-              budget.forecast_threshold_present === true
-                ? "Yes"
-                : budget.forecast_threshold_present === false
-                  ? "No"
-                  : "Not reported"
-            }</dd></div>
-          </dl>
-          ${
+            <div><dt>Actual notification</dt><dd>${escapeHtml(
+              budgetNotificationLabel(
+                budget,
+                "actual",
+              ),
+            )}</dd></div>
+            <div><dt>Forecast notification</dt><dd>${escapeHtml(
+              budgetNotificationLabel(
+                budget,
+                "forecast",
+                "forecasted",
+              ),
+            )}</dd></div>
+          </dl>${
             budget.utilization_percent == null
               ? ""
               : `<div class="bar"><span style="width:${Math.min(
                   100,
-                  Math.max(0, budget.utilization_percent),
+                  Math.max(
+                    0,
+                    budget.utilization_percent,
+                  ),
                 )}%"></span></div>`
-          }
+          }`
+            : kind === "cost-anomaly" &&
+                budget.action_id
+              ? `<dl class="kvs">
+            <div><dt>Rule status</dt><dd>${escapeHtml(
+              anomalyRuleStatusLabel(budget),
+            )}</dd></div>
+            <div><dt>Frequency</dt><dd>${escapeHtml(
+              budget.frequency || "Not reported",
+            )}</dd></div>
+            <div><dt>Schedule</dt><dd>${escapeHtml(
+              budget.schedule_state || "Not reported",
+            )}</dd></div>
+            <div><dt>Configured recipients</dt><dd>${escapeHtml(
+              anomalyRecipientLabel(budget),
+            )}</dd></div>
+            <div><dt>Notification delivery</dt><dd>${
+              budget.delivery_verified === true
+                ? "Verified"
+                : "Not verified"
+            }</dd></div>
+            <div><dt>Actual anomaly events</dt><dd>Not assessed by the Cost Management alerts source</dd></div>
+          </dl>`
+              : kind === "cost-anomaly"
+                ? `<div class="warning"><strong>${escapeHtml(
+                    anomalyEvidenceLabel,
+                  )}:</strong> ${escapeHtml(
+                    (budget.reasons || []).join(" ") ||
+                      "No readable scheduled-action result was retained.",
+                  )}</div><dl class="kvs"><div><dt>Actual anomaly events</dt><dd>Not assessed by the Cost Management alerts source</dd></div></dl>`
+                : "";
+        const legacyWarning =
+          budget.legacy_interpretation === true
+            ? `<div class="warning"><strong>Legacy scan interpretation:</strong> ${escapeHtml(
+                budget.legacy_interpretation_note ||
+                  "Historic status retained; no new scan was run.",
+              )}</div>`
+            : "";
+        const heading =
+          kind === "cost-anomaly" &&
+          budget.action_id
+            ? `Cost anomaly notification rule: ${budget.name}`
+            : budget.name;
+        return `<article class="item-card">
+          <div>${badge(
+            displayStatus,
+            statusLabel(displayStatus),
+          )} <span class="${attr(
+            displaySeverity,
+          )}">${escapeHtml(
+            displaySeverity,
+          )}</span></div>
+          <h3>${escapeHtml(heading)}</h3>
+          <p class="micro">${escapeHtml(budget.kind)} · ${escapeHtml(
+            budget.subscription_label || subscriptionLabel(budget.subscription_id),
+          )}</p>
+          <p>${escapeHtml(
+            budget.presentation_summary ||
+              ((budget.reasons || []).length
+                ? budget.reasons.join(" ")
+                : "No additional issue recorded."),
+          )}</p>
+          ${details}
           ${dependencyWarning}
-          <p>${
-            (budget.reasons || []).length
-              ? escapeHtml(budget.reasons.join(" "))
-              : "No additional issue recorded."
-          }</p>
+          ${legacyWarning}
           <p><strong>Action:</strong> ${escapeHtml(budget.action)}</p>
           <button class="btn small" data-detail-kind="budget" data-detail-id="${attr(
             budget.assessment_id,
@@ -3867,8 +5719,28 @@
         const included = item.included_controls || [];
         const excluded = item.explicitly_excluded_controls || [];
         const unmapped = item.unmapped_automated_controls || [];
+        const linkedFindings = findingIds
+          .map((findingId) =>
+            itemIndexes.finding.get(
+              findingId,
+            ),
+          )
+          .filter(Boolean);
+        const customerStatusCounts =
+          linkedFindings.reduce(
+            (counts, finding) => {
+              const status =
+                customerFindingStatus(finding);
+              counts[status] =
+                (counts[status] || 0) + 1;
+              return counts;
+            },
+            {},
+          );
+        const rawStatusCounts =
+          item.status_counts || {};
         const statusBreakdown = Object.entries(
-          item.status_counts || {},
+          customerStatusCounts,
         )
           .filter(([, count]) => Number(count) > 0)
           .map(
@@ -3876,6 +5748,31 @@
               `${badge(status)} <strong>${escapeHtml(count)}</strong>`,
           )
           .join("");
+        const rawStatusBreakdown = Object.entries(
+          rawStatusCounts,
+        )
+          .filter(([, count]) => Number(count) > 0)
+          .map(
+            ([status, count]) =>
+              `${statusLabel(status)} ${count}`,
+          )
+          .join(", ");
+        const statusCountsDiffer =
+          JSON.stringify(
+            Object.entries(
+              customerStatusCounts,
+            ).sort(),
+          ) !==
+          JSON.stringify(
+            Object.entries(
+              rawStatusCounts,
+            )
+              .filter(
+                ([, count]) =>
+                  Number(count) > 0,
+              )
+              .sort(),
+          );
         return `<article class="item-card"><div>${badge(
           item.state,
         )} <span class="micro">${escapeHtml(
@@ -3892,6 +5789,13 @@
         )}</p><div class="status-breakdown" aria-label="${attr(
           `${item.area}: status counts`,
         )}">${statusBreakdown || '<span class="micro">No related finding statuses</span>'}</div><p class="micro">${
+          statusCountsDiffer
+            ? `Historical raw scan statuses: ${escapeHtml(
+                rawStatusBreakdown ||
+                  "none reported",
+              )}<br>`
+            : ""
+        }${
           findingIds.length
             ? `<button class="count-link" data-overview-target="findings-related" data-overview-value="${attr(
                 findingIds.join(","),
@@ -4109,38 +6013,40 @@
       : '<span class="micro">No scope</span>';
   }
 
-  function openRelatedFindings(item) {
-    const ids = report.findings
-      .filter(
-        (finding) =>
-          finding.finding_id !== item.finding_id &&
-          (finding.scope === item.scope ||
-            (item.resource_id && finding.resource_id === item.resource_id)),
-      )
-      .map((finding) => finding.finding_id);
+  function openExactFindingSet(findings) {
+    const ids = [
+      ...new Set(
+        findings
+          .map(
+            (finding) =>
+              finding?.finding_id,
+          )
+          .filter(Boolean),
+      ),
+    ];
+    if (!ids.length) return;
+    const returnSnapshot =
+      findingFilterSnapshot(
+        filteredFindings().length,
+      );
+    resetFindingFilterState();
+    state.findingImpactReturn =
+      returnSnapshot;
     state.relatedIds = new Set(ids);
-    state.excludedRelatedIds = null;
-    state.findingPage = 1;
     closeDrawer({ restoreFocus: false });
     setView("findings");
   }
 
-  function openInventoryFindings(item) {
-    const ids = directResourceFindings(item).map(
-      (finding) => finding.finding_id,
+  function openRelatedFindings(item) {
+    openExactFindingSet(
+      relatedFindingsForFinding(item),
     );
-    state.query = "";
-    state.statuses.clear();
-    state.severities.clear();
-    state.control = "";
-    state.scopes.clear();
-    state.scopeQuery = "";
-    state.sort = "priority";
-    state.relatedIds = new Set(ids);
-    state.excludedRelatedIds = null;
-    state.findingPage = 1;
-    closeDrawer({ restoreFocus: false });
-    setView("findings");
+  }
+
+  function openInventoryFindings(item) {
+    openExactFindingSet(
+      directResourceFindings(item),
+    );
   }
 
   function openWiderFindings() {
@@ -4159,66 +6065,210 @@
     setView("findings");
   }
 
-  function guidanceHtml(guidance = {}) {
+  function normalizeGuidanceText(value) {
+    return String(value || "")
+      .replace(/\bExact blocker:\s*/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function distinctGuidanceText(value, displayedValue) {
+    let text = normalizeGuidanceText(value);
+    const displayed = normalizeGuidanceText(displayedValue);
+    if (!text || !displayed) return text;
+    const needle = displayed.toLowerCase();
+    let lower = text.toLowerCase();
+    if (lower === needle || needle.includes(lower)) return "";
+    let index = lower.indexOf(needle);
+    while (index >= 0) {
+      text = `${text.slice(0, index)} ${text.slice(
+        index + displayed.length,
+      )}`
+        .replace(/\s+/g, " ")
+        .trim();
+      lower = text.toLowerCase();
+      index = lower.indexOf(needle);
+    }
+    return text
+      .replace(/^[\s.;:,-]+/g, "")
+      .replace(/[\s;:,-]+$/g, "")
+      .trim();
+  }
+
+  function hasDistinctRetainedResult(result, summary) {
+    return Boolean(
+      distinctGuidanceText(result, summary),
+    );
+  }
+
+  function guidanceHtml(guidance = {}, finding = null) {
     const steps = guidance.next_steps || [];
-    const firstAction =
-      guidance.first_action ||
-      steps[0] ||
-      "Open the retained evidence and assign an owner.";
-    return `<section class="guidance-block"><h3>${escapeHtml(
-      guidance.disposition || "Operator action",
-    )}</h3><div class="guidance-facts">
-      <div><h4>What was checked</h4><p>${escapeHtml(
-        guidance.what_was_checked ||
-          "The named evidence sources at the affected scope.",
-      )}</p></div>
-      <div><h4>Concrete result</h4><p>${escapeHtml(
-        guidance.concrete_result ||
-          guidance.what_was_observed ||
-          "Open the retained evidence for the observed result.",
-      )}</p></div>
-      <div><h4>Not checked / why</h4><p>${escapeHtml(
-        guidance.what_was_not_checked ||
-          "No conclusion extends beyond the retained management metadata.",
-      )}</p></div>
-    </div>${guidanceContextHtml(
-      guidance.evidence_context || {},
-    )}<div class="kvs">
-      <div><dt>Suggested owner</dt><dd>${escapeHtml(
-        guidance.suggested_owner ||
-          guidance.responsible_role ||
-          "Named owner",
-      )}</dd></div>
-      <div><dt>Inspect</dt><dd>${escapeHtml(
-        guidance.inspect_destination ||
-          guidance.where_to_go ||
-          "Named scope and source",
-      )}</dd></div>
-      <div><dt>Consequence</dt><dd>${escapeHtml(
-        guidance.consequence ||
-          guidance.why_it_matters ||
-          "An owner decision is required.",
-      )}</dd></div>
-      <div><dt>Affected scope</dt><dd><code>${escapeHtml(
-        guidance.affected_scope || "See item scope",
-      )}</code></dd></div>
-    </div><p class="guidance-first-action"><strong>First useful action:</strong> ${escapeHtml(
-      firstAction,
-    )}</p>${
-      steps.length
-        ? `<h4>Full action sequence</h4><ol>${steps
+    const decision = finding
+      ? customerDecision(finding)
+      : {
+          band: {
+            label:
+              guidance.disposition || "Owner action",
+          },
+          action:
+            guidance.first_action ||
+            steps[0] ||
+            "Open the retained evidence and assign an owner.",
+          shortAction:
+            guidance.customer_short_action ||
+            guidance.first_action ||
+            steps[0] ||
+            "Open the retained evidence and assign an owner.",
+          result:
+            guidance.concrete_result ||
+            guidance.what_was_observed ||
+            "Open the retained evidence for the observed result.",
+          missingLabel:
+            guidance.customer_missing_label ||
+            (guidance.disposition === "Evidence required"
+              ? "Could not check"
+              : guidance.disposition === "Action required"
+                ? "Missing"
+                : "Needs verification"),
+          missingSummary:
+            guidance.customer_missing_summary ||
+            guidance.concrete_result ||
+            guidance.what_was_observed ||
+            "Open the retained evidence for the observed result.",
+          owner:
+            guidance.suggested_owner ||
+            guidance.responsible_role ||
+            "Named owner",
+          destination:
+            guidance.inspect_destination ||
+            guidance.where_to_go ||
+            "Named scope and source",
+          reason:
+            guidance.consequence ||
+            guidance.why_it_matters ||
+            "An owner decision is required.",
+          verification:
+            guidance.closure_evidence ||
+            guidance.expected_outcome ||
+            "Owner records the verified outcome.",
+          limit:
+            guidance.what_was_not_checked ||
+            "No conclusion extends beyond the retained evidence.",
+        };
+    const affectedLabel = finding
+      ? findingAffectedLabel(finding)
+      : guidance.affected_subject ||
+        guidance.affected_scope ||
+        "See the affected item";
+    const presentedSteps = [];
+    const seenSteps = new Set();
+    steps.forEach((step) => {
+      const presented = distinctGuidanceText(
+        finding
+          ? customerReadableResult(finding, step)
+          : String(step || ""),
+        decision.shortAction,
+      );
+      const key = presented.trim().toLowerCase();
+      if (
+        !key ||
+        seenSteps.has(key)
+      )
+        return;
+      seenSteps.add(key);
+      presentedSteps.push(presented);
+    });
+    const statusWithoutSummary = distinctGuidanceText(
+      finding
+        ? customerReadableResult(
+            finding,
+            guidance.customer_status_reason ||
+              guidance.status_explanation ||
+              "",
+          )
+        : guidance.customer_status_reason ||
+            guidance.status_explanation ||
+            "",
+      decision.missingSummary,
+    );
+    const statusFooter = distinctGuidanceText(
+      statusWithoutSummary,
+      decision.result,
+    );
+    const legacyNote =
+      guidance.customer_legacy_interpretation_note ||
+      guidance.legacy_note ||
+      "";
+    return `<section class="guidance-block customer-guidance">
+      <div class="customer-guidance-result"><h3>${escapeHtml(
+        decision.missingLabel,
+      )}</h3><p>${escapeHtml(
+        decision.missingSummary,
+      )}</p></div>${
+      legacyNote
+        ? `<div class="warning"><strong>Historical scan result:</strong> ${escapeHtml(
+            legacyNote,
+          )}</div>`
+        : ""
+    }
+      <div class="customer-guidance-lead"><span class="badge ${attr(
+        finding?.status || "REVIEW",
+      )}">${escapeHtml(decision.band.label)}</span><div><h3>Do this next</h3><p>${escapeHtml(
+        decision.shortAction,
+      )}</p></div></div>
+      <p><strong>Affected item:</strong> ${escapeHtml(
+        affectedLabel,
+      )}</p>
+      <p><strong>Why this matters:</strong> ${escapeHtml(
+        decision.reason,
+      )}</p>
+      <dl class="customer-action-meta customer-guidance-meta">
+        <div><dt>Owner</dt><dd>${escapeHtml(
+          decision.owner,
+        )}</dd></div>
+        <div><dt>Go to</dt><dd>${escapeHtml(
+          decision.destination,
+        )}</dd></div>
+        <div><dt>Verify success</dt><dd>${escapeHtml(
+          decision.verification,
+        )}</dd></div>
+      </dl>${
+      presentedSteps.length
+        ? `<h4>Supporting steps</h4><ol>${presentedSteps
             .map((step) => `<li>${escapeHtml(step)}</li>`)
             .join("")}</ol>`
         : ""
-    }<p><strong>Evidence that closes this item:</strong> ${escapeHtml(
-      guidance.closure_evidence ||
-        guidance.expected_outcome ||
-        "Owner records the verified outcome.",
-    )}</p><p><strong>If unmet:</strong> ${escapeHtml(
+    }<details class="customer-evidence-details"><summary>What was checked and what remains uncertain</summary>
+      <div class="guidance-facts">
+        <div><h4>What was checked</h4><p>${escapeHtml(
+          guidance.what_was_checked ||
+            "The named evidence sources at the affected scope.",
+        )}</p></div>
+        ${
+          hasDistinctRetainedResult(
+            decision.result,
+            decision.missingSummary,
+          )
+            ? `<div><h4>Full retained result</h4><p>${escapeHtml(
+                decision.result,
+              )}</p></div>`
+            : ""
+        }
+        <div><h4>Evidence limit</h4><p>${escapeHtml(
+          decision.limit,
+        )}</p></div>
+      </div>${guidanceContextHtml(
+        guidance.evidence_context || {},
+      )}
+    </details><p><strong>If unresolved:</strong> ${escapeHtml(
       guidance.if_unmet || "Keep the item open and assign follow-up.",
-    )}</p><p class="micro">${escapeHtml(
-      guidance.status_explanation || "",
     )}</p>${
+      statusFooter
+        ? `<p class="micro">${escapeHtml(
+            statusFooter,
+          )}</p>`
+        : ""
+    }${
       guidance.severity_note
         ? `<div class="warning">${escapeHtml(
             guidance.severity_note,
@@ -4238,8 +6288,61 @@
     )}</pre></details>`;
   }
 
+  function itemMissingLabel(status) {
+    return {
+      FAIL: "Missing",
+      UNKNOWN: "Could not check",
+      REVIEW: "Needs verification",
+      PASS: "Found",
+      NOT_APPLICABLE: "Not applicable",
+    }[status] || "Needs verification";
+  }
+
+  function completeItemGuidance(
+    status,
+    subject,
+    condition,
+    guidance,
+  ) {
+    const steps = (guidance.next_steps || []).filter(Boolean);
+    const firstAction =
+      guidance.first_action ||
+      steps[0] ||
+      "Open the retained evidence and assign an owner.";
+    const expectedOutcome =
+      guidance.expected_outcome ||
+      "The owner records a verified disposition.";
+    return {
+      ...guidance,
+      affected_subject: subject,
+      customer_missing_label:
+        guidance.customer_missing_label ||
+        itemMissingLabel(status),
+      customer_missing_summary:
+        guidance.customer_missing_summary ||
+        condition ||
+        "Open the retained evidence for the known condition.",
+      customer_short_action:
+        guidance.customer_short_action ||
+        firstAction,
+      concrete_result:
+        guidance.concrete_result ||
+        condition ||
+        "Open the retained evidence for the known condition.",
+      first_action: firstAction,
+      next_steps: steps.length ? steps : [firstAction],
+      expected_outcome: expectedOutcome,
+      closure_evidence:
+        guidance.closure_evidence ||
+        expectedOutcome,
+    };
+  }
+
   function itemGuidance(kind, item) {
-    const status = item.status || "REVIEW";
+    const status =
+      item.presentation_status ||
+      item.status ||
+      "REVIEW";
     const dispositions = {
       FAIL: "Action required",
       UNKNOWN: "Evidence required",
@@ -4248,11 +6351,28 @@
       NOT_APPLICABLE: "Document not applicable",
     };
     if (kind === "access") {
-      return {
+      const subject = principalLabel(item);
+      const accessFacts = [
+        `${countedLabel(
+          item.assignment_count || 0,
+          "assignment",
+        )} retained`,
+        `${item.active_assignment_count || 0} active`,
+        `${item.eligible_assignment_count || 0} eligible`,
+      ];
+      if ((item.high_impact_permissions || []).length)
+        accessFacts.push(
+          `${item.high_impact_permissions.length} high-impact permission classification(s)`,
+        );
+      return completeItemGuidance(
+        status,
+        subject,
+        accessFacts.join(" · "),
+        {
         disposition: dispositions[status] || "Owner review",
         status_explanation:
           status === "UNKNOWN"
-            ? "Role-definition, condition, or PIM duration evidence is incomplete. A missing optional display name does not cause this UNKNOWN decision."
+            ? "Role-definition, condition, or PIM duration evidence is incomplete. A missing optional display name does not cause the evidence-incomplete decision."
             : "Review role potential, assignment scope, PIM state, and ownership; this does not prove permission use.",
         responsible_role: "Identity and Azure RBAC owner",
         where_to_go: "Access investigation and the named IAM/PIM scope",
@@ -4269,15 +6389,85 @@
           "Every assignment is owned, justified, scoped, and supported by current PIM evidence.",
         if_unmet:
           "Assign identity follow-up; do not remove access without owner validation.",
-      };
+        },
+      );
     }
     if (kind === "budget") {
-      return {
+      const subject =
+        item.name || item.kind || "Cost assessment";
+      const reasons = (item.reasons || []).filter(Boolean);
+      const itemKind = String(
+        item.kind || "",
+      ).toLowerCase();
+      const baseCondition =
+        itemKind === "budget"
+          ? item.presentation_summary ||
+            `Actual notification: ${budgetNotificationLabel(
+                item,
+                "actual",
+              )}. Forecast notification: ${budgetNotificationLabel(
+                item,
+                "forecast",
+                "forecasted",
+              )}. ${
+                reasons.length
+                  ? reasons.join(" ")
+                  : "No additional issue was recorded."
+              }`
+          : itemKind === "budget-coverage"
+            ? item.presentation_summary ||
+              (reasons.length
+                ? reasons.join(" ")
+                : "Budget coverage evidence was not retained.")
+          : itemKind === "cost-anomaly"
+            ? item.presentation_summary ||
+              `${
+                item.action_id
+                  ? `Rule ${item.name}: ${anomalyRuleStatusLabel(
+                      item,
+                    )}, ${item.frequency || "frequency not reported"}, ${
+                      item.schedule_state ||
+                      "schedule not reported"
+                    }, ${anomalyRecipientLabel(item)}.`
+                  : "No usable daily cost-anomaly notification rule was retained."
+              } Actual cost anomalies were not assessed by the Cost Management alerts source. ${
+                reasons.length
+                  ? reasons.join(" ")
+                  : ""
+              }`
+            : reasons.length
+            ? reasons.join(" ")
+            : `${money(
+                item.amount,
+                item.currency,
+              )} cost assessment; no additional issue was recorded.`;
+      const condition = baseCondition;
+      const destination =
+        itemKind === "budget" ||
+        itemKind === "budget-coverage"
+          ? item.presentation_destination ||
+            "Cost Management > Budgets"
+          : status === "NOT_APPLICABLE"
+            ? "Cloud-specific cost monitoring and anomaly response process"
+            : item.action_id
+              ? "Cost Management > Cost alerts > Alert rules"
+              : status === "FAIL"
+                ? "Cost Management > Cost alerts > + Add > Anomaly"
+                : "Cost Management > Cost alerts (retry scheduled-action inventory)";
+      return completeItemGuidance(
+        status,
+        subject,
+        condition,
+        {
+        legacy_note:
+          item.legacy_interpretation === true
+            ? item.legacy_interpretation_note
+            : "",
         disposition: dispositions[status] || "Owner review",
         status_explanation:
           "Budget/anomaly configuration is visibility evidence, not a spending cap or proof of notification delivery.",
         responsible_role: "FinOps or subscription cost owner",
-        where_to_go: "Budgets and anomaly alerts",
+        where_to_go: destination,
         why_it_matters:
           "Missing, expired, or unowned notifications can delay abnormal-spend response.",
         affected_scope: item.scope,
@@ -4290,10 +6480,30 @@
           "Current owned notifications and separately verified delivery.",
         if_unmet:
           "Keep the cost item open and assign it to the subscription/FinOps owner.",
-      };
+        what_was_not_checked:
+          itemKind === "cost-anomaly"
+            ? "Actual cost anomalies were not assessed by this source. Investigate actual anomalies in Cost Analysis > Smart views > Insights. Configured recipients and fired budget alerts do not prove notification delivery; delivery must be validated separately."
+            : itemKind === "budget-coverage"
+              ? status === "UNKNOWN"
+                ? "Budget amount, thresholds, recipients and delivery cannot be assessed until the exact subscription budget inventory is complete."
+                : "Budget amount, thresholds, recipients and delivery are not present because no budget is configured."
+            : "Configured recipients and fired budget alerts do not prove notification delivery; delivery must be validated separately.",
+        },
+      );
     }
     if (kind === "policy") {
-      return {
+      const subject =
+        item.title || item.scenario || item.decision_id;
+      const condition =
+        item.conclusion ||
+        `Policy decision state: ${
+          item.decision_state || "not reported"
+        }.`;
+      return completeItemGuidance(
+        status,
+        subject,
+        condition,
+        {
         disposition: dispositions[status] || "Owner review",
         status_explanation:
           "The decision is inferred from readable Policy metadata; it is not a live deployment test.",
@@ -4312,12 +6522,20 @@
           "The policy owner records the effective decision and any approved exception.",
         if_unmet:
           "Keep the scenario unresolved; do not claim a deny from assignment presence alone.",
-      };
+        },
+      );
     }
     if (kind === "access-event") {
       const coverageGap = item.origin === "SCANNER_COVERAGE_GAP";
       const scannerReadDenied = coverageGap && item.explicit_denial;
-      return {
+      const subject =
+        item.operation || item.reason || item.event_id;
+      return completeItemGuidance(
+        status,
+        subject,
+        item.reason ||
+          "The retained access event has no readable reason.",
+        {
         disposition: scannerReadDenied
           ? "Scanner read was denied"
           : coverageGap
@@ -4341,9 +6559,16 @@
           ? "The source becomes readable or the exclusion is approved and documented."
           : "The event is correlated with an approved change, incident, or documented benign outcome.",
         if_unmet: item.unassessed,
-      };
+        },
+      );
     }
-    return {
+    const subject =
+      item.name || item.title || item.scope || item.id;
+    return completeItemGuidance(
+      status,
+      subject,
+      "Review the retained item context with the named resource owner.",
+      {
       disposition: "Owner review",
       status_explanation:
         "Review the item context and technical fields with the named resource owner.",
@@ -4356,26 +6581,50 @@
       ],
       expected_outcome: "The owner records an approved disposition.",
       if_unmet: "Create owned follow-up work.",
-    };
+      },
+    );
   }
 
   function openDrawer(kind, id) {
     const item = resolveItem(kind, id);
     if (!item) return;
-    let body = `<div>${item.status ? badge(item.status) : ""} ${
-      item.severity
-        ? `<span class="${attr(item.severity)}">${escapeHtml(item.severity)}</span>`
+    const effectiveStatus =
+      kind === "finding"
+        ? customerFindingStatus(item)
+        : item.presentation_status ||
+          item.status;
+    const effectiveSeverity =
+      kind === "finding"
+        ? customerFindingSeverity(item)
+        : item.presentation_severity ||
+          item.severity;
+    let body = `<div>${
+      effectiveStatus
+        ? kind === "finding"
+          ? findingBadge(item)
+          : badge(
+              effectiveStatus,
+              statusLabel(
+                effectiveStatus,
+              ),
+            )
+        : ""
+    } ${
+      effectiveSeverity
+        ? `<span class="${attr(
+            effectiveSeverity,
+          )}">${escapeHtml(
+            effectiveSeverity,
+          )}</span>`
         : ""
     }</div>`;
     if (kind === "finding") {
-      const relatedCount = report.findings.filter(
-        (finding) =>
-          finding.finding_id !== id &&
-          (finding.scope === item.scope ||
-            (item.resource_id && finding.resource_id === item.resource_id)),
-      ).length;
+      const related = (
+        relatedFindingsForFinding(item)
+      );
       body += `<h2>${escapeHtml(item.control)}</h2>${guidanceHtml(
         item.guidance,
+        item,
       )}${scopePath(item.scope)}<h3>Evidence</h3>${(item.evidence || [])
         .map(
           (evidence) => `<div class="evidence"><strong>${escapeHtml(
@@ -4390,8 +6639,11 @@
           )}</div>`,
         )
         .join("")}${
-        relatedCount
-          ? `<p><button class="btn" id="open-related">Open all ${relatedCount} related findings</button></p>`
+        related.length
+          ? `<p><button class="btn" id="open-related">Open all ${countedLabel(
+              related.length,
+              "related finding",
+            )}</button></p>`
           : ""
       }`;
     } else if (kind === "inventory") {
@@ -4454,17 +6706,25 @@
           related.length
             ? related
                 .map(
-                  (finding) => `<div class="evidence">${badge(
-                    finding.status,
-                  )} <span class="${attr(finding.severity)}">${escapeHtml(
-                    finding.severity,
-                  )}</span> <strong>${escapeHtml(
-                    finding.title,
-                  )}</strong><p>${escapeHtml(
-                    finding.recommendation,
-                  )}</p><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
-                    finding.finding_id,
-                  )}">Finding evidence</button></div>`,
+                  (finding) => {
+                    const decision =
+                      customerDecision(finding);
+                    return `<div class="evidence">${badge(
+                      finding.status,
+                    )} <span class="${attr(finding.severity)}">${escapeHtml(
+                      finding.severity,
+                    )}</span> <strong>${escapeHtml(
+                      finding.title,
+                    )}</strong><p><strong>${escapeHtml(
+                      decision.missingLabel,
+                    )}:</strong> ${escapeHtml(
+                      decision.missingSummary,
+                    )}</p><p><strong>Next:</strong> ${escapeHtml(
+                      decision.shortAction,
+                    )}</p><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+                      finding.finding_id,
+                    )}">Finding evidence</button></div>`;
+                  },
                 )
                 .join("") +
               `<p><button class="btn" id="open-resource-findings">Open all ${related.length} direct findings</button></p>`

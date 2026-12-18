@@ -17,14 +17,18 @@ from aixsec.collectors import LiveAzureCollector
 from aixsec.evaluate import evaluate_snapshot
 from aixsec.models import ControlStatus
 from aixsec.collection.azure import (
+    AML_WORKSPACE_LOG_CATEGORY_TABLES,
+    DIAGNOSTIC_TABLE_SOURCE_ID_STATES,
     FOUNDRY_CONNECTION_QUERY,
     _app_insights_ingestion_query,
+    _diagnostic_route_table_candidates,
     _entra_ingestion_query,
     _ingestion_query,
     _inherit_apim_policy_routes,
     _parse_apim_policy_collection,
     _parse_apim_policy_payload,
     _parse_workspace_resource_id,
+    _plan_diagnostic_route_tables,
     _project_apim_backend_metadata,
     _resolve_apim_backend_targets,
     _sanitize_app_insights_component,
@@ -73,6 +77,784 @@ class _SignalStream(io.StringIO):
         if "still working" in value:
             self.heartbeat.set()
         return result
+
+
+class DiagnosticRouteModeTests(unittest.TestCase):
+    def test_aml_workspace_mapping_matches_documented_category_table_contract(
+        self,
+    ) -> None:
+        expected = {
+            "AmlComputeClusterEvent": "AmlComputeClusterEvent",
+            "AmlComputeClusterNodeEvent": (
+                "AmlComputeClusterNodeEvent"
+            ),
+            "AmlComputeCpuGpuUtilization": (
+                "AmlComputeCpuGpuUtilization"
+            ),
+            "AmlComputeJobEvent": "AmlComputeJobEvent",
+            "AmlRunStatusChangedEvent": (
+                "AmlRunStatusChangedEvent"
+            ),
+            "ComputeInstanceEvent": "AmlComputeInstanceEvent",
+            "DataLabelChangeEvent": "AmlDataLabelEvent",
+            "DataLabelReadEvent": "AmlDataLabelEvent",
+            "DataSetChangeEvent": "AmlDataSetEvent",
+            "DataSetReadEvent": "AmlDataSetEvent",
+            "DataStoreChangeEvent": "AmlDataStoreEvent",
+            "DataStoreReadEvent": "AmlDataStoreEvent",
+            "DeploymentEventACI": "AmlDeploymentEvent",
+            "DeploymentEventAKS": "AmlDeploymentEvent",
+            "DeploymentReadEvent": "AmlDeploymentEvent",
+            "EnvironmentChangeEvent": "AmlEnvironmentEvent",
+            "EnvironmentReadEvent": "AmlEnvironmentEvent",
+            "InferencingOperationACI": "AmlInferencingEvent",
+            "InferencingOperationAKS": "AmlInferencingEvent",
+            "ManagedNetworkEvent": "AMLManagedNetworkEvent",
+            "ModelsActionEvent": "AmlModelsEvent",
+            "ModelsChangeEvent": "AmlModelsEvent",
+            "ModelsReadEvent": "AmlModelsEvent",
+            "PipelineChangeEvent": "AmlPipelineEvent",
+            "PipelineReadEvent": "AmlPipelineEvent",
+            "RunEvent": "AmlRunEvent",
+            "RunReadEvent": "AmlRunEvent",
+        }
+        self.assertEqual(expected, AML_WORKSPACE_LOG_CATEGORY_TABLES)
+        self.assertEqual(
+            27,
+            sum(
+                table is not None
+                for table in AML_WORKSPACE_LOG_CATEGORY_TABLES.values()
+            ),
+        )
+        self.assertEqual(
+            16,
+            len(
+                {
+                    table
+                    for table in (
+                        AML_WORKSPACE_LOG_CATEGORY_TABLES.values()
+                    )
+                    if table
+                }
+            ),
+        )
+
+        categories = list(AML_WORKSPACE_LOG_CATEGORY_TABLES)
+        dedicated = _diagnostic_route_table_candidates(
+            "microsoft.machinelearningservices/workspaces",
+            categories,
+            [],
+            "DEDICATED",
+            [],
+        )
+        legacy = _diagnostic_route_table_candidates(
+            "microsoft.machinelearningservices/workspaces",
+            categories,
+            [],
+            "DEFAULT_AZUREDIAGNOSTICS",
+            [],
+        )
+        for category, table in expected.items():
+            with self.subTest(category=category):
+                self.assertEqual(
+                    [table] if table else [],
+                    dedicated[category],
+                )
+                self.assertEqual(
+                    ["AzureDiagnostics"],
+                    legacy[category],
+                )
+
+        ambiguous_mode = _diagnostic_route_table_candidates(
+            "microsoft.machinelearningservices/workspaces",
+            ["ManagedNetworkEvent"],
+            [],
+            "UNRECOGNIZED",
+            [],
+        )
+        self.assertEqual(
+            [
+                "AMLManagedNetworkEvent",
+                "AzureDiagnostics",
+            ],
+            ambiguous_mode["ManagedNetworkEvent"],
+        )
+        explicit_only = _diagnostic_route_table_candidates(
+            "microsoft.machinelearningservices/workspaces",
+            ["ModelsReadEvent"],
+            [],
+            "DEDICATED",
+            [],
+        )
+        self.assertEqual(
+            {"ModelsReadEvent": ["AmlModelsEvent"]},
+            explicit_only,
+        )
+        all_logs_fallback = _diagnostic_route_table_candidates(
+            "microsoft.machinelearningservices/workspaces",
+            [],
+            ["allLogs"],
+            "DEDICATED",
+            [],
+        )
+        self.assertEqual(set(expected), set(all_logs_fallback))
+
+        plans, query_tables, state = (
+            _plan_diagnostic_route_tables(
+                {
+                    "category_table_candidates": dedicated,
+                },
+                {
+                    table: "Analytics"
+                    for table in set(expected.values())
+                    if table
+                },
+            )
+        )
+        self.assertEqual("PARTIAL_QUERY_PLAN", state)
+        self.assertEqual(
+            {
+                table
+                for table in expected.values()
+                if table
+                and table.casefold()
+                not in DIAGNOSTIC_TABLE_SOURCE_ID_STATES
+            },
+            query_tables,
+        )
+        self.assertEqual(
+            "SOURCE_ID_NOT_DOCUMENTED",
+            plans["AmlComputeClusterNodeEvent"]["state"],
+        )
+        self.assertEqual(
+            "QUERY_PLANNED",
+            plans["ManagedNetworkEvent"]["state"],
+        )
+        managed_basic_plans, managed_basic_tables, _ = (
+            _plan_diagnostic_route_tables(
+                {
+                    "category_table_candidates": {
+                        "ManagedNetworkEvent": [
+                            "AMLManagedNetworkEvent"
+                        ]
+                    }
+                },
+                {"AMLManagedNetworkEvent": "Basic"},
+            )
+        )
+        self.assertEqual(set(), managed_basic_tables)
+        self.assertEqual(
+            "TABLE_PLAN_UNSUPPORTED",
+            managed_basic_plans["ManagedNetworkEvent"][
+                "state"
+            ],
+        )
+        for source_type, category in (
+            (
+                "microsoft.search/searchservices",
+                "RunEvent",
+            ),
+            (
+                "microsoft.machinelearningservices/workspaces",
+                "AmlOnlineEndpointTrafficLog",
+            ),
+            (
+                "microsoft.machinelearningservices/workspaces/"
+                "onlineendpoints",
+                "ModelsReadEvent",
+            ),
+        ):
+            with self.subTest(
+                source_type=source_type,
+                category=category,
+            ):
+                collision = _diagnostic_route_table_candidates(
+                    source_type,
+                    [category],
+                    [],
+                    "DEDICATED",
+                    [],
+                )
+                self.assertEqual({category: []}, collision)
+
+        valid_online_endpoint = (
+            _diagnostic_route_table_candidates(
+                "microsoft.machinelearningservices/workspaces/"
+                "onlineendpoints",
+                ["AmlOnlineEndpointTrafficLog"],
+                [],
+                "DEDICATED",
+                [],
+            )
+        )
+        self.assertEqual(
+            {
+                "AmlOnlineEndpointTrafficLog": [
+                    "AmlOnlineEndpointTrafficLog"
+                ]
+            },
+            valid_online_endpoint,
+        )
+        legacy_collision = _diagnostic_route_table_candidates(
+            "microsoft.search/searchservices",
+            ["RunEvent"],
+            [],
+            "AZUREDIAGNOSTICS",
+            [],
+        )
+        self.assertEqual(
+            {"RunEvent": ["AzureDiagnostics"]},
+            legacy_collision,
+        )
+
+    def test_table_candidates_follow_destination_mode_without_requiring_both(
+        self,
+    ) -> None:
+        dedicated = _diagnostic_route_table_candidates(
+            "microsoft.apimanagement/service",
+            ["GatewayLogs"],
+            [],
+            "DEDICATED",
+            [],
+        )
+        self.assertEqual(
+            ["ApiManagementGatewayLogs"],
+            dedicated["GatewayLogs"],
+        )
+        default = _diagnostic_route_table_candidates(
+            "microsoft.apimanagement/service",
+            ["GatewayLogs"],
+            [],
+            "DEFAULT_AZUREDIAGNOSTICS",
+            [],
+        )
+        self.assertEqual(
+            ["AzureDiagnostics"],
+            default["GatewayLogs"],
+        )
+        ambiguous = _diagnostic_route_table_candidates(
+            "microsoft.apimanagement/service",
+            ["GatewayLogs"],
+            [],
+            "UNRECOGNIZED",
+            [],
+        )
+        self.assertEqual(
+            {
+                "ApiManagementGatewayLogs",
+                "AzureDiagnostics",
+            },
+            set(ambiguous["GatewayLogs"]),
+        )
+        subscription = _diagnostic_route_table_candidates(
+            "microsoft.resources/subscriptions",
+            ["Administrative"],
+            [],
+            "UNRECOGNIZED",
+            [],
+        )
+        self.assertEqual(
+            ["AzureActivity"],
+            subscription["Administrative"],
+        )
+
+        plans, query_tables, state = (
+            _plan_diagnostic_route_tables(
+                {
+                    "category_table_candidates": {
+                        "GatewayLogs": [
+                            "ApiManagementGatewayLogs",
+                            "AzureDiagnostics",
+                        ]
+                    }
+                },
+                {
+                    "AzureDiagnostics": "Analytics",
+                },
+            )
+        )
+        self.assertEqual(
+            ["AzureDiagnostics"],
+            plans["GatewayLogs"]["queried_tables"],
+        )
+        self.assertEqual(
+            ["ApiManagementGatewayLogs"],
+            plans["GatewayLogs"]["missing_tables"],
+        )
+        self.assertEqual(
+            {"AzureDiagnostics"},
+            query_tables,
+        )
+        self.assertEqual("QUERY_PLANNED", state)
+
+        unmapped_plans, unmapped_tables, unmapped_state = (
+            _plan_diagnostic_route_tables(
+                {
+                    "category_table_candidates": {
+                        "UndocumentedCategory": [],
+                    }
+                },
+                {},
+            )
+        )
+        self.assertEqual(
+            "UNMAPPED_CATEGORY",
+            unmapped_plans["UndocumentedCategory"]["state"],
+        )
+        self.assertEqual(set(), unmapped_tables)
+        self.assertEqual(
+            "NO_SUPPORTED_TABLE",
+            unmapped_state,
+        )
+
+        unsupported_plans, unsupported_tables, unsupported_state = (
+            _plan_diagnostic_route_tables(
+                {
+                    "category_table_candidates": {
+                        "GatewayLogs": [
+                            "ApiManagementGatewayLogs",
+                        ]
+                    }
+                },
+                {
+                    "ApiManagementGatewayLogs": "Basic",
+                },
+            )
+        )
+        self.assertEqual(
+            "TABLE_PLAN_UNSUPPORTED",
+            unsupported_plans["GatewayLogs"]["state"],
+        )
+        self.assertEqual(set(), unsupported_tables)
+        self.assertEqual(
+            "NO_SUPPORTED_TABLE",
+            unsupported_state,
+        )
+
+        missing_plans, missing_tables, missing_state = (
+            _plan_diagnostic_route_tables(
+                {
+                    "category_table_candidates": {
+                        "GatewayLogs": [
+                            "ApiManagementGatewayLogs",
+                        ]
+                    }
+                },
+                {},
+            )
+        )
+        self.assertEqual(
+            "TABLE_NOT_FOUND",
+            missing_plans["GatewayLogs"]["state"],
+        )
+        self.assertEqual(set(), missing_tables)
+        self.assertEqual(
+            "NO_SUPPORTED_TABLE",
+            missing_state,
+        )
+
+    def test_enabled_routes_capture_setting_mode_groups_and_candidates(
+        self,
+    ) -> None:
+        collector = LiveAzureCollector(
+            progress=ProgressReporter(
+                stream=io.StringIO()
+            ),
+            include_graph=False,
+        )
+        source_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.ApiManagement/"
+            "service/gateway"
+        )
+        workspace_id = (
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.OperationalInsights/"
+            "workspaces/logs"
+        )
+        collector.snapshot = {
+            "resources": [
+                {
+                    "id": source_id,
+                    "type": "Microsoft.ApiManagement/service",
+                }
+            ],
+            "monitor": {
+                "diagnostic_categories": {},
+                "diagnostic_settings": {},
+            },
+        }
+        collector.snapshot["monitor"][
+            "diagnostic_categories"
+        ] = {
+            source_id: [
+                {
+                    "name": "GatewayLogs",
+                    "properties": {
+                        "categoryType": "Logs",
+                        "categoryGroups": ["allLogs"]
+                    },
+                },
+                {
+                    "name": "AllMetrics",
+                    "properties": {
+                        "categoryType": "Metrics",
+                        "categoryGroups": ["allLogs"],
+                    },
+                },
+            ]
+        }
+        collector.snapshot["monitor"][
+            "diagnostic_settings"
+        ] = {
+            source_id: [
+                {
+                    "id": f"{source_id}/settings/dedicated",
+                    "name": "dedicated",
+                    "properties": {
+                        "workspaceId": workspace_id,
+                        "logAnalyticsDestinationType": (
+                            "Dedicated"
+                        ),
+                        "logs": [
+                            {
+                                "categoryGroup": "allLogs",
+                                "enabled": True,
+                            }
+                        ],
+                    },
+                }
+            ]
+        }
+
+        route = collector._enabled_diagnostic_routes()[0]
+
+        self.assertEqual(
+            "DEDICATED",
+            route["log_analytics_destination_mode"],
+        )
+        self.assertEqual(
+            ["GatewayLogs"],
+            route["resolved_group_categories"],
+        )
+        self.assertEqual(
+            ["ApiManagementGatewayLogs"],
+            route["category_table_candidates"][
+                "GatewayLogs"
+            ],
+        )
+
+    def test_aml_all_logs_expands_advertised_categories_and_tracks_no_table(
+        self,
+    ) -> None:
+        collector = LiveAzureCollector(
+            progress=ProgressReporter(
+                stream=io.StringIO()
+            ),
+            include_graph=False,
+        )
+        source_id = (
+            "/subscriptions/source-sub/resourceGroups/rg/providers/"
+            "Microsoft.MachineLearningServices/workspaces/ml"
+        )
+        workspace_id = (
+            "/subscriptions/destination-sub/resourceGroups/monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/logs"
+        )
+        collector.snapshot = {
+            "resources": [
+                {
+                    "id": source_id,
+                    "type": (
+                        "Microsoft.MachineLearningServices/workspaces"
+                    ),
+                }
+            ],
+            "monitor": {
+                "diagnostic_categories": {
+                    source_id: [
+                        {
+                            "name": category,
+                            "properties": {
+                                "categoryType": "Logs",
+                            },
+                        }
+                        for category in (
+                            AML_WORKSPACE_LOG_CATEGORY_TABLES
+                        )
+                    ]
+                },
+                "diagnostic_settings": {
+                    source_id: [
+                        {
+                            "id": f"{source_id}/settings/all-logs",
+                            "name": "all-logs",
+                            "properties": {
+                                "workspaceId": workspace_id,
+                                "logAnalyticsDestinationType": (
+                                    "Dedicated"
+                                ),
+                                "logs": [
+                                    {
+                                        "categoryGroup": "allLogs",
+                                        "enabled": True,
+                                    },
+                                    {
+                                        "category": "ModelsReadEvent",
+                                        "enabled": False,
+                                    },
+                                ],
+                            },
+                        }
+                    ]
+                },
+            },
+        }
+
+        route = collector._enabled_diagnostic_routes()[0]
+
+        self.assertEqual(
+            sorted(
+                AML_WORKSPACE_LOG_CATEGORY_TABLES,
+                key=str.casefold,
+            ),
+            route["resolved_group_categories"],
+        )
+        self.assertEqual(
+            "RESOURCE_CAPABILITIES",
+            route["group_category_resolution"],
+        )
+        self.assertEqual(
+            {},
+            route["category_table_unavailable_reasons"],
+        )
+        self.assertEqual(
+            16,
+            len(route["candidate_tables"]),
+        )
+
+        collector.snapshot["monitor"]["diagnostic_categories"][
+            source_id
+        ] = None
+        fallback_route = collector._enabled_diagnostic_routes()[0]
+        self.assertEqual(
+            "DOCUMENTED_RESOURCE_TYPE_FALLBACK",
+            fallback_route["group_category_resolution"],
+        )
+        self.assertEqual(
+            set(AML_WORKSPACE_LOG_CATEGORY_TABLES),
+            set(fallback_route["resolved_group_categories"]),
+        )
+
+    def test_aml_direct_routes_exclude_disabled_and_flag_unsupported_categories(
+        self,
+    ) -> None:
+        collector = LiveAzureCollector(
+            progress=ProgressReporter(
+                stream=io.StringIO()
+            ),
+            include_graph=False,
+        )
+        source_id = (
+            "/subscriptions/sub/resourceGroups/rg/providers/"
+            "Microsoft.MachineLearningServices/workspaces/ml"
+        )
+        workspace_id = (
+            "/subscriptions/sub/resourceGroups/monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/logs"
+        )
+        collector.snapshot = {
+            "resources": [
+                {
+                    "id": source_id,
+                    "type": (
+                        "Microsoft.MachineLearningServices/workspaces"
+                    ),
+                }
+            ],
+            "monitor": {
+                "diagnostic_categories": {
+                    source_id: [
+                        {
+                            "name": "ModelsReadEvent",
+                            "properties": {
+                                "categoryType": "Logs",
+                            },
+                        }
+                    ]
+                },
+                "diagnostic_settings": {
+                    source_id: [
+                        {
+                            "id": f"{source_id}/settings/direct",
+                            "properties": {
+                                "workspaceId": workspace_id,
+                                "logAnalyticsDestinationType": (
+                                    "Dedicated"
+                                ),
+                                "logs": [
+                                    {
+                                        "category": "ModelsReadEvent",
+                                        "enabled": True,
+                                    },
+                                    {
+                                        "category": "ModelsChangeEvent",
+                                        "enabled": False,
+                                    },
+                                    {
+                                        "category": (
+                                            "FutureUndocumentedEvent"
+                                        ),
+                                        "enabled": True,
+                                    },
+                                ],
+                            },
+                        }
+                    ]
+                },
+            },
+        }
+
+        route = collector._enabled_diagnostic_routes()[0]
+
+        self.assertEqual(
+            [
+                "FutureUndocumentedEvent",
+                "ModelsReadEvent",
+            ],
+            route["enabled_categories"],
+        )
+        self.assertNotIn(
+            "ModelsChangeEvent",
+            route["category_table_candidates"],
+        )
+        self.assertEqual(
+            ["AmlModelsEvent"],
+            route["category_table_candidates"][
+                "ModelsReadEvent"
+            ],
+        )
+        self.assertEqual(
+            [],
+            route["category_table_candidates"][
+                "FutureUndocumentedEvent"
+            ],
+        )
+        self.assertEqual(
+            "UNSUPPORTED_OR_UNDOCUMENTED_CATEGORY",
+            route["category_table_unavailable_reasons"][
+                "FutureUndocumentedEvent"
+            ],
+        )
+
+        query = _ingestion_query(
+            sorted(
+                {
+                    table
+                    for table in (
+                        AML_WORKSPACE_LOG_CATEGORY_TABLES.values()
+                    )
+                    if table
+                    and table.casefold()
+                    not in DIAGNOSTIC_TABLE_SOURCE_ID_STATES
+                },
+                key=str.casefold,
+            ),
+            30,
+            [source_id],
+        )
+        self.assertIn("AmlModelsEvent", query)
+        self.assertIn("AmlDeploymentEvent", query)
+        self.assertIn("AMLManagedNetworkEvent", query)
+        self.assertIn(
+            'column_ifexists("Category", "")',
+            query,
+        )
+        self.assertIn(source_id, query)
+        self.assertNotIn("AmlComputeClusterNodeEvent", query)
+
+    def test_aml_omitted_mode_defaults_to_resource_specific_tables(
+        self,
+    ) -> None:
+        source_id = (
+            "/subscriptions/sub/resourceGroups/rg/providers/"
+            "Microsoft.MachineLearningServices/workspaces/ml"
+        )
+        workspace_id = (
+            "/subscriptions/sub/resourceGroups/monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/logs"
+        )
+        for raw_mode, expected_mode, expected_table in (
+            (
+                None,
+                "DEFAULT_DEDICATED",
+                "AMLManagedNetworkEvent",
+            ),
+            (
+                "AzureDiagnostics",
+                "AZUREDIAGNOSTICS",
+                "AzureDiagnostics",
+            ),
+        ):
+            with self.subTest(raw_mode=raw_mode):
+                properties = {
+                    "workspaceId": workspace_id,
+                    "logs": [
+                        {
+                            "category": "ManagedNetworkEvent",
+                            "enabled": True,
+                        }
+                    ],
+                }
+                if raw_mode is not None:
+                    properties[
+                        "logAnalyticsDestinationType"
+                    ] = raw_mode
+                collector = LiveAzureCollector(
+                    progress=ProgressReporter(
+                        stream=io.StringIO()
+                    ),
+                    include_graph=False,
+                )
+                collector.snapshot = {
+                    "resources": [
+                        {
+                            "id": source_id,
+                            "type": (
+                                "Microsoft.MachineLearningServices/"
+                                "workspaces"
+                            ),
+                        }
+                    ],
+                    "monitor": {
+                        "diagnostic_categories": {},
+                        "diagnostic_settings": {
+                            source_id: [
+                                {
+                                    "id": (
+                                        f"{source_id}/settings/logs"
+                                    ),
+                                    "properties": properties,
+                                }
+                            ]
+                        },
+                    },
+                }
+
+                route = collector._enabled_diagnostic_routes()[0]
+
+                self.assertEqual(
+                    expected_mode,
+                    route[
+                        "log_analytics_destination_mode"
+                    ],
+                )
+                self.assertEqual(
+                    [expected_table],
+                    route["category_table_candidates"][
+                        "ManagedNetworkEvent"
+                    ],
+                )
 
 
 class _LinkedCollector(LiveAzureCollector):
@@ -3767,6 +4549,260 @@ class CollectorScopeTests(unittest.TestCase):
             12,
             rule_metrics["metrics"]["RecordsExported"]["total"],
         )
+
+    def test_aml_cross_subscription_route_plans_documented_tables_automatically(
+        self,
+    ) -> None:
+        source_subscription_id = (
+            "11111111-1111-1111-1111-111111111111"
+        )
+        destination_subscription_id = (
+            "22222222-2222-2222-2222-222222222222"
+        )
+        source_id = (
+            f"/subscriptions/{source_subscription_id}/resourceGroups/rg/"
+            "providers/Microsoft.MachineLearningServices/workspaces/ml"
+        )
+        workspace_id = (
+            f"/subscriptions/{destination_subscription_id}/"
+            "resourceGroups/monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/security"
+        )
+        tables = [
+            {
+                "name": table,
+                "properties": {
+                    "plan": "Analytics",
+                    "retentionInDays": 30,
+                    "totalRetentionInDays": 30,
+                },
+            }
+            for table in sorted(
+                {
+                    value
+                    for value in (
+                        AML_WORKSPACE_LOG_CATEGORY_TABLES.values()
+                    )
+                    if value
+                },
+                key=str.casefold,
+            )
+        ]
+        collector = _SentinelCollector(table_items=tables)
+        source_subscription = {
+            "subscriptionId": source_subscription_id,
+            "displayName": "Source",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        destination_subscription = {
+            "subscriptionId": destination_subscription_id,
+            "displayName": "Destination",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-18T00:00:00Z",
+            subscriptions=[
+                source_subscription,
+                destination_subscription,
+            ],
+            selectors=[source_subscription_id],
+            cli_candidates=[
+                source_subscription,
+                destination_subscription,
+            ],
+        )
+        collector.snapshot["metadata"]["scope"][
+            "requested_subscription_ids"
+        ] = [source_subscription_id]
+        collector.snapshot["resources"] = [
+            {
+                "id": source_id,
+                "name": "ml",
+                "type": (
+                    "Microsoft.MachineLearningServices/workspaces"
+                ),
+                "subscriptionId": source_subscription_id,
+            }
+        ]
+        collector.snapshot["dependencies"] = [
+            {
+                "id": workspace_id,
+                "name": "security",
+                "type": (
+                    "Microsoft.OperationalInsights/workspaces"
+                ),
+                "subscriptionId": destination_subscription_id,
+                "properties": {"customerId": "customer"},
+            }
+        ]
+        collector.snapshot["monitor"]["diagnostic_settings"][
+            source_id
+        ] = [
+            {
+                "id": f"{source_id}/settings/logs",
+                "name": "logs",
+                "properties": {
+                    "workspaceId": workspace_id,
+                    "logAnalyticsDestinationType": "Dedicated",
+                    "logs": [
+                        {
+                            "category": "AmlComputeJobEvent",
+                            "enabled": True,
+                        },
+                        {
+                            "category": "ModelsReadEvent",
+                            "enabled": True,
+                        },
+                    ],
+                },
+            }
+        ]
+        collector.selected_subscription_ids = {
+            source_subscription_id,
+            destination_subscription_id,
+        }
+
+        collector._collect_sentinel()
+
+        route = collector.snapshot["sentinel"]["routes"][0]
+        self.assertEqual("INCLUDED", route["destination_status"])
+        self.assertTrue(route["external_destination"])
+        self.assertEqual(
+            [
+                "AmlComputeJobEvent",
+                "AmlModelsEvent",
+            ],
+            route["queried_tables"],
+        )
+        self.assertEqual(
+            route["queried_tables"],
+            collector.snapshot["sentinel"][
+                "ingestion_queried_tables"
+            ][workspace_id],
+        )
+        self.assertEqual(1, len(collector.queries))
+        query = collector.queries[0][1]
+        self.assertIn("AmlComputeJobEvent", query)
+        self.assertIn("AmlModelsEvent", query)
+        self.assertNotIn("AzureDiagnostics", query)
+
+    def test_aml_table_without_source_id_records_plan_without_log_query(
+        self,
+    ) -> None:
+        subscription_id = (
+            "11111111-1111-1111-1111-111111111111"
+        )
+        source_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/rg/"
+            "providers/Microsoft.MachineLearningServices/workspaces/ml"
+        )
+        workspace_id = (
+            f"/subscriptions/{subscription_id}/resourceGroups/monitor/"
+            "providers/Microsoft.OperationalInsights/workspaces/security"
+        )
+        collector = _SentinelCollector(
+            table_items=[
+                {
+                    "name": "AmlComputeClusterNodeEvent",
+                    "properties": {
+                        "plan": "Analytics",
+                        "retentionInDays": 30,
+                        "totalRetentionInDays": 30,
+                    },
+                }
+            ]
+        )
+        subscription = {
+            "subscriptionId": subscription_id,
+            "displayName": "Synthetic",
+            "state": "Enabled",
+            "tenantId": "tenant",
+        }
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-18T00:00:00Z",
+            subscriptions=[subscription],
+            selectors=[subscription_id],
+            cli_candidates=[subscription],
+        )
+        collector.snapshot["resources"] = [
+            {
+                "id": source_id,
+                "name": "ml",
+                "type": (
+                    "Microsoft.MachineLearningServices/workspaces"
+                ),
+                "subscriptionId": subscription_id,
+            }
+        ]
+        collector.snapshot["dependencies"] = [
+            {
+                "id": workspace_id,
+                "name": "security",
+                "type": (
+                    "Microsoft.OperationalInsights/workspaces"
+                ),
+                "subscriptionId": subscription_id,
+                "properties": {"customerId": "customer"},
+            }
+        ]
+        collector.snapshot["monitor"]["diagnostic_settings"][
+            source_id
+        ] = [
+            {
+                "id": f"{source_id}/settings/logs",
+                "name": "logs",
+                "properties": {
+                    "workspaceId": workspace_id,
+                    "logAnalyticsDestinationType": "Dedicated",
+                    "logs": [
+                        {
+                            "category": (
+                                "AmlComputeClusterNodeEvent"
+                            ),
+                            "enabled": True,
+                        }
+                    ],
+                },
+            }
+        ]
+        collector.selected_subscription_ids = {subscription_id}
+
+        collector._collect_sentinel()
+
+        self.assertEqual([], collector.queries)
+        route = collector.snapshot["sentinel"]["routes"][0]
+        self.assertEqual(
+            "NO_SUPPORTED_TABLE",
+            route["table_query_state"],
+        )
+        self.assertEqual(
+            "SOURCE_ID_NOT_DOCUMENTED",
+            route["category_query_plans"][
+                "AmlComputeClusterNodeEvent"
+            ]["state"],
+        )
+        self.assertIsNone(
+            collector.snapshot["sentinel"]["ingestion"][
+                workspace_id
+            ]
+        )
+        gap = next(
+            gap
+            for gap in collector.snapshot["coverage_gaps"]
+            if gap["component"]
+            == "Log Analytics Aggregate Ingestion"
+            and gap["scope"] == workspace_id
+            and gap["error_code"]
+            == "NO_ELIGIBLE_ANALYTICS_TABLES"
+        )
+        self.assertIn("_ResourceId", gap["reason"])
+        self.assertIn("unscoped query", gap["reason"])
 
     def test_partial_table_inventory_suppresses_workspace_queries(self):
         collector, workspace_id = self._prepared_sentinel_collector(

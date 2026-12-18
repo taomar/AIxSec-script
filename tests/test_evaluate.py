@@ -7,7 +7,14 @@ from aixsec.assessment.evaluate import (
     _build_coverage_matrix,
     _build_inventory,
     _build_landing_zone_alignment,
+    _evaluate_sentinel_routes,
+    _finding_specific_result,
     _route_ingestion_row_evidence,
+    _route_table_requirements,
+)
+from aixsec.assessment.guidance import (
+    _security_route_outcome_decision,
+    enrich_customer_action_findings,
 )
 from aixsec.assessment.models import _report_summary
 from aixsec.evaluate import evaluate_snapshot
@@ -146,6 +153,13 @@ class EvaluateTests(unittest.TestCase):
             "closure_evidence",
             "evidence_state",
             "evidence_context",
+            "customer_action_band",
+            "customer_action_family",
+            "customer_status_label",
+            "customer_status_reason",
+            "customer_missing_label",
+            "customer_missing_summary",
+            "customer_short_action",
         }
         for finding in payload["findings"]:
             guidance = finding["guidance"]
@@ -160,6 +174,41 @@ class EvaluateTests(unittest.TestCase):
             )
             self.assertTrue(
                 guidance["first_action"],
+                finding["title"],
+            )
+            self.assertIn(
+                guidance["customer_action_band"],
+                {
+                    "FIX_NOW",
+                    "GET_EVIDENCE",
+                    "VERIFY_DECIDE",
+                    "CONFIGURED",
+                    "NOT_APPLICABLE",
+                    "COVERAGE_SUMMARY",
+                },
+            )
+            self.assertTrue(
+                guidance["customer_action_family"],
+                finding["title"],
+            )
+            self.assertTrue(
+                guidance["customer_missing_label"],
+                finding["title"],
+            )
+            self.assertTrue(
+                guidance["customer_missing_summary"],
+                finding["title"],
+            )
+            self.assertTrue(
+                guidance["customer_short_action"],
+                finding["title"],
+            )
+            self.assertTrue(
+                guidance["customer_status_label"],
+                finding["title"],
+            )
+            self.assertTrue(
+                guidance["customer_status_reason"],
                 finding["title"],
             )
 
@@ -245,6 +294,14 @@ class EvaluateTests(unittest.TestCase):
             "failed rule run",
             nrt["guidance"]["first_action"],
         )
+        self.assertIn(
+            "2 run(s) failed; 18 succeeded",
+            nrt["guidance"]["customer_missing_summary"],
+        )
+        self.assertNotIn(
+            "alert-rule payload",
+            nrt["guidance"]["customer_missing_summary"],
+        )
         enabled_rule = find(
             "Sentinel analytics",
             lambda item: "Privileged role changes"
@@ -258,6 +315,17 @@ class EvaluateTests(unittest.TestCase):
             "authorized rule owner",
             enabled_rule["guidance"]["first_action"],
         )
+        disabled_rule = find(
+            "Sentinel analytics",
+            lambda item: "Abnormal AI cost"
+            in item["title"],
+        )
+        self.assertEqual(
+            "SYNTHETIC Abnormal AI cost is disabled.",
+            disabled_rule["guidance"][
+                "customer_missing_summary"
+            ],
+        )
 
         keyless = find(
             "Keyless authentication",
@@ -267,13 +335,30 @@ class EvaluateTests(unittest.TestCase):
             "Local/key authentication is enabled",
             keyless["guidance"]["concrete_result"],
         )
+        self.assertEqual(
+            "Gap",
+            keyless["guidance"]["customer_missing_label"],
+        )
         network = find(
             "AI network exposure",
             lambda item: item["status"] == "FAIL",
         )
         self.assertIn(
-            "unrestricted-public",
+            "public access with firewall default Allow",
             network["guidance"]["concrete_result"],
+        )
+        search_network = find(
+            "AI network exposure",
+            lambda item: item["evidence"][0]["data"].get(
+                "search_ip_rule_count"
+            )
+            == 0,
+        )
+        self.assertIn(
+            "add approved IP rules or disable public access",
+            search_network["guidance"][
+                "customer_short_action"
+            ],
         )
         budget = find(
             "Cost Management",
@@ -283,10 +368,51 @@ class EvaluateTests(unittest.TestCase):
             "expired",
             budget["guidance"]["concrete_result"].lower(),
         )
+        missing_budget = find(
+            "Cost Management",
+            lambda item: item["title"]
+            == "No budget observed",
+        )
+        self.assertEqual(
+            "No budget is configured for this subscription.",
+            missing_budget["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertNotIn(
+            "was assessed",
+            missing_budget["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertNotIn(
+            "was assessed",
+            missing_budget["guidance"][
+                "concrete_result"
+            ],
+        )
         policy = find("AI policy guardrails")
         self.assertIn(
-            "policy decision:",
+            "azure denied the current-compliance read",
             policy["guidance"]["concrete_result"].lower(),
+        )
+        self.assertIn(
+            "HTTP 403",
+            policy["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "retry the scoped Policy States query",
+            policy["guidance"][
+                "customer_short_action"
+            ],
+        )
+        self.assertNotIn(
+            "assignment, definition, exemption",
+            policy["guidance"][
+                "customer_short_action"
+            ],
         )
         policy_without_posture = find(
             "AI policy guardrails",
@@ -313,10 +439,89 @@ class EvaluateTests(unittest.TestCase):
             "policy match",
             mfa["guidance"]["concrete_result"],
         )
+        self.assertIn(
+            "no required-MFA policy match",
+            mfa["guidance"]["customer_missing_summary"],
+        )
+        self.assertTrue(
+            mfa["guidance"]["customer_short_action"].startswith(
+                "Verify Conditional Access targeting"
+            )
+        )
+        alerts = find(
+            "Security monitoring",
+            lambda item: item["status"] == "FAIL",
+        )
+        self.assertIn(
+            "Add the required role, policy, and AI creation alert rules",
+            alerts["guidance"]["customer_short_action"],
+        )
+        data_role = find("AI data-plane access")
+        self.assertLess(
+            len(
+                data_role["guidance"][
+                    "customer_missing_summary"
+                ]
+            ),
+            300,
+        )
+        self.assertIn(
+            "Full data actions remain in Details",
+            data_role["guidance"][
+                "customer_missing_summary"
+            ],
+        )
         apim = find("AI gateway relationship")
         self.assertIn(
             "inventoried AI resource match",
             apim["guidance"]["concrete_result"],
+        )
+        complete_apim_no_match = find(
+            "AI gateway relationship",
+            lambda item: item["evidence"][0]["data"].get(
+                "complete"
+            )
+            is True
+            and not item["evidence"][0]["data"].get(
+                "matched_resource_ids"
+            ),
+        )
+        self.assertIn(
+            "No exact AI backend match was found",
+            complete_apim_no_match["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertNotEqual(
+            "Document the no-match result.",
+            complete_apim_no_match["guidance"][
+                "customer_short_action"
+            ],
+        )
+        incomplete_apim = find(
+            "AI gateway relationship",
+            lambda item: item["evidence"][0]["data"].get(
+                "complete"
+            )
+            is False,
+        )
+        self.assertIn(
+            "HTTP 403",
+            incomplete_apim["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "Microsoft.ApiManagement/service/apis/read",
+            incomplete_apim["guidance"][
+                "customer_short_action"
+            ],
+        )
+        self.assertNotIn(
+            "Microsoft.ApiManagement/service/apis/read",
+            complete_apim_no_match["guidance"][
+                "customer_short_action"
+            ],
         )
         defender_unavailable = find(
             "Defender for Cloud",
@@ -336,6 +541,67 @@ class EvaluateTests(unittest.TestCase):
                 "first_action"
             ],
         )
+        self.assertIn(
+            "HTTP 403",
+            defender_unavailable["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "Microsoft.Security/assessments/read",
+            defender_unavailable["guidance"][
+                "customer_short_action"
+            ],
+        )
+        policy_blocked = find(
+            "AI policy guardrails",
+            lambda item: bool(
+                item["guidance"].get(
+                    "customer_exact_blocker_result"
+                )
+            ),
+        )
+        for finding in (
+            incomplete_apim,
+            defender_unavailable,
+            policy_blocked,
+        ):
+            guidance = finding["guidance"]
+            self.assertEqual(
+                guidance["customer_exact_blocker_result"],
+                guidance["customer_missing_summary"],
+            )
+            self.assertEqual(
+                guidance["customer_exact_blocker_action"],
+                guidance["customer_short_action"],
+            )
+            self.assertIn(
+                guidance["customer_exact_blocker_operation"],
+                guidance["customer_short_action"],
+            )
+            self.assertIn(
+                guidance["customer_exact_blocker_scope"],
+                guidance["customer_short_action"],
+            )
+            self.assertEqual(
+                1,
+                guidance["concrete_result"].count(
+                    guidance["customer_exact_blocker_result"]
+                ),
+            )
+        defender_pricing_unavailable = find(
+            "Defender for Cloud",
+            lambda item: item["finding_id"].startswith(
+                "defender-plans-"
+            )
+            and item["status"] == "UNKNOWN",
+        )
+        self.assertNotIn(
+            "Microsoft.Security/assessments/read",
+            defender_pricing_unavailable["guidance"][
+                "customer_short_action"
+            ],
+        )
         defender_unhealthy = find(
             "Defender for Cloud",
             lambda item: "unhealthy" in item["title"].lower(),
@@ -344,6 +610,72 @@ class EvaluateTests(unittest.TestCase):
             "unhealthy Defender assessments",
             defender_unhealthy["guidance"]["first_action"],
         )
+        self.assertIn(
+            "SYNTHETIC Azure OpenAI account should disable public network access",
+            defender_unhealthy["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        risky = find(
+            "Compromised identities",
+            lambda item: item["status"] == "FAIL",
+        )
+        self.assertIn(
+            "SYNTHETIC Emergency Owner",
+            risky["guidance"]["customer_missing_summary"],
+        )
+        self.assertIn(
+            "high risk",
+            risky["guidance"]["customer_missing_summary"],
+        )
+        self.assertIn(
+            "state atRisk",
+            risky["guidance"]["customer_missing_summary"],
+        )
+        self.assertIn(
+            "not proof of confirmed compromise",
+            risky["guidance"]["customer_missing_summary"],
+        )
+        activity_recording = find("Azure Activity Log")
+        self.assertIn(
+            "records this subscription's Activity Log automatically",
+            activity_recording["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "Export to a destination and delivery verification are separate",
+            activity_recording["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        retention = find("Sentinel retention")
+        retention_summary = retention["guidance"][
+            "customer_missing_summary"
+        ]
+        for table in (
+            "SigninLogs",
+            "AuditLogs",
+            "AppGenAIContent",
+        ):
+            self.assertIn(table, retention_summary)
+        self.assertIn(
+            "optional 90-day advisory",
+            retention_summary,
+        )
+        retention_action = retention["guidance"][
+            "customer_short_action"
+        ]
+        self.assertIn(
+            "listed advisory tables",
+            retention_action,
+        )
+        for table in (
+            "SigninLogs",
+            "AuditLogs",
+            "AppGenAIContent",
+        ):
+            self.assertNotIn(table, retention_action)
         self.assertLessEqual(
             len(logging["guidance"]["first_action"]),
             260,
@@ -385,6 +717,310 @@ class EvaluateTests(unittest.TestCase):
             ]
         )
 
+    def test_policy_state_denial_preserves_typed_assignment_outcomes(
+        self,
+    ) -> None:
+        expected = {
+            "NO_DENY_EVIDENCE": (
+                6,
+                "No matching Deny assignment was found.",
+            ),
+            "NO_RESTRICTIVE_DENY_EVIDENCE": (
+                2,
+                "No matching restrictive Deny assignment was found.",
+            ),
+            "NO_EVIDENCE_OPTIONAL_CONTROL": (
+                5,
+                "No matching optional policy assignment was found.",
+            ),
+            "CONFIGURED_TARGETED_DENY": (
+                2,
+                "A targeted Deny is configured for the retained target",
+            ),
+        }
+        grouped = {
+            state: []
+            for state in expected
+        }
+        for finding in self.report.to_dict()["findings"]:
+            if finding["control"] != "AI policy guardrails":
+                continue
+            guidance = finding["guidance"]
+            if not guidance.get(
+                "customer_exact_blocker_result"
+            ):
+                continue
+            data = finding["evidence"][0]["data"]
+            state = data.get("decision_state")
+            if state in grouped:
+                grouped[state].append(finding)
+
+        for state, (
+            expected_count,
+            expected_outcome,
+        ) in expected.items():
+            self.assertEqual(
+                expected_count,
+                len(grouped[state]),
+                state,
+            )
+            for finding in grouped[state]:
+                guidance = finding["guidance"]
+                condition = guidance[
+                    "customer_missing_summary"
+                ]
+                action = guidance[
+                    "customer_short_action"
+                ]
+                self.assertIn(
+                    expected_outcome,
+                    condition,
+                )
+                self.assertEqual(
+                    1,
+                    condition.count(
+                        "Azure denied the current-compliance read"
+                    ),
+                )
+                self.assertIn(
+                    "(Policy States, HTTP 403)",
+                    condition,
+                )
+                self.assertIn(
+                    finding["subscription_label"],
+                    condition,
+                )
+                self.assertNotIn(
+                    "assignment decision was readable",
+                    condition,
+                )
+                self.assertEqual(
+                    1,
+                    action.count(
+                        "Policy States query"
+                    ),
+                )
+                self.assertIn(
+                    "scan identity's Policy States read access",
+                    action,
+                )
+                self.assertIn(
+                    finding["subscription_label"],
+                    action,
+                )
+                self.assertIn(
+                    "Exact Azure Policy States diagnostic",
+                    guidance["concrete_result"],
+                )
+
+    def test_unavailable_rai_policy_guidance_is_scope_and_cause_specific(
+        self,
+    ) -> None:
+        base = load_fixture(FIXTURE)
+        resource = next(
+            item
+            for item in base["resources"]
+            if item.get("name") == "aoai-public"
+        )
+        resource_id = resource["id"]
+        other_resource_id = next(
+            item["id"]
+            for item in base["resources"]
+            if item.get("name") == "foundry-private"
+        )
+
+        def evaluate_with(gaps: list[dict]) -> dict:
+            snapshot = copy.deepcopy(base)
+            snapshot["ai_details"]["rai_policies"][
+                resource_id
+            ] = None
+            snapshot["coverage_gaps"] = [
+                gap
+                for gap in snapshot["coverage_gaps"]
+                if gap.get("component")
+                != "AI RAI Policies"
+            ] + gaps
+            return next(
+                item
+                for item in evaluate_snapshot(
+                    snapshot
+                ).to_dict()["findings"]
+                if item["finding_id"].startswith(
+                    "rai-unavailable-"
+                )
+                and item["resource_id"] == resource_id
+            )
+
+        denied = evaluate_with(
+            [
+                {
+                    "component": "AI RAI Policies",
+                    "scope": resource_id,
+                    "reason": (
+                        "Synthetic RAI policy authorization failure"
+                    ),
+                    "error_code": "AuthorizationFailed",
+                    "http_status": 403,
+                    "status": "UNKNOWN",
+                }
+            ]
+        )
+        self.assertEqual("UNKNOWN", denied["status"])
+        self.assertEqual(
+            (
+                "The RAI policy collector did not return a readable "
+                "result."
+            ),
+            denied["evidence"][0]["summary"],
+        )
+        denied_condition = denied["guidance"][
+            "customer_missing_summary"
+        ]
+        denied_action = denied["guidance"][
+            "customer_short_action"
+        ]
+        self.assertIn("account aoai-public", denied_condition)
+        self.assertIn(
+            "Content-filter and RAI policy configuration",
+            denied_condition,
+        )
+        self.assertIn(
+            "Synthetic RAI policy authorization failure",
+            denied_condition,
+        )
+        self.assertNotIn(
+            "Content filters are disabled.",
+            denied_condition,
+        )
+        self.assertIn(
+            "does not show that content filters are disabled",
+            denied_condition,
+        )
+        self.assertIn(
+            (
+                "Microsoft.CognitiveServices/accounts/"
+                "raiPolicies/read"
+            ),
+            denied_action,
+        )
+        self.assertIn("scan identity", denied_action)
+        self.assertIn("account aoai-public", denied_action)
+        self.assertNotIn(
+            "UNKNOWN",
+            " ".join(
+                [
+                    denied_condition,
+                    denied_action,
+                    denied["recommendation"],
+                ]
+            ),
+        )
+
+        partial = evaluate_with(
+            [
+                {
+                    "component": "AI RAI Policies",
+                    "scope": resource_id,
+                    "reason": "Synthetic later page failed",
+                    "error_code": "PARTIAL_PAGE",
+                    "status": "UNKNOWN",
+                }
+            ]
+        )
+        self.assertIn(
+            "Synthetic later page failed",
+            partial["guidance"]["customer_missing_summary"],
+        )
+        partial_action = partial["guidance"][
+            "customer_short_action"
+        ]
+        self.assertNotIn("raiPolicies/read", partial_action)
+        self.assertNotIn("permission", partial_action.lower())
+        self.assertNotIn("access", partial_action.lower())
+        self.assertNotIn("UNKNOWN", partial_action)
+
+        absent = evaluate_with([])
+        absent_action = absent["guidance"][
+            "customer_short_action"
+        ]
+        self.assertNotIn("raiPolicies/read", absent_action)
+        self.assertNotIn("permission", absent_action.lower())
+        self.assertNotIn("access", absent_action.lower())
+        self.assertNotIn("UNKNOWN", absent_action)
+
+        unrelated = evaluate_with(
+            [
+                {
+                    "component": "AI RAI Policies",
+                    "scope": other_resource_id,
+                    "reason": "Unrelated RAI denial",
+                    "error_code": "AuthorizationFailed",
+                    "http_status": 403,
+                    "status": "UNKNOWN",
+                }
+            ]
+        )
+        self.assertNotIn(
+            "Unrelated RAI denial",
+            unrelated["guidance"]["customer_missing_summary"],
+        )
+        self.assertNotIn(
+            "raiPolicies/read",
+            unrelated["guidance"]["customer_short_action"],
+        )
+        self.assertNotIn(
+            "UNKNOWN",
+            unrelated["guidance"]["customer_short_action"],
+        )
+
+        ambiguous = evaluate_with(
+            [
+                {
+                    "component": "AI RAI Policies",
+                    "scope": resource_id,
+                    "reason": "First exact RAI failure",
+                    "error_code": "AuthorizationFailed",
+                    "http_status": 403,
+                    "status": "UNKNOWN",
+                },
+                {
+                    "component": "AI RAI Policies",
+                    "scope": resource_id,
+                    "reason": "Second exact RAI failure",
+                    "error_code": "AuthorizationFailed",
+                    "http_status": 403,
+                    "status": "UNKNOWN",
+                },
+            ]
+        )
+        ambiguous_condition = ambiguous["guidance"][
+            "customer_missing_summary"
+        ]
+        self.assertNotIn(
+            "First exact RAI failure",
+            ambiguous_condition,
+        )
+        self.assertNotIn(
+            "Second exact RAI failure",
+            ambiguous_condition,
+        )
+        self.assertNotIn(
+            "raiPolicies/read",
+            ambiguous["guidance"]["customer_short_action"],
+        )
+        self.assertNotIn(
+            "UNKNOWN",
+            " ".join(
+                [
+                    ambiguous_condition,
+                    ambiguous["guidance"][
+                        "customer_short_action"
+                    ],
+                    ambiguous["recommendation"],
+                ]
+            ),
+        )
+
     def test_sample_presentation_uses_actual_subcheck_outcomes(self) -> None:
         payload = self.report.to_dict()
 
@@ -413,6 +1049,33 @@ class EvaluateTests(unittest.TestCase):
                 "route_outcome"
             ]["decision"],
         )
+        self.assertIn(
+            "no table or logging change is indicated",
+            foundry_route["recommendation"],
+        )
+        self.assertNotIn(
+            "amlonlineendpoint",
+            foundry_route["recommendation"].lower(),
+        )
+
+        project_route = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "Sentinel ingestion"
+            and item["title"].endswith("assistant-project")
+        )
+        self.assertIn(
+            "no table or logging change is indicated",
+            project_route["recommendation"],
+        )
+        self.assertIn(
+            "Foundry project > Monitoring > Diagnostic settings",
+            project_route["guidance"]["inspect_destination"],
+        )
+        self.assertNotIn(
+            "amlonlineendpoint",
+            project_route["recommendation"].lower(),
+        )
 
         activity_route = next(
             item
@@ -427,8 +1090,26 @@ class EvaluateTests(unittest.TestCase):
             activity_route["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "Policy remains unverified",
+            "Unverified category: Policy Activity Log events (Policy)",
             activity_route["guidance"]["concrete_result"],
+        )
+        self.assertIn(
+            "85 Administrative Activity Log events (Administrative) were visible",
+            activity_route["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "Policy Activity Log events (Policy) were not verified",
+            activity_route["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "recheck Policy Activity Log events (Policy) now",
+            activity_route["guidance"][
+                "customer_short_action"
+            ],
         )
 
         unreadable_route = next(
@@ -443,8 +1124,18 @@ class EvaluateTests(unittest.TestCase):
             unreadable_route["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "intentionally unreadable",
+            "destination was not readable",
             unreadable_route["guidance"]["concrete_result"],
+        )
+        unreadable_compact = unreadable_route["guidance"][
+            "customer_missing_summary"
+        ]
+        self.assertIn("setting central-siem", unreadable_compact.lower())
+        self.assertIn("audit category group", unreadable_compact)
+        self.assertIn("workspace inaccessible-central", unreadable_compact)
+        self.assertNotIn(
+            "Administrative coverage",
+            unreadable_compact,
         )
 
         activity_review = next(
@@ -453,11 +1144,11 @@ class EvaluateTests(unittest.TestCase):
             if item["finding_id"].startswith("activity-review-")
         )
         self.assertIn(
-            "Retained 4",
+            "4 privileged, policy, or AI management operation(s)",
             activity_review["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "not an alert or incident count",
+            "not an alert count or proof of an incident",
             activity_review["guidance"]["concrete_result"],
         )
 
@@ -534,12 +1225,39 @@ class EvaluateTests(unittest.TestCase):
                 "search-with-private-endpoint"
             )
         )
-        self.assertNotIn(
-            "diagnostic",
-            search_correlation["recommendation"].lower(),
+        raw_search_correlation = next(
+            item
+            for item in self.report.findings
+            if item.control == "Correlated AI risk"
+            and item.title.endswith(
+                "search-with-private-endpoint"
+            )
+        )
+        raw_signals = raw_search_correlation.evidence[0].data[
+            "signals"
+        ]
+        self.assertIn(
+            "public Search access is enabled with zero IP firewall rules",
+            raw_signals,
         )
         self.assertNotIn(
-            "defender",
+            "public network access is enabled without a deny default",
+            raw_signals,
+        )
+        self.assertIn(
+            "underlying network, authentication, and access",
+            search_correlation["recommendation"].lower(),
+        )
+        self.assertIn(
+            "public Search access is enabled with zero IP firewall rules",
+            search_correlation["guidance"]["concrete_result"],
+        )
+        self.assertNotIn(
+            "without a deny default",
+            search_correlation["guidance"]["concrete_result"],
+        )
+        self.assertIn(
+            "do not create a second duplicate remediation task",
             search_correlation["recommendation"].lower(),
         )
 
@@ -600,7 +1318,17 @@ class EvaluateTests(unittest.TestCase):
         logging_actions = " ".join(
             logging_pass["guidance"]["next_steps"]
         ).lower()
-        self.assertIn("retain", logging_actions)
+        self.assertRegex(
+            logging_actions,
+            r"keep (the existing )?setting",
+        )
+        self.assertIn(
+            "were visible during the last 30 days",
+            logging_pass["guidance"][
+                "concrete_result"
+            ],
+        )
+        self.assertIn("no logging change is indicated", logging_actions)
         self.assertNotIn("configure each foundry", logging_actions)
         self.assertNotIn("route audit", logging_actions)
 
@@ -655,12 +1383,106 @@ class EvaluateTests(unittest.TestCase):
             if item["control"] == "Sentinel ingestion"
             and item["status"] == "PASS"
         )
-        self.assertEqual(
-            route_pass["evidence"][0]["data"][
-                "route_outcome"
-            ]["first_action"],
+        self.assertIn(
+            "Keep the existing route",
             route_pass["recommendation"],
         )
+        self.assertNotIn(
+            "add",
+            route_pass["recommendation"].lower(),
+        )
+
+        expected_families = {
+            "RBAC and PIM": "Identity and access",
+            "AI network exposure": "Network and gateways",
+            "Security logging": "Logging and telemetry",
+            "Security monitoring": "Detection and response",
+            "AI policy guardrails": "Governance and cost",
+            "Cost Management": "Governance and cost",
+            "Manual AI security assessment": (
+                "Manual application review"
+            ),
+        }
+        for control, family in expected_families.items():
+            finding = next(
+                item
+                for item in payload["findings"]
+                if item["control"] == control
+            )
+            self.assertEqual(
+                family,
+                finding["guidance"][
+                    "customer_action_family"
+                ],
+            )
+
+    def test_foundry_customer_results_distinguish_no_link_and_split_quiet(
+        self,
+    ) -> None:
+        def result(data):
+            finding = Finding(
+                finding_id="foundry-customer-result",
+                control="Foundry application observability",
+                title="Foundry project observability",
+                status=ControlStatus.REVIEW,
+                severity=Severity.MEDIUM,
+                scope="/subscriptions/example/projects/project",
+                recommendation="Review.",
+                evidence=[
+                    Evidence(
+                        kind=EvidenceKind.OBSERVED,
+                        summary="Observed.",
+                        source="Synthetic regression",
+                        collected_at="2026-12-18T00:00:00Z",
+                        data=data,
+                    )
+                ],
+            )
+            return _finding_specific_result(
+                finding,
+                {},
+                "Fallback.",
+            )
+
+        no_link = result(
+            {
+                "direct_project_connections": [],
+                "selected_link_in_scope": False,
+                "workspace_id": None,
+                "aggregate_query_state": (
+                    "TABLE_METADATA_UNREADABLE_OR_PARTIAL"
+                ),
+                "project_trace_use_proven": False,
+            }
+        )
+        self.assertIn(
+            "No direct in-scope Foundry project observability connection",
+            no_link,
+        )
+        self.assertNotIn("None", no_link)
+        self.assertNotIn(" at ", no_link)
+
+        split_quiet = result(
+            {
+                "direct_project_connections": [
+                    {"connection": "retained"}
+                ],
+                "selected_link_in_scope": True,
+                "workspace_id": "/subscriptions/example/workspaces/other",
+                "aggregate_query_state": "NO_RECENT_EXACT_ROWS",
+                "project_trace_use_proven": False,
+                "split_workspace": True,
+            }
+        )
+        self.assertIn(
+            "separate observability workspace",
+            split_quiet,
+        )
+        self.assertIn(
+            "no recent exact project trace row matched",
+            split_quiet,
+        )
+        self.assertNotIn("Connect", split_quiet)
 
     def test_sentinel_route_outcome_separates_zero_unqueried_malformed_and_ambiguous(
         self,
@@ -863,6 +1685,18 @@ class EvaluateTests(unittest.TestCase):
             "retained no aggregate rows",
             quiet_finding["guidance"]["concrete_result"],
         )
+        self.assertIn(
+            "returned no aggregate rows",
+            quiet_finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "not a measured zero",
+            quiet_finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
 
         failed_snapshot = copy.deepcopy(base)
         for source in failed_snapshot["sources"]:
@@ -965,6 +1799,21 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn(
             "prevent unique route attribution",
             ambiguous_finding["guidance"]["concrete_result"],
+        )
+        ambiguous_compact = ambiguous_finding["guidance"][
+            "customer_missing_summary"
+        ]
+        self.assertIn(
+            "were visible",
+            ambiguous_compact,
+        )
+        self.assertIn(
+            "Overlapping settings or category groups prevent identifying which setting",
+            ambiguous_compact,
+        )
+        self.assertNotIn(
+            "Setting security sends",
+            ambiguous_compact,
         )
 
     def test_monitoring_health_without_completed_query_never_invents_zero_or_success(
@@ -1328,6 +2177,46 @@ class EvaluateTests(unittest.TestCase):
     def test_sentinel_route_requires_compatible_submitted_table_and_scopes_zero(
         self,
     ) -> None:
+        alternative_requirements = _route_table_requirements(
+            "/subscriptions/11111111-1111-1111-1111-111111111111/"
+            "resourceGroups/rg/providers/Microsoft.ApiManagement/"
+            "service/gateway",
+            {
+                "category_table_candidates": {
+                    "GatewayLogs": [
+                        "ApiManagementGatewayLogs",
+                        "AzureDiagnostics",
+                    ]
+                }
+            },
+        )
+        self.assertEqual(
+            [
+                {
+                    "apimanagementgatewaylogs",
+                    "azurediagnostics",
+                }
+            ],
+            alternative_requirements,
+        )
+        self.assertTrue(
+            alternative_requirements[0].intersection(
+                {"azurediagnostics"}
+            )
+        )
+        self.assertEqual(
+            [set()],
+            _route_table_requirements(
+                "/subscriptions/sub/resourceGroups/rg/providers/"
+                "Microsoft.ApiManagement/service/gateway",
+                {
+                    "category_table_candidates": {
+                        "UndocumentedCategory": [],
+                    }
+                },
+            ),
+        )
+
         source_id = (
             "/subscriptions/11111111-1111-1111-1111-111111111111/"
             "resourceGroups/rg/providers/Microsoft.ApiManagement/"
@@ -1409,6 +2298,211 @@ class EvaluateTests(unittest.TestCase):
                     invalid["invalid_provenance_rows"],
                 )
 
+    def test_sentinel_route_uses_its_category_plan_not_workspace_union(
+        self,
+    ) -> None:
+        workspace_id = (
+            "/subscriptions/sub/resourceGroups/rg/providers/"
+            "Microsoft.OperationalInsights/workspaces/logs"
+        )
+        source_id = (
+            "/subscriptions/sub/resourceGroups/rg/providers/"
+            "Microsoft.ApiManagement/service/gateway"
+        )
+        route = {
+            "source_id": source_id,
+            "source_type": "microsoft.apimanagement/service",
+            "workspace_id": workspace_id,
+            "setting_id": f"{source_id}/settings/all-logs",
+            "setting_name": "all-logs",
+            "destination_status": "INCLUDED",
+            "enabled_categories": [],
+            "enabled_category_groups": ["allLogs"],
+            "resolved_group_categories": ["GatewayLogs"],
+            "category_table_candidates": {
+                "GatewayLogs": [
+                    "ApiManagementGatewayLogs",
+                    "AzureDiagnostics",
+                ]
+            },
+            "category_query_plans": {
+                "GatewayLogs": {
+                    "candidates": [
+                        "ApiManagementGatewayLogs",
+                        "AzureDiagnostics",
+                    ],
+                    "queried_tables": ["AzureDiagnostics"],
+                    "skipped_tables": [
+                        {
+                            "name": "ApiManagementGatewayLogs",
+                            "plan": "Basic",
+                        }
+                    ],
+                    "missing_tables": [],
+                    "state": "QUERY_PLANNED",
+                }
+            },
+            "queried_tables": ["AzureDiagnostics"],
+            "table_query_state": "QUERY_PLANNED",
+            "lookback_days": 30,
+        }
+        row = {
+            "SourceTable": "AzureDiagnostics",
+            "SourceResourceId": source_id,
+            "EventCategory": "GatewayLogs",
+            "EventCount": 3,
+        }
+        snapshot = {
+            "metadata": {
+                "generated_at": "2026-12-18T00:00:00Z",
+                "lookback_days": 30,
+            },
+            "sources": [
+                {
+                    "component": (
+                        "Log Analytics Aggregate Ingestion"
+                    ),
+                    "scope": workspace_id,
+                    "method": "POST",
+                    "complete": True,
+                    "item_count": 1,
+                }
+            ],
+            "coverage_gaps": [],
+            "sentinel": {
+                "ingestion_queried_tables": {
+                    workspace_id: [
+                        "ApiManagementGatewayLogs",
+                        "AzureDiagnostics",
+                    ]
+                }
+            },
+        }
+
+        finding = _evaluate_sentinel_routes(
+            snapshot,
+            workspace_id,
+            [route],
+            [row],
+            skipped_tables=[
+                {
+                    "name": "ApiManagementGatewayLogs",
+                    "plan": "Basic",
+                }
+            ],
+        )[0]
+        data = finding.evidence[0].data
+
+        self.assertEqual(ControlStatus.PASS, finding.status)
+        self.assertEqual(
+            ["GatewayLogs"],
+            data["matched_enabled_categories"],
+        )
+        self.assertEqual(
+            ["azurediagnostics"],
+            data["queried_route_tables"],
+        )
+        self.assertEqual([], data["route_tables_not_queried"])
+        self.assertEqual([], data["unqueried_category_plans"])
+        self.assertEqual(
+            "POSITIVE_EXACT",
+            data["route_outcome"]["decision"],
+        )
+
+        wrong_mode = copy.deepcopy(route)
+        wrong_mode["category_table_candidates"] = {
+            "GatewayLogs": ["ApiManagementGatewayLogs"]
+        }
+        wrong_mode["category_query_plans"] = {
+            "GatewayLogs": {
+                "candidates": ["ApiManagementGatewayLogs"],
+                "queried_tables": ["ApiManagementGatewayLogs"],
+                "skipped_tables": [],
+                "missing_tables": [],
+                "state": "QUERY_PLANNED",
+            }
+        }
+        wrong_mode["queried_tables"] = [
+            "ApiManagementGatewayLogs"
+        ]
+        wrong_mode_finding = _evaluate_sentinel_routes(
+            snapshot,
+            workspace_id,
+            [wrong_mode],
+            [row],
+        )[0]
+        wrong_mode_data = wrong_mode_finding.evidence[0].data
+        self.assertEqual(
+            [],
+            wrong_mode_data["matching_rows"],
+        )
+        self.assertEqual(
+            [row],
+            wrong_mode_data["invalid_provenance_rows"],
+        )
+        self.assertEqual(
+            "INVALID_TABLE_PROVENANCE",
+            wrong_mode_data["route_outcome"]["decision"],
+        )
+
+        partial_route = copy.deepcopy(route)
+        partial_route["enabled_categories"] = [
+            "GatewayLogs",
+            "GatewayLlmLogs",
+        ]
+        partial_route["enabled_category_groups"] = []
+        partial_route["resolved_group_categories"] = []
+        partial_route["category_table_candidates"] = {
+            "GatewayLogs": ["AzureDiagnostics"],
+            "GatewayLlmLogs": [],
+        }
+        partial_route["category_query_plans"] = {
+            "GatewayLogs": {
+                "candidates": ["AzureDiagnostics"],
+                "queried_tables": ["AzureDiagnostics"],
+                "skipped_tables": [],
+                "missing_tables": [],
+                "state": "QUERY_PLANNED",
+            },
+            "GatewayLlmLogs": {
+                "candidates": [],
+                "queried_tables": [],
+                "skipped_tables": [],
+                "missing_tables": [],
+                "state": "UNMAPPED_CATEGORY",
+            },
+        }
+        partial_route["queried_tables"] = ["AzureDiagnostics"]
+        partial_finding = _evaluate_sentinel_routes(
+            snapshot,
+            workspace_id,
+            [partial_route],
+            [row],
+        )[0]
+        partial_data = partial_finding.evidence[0].data
+        self.assertEqual(
+            [row],
+            partial_data["matching_rows"],
+        )
+        self.assertEqual(
+            ["GatewayLogs"],
+            partial_data["matched_enabled_categories"],
+        )
+        self.assertEqual(
+            ["GatewayLlmLogs"],
+            partial_data["unverified_enabled_categories"],
+        )
+        self.assertEqual(
+            "UNMAPPED_CATEGORY",
+            partial_data["unqueried_category_plans"][0][
+                "state"
+            ],
+        )
+        self.assertEqual(
+            "POSITIVE_WITH_UNQUERIED_CATEGORIES",
+            partial_data["route_outcome"]["decision"],
+        )
+
         snapshot = load_fixture(FIXTURE)
         workspace_id = next(
             iter(snapshot["sentinel"]["ingestion"])
@@ -1449,7 +2543,7 @@ class EvaluateTests(unittest.TestCase):
         ]
         self.assertEqual("ZERO_PARTIAL", outcome["decision"])
         self.assertIn(
-            "zero events for Audit in AzureDiagnostics",
+            "zero events for Audit logs (Audit) in AzureDiagnostics",
             zero_partial["guidance"]["concrete_result"],
         )
         self.assertIn(
@@ -1463,6 +2557,21 @@ class EvaluateTests(unittest.TestCase):
         self.assertNotIn(
             "zero events for Audit, AzureOpenAIRequestUsage",
             zero_partial["guidance"]["concrete_result"],
+        )
+        zero_partial_compact = zero_partial["guidance"][
+            "customer_missing_summary"
+        ]
+        self.assertIn(
+            "Zero events were measured for Audit logs (Audit)",
+            zero_partial_compact,
+        )
+        self.assertIn(
+            "Azure OpenAI request usage (AzureOpenAIRequestUsage) and request/response metadata (RequestResponse) were not measured",
+            zero_partial_compact,
+        )
+        self.assertNotIn(
+            "Zero events were measured for Azure OpenAI request usage",
+            zero_partial_compact,
         )
 
         overlapping_zero_snapshot = copy.deepcopy(snapshot)
@@ -1489,8 +2598,1232 @@ class EvaluateTests(unittest.TestCase):
             ]["decision"],
         )
         self.assertIn(
-            "prevent unique route attribution",
+            "prevent unique zero attribution",
             zero_ambiguous["guidance"]["concrete_result"],
+        )
+        self.assertIn(
+            "prevent attributing the measured zero to one setting",
+            zero_ambiguous["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+
+    def test_aml_shared_tables_remain_separate_from_category_evidence(
+        self,
+    ) -> None:
+        source_id = (
+            "/subscriptions/source-sub/resourceGroups/rg/providers/"
+            "Microsoft.MachineLearningServices/workspaces/ml"
+        )
+        workspace_id = (
+            "/subscriptions/destination-sub/resourceGroups/monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/logs"
+        )
+
+        def route(
+            categories: list[str],
+            candidates: dict[str, list[str]],
+        ) -> dict:
+            queried_tables = sorted(
+                {
+                    table
+                    for values in candidates.values()
+                    for table in values
+                },
+                key=str.casefold,
+            )
+            return {
+                "source_id": source_id,
+                "source_type": (
+                    "microsoft.machinelearningservices/workspaces"
+                ),
+                "workspace_id": workspace_id,
+                "setting_id": f"{source_id}/settings/logs",
+                "setting_name": "logs",
+                "destination_status": "INCLUDED",
+                "enabled_categories": categories,
+                "enabled_category_groups": [],
+                "resolved_group_categories": [],
+                "category_table_candidates": candidates,
+                "category_query_plans": {
+                    category: {
+                        "candidates": tables,
+                        "queried_tables": tables,
+                        "skipped_tables": [],
+                        "missing_tables": [],
+                        "state": "QUERY_PLANNED",
+                    }
+                    for category, tables in candidates.items()
+                },
+                "queried_tables": queried_tables,
+                "table_query_state": "QUERY_PLANNED",
+                "lookback_days": 30,
+            }
+
+        def snapshot(queried_tables: list[str]) -> dict:
+            return {
+                "metadata": {
+                    "generated_at": "2026-12-18T00:00:00Z",
+                    "lookback_days": 30,
+                },
+                "sources": [
+                    {
+                        "component": (
+                            "Log Analytics Aggregate Ingestion"
+                        ),
+                        "scope": workspace_id,
+                        "method": "POST",
+                        "complete": True,
+                        "item_count": 1,
+                    }
+                ],
+                "coverage_gaps": [],
+                "sentinel": {
+                    "ingestion_queried_tables": {
+                        workspace_id: queried_tables,
+                    }
+                },
+            }
+
+        def customer_row(
+            finding: Finding,
+        ) -> dict:
+            row = finding.to_dict()
+            enrich_customer_action_findings(
+                [row],
+                context={
+                    "lookback_days": 30,
+                    "coverage_gaps": [],
+                },
+            )
+            return row
+
+        unique_route = route(
+            ["AmlComputeJobEvent"],
+            {
+                "AmlComputeJobEvent": [
+                    "AmlComputeJobEvent",
+                ]
+            },
+        )
+        unique_row = {
+            "SourceTable": "AmlComputeJobEvent",
+            "SourceResourceId": source_id,
+            "EventCategory": "",
+            "EventCount": 4,
+        }
+        unique_evidence = _route_ingestion_row_evidence(
+            source_id,
+            [unique_row],
+            route=unique_route,
+            queried_tables={"amlcomputejobevent"},
+        )
+        self.assertEqual(
+            [unique_row],
+            unique_evidence["positive_rows"],
+        )
+        self.assertEqual(
+            [],
+            unique_evidence["shared_table_positive_rows"],
+        )
+        unique_finding = _evaluate_sentinel_routes(
+            snapshot(["AmlComputeJobEvent"]),
+            workspace_id,
+            [unique_route],
+            [unique_row],
+        )[0]
+        self.assertEqual(ControlStatus.PASS, unique_finding.status)
+
+        model_categories = [
+            "ModelsActionEvent",
+            "ModelsChangeEvent",
+            "ModelsReadEvent",
+        ]
+        shared_route = route(
+            model_categories,
+            {
+                category: ["AmlModelsEvent"]
+                for category in model_categories
+            },
+        )
+        shared_row = {
+            "SourceTable": "AmlModelsEvent",
+            "SourceResourceId": source_id,
+            "EventCategory": "",
+            "EventCount": 9,
+        }
+        shared_evidence = _route_ingestion_row_evidence(
+            source_id,
+            [shared_row],
+            route=shared_route,
+            queried_tables={"amlmodelsevent"},
+        )
+        self.assertEqual([], shared_evidence["positive_rows"])
+        self.assertEqual(
+            [shared_row],
+            shared_evidence["shared_table_positive_rows"],
+        )
+        self.assertEqual(
+            [],
+            shared_evidence["invalid_provenance_rows"],
+        )
+        shared_finding = _evaluate_sentinel_routes(
+            snapshot(["AmlModelsEvent"]),
+            workspace_id,
+            [shared_route],
+            [shared_row],
+        )[0]
+        shared_data = shared_finding.evidence[0].data
+        self.assertEqual(
+            ControlStatus.REVIEW,
+            shared_finding.status,
+        )
+        self.assertEqual([], shared_data["matching_rows"])
+        self.assertEqual(
+            model_categories,
+            shared_data["shared_table_unverified_categories"],
+        )
+        self.assertEqual(
+            "SHARED_TABLE_ONLY",
+            shared_data["route_outcome"]["decision"],
+        )
+        self.assertEqual(
+            [
+                {
+                    "source_table": "AmlModelsEvent",
+                    "event_count": 9,
+                }
+            ],
+            shared_data["route_outcome"][
+                "shared_table_counts"
+            ],
+        )
+        shared_customer = customer_row(
+            shared_finding
+        )
+        shared_guidance = shared_customer[
+            "guidance"
+        ]
+        self.assertIn(
+            "Configured: setting logs sends logs to workspace logs.",
+            shared_guidance["concrete_result"],
+        )
+        self.assertIn(
+            "9 AmlModelsEvent records",
+            shared_guidance["concrete_result"],
+        )
+        self.assertEqual(
+            1,
+            shared_guidance[
+                "concrete_result"
+            ].count("9 AmlModelsEvent records"),
+        )
+        for category in model_categories:
+            self.assertIn(
+                category,
+                shared_guidance[
+                    "concrete_result"
+                ],
+            )
+        self.assertIn(
+            "does not separate",
+            shared_guidance["concrete_result"],
+        )
+        self.assertIn(
+            "do not change healthy logging or select another table",
+            shared_guidance[
+                "first_action"
+            ],
+        )
+        self.assertNotIn(
+            "No source/category match",
+            shared_guidance["concrete_result"],
+        )
+        self.assertEqual(
+            "Observed logs · category detail unavailable",
+            shared_guidance[
+                "customer_missing_label"
+            ],
+        )
+        linked_result, linked_action, linked_limit = (
+            _security_route_outcome_decision(
+                shared_customer,
+                setting_name="logs",
+                destination_label="logs",
+                category_text=(
+                    "ModelsActionEvent, ModelsChangeEvent, "
+                    "and ModelsReadEvent"
+                ),
+            )
+        )
+        self.assertEqual(
+            shared_guidance[
+                "concrete_result"
+            ],
+            linked_result,
+        )
+        self.assertEqual(
+            shared_guidance["first_action"],
+            linked_action,
+        )
+        self.assertEqual(
+            shared_guidance[
+                "what_was_not_checked"
+            ],
+            linked_limit,
+        )
+        shared_zero_row = {
+            **shared_row,
+            "EventCount": 0,
+        }
+        shared_zero = _evaluate_sentinel_routes(
+            snapshot(["AmlModelsEvent"]),
+            workspace_id,
+            [shared_route],
+            [shared_zero_row],
+        )[0]
+        self.assertEqual(ControlStatus.REVIEW, shared_zero.status)
+        self.assertEqual(
+            "SHARED_TABLE_ZERO",
+            shared_zero.evidence[0].data["route_outcome"][
+                "decision"
+            ],
+        )
+        shared_zero_customer = customer_row(
+            shared_zero
+        )
+        self.assertIn(
+            "0 AmlModelsEvent records",
+            shared_zero_customer["guidance"][
+                "concrete_result"
+            ],
+        )
+        self.assertEqual(
+            "Shared-table zero",
+            shared_zero_customer["guidance"][
+                "customer_missing_label"
+            ],
+        )
+        self.assertIn(
+            "do not infer a zero for each mapped category",
+            shared_zero_customer["guidance"][
+                "first_action"
+            ],
+        )
+
+        discriminated_row = {
+            **shared_row,
+            "EventCategory": "ModelsReadEvent",
+        }
+        discriminated = _evaluate_sentinel_routes(
+            snapshot(["AmlModelsEvent"]),
+            workspace_id,
+            [shared_route],
+            [discriminated_row],
+        )[0]
+        discriminated_data = discriminated.evidence[0].data
+        self.assertEqual(
+            ["ModelsReadEvent"],
+            discriminated_data["matched_enabled_categories"],
+        )
+        self.assertEqual(
+            [
+                "ModelsActionEvent",
+                "ModelsChangeEvent",
+            ],
+            discriminated_data["unverified_enabled_categories"],
+        )
+        self.assertEqual(
+            "POSITIVE_PARTIAL",
+            discriminated_data["route_outcome"]["decision"],
+        )
+
+        legacy_route = route(
+            ["ModelsChangeEvent"],
+            {"ModelsChangeEvent": ["AzureDiagnostics"]},
+        )
+        legacy_route["log_analytics_destination_mode"] = (
+            "AZUREDIAGNOSTICS"
+        )
+        legacy_row = {
+            **shared_row,
+            "SourceTable": "AzureDiagnostics",
+            "EventCategory": "ModelsChangeEvent",
+        }
+        legacy_finding = _evaluate_sentinel_routes(
+            snapshot(["AzureDiagnostics"]),
+            workspace_id,
+            [legacy_route],
+            [legacy_row],
+        )[0]
+        self.assertEqual(ControlStatus.PASS, legacy_finding.status)
+
+        wrong_table_row = {
+            **shared_row,
+            "SourceTable": "AmlDataLabelEvent",
+            "EventCategory": "ModelsReadEvent",
+        }
+        wrong_table = _route_ingestion_row_evidence(
+            source_id,
+            [wrong_table_row],
+            route=shared_route,
+            queried_tables={"amldatalabelevent"},
+        )
+        self.assertEqual([], wrong_table["positive_rows"])
+        self.assertEqual(
+            [wrong_table_row],
+            wrong_table["invalid_provenance_rows"],
+        )
+
+        mixed_categories = [
+            *model_categories,
+            "AmlComputeClusterNodeEvent",
+        ]
+        mixed_route = route(
+            mixed_categories,
+            {
+                **{
+                    category: [
+                        "AmlModelsEvent"
+                    ]
+                    for category in model_categories
+                },
+                "AmlComputeClusterNodeEvent": [
+                    "AmlComputeClusterNodeEvent"
+                ],
+            },
+        )
+        mixed_route["category_query_plans"][
+            "AmlComputeClusterNodeEvent"
+        ]["state"] = (
+            "SOURCE_ID_NOT_DOCUMENTED"
+        )
+        mixed_route["category_query_plans"][
+            "AmlComputeClusterNodeEvent"
+        ]["unavailable_reason"] = (
+            "SOURCE_ID_NOT_DOCUMENTED"
+        )
+        shared_unqueryable = (
+            _evaluate_sentinel_routes(
+                snapshot(
+                    ["AmlModelsEvent"]
+                ),
+                workspace_id,
+                [mixed_route],
+                [shared_row],
+            )[0]
+        )
+        self.assertEqual(
+            "SHARED_TABLE_WITH_UNQUERIED_CATEGORIES",
+            shared_unqueryable.evidence[0].data[
+                "route_outcome"
+            ]["decision"],
+        )
+        shared_unqueryable_customer = (
+            customer_row(
+                shared_unqueryable
+            )
+        )
+        shared_unqueryable_result = (
+            shared_unqueryable_customer[
+                "guidance"
+            ]["concrete_result"]
+        )
+        self.assertIn(
+            "9 AmlModelsEvent records",
+            shared_unqueryable_result,
+        )
+        self.assertIn(
+            (
+                "AmlComputeClusterNodeEvent: AmlComputeClusterNodeEvent "
+                "does not expose a source ML workspace identifier"
+            ),
+            shared_unqueryable_result,
+        )
+        self.assertIn(
+            "do not retry this aggregate or change logging",
+            shared_unqueryable_customer[
+                "guidance"
+            ]["first_action"],
+        )
+
+        exact_shared_route = route(
+            [
+                "AmlComputeJobEvent",
+                *mixed_categories,
+            ],
+            {
+                "AmlComputeJobEvent": [
+                    "AmlComputeJobEvent"
+                ],
+                **{
+                    category: [
+                        "AmlModelsEvent"
+                    ]
+                    for category in model_categories
+                },
+                "AmlComputeClusterNodeEvent": [
+                    "AmlComputeClusterNodeEvent"
+                ],
+            },
+        )
+        exact_shared_route[
+            "category_query_plans"
+        ]["AmlComputeClusterNodeEvent"]["state"] = (
+            "SOURCE_ID_NOT_DOCUMENTED"
+        )
+        exact_shared = _evaluate_sentinel_routes(
+            snapshot(
+                [
+                    "AmlComputeJobEvent",
+                    "AmlModelsEvent",
+                ]
+            ),
+            workspace_id,
+            [exact_shared_route],
+            [unique_row, shared_row],
+        )[0]
+        self.assertEqual(
+            "POSITIVE_WITH_UNQUERIED_CATEGORIES",
+            exact_shared.evidence[0].data[
+                "route_outcome"
+            ]["decision"],
+        )
+        exact_shared_customer = customer_row(
+            exact_shared
+        )
+        exact_shared_result = (
+            exact_shared_customer["guidance"][
+                "concrete_result"
+            ]
+        )
+        self.assertEqual(
+            1,
+            exact_shared_result.count(
+                "4 AmlComputeJobEvent records"
+            ),
+        )
+        self.assertEqual(
+            1,
+            exact_shared_result.count(
+                "9 AmlModelsEvent records"
+            ),
+        )
+        self.assertIn(
+            "AmlComputeClusterNodeEvent",
+            exact_shared_result,
+        )
+
+        no_table_route = route(
+            ["AmlComputeClusterNodeEvent"],
+            {
+                "AmlComputeClusterNodeEvent": [
+                    "AmlComputeClusterNodeEvent"
+                ]
+            },
+        )
+        no_table_route["category_query_plans"][
+            "AmlComputeClusterNodeEvent"
+        ]["queried_tables"] = []
+        no_table_route["category_query_plans"][
+            "AmlComputeClusterNodeEvent"
+        ]["state"] = "SOURCE_ID_NOT_DOCUMENTED"
+        no_table_route["queried_tables"] = []
+        no_table_route["table_query_state"] = "NO_SUPPORTED_TABLE"
+        no_table_finding = _evaluate_sentinel_routes(
+            snapshot([]),
+            workspace_id,
+            [no_table_route],
+            [],
+        )[0]
+        no_table_outcome = no_table_finding.evidence[0].data[
+            "route_outcome"
+        ]
+        self.assertEqual(ControlStatus.UNKNOWN, no_table_finding.status)
+        self.assertEqual(
+            "ROUTE_TABLES_NOT_QUERIED",
+            no_table_outcome["decision"],
+        )
+        self.assertIn(
+            "table has no documented source ID",
+            no_table_outcome["summary"],
+        )
+        self.assertIn(
+            "does not document _ResourceId",
+            no_table_outcome["evidence_limit"],
+        )
+        no_table_customer = customer_row(
+            no_table_finding
+        )
+        no_table_guidance = (
+            no_table_customer["guidance"]
+        )
+        self.assertEqual(
+            "Source identification unavailable",
+            no_table_guidance[
+                "customer_missing_label"
+            ],
+        )
+        self.assertIn(
+            (
+                "AmlComputeClusterNodeEvent: AmlComputeClusterNodeEvent "
+                "does not expose a source ML workspace identifier"
+            ),
+            no_table_guidance[
+                "concrete_result"
+            ],
+        )
+        self.assertIn(
+            "do not retry this aggregate or change logging",
+            no_table_guidance[
+                "first_action"
+            ],
+        )
+        self.assertNotIn(
+            "permission",
+            no_table_guidance[
+                "first_action"
+            ].lower(),
+        )
+
+    def test_route_attribution_is_source_scoped_and_unions_group_members(
+        self,
+    ) -> None:
+        source_id = (
+            "/subscriptions/source-sub/resourceGroups/rg/providers/"
+            "Microsoft.MachineLearningServices/workspaces/ml"
+        )
+        search_source_id = (
+            "/subscriptions/source-sub/resourceGroups/rg/providers/"
+            "Microsoft.Search/searchServices/search"
+        )
+        workspace_id = (
+            "/subscriptions/destination-sub/resourceGroups/monitor/providers/"
+            "Microsoft.OperationalInsights/workspaces/logs"
+        )
+
+        def snapshot(
+            queried_tables: list[str],
+            *,
+            sources: list[dict] | None = None,
+            gaps: list[dict] | None = None,
+        ) -> dict:
+            return {
+                "metadata": {
+                    "generated_at": "2026-12-18T00:00:00Z",
+                    "lookback_days": 30,
+                },
+                "sources": (
+                    [
+                        {
+                            "component": (
+                                "Log Analytics Aggregate Ingestion"
+                            ),
+                            "scope": workspace_id,
+                            "method": "POST",
+                            "complete": True,
+                            "item_count": 1,
+                        }
+                    ]
+                    if sources is None
+                    else sources
+                ),
+                "coverage_gaps": gaps or [],
+                "sentinel": {
+                    "ingestion_queried_tables": {
+                        workspace_id: queried_tables,
+                    }
+                },
+            }
+
+        def route(
+            *,
+            source_type: str,
+            categories: list[str],
+            groups: list[str] | None = None,
+            resolved: list[str] | None = None,
+            candidates: dict[str, list[str]],
+            destination_mode: str = "DEDICATED",
+            route_source_id: str = source_id,
+        ) -> dict:
+            queried_tables = sorted(
+                {
+                    table
+                    for values in candidates.values()
+                    for table in values
+                },
+                key=str.casefold,
+            )
+            return {
+                "source_id": route_source_id,
+                "source_type": source_type,
+                "workspace_id": workspace_id,
+                "setting_id": f"{route_source_id}/settings/logs",
+                "setting_name": "logs",
+                "destination_status": "INCLUDED",
+                "log_analytics_destination_mode": destination_mode,
+                "enabled_categories": categories,
+                "enabled_category_groups": groups or [],
+                "resolved_group_categories": resolved or [],
+                "category_table_candidates": candidates,
+                "category_query_plans": {
+                    category: {
+                        "candidates": tables,
+                        "queried_tables": tables,
+                        "skipped_tables": [],
+                        "missing_tables": [],
+                        "state": (
+                            "QUERY_PLANNED"
+                            if tables
+                            else "UNSUPPORTED_OR_UNDOCUMENTED_CATEGORY"
+                        ),
+                    }
+                    for category, tables in candidates.items()
+                },
+                "queried_tables": queried_tables,
+                "table_query_state": (
+                    "QUERY_PLANNED"
+                    if queried_tables
+                    else "NO_SUPPORTED_TABLE"
+                ),
+                "lookback_days": 30,
+            }
+
+        collision_route = route(
+            source_type="microsoft.search/searchservices",
+            categories=["RunEvent"],
+            candidates={"RunEvent": ["AmlRunEvent"]},
+            route_source_id=search_source_id,
+        )
+        collision_row = {
+            "SourceTable": "AmlRunEvent",
+            "SourceResourceId": search_source_id,
+            "EventCategory": "",
+            "EventCount": 5,
+        }
+        collision = _evaluate_sentinel_routes(
+            snapshot(["AmlRunEvent"]),
+            workspace_id,
+            [collision_route],
+            [collision_row],
+        )[0]
+        collision_data = collision.evidence[0].data
+        self.assertEqual(ControlStatus.UNKNOWN, collision.status)
+        self.assertEqual([], collision_data["matching_rows"])
+        self.assertEqual(
+            {"RunEvent": []},
+            collision_data["category_table_candidates"],
+        )
+        self.assertEqual(
+            {"RunEvent": ["AmlRunEvent"]},
+            collision_data[
+                "invalid_reported_category_table_candidates"
+            ],
+        )
+        self.assertEqual(
+            "SOURCE_TYPE_CATEGORY_MISMATCH",
+            collision_data["unqueried_category_plans"][0][
+                "state"
+            ],
+        )
+
+        aml_endpoint_collision = route(
+            source_type=(
+                "microsoft.machinelearningservices/workspaces"
+            ),
+            categories=["AmlOnlineEndpointTrafficLog"],
+            candidates={
+                "AmlOnlineEndpointTrafficLog": [
+                    "AmlOnlineEndpointTrafficLog"
+                ]
+            },
+        )
+        endpoint_row = {
+            **collision_row,
+            "SourceTable": "AmlOnlineEndpointTrafficLog",
+        }
+        endpoint_collision = _evaluate_sentinel_routes(
+            snapshot(["AmlOnlineEndpointTrafficLog"]),
+            workspace_id,
+            [aml_endpoint_collision],
+            [endpoint_row],
+        )[0]
+        self.assertEqual(
+            ControlStatus.UNKNOWN,
+            endpoint_collision.status,
+        )
+
+        omitted_mode_route = route(
+            source_type=(
+                "microsoft.machinelearningservices/workspaces"
+            ),
+            categories=["ManagedNetworkEvent"],
+            candidates={"ManagedNetworkEvent": ["AzureDiagnostics"]},
+        )
+        omitted_mode_route[
+            "log_analytics_destination_type"
+        ] = None
+        omitted_mode_route[
+            "log_analytics_destination_mode"
+        ] = "DEFAULT_AZUREDIAGNOSTICS"
+        omitted_mode_row = {
+            **collision_row,
+            "SourceResourceId": source_id,
+            "SourceTable": "AzureDiagnostics",
+            "EventCategory": "ManagedNetworkEvent",
+        }
+        omitted_mode = _evaluate_sentinel_routes(
+            snapshot(["AzureDiagnostics"]),
+            workspace_id,
+            [omitted_mode_route],
+            [omitted_mode_row],
+        )[0]
+        omitted_mode_data = omitted_mode.evidence[0].data
+        self.assertEqual(ControlStatus.UNKNOWN, omitted_mode.status)
+        self.assertEqual([], omitted_mode_data["matching_rows"])
+        self.assertEqual(
+            "DEFAULT_DEDICATED",
+            omitted_mode_data[
+                "effective_log_analytics_destination_mode"
+            ],
+        )
+        self.assertEqual(
+            {
+                "ManagedNetworkEvent": [
+                    "AzureDiagnostics"
+                ]
+            },
+            omitted_mode_data[
+                "invalid_reported_category_table_candidates"
+            ],
+        )
+        self.assertEqual(
+            "REPORTED_TABLE_MODE_MISMATCH",
+            omitted_mode_data["unqueried_category_plans"][0][
+                "state"
+            ],
+        )
+
+        managed_route = route(
+            source_type=(
+                "microsoft.machinelearningservices/workspaces"
+            ),
+            categories=["ManagedNetworkEvent"],
+            candidates={
+                "ManagedNetworkEvent": [
+                    "AMLManagedNetworkEvent"
+                ]
+            },
+        )
+        managed_row = {
+            **collision_row,
+            "SourceResourceId": source_id,
+            "SourceTable": "AMLManagedNetworkEvent",
+            "EventCategory": "ManagedNetworkEvent",
+        }
+        managed = _evaluate_sentinel_routes(
+            snapshot(["AMLManagedNetworkEvent"]),
+            workspace_id,
+            [managed_route],
+            [managed_row],
+        )[0]
+        self.assertEqual(ControlStatus.PASS, managed.status)
+
+        stale_shared_legacy_route = route(
+            source_type=(
+                "microsoft.machinelearningservices/workspaces"
+            ),
+            categories=["ModelsReadEvent"],
+            candidates={"ModelsReadEvent": ["AmlModelsEvent"]},
+            destination_mode="AZUREDIAGNOSTICS",
+        )
+        stale_shared_legacy_route[
+            "log_analytics_destination_type"
+        ] = "AzureDiagnostics"
+        stale_shared_row = {
+            "SourceTable": "AmlModelsEvent",
+            "SourceResourceId": source_id,
+            "EventCategory": "",
+            "EventCount": 7,
+        }
+        stale_shared = _route_ingestion_row_evidence(
+            source_id,
+            [stale_shared_row],
+            route=stale_shared_legacy_route,
+            queried_tables={"amlmodelsevent"},
+        )
+        self.assertEqual(
+            [],
+            stale_shared["shared_table_positive_rows"],
+        )
+        self.assertEqual(
+            [stale_shared_row],
+            stale_shared["invalid_provenance_rows"],
+        )
+
+        legacy_route = route(
+            source_type="microsoft.search/searchservices",
+            categories=["RunEvent"],
+            candidates={"RunEvent": ["AzureDiagnostics"]},
+            destination_mode="AZUREDIAGNOSTICS",
+            route_source_id=search_source_id,
+        )
+        legacy_route["log_analytics_destination_type"] = (
+            "AzureDiagnostics"
+        )
+        legacy_row = {
+            **collision_row,
+            "SourceTable": "AzureDiagnostics",
+            "EventCategory": "RunEvent",
+        }
+        legacy = _evaluate_sentinel_routes(
+            snapshot(["AzureDiagnostics"]),
+            workspace_id,
+            [legacy_route],
+            [legacy_row],
+        )[0]
+        self.assertEqual(ControlStatus.PASS, legacy.status)
+
+        mixed_route = route(
+            source_type=(
+                "microsoft.machinelearningservices/workspaces"
+            ),
+            categories=["AmlComputeJobEvent"],
+            groups=["allLogs"],
+            resolved=["ModelsReadEvent"],
+            candidates={
+                "AmlComputeJobEvent": ["AmlComputeJobEvent"],
+                "ModelsReadEvent": ["AmlModelsEvent"],
+            },
+        )
+        job_row = {
+            **collision_row,
+            "SourceResourceId": source_id,
+            "SourceTable": "AmlComputeJobEvent",
+        }
+        model_row = {
+            **collision_row,
+            "SourceResourceId": source_id,
+            "SourceTable": "AmlModelsEvent",
+            "EventCount": 7,
+        }
+        mixed = _evaluate_sentinel_routes(
+            snapshot(
+                [
+                    "AmlComputeJobEvent",
+                    "AmlModelsEvent",
+                ]
+            ),
+            workspace_id,
+            [mixed_route],
+            [job_row, model_row],
+        )[0]
+        mixed_data = mixed.evidence[0].data
+        self.assertEqual(ControlStatus.REVIEW, mixed.status)
+        self.assertEqual(
+            ["AmlComputeJobEvent"],
+            mixed_data["matched_enabled_categories"],
+        )
+        self.assertEqual(
+            ["ModelsReadEvent"],
+            mixed_data["shared_table_unverified_categories"],
+        )
+        self.assertEqual(
+            ["ModelsReadEvent"],
+            mixed_data["resolved_group_categories"],
+        )
+        self.assertEqual(
+            [
+                "AmlComputeJobEvent",
+                "ModelsReadEvent",
+            ],
+            mixed_data["effective_attribution_categories"],
+        )
+
+        explicit_shared_route = route(
+            source_type=(
+                "microsoft.machinelearningservices/workspaces"
+            ),
+            categories=["ModelsReadEvent"],
+            groups=["allLogs"],
+            resolved=["RunEvent"],
+            candidates={
+                "ModelsReadEvent": ["AmlModelsEvent"],
+                "RunEvent": ["AmlRunEvent"],
+            },
+        )
+        explicit_shared = _route_ingestion_row_evidence(
+            source_id,
+            [model_row],
+            route=explicit_shared_route,
+            queried_tables={"amlmodelsevent", "amlrunevent"},
+        )
+        self.assertEqual(
+            [model_row],
+            explicit_shared["shared_table_positive_rows"],
+        )
+
+        unresolved_group_route = route(
+            source_type=(
+                "microsoft.machinelearningservices/workspaces"
+            ),
+            categories=["AmlComputeJobEvent"],
+            groups=["allLogs"],
+            resolved=[],
+            candidates={
+                "AmlComputeJobEvent": ["AmlComputeJobEvent"],
+            },
+        )
+        unresolved_group = _evaluate_sentinel_routes(
+            snapshot(["AmlComputeJobEvent"]),
+            workspace_id,
+            [unresolved_group_route],
+            [job_row],
+        )[0]
+        self.assertEqual(
+            ControlStatus.REVIEW,
+            unresolved_group.status,
+        )
+        self.assertTrue(
+            unresolved_group.evidence[0].data[
+                "route_attribution_ambiguous"
+            ]
+        )
+
+        unmappable_explicit_route = route(
+            source_type=(
+                "microsoft.machinelearningservices/workspaces"
+            ),
+            categories=["FutureUndocumentedEvent"],
+            groups=["allLogs"],
+            resolved=["AmlComputeJobEvent"],
+            candidates={
+                "FutureUndocumentedEvent": [],
+                "AmlComputeJobEvent": ["AmlComputeJobEvent"],
+            },
+        )
+        unmappable_explicit = _evaluate_sentinel_routes(
+            snapshot(["AmlComputeJobEvent"]),
+            workspace_id,
+            [unmappable_explicit_route],
+            [job_row],
+        )[0]
+        self.assertEqual(
+            ControlStatus.UNKNOWN,
+            unmappable_explicit.status,
+        )
+        self.assertEqual(
+            "POSITIVE_WITH_UNQUERIED_CATEGORIES",
+            unmappable_explicit.evidence[0].data[
+                "route_outcome"
+            ]["decision"],
+        )
+
+        no_table_route = route(
+            source_type=(
+                "microsoft.machinelearningservices/workspaces"
+            ),
+            categories=["AmlComputeClusterNodeEvent"],
+            candidates={
+                "AmlComputeClusterNodeEvent": [
+                    "AmlComputeClusterNodeEvent"
+                ]
+            },
+        )
+        no_table_route["category_query_plans"][
+            "AmlComputeClusterNodeEvent"
+        ]["queried_tables"] = []
+        no_table_route["category_query_plans"][
+            "AmlComputeClusterNodeEvent"
+        ]["state"] = "SOURCE_ID_NOT_DOCUMENTED"
+        no_table_route["queried_tables"] = []
+        no_table_route["table_query_state"] = "NO_SUPPORTED_TABLE"
+        no_query_snapshot = snapshot(
+            [],
+            sources=[],
+            gaps=[
+                {
+                    "component": (
+                        "Log Analytics Aggregate Ingestion"
+                    ),
+                    "scope": workspace_id,
+                    "error_code": (
+                        "NO_ELIGIBLE_ANALYTICS_TABLES"
+                    ),
+                    "reason": (
+                        "No eligible Analytics table was planned."
+                    ),
+                }
+            ],
+        )
+        no_query = _evaluate_sentinel_routes(
+            no_query_snapshot,
+            workspace_id,
+            [no_table_route],
+            None,
+        )[0]
+        no_query_data = no_query.evidence[0].data
+        self.assertEqual(ControlStatus.UNKNOWN, no_query.status)
+        self.assertTrue(
+            no_query_data[
+                "query_not_attempted_due_to_table_plan"
+            ]
+        )
+        self.assertEqual(
+            "ROUTE_TABLES_NOT_QUERIED",
+            no_query_data["route_outcome"]["decision"],
+        )
+        self.assertNotIn(
+            "Restore the exact destination/query read",
+            no_query_data["route_outcome"]["first_action"],
+        )
+        no_query_customer = no_query.to_dict()
+        enrich_customer_action_findings(
+            [no_query_customer],
+            context={
+                "lookback_days": 30,
+                "coverage_gaps": no_query_snapshot[
+                    "coverage_gaps"
+                ],
+            },
+        )
+        self.assertEqual(
+            "Source identification unavailable",
+            no_query_customer["guidance"][
+                "customer_missing_label"
+            ],
+        )
+        self.assertIn(
+            "does not expose a source ML workspace identifier",
+            no_query_customer["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertNotIn(
+            "does not separate",
+            no_query_customer["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "do not retry this aggregate or change logging",
+            no_query_customer["guidance"][
+                "customer_short_action"
+            ],
+        )
+        saved_no_query_route = copy.deepcopy(no_table_route)
+        saved_no_query_route.pop("table_query_state")
+        saved_no_query = _evaluate_sentinel_routes(
+            no_query_snapshot,
+            workspace_id,
+            [saved_no_query_route],
+            None,
+        )[0]
+        self.assertTrue(
+            saved_no_query.evidence[0].data[
+                "query_not_attempted_due_to_table_plan"
+            ]
+        )
+        self.assertEqual(
+            "ROUTE_TABLES_NOT_QUERIED",
+            saved_no_query.evidence[0].data[
+                "route_outcome"
+            ]["decision"],
+        )
+        managed_basic_route = copy.deepcopy(managed_route)
+        managed_basic_route["category_query_plans"][
+            "ManagedNetworkEvent"
+        ].update(
+            {
+                "queried_tables": [],
+                "skipped_tables": [
+                    {
+                        "name": "AMLManagedNetworkEvent",
+                        "plan": "Basic",
+                    }
+                ],
+                "state": "TABLE_PLAN_UNSUPPORTED",
+            }
+        )
+        managed_basic_route["queried_tables"] = []
+        managed_basic_route["table_query_state"] = (
+            "NO_SUPPORTED_TABLE"
+        )
+        managed_basic = _evaluate_sentinel_routes(
+            no_query_snapshot,
+            workspace_id,
+            [managed_basic_route],
+            None,
+        )[0]
+        managed_basic_outcome = managed_basic.evidence[0].data[
+            "route_outcome"
+        ]
+        self.assertEqual(
+            "ROUTE_TABLES_NOT_QUERIED",
+            managed_basic_outcome["decision"],
+        )
+        self.assertIn(
+            "did not issue a billed /search query",
+            managed_basic_outcome["evidence_limit"],
+        )
+        self.assertNotIn(
+            "Restore the exact destination/query read",
+            managed_basic_outcome["first_action"],
+        )
+
+        denied_snapshot = snapshot(
+            [],
+            sources=[
+                {
+                    "component": (
+                        "Log Analytics Aggregate Ingestion"
+                    ),
+                    "scope": workspace_id,
+                    "method": "POST",
+                    "complete": False,
+                    "item_count": 0,
+                }
+            ],
+            gaps=[
+                {
+                    "component": (
+                        "Log Analytics Aggregate Ingestion"
+                    ),
+                    "scope": workspace_id,
+                    "error_code": "AuthorizationFailed",
+                    "reason": "Denied",
+                }
+            ],
+        )
+        denied = _evaluate_sentinel_routes(
+            denied_snapshot,
+            workspace_id,
+            [no_table_route],
+            None,
+        )[0]
+        self.assertEqual(
+            "QUERY_INCOMPLETE",
+            denied.evidence[0].data["route_outcome"][
+                "decision"
+            ],
+        )
+
+        tenant_route = copy.deepcopy(no_table_route)
+        tenant_route["destination_status"] = "SKIPPED"
+        tenant_route["destination_reason"] = (
+            "Destination tenant was not verified."
+        )
+        tenant_blocked = _evaluate_sentinel_routes(
+            no_query_snapshot,
+            workspace_id,
+            [tenant_route],
+            None,
+        )[0]
+        self.assertEqual(
+            "DESTINATION_UNREADABLE",
+            tenant_blocked.evidence[0].data["route_outcome"][
+                "decision"
+            ],
         )
 
     def test_security_logging_presentation_keeps_partial_and_configured_groups_distinct(
@@ -1509,8 +3842,41 @@ class EvaluateTests(unittest.TestCase):
             activity_export["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "delivery is assessed separately",
+            "were visible during the last 30 days",
             activity_export["guidance"]["concrete_result"],
+        )
+        self.assertIn(
+            "Policy Activity Log events (Policy) were not verified",
+            activity_export["guidance"]["concrete_result"],
+        )
+        self.assertNotIn(
+            "linked route outcome",
+            activity_export["guidance"][
+                "customer_short_action"
+            ].lower(),
+        )
+        unresolved_activity = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "Security logging"
+            and item["status"] == "REVIEW"
+            and item["title"].startswith("Activity Log export")
+        )
+        unresolved_summary = unresolved_activity[
+            "guidance"
+        ]["customer_missing_summary"]
+        self.assertIn("setting central-siem", unresolved_summary.lower())
+        self.assertIn("audit category group", unresolved_summary)
+        self.assertIn("workspace inaccessible-central", unresolved_summary)
+        self.assertIn(
+            "Administrative Activity Log events (Administrative) is unresolved",
+            unresolved_summary,
+        )
+        self.assertIn(
+            "destination owner resolve the recorded destination issue",
+            unresolved_activity["guidance"][
+                "customer_short_action"
+            ],
         )
         ml_logging = next(
             item
@@ -1527,7 +3893,7 @@ class EvaluateTests(unittest.TestCase):
             ml_logging["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "no required-category baseline",
+            "No required-category baseline",
             ml_logging["guidance"]["concrete_result"],
         )
 
@@ -1847,6 +4213,125 @@ class EvaluateTests(unittest.TestCase):
                 "concrete_result"
             ],
         )
+        self.assertIn(
+            "alert queryability was not evaluated",
+            retention_without_rule["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertNotIn(
+            "All assessed tables support",
+            retention_without_rule["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+
+        empty_retention = copy.deepcopy(base)
+        empty_retention["sentinel"]["tables"][
+            workspace_id
+        ] = []
+        empty_retention_finding = next(
+            item
+            for item in evaluate_snapshot(
+                empty_retention
+            ).to_dict()["findings"]
+            if item["control"] == "Sentinel retention"
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            empty_retention_finding["status"],
+        )
+        self.assertIn(
+            "No assessed table-retention rows were returned",
+            empty_retention_finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertNotIn(
+            "Keep the current retention settings",
+            empty_retention_finding["guidance"][
+                "customer_short_action"
+            ],
+        )
+
+        partial_retention = copy.deepcopy(base)
+        partial_retention["coverage_gaps"].append(
+            {
+                "component": "Log Analytics Tables",
+                "scope": workspace_id,
+                "reason": "Synthetic later table page failed.",
+                "error_code": "PARTIAL_PAGE",
+                "status": "UNKNOWN",
+            }
+        )
+        partial_retention_finding = next(
+            item
+            for item in evaluate_snapshot(
+                partial_retention
+            ).to_dict()["findings"]
+            if item["control"] == "Sentinel retention"
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            partial_retention_finding["status"],
+        )
+        partial_summary = partial_retention_finding[
+            "guidance"
+        ]["customer_missing_summary"]
+        self.assertIn(
+            "table-retention read was partial",
+            partial_summary,
+        )
+        self.assertNotIn(
+            "All assessed tables are queryable",
+            partial_summary,
+        )
+        self.assertNotIn(
+            "Keep the current retention settings",
+            partial_retention_finding["guidance"][
+                "customer_short_action"
+            ],
+        )
+
+        unresolved_retention = copy.deepcopy(base)
+        unresolved_table = unresolved_retention[
+            "sentinel"
+        ]["tables"][workspace_id][0]
+        unresolved_name = unresolved_table["name"]
+        unresolved_properties = unresolved_table[
+            "properties"
+        ]
+        unresolved_properties.pop(
+            "retentionInDays",
+            None,
+        )
+        unresolved_properties.pop(
+            "totalRetentionInDays",
+            None,
+        )
+        unresolved_retention_finding = next(
+            item
+            for item in evaluate_snapshot(
+                unresolved_retention
+            ).to_dict()["findings"]
+            if item["control"] == "Sentinel retention"
+        )
+        unresolved_summary = unresolved_retention_finding[
+            "guidance"
+        ]["customer_missing_summary"]
+        self.assertEqual(
+            "UNKNOWN",
+            unresolved_retention_finding["status"],
+        )
+        self.assertIn(unresolved_name, unresolved_summary)
+        self.assertIn(
+            "unresolved or conflicting",
+            unresolved_summary,
+        )
+        self.assertNotIn(
+            "All assessed tables are queryable",
+            unresolved_summary,
+        )
 
         partial_settings = copy.deepcopy(base)
         partial_settings["coverage_gaps"].append(
@@ -2163,18 +4648,18 @@ class EvaluateTests(unittest.TestCase):
             passing["guidance"]["next_steps"][0],
             passing["recommendation"],
         )
-        self.assertIn(
-            "do not change configuration",
+        self.assertRegex(
             " ".join(
                 passing["guidance"]["next_steps"]
             ).lower(),
+            r"keep (the existing )?(setting|route)",
         )
         self.assertNotIn(
             "disable",
             " ".join(passing["guidance"]["next_steps"]).lower(),
         )
         self.assertIn(
-            "before",
+            "do not change logging",
             " ".join(unknown["guidance"]["next_steps"]).lower(),
         )
         self.assertIn(
@@ -2603,7 +5088,7 @@ class EvaluateTests(unittest.TestCase):
             ],
         )
         self.assertIn(
-            "Inspect the retained",
+            "Inspect the existing alert",
             unrecognized["recommendation"],
         )
         self.assertNotIn(
@@ -2973,6 +5458,20 @@ class EvaluateTests(unittest.TestCase):
                     "api_count_examined": 1,
                     "service_url_host_count": 0,
                     "complete": True,
+                    "backend_metadata_source_state": (
+                        "BEST_EFFORT_PROJECTED"
+                    ),
+                    "policy_routing_opt_in": False,
+                    "policy_route_read_state": (
+                        "NOT_REQUESTED"
+                    ),
+                    "blind_spots": [
+                        "BACKEND_METADATA_INDEX_NOT_DOCUMENTED",
+                        "EFFECTIVE_POLICY_EXECUTION_NOT_EVALUATED",
+                        "POLICY_ROUTING_NOT_REQUESTED",
+                        "PRODUCT_POLICY_SCOPE_UNASSESSED",
+                        "RUNTIME_TRAFFIC_NOT_OBSERVED",
+                    ],
                     "evidence_source": (
                         "Microsoft.ApiManagement/service/apis"
                     ),
@@ -2992,11 +5491,23 @@ class EvaluateTests(unittest.TestCase):
             complete_no_match["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "explicitly reported APIM route sources contained no exact",
+            "Inspection limits",
+            complete_no_match["guidance"]["concrete_result"],
+        )
+        self.assertIn(
+            "optional boundary, not a failed read",
+            complete_no_match["guidance"]["concrete_result"],
+        )
+        self.assertIn(
+            "Document the no-match result",
             complete_no_match["recommendation"],
         )
         self.assertNotIn(
             "Resolve the named",
+            complete_no_match["recommendation"],
+        )
+        self.assertIn(
+            "no access change is implied",
             complete_no_match["recommendation"],
         )
 
@@ -3400,10 +5911,271 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(84.0, active["utilization_percent"])
         self.assertTrue(active["actual_threshold_present"])
         self.assertTrue(active["forecast_threshold_present"])
+        self.assertEqual(
+            "enabled",
+            active["actual_notification_state"],
+        )
+        self.assertEqual(
+            "enabled",
+            active["forecast_notification_state"],
+        )
         self.assertEqual("observed", active["fired_evidence_state"])
+        self.assertEqual(
+            "Budget",
+            active["matching_alerts"][0][
+                "definition_type"
+            ],
+        )
+        self.assertEqual(
+            "Active",
+            active["matching_alerts"][0]["status"],
+        )
+        self.assertEqual(
+            0.8,
+            active["matching_alerts"][0][
+                "threshold_fraction"
+            ],
+        )
+        self.assertEqual(
+            80.0,
+            active["matching_alerts"][0][
+                "threshold_percent"
+            ]
+        )
         self.assertEqual("FAIL", expired["status"])
         self.assertEqual("expired", expired["time_state"])
         self.assertTrue(expired["filters"])
+        self.assertTrue(expired["actual_threshold_present"])
+        self.assertEqual(
+            "disabled",
+            expired["actual_notification_state"],
+        )
+        self.assertFalse(expired["forecast_threshold_present"])
+        self.assertEqual(
+            "absent",
+            expired["forecast_notification_state"],
+        )
+        self.assertIn(
+            "Enable the configured actual-cost notification",
+            expired["action"],
+        )
+        self.assertIn(
+            "Add an enabled forecast notification",
+            expired["action"],
+        )
+        self.assertNotIn(
+            "referenced action group",
+            expired["action"].lower(),
+        )
+        expired_finding = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "name"
+            )
+            == "expired-filtered"
+        )
+        expired_condition = expired_finding[
+            "guidance"
+        ]["customer_missing_summary"]
+        expired_action = expired_finding[
+            "guidance"
+        ]["customer_short_action"]
+        self.assertIn(
+            "Actual-cost notification: Actual_90_Percent at 90% is disabled "
+            "with no recipient",
+            expired_condition,
+        )
+        self.assertIn(
+            "No forecast notification is configured",
+            expired_condition,
+        )
+        self.assertIn(
+            "Enable the configured actual-cost notification",
+            expired_action,
+        )
+        self.assertNotIn(
+            "referenced action group",
+            expired_action.lower(),
+        )
+        active_finding = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "name"
+            )
+            == "ai-monthly"
+        )
+        self.assertIn(
+            "type Budget, status Active",
+            active_finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "threshold 80%",
+            active_finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "Review the matched budget alert status",
+            active_finding["guidance"][
+                "customer_short_action"
+            ],
+        )
+
+    def test_budget_notification_states_distinguish_absent_disabled_and_anomaly(
+        self,
+    ) -> None:
+        snapshot = load_fixture(FIXTURE)
+        subscription_id = (
+            "11111111-1111-1111-1111-111111111111"
+        )
+        budget = next(
+            item
+            for item in snapshot["cost"]["budgets"][
+                subscription_id
+            ]
+            if item.get("name") == "ai-monthly"
+        )
+        notifications = budget["properties"][
+            "notifications"
+        ]
+        budget["properties"]["notifications"] = {
+            name: value
+            for name, value in notifications.items()
+            if str(
+                value.get("thresholdType") or ""
+            ).lower()
+            != "actual"
+        }
+        payload = evaluate_snapshot(snapshot).to_dict()
+        assessment = next(
+            item
+            for item in payload["budget_assessments"]
+            if item.get("name") == "ai-monthly"
+        )
+        self.assertFalse(
+            assessment["actual_threshold_present"]
+        )
+        self.assertEqual(
+            "absent",
+            assessment["actual_notification_state"],
+        )
+        self.assertTrue(
+            assessment["forecast_threshold_present"]
+        )
+        self.assertEqual(
+            "enabled",
+            assessment["forecast_notification_state"],
+        )
+        self.assertIn(
+            "Add an enabled actual-cost notification",
+            assessment["action"],
+        )
+        self.assertNotIn(
+            "Add an enabled forecast notification",
+            assessment["action"],
+        )
+        anomaly = next(
+            item
+            for item in payload["budget_assessments"]
+            if "anomaly"
+            in str(item.get("kind") or "").lower()
+        )
+        self.assertNotIn(
+            "actual_notification_state",
+            anomaly,
+        )
+        self.assertNotIn(
+            "actual-cost notification",
+            str(anomaly.get("action") or "").lower(),
+        )
+
+    def test_budget_alert_summary_uses_safe_type_status_and_fraction_threshold(
+        self,
+    ) -> None:
+        snapshot = load_fixture(FIXTURE)
+        subscription_id = (
+            "11111111-1111-1111-1111-111111111111"
+        )
+        alert = snapshot["cost"]["alerts"][
+            subscription_id
+        ][0]
+        alert["properties"]["details"] = {
+            "threshold": 1.25
+        }
+        payload = evaluate_snapshot(snapshot).to_dict()
+        assessment = next(
+            item
+            for item in payload["budget_assessments"]
+            if item.get("name") == "ai-monthly"
+        )
+        summary = assessment["matching_alerts"][0]
+        self.assertEqual("Budget", summary["definition_type"])
+        self.assertEqual("Active", summary["status"])
+        self.assertEqual(1.25, summary["threshold_fraction"])
+        self.assertEqual(125.0, summary["threshold_percent"])
+        self.assertNotIn("definition", summary)
+        finding = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "assessment_id"
+            )
+            == assessment["assessment_id"]
+        )
+        self.assertIn(
+            "threshold 125%",
+            finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "retained threshold",
+            finding["guidance"][
+                "customer_short_action"
+            ],
+        )
+        del alert["properties"]["details"]
+        missing_payload = evaluate_snapshot(
+            snapshot
+        ).to_dict()
+        missing_assessment = next(
+            item
+            for item in missing_payload[
+                "budget_assessments"
+            ]
+            if item.get("name") == "ai-monthly"
+        )
+        missing_summary = missing_assessment[
+            "matching_alerts"
+        ][0]
+        self.assertIsNone(
+            missing_summary["threshold_fraction"]
+        )
+        self.assertIsNone(
+            missing_summary["threshold_percent"]
+        )
+        missing_finding = next(
+            item
+            for item in missing_payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "assessment_id"
+            )
+            == missing_assessment["assessment_id"]
+        )
+        self.assertNotIn(
+            "threshold ",
+            missing_finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
 
     def test_blank_or_malformed_budget_recipients_do_not_pass(
         self,
@@ -3722,6 +6494,32 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(2, len(active))
         self.assertTrue(
             all(item["status"] == "FAIL" for item in active)
+        )
+        active_by_user = {
+            item["evidence"][0]["data"]["user_id"]: item
+            for item in active
+        }
+        at_risk_summary = active_by_user[
+            "active-one"
+        ]["guidance"]["customer_missing_summary"]
+        confirmed_summary = active_by_user[
+            "active-two"
+        ]["guidance"]["customer_missing_summary"]
+        self.assertIn(
+            "not proof of confirmed compromise",
+            at_risk_summary,
+        )
+        self.assertIn(
+            "state confirmedCompromised",
+            confirmed_summary,
+        )
+        self.assertIn(
+            "Microsoft Entra reports this state as confirmed compromised",
+            confirmed_summary,
+        )
+        self.assertNotIn(
+            "not proof of confirmed compromise",
+            confirmed_summary,
         )
         self.assertEqual("UNKNOWN", ambiguous["status"])
         rows = ambiguous["evidence"][0]["data"][
@@ -4408,6 +7206,71 @@ class EvaluateTests(unittest.TestCase):
         )
         self.assertEqual("UNKNOWN", item["status"])
         self.assertIn("incomplete", item["reasons"][0])
+        self.assertEqual(
+            (
+                "Budget configuration could not be determined because the "
+                "budget inventory was incomplete."
+            ),
+            item["presentation_summary"],
+        )
+        self.assertEqual(
+            (
+                "Cost Management > Budgets "
+                "(retry budget inventory)"
+            ),
+            item["presentation_destination"],
+        )
+        self.assertNotIn(
+            "Anomaly",
+            item["action"],
+        )
+        self.assertNotIn(
+            "create",
+            item["action"].lower(),
+        )
+
+    def test_unreadable_budget_collection_keeps_setup_indeterminate(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        snapshot["cost"]["budgets"].pop(
+            subscription_id,
+            None,
+        )
+        payload = evaluate_snapshot(snapshot).to_dict()
+        item = next(
+            budget
+            for budget in payload["budget_assessments"]
+            if budget.get("subscription_id") == subscription_id
+            and budget.get("kind") == "budget-coverage"
+        )
+        self.assertEqual("UNKNOWN", item["status"])
+        self.assertEqual(
+            (
+                "Budget configuration could not be determined because the "
+                "budget inventory was unreadable."
+            ),
+            item["presentation_summary"],
+        )
+        self.assertIn(
+            "Retry the exact budget inventory",
+            item["action"],
+        )
+        self.assertNotIn(
+            "permission",
+            item["action"].lower(),
+        )
+        self.assertNotIn(
+            "create",
+            item["action"].lower(),
+        )
+        self.assertNotIn(
+            "Anomaly",
+            item["presentation_destination"],
+        )
 
     def test_activity_event_index_matches_resource_ancestors(self) -> None:
         from aixsec.assessment.evaluate import _index_activity_events_by_resource
@@ -5201,7 +8064,7 @@ class EvaluateTests(unittest.TestCase):
             and item["kind"] == "budget-coverage"
         )
         self.assertEqual("UNKNOWN", partial_budget["status"])
-        self.assertIn("Resolve", partial_budget["action"])
+        self.assertIn("Retry", partial_budget["action"])
         self.assertNotIn("Create", partial_budget["action"])
 
     def test_custom_privilege_wildcard_is_consistent(self) -> None:
@@ -5579,11 +8442,10 @@ class EvaluateTests(unittest.TestCase):
                 },
             }
         ]
+        payload = evaluate_snapshot(snapshot).to_dict()
         assessment = next(
             item
-            for item in evaluate_snapshot(snapshot).to_dict()[
-                "budget_assessments"
-            ]
+            for item in payload["budget_assessments"]
             if item.get("name") == "alpha"
         )
         self.assertFalse(
@@ -5594,30 +8456,73 @@ class EvaluateTests(unittest.TestCase):
             assessment["fired_evidence_state"],
         )
         self.assertEqual([], assessment["ambiguous_alerts"])
+        finding = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "assessment_id"
+            )
+            == assessment["assessment_id"]
+        )
+        self.assertIn(
+            "No exact budget alert row matched",
+            finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
         snapshot["cost"]["alerts"][subscription_id][0][
             "properties"
         ]["costEntityId"] = "alpha"
+        payload = evaluate_snapshot(snapshot).to_dict()
         assessment = next(
             item
-            for item in evaluate_snapshot(snapshot).to_dict()[
-                "budget_assessments"
-            ]
+            for item in payload["budget_assessments"]
             if item.get("name") == "alpha"
         )
         self.assertEqual("unknown", assessment["fired_evidence_state"])
         self.assertEqual(1, len(assessment["ambiguous_alerts"]))
+        finding = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "assessment_id"
+            )
+            == assessment["assessment_id"]
+        )
+        self.assertIn(
+            "could not be attributed exactly",
+            finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
         snapshot["cost"]["alerts"][subscription_id][0][
             "properties"
         ]["definition"]["budgetName"] = "alpha"
+        payload = evaluate_snapshot(snapshot).to_dict()
         assessment = next(
             item
-            for item in evaluate_snapshot(snapshot).to_dict()[
-                "budget_assessments"
-            ]
+            for item in payload["budget_assessments"]
             if item.get("name") == "alpha"
         )
         self.assertTrue(assessment["threshold_crossed_or_fired"])
         self.assertEqual("observed", assessment["fired_evidence_state"])
+        finding = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "assessment_id"
+            )
+            == assessment["assessment_id"]
+        )
+        self.assertIn(
+            "Matched budget alert evidence",
+            finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
 
     def test_anomaly_actions_require_insight_kind_and_current_window(self) -> None:
         snapshot = self._minimal_snapshot()
@@ -5658,6 +8563,22 @@ class EvaluateTests(unittest.TestCase):
                     },
                 },
             },
+            {
+                "id": f"{scope}/providers/Microsoft.CostManagement/scheduledActions/disabled",
+                "name": "disabled",
+                "kind": "InsightAlert",
+                "properties": {
+                    "status": "Disabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {
+                        "to": ["owner@example.invalid"]
+                    },
+                },
+            },
         ]
         assessments = [
             item
@@ -5666,9 +8587,67 @@ class EvaluateTests(unittest.TestCase):
             ]
             if item["kind"] == "cost-anomaly"
         ]
-        self.assertEqual(["valid"], [item["name"] for item in assessments])
-        self.assertEqual("PASS", assessments[0]["status"])
-        self.assertIn("no configuration change", assessments[0]["action"].lower())
+        self.assertEqual(
+            {"disabled", "valid"},
+            {item["name"] for item in assessments},
+        )
+        by_name = {
+            item["name"]: item
+            for item in assessments
+        }
+        self.assertEqual("PASS", by_name["valid"]["status"])
+        self.assertTrue(
+            by_name["valid"]["usable_daily_notification"]
+        )
+        self.assertIn(
+            "proves rule configuration, not anomaly occurrence",
+            by_name["valid"]["action"].lower(),
+        )
+        self.assertEqual(
+            "REVIEW",
+            by_name["disabled"]["status"],
+        )
+        self.assertTrue(
+            by_name["disabled"][
+                "other_usable_daily_notification"
+            ]
+        )
+        self.assertEqual(
+            "not-assessed-by-cost-management-alerts",
+            by_name["valid"]["anomaly_event_state"],
+        )
+        valid_finding = next(
+            item
+            for item in evaluate_snapshot(
+                snapshot
+            ).to_dict()["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "name"
+            )
+            == "valid"
+        )
+        self.assertIn(
+            "Cost alerts > Alert rules",
+            valid_finding["guidance"][
+                "inspect_destination"
+            ],
+        )
+        self.assertNotIn(
+            "+ Add > Anomaly",
+            valid_finding["guidance"][
+                "inspect_destination"
+            ],
+        )
+        self.assertFalse(
+            any(
+                item["kind"]
+                == "cost-anomaly-event"
+                for item in evaluate_snapshot(
+                    snapshot
+                ).to_dict()["budget_assessments"]
+            )
+        )
         snapshot["cost"]["scheduled_actions"][subscription_id][0][
             "properties"
         ]["schedule"]["endDate"] = "2025-01-01T00:00:00Z"
@@ -5679,8 +8658,319 @@ class EvaluateTests(unittest.TestCase):
             ]
             if item.get("name") == "valid"
         )
+        self.assertEqual("UNKNOWN", assessment["status"])
+        self.assertEqual("MEDIUM", assessment["severity"])
+        self.assertIsNone(
+            assessment["anomaly_event_count"]
+        )
+        self.assertEqual("unknown", assessment["schedule_state"])
+        snapshot["cost"]["scheduled_actions"][
+            subscription_id
+        ][0]["properties"]["schedule"][
+            "endDate"
+        ] = "2027-01-01T00:00:00Z"
+        snapshot["cost"]["scheduled_actions"][
+            subscription_id
+        ][0]["properties"]["status"] = "Disabled"
+        snapshot["coverage_gaps"].append(
+            {
+                "component": (
+                    "Cost Anomaly Scheduled Actions"
+                ),
+                "scope": scope,
+                "reason": "Synthetic later page failed.",
+                "error_code": "PARTIAL_PAGE",
+                "status": "UNKNOWN",
+            }
+        )
+        partial_payload = evaluate_snapshot(
+            snapshot
+        ).to_dict()
+        partial_finding = next(
+            item
+            for item in partial_payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "name"
+            )
+            == "valid"
+        )
+        self.assertIn(
+            "inventory was incomplete",
+            partial_finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "complete the scheduled-action inventory",
+            partial_finding["guidance"][
+                "customer_short_action"
+            ],
+        )
+
+    def test_missing_daily_anomaly_rule_is_high_gap_only_in_public_azure(
+        self,
+    ) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0][
+            "subscriptionId"
+        ]
+        snapshot["cost"]["scheduled_actions"][
+            subscription_id
+        ] = []
+        snapshot["cost"]["alerts"][subscription_id] = [
+            {
+                "id": (
+                    f"/subscriptions/{subscription_id}/providers/"
+                    "Microsoft.CostManagement/alerts/not-an-anomaly-feed"
+                ),
+                "name": "anomaly-looking-name",
+                "properties": {
+                    "alertType": "General",
+                    "status": "Active",
+                },
+            }
+        ]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        assessment = next(
+            item
+            for item in payload["budget_assessments"]
+            if item["kind"] == "cost-anomaly"
+        )
         self.assertEqual("FAIL", assessment["status"])
-        self.assertEqual("expired", assessment["schedule_state"])
+        self.assertEqual("HIGH", assessment["severity"])
+        self.assertIn(
+            "Cost Management > Cost alerts > + Add > Anomaly",
+            assessment["action"],
+        )
+        finding = next(
+            item
+            for item in payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "assessment_id"
+            )
+            == assessment["assessment_id"]
+        )
+        self.assertEqual(
+            "FIX_NOW",
+            finding["guidance"][
+                "customer_action_band"
+            ],
+        )
+        self.assertIn(
+            "No daily cost-anomaly notification is configured",
+            finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertNotIn(
+            "Cost Analysis > Smart views > Insights",
+            finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertIn(
+            "Actual cost anomalies were not assessed",
+            finding["guidance"][
+                "what_was_not_checked"
+            ],
+        )
+        self.assertIn(
+            "Cost Analysis > Smart views > Insights",
+            finding["guidance"][
+                "what_was_not_checked"
+            ],
+        )
+        self.assertIn(
+            "Cost Management > Cost alerts > + Add > Anomaly",
+            finding["guidance"][
+                "customer_short_action"
+            ],
+        )
+        self.assertIn(
+            "intended recipients",
+            finding["guidance"][
+                "customer_short_action"
+            ],
+        )
+        self.assertFalse(
+            any(
+                item["kind"]
+                == "cost-anomaly-event"
+                for item in payload[
+                    "budget_assessments"
+                ]
+            )
+        )
+
+        all_email = copy.deepcopy(snapshot)
+        all_email["cost"]["scheduled_actions"][
+            subscription_id
+        ] = [
+            {
+                "id": (
+                    f"/subscriptions/{subscription_id}/providers/"
+                    "Microsoft.CostManagement/scheduledActions/ordinary-email"
+                ),
+                "name": "ordinary-email",
+                "kind": "Email",
+                "properties": {
+                    "status": "Enabled",
+                },
+            }
+        ]
+        all_email["sources"].append(
+            {
+                "component": (
+                    "Cost Anomaly Scheduled Actions"
+                ),
+                "scope": (
+                    f"/subscriptions/{subscription_id}"
+                ),
+                "method": "GET",
+                "url": (
+                    "https://management.azure.com"
+                    f"/subscriptions/{subscription_id}/providers/"
+                    "Microsoft.CostManagement/scheduledActions"
+                    "?api-version=2024-08-01"
+                ),
+                "complete": True,
+                "item_count": 1,
+                "page_count": 1,
+                "error": None,
+            }
+        )
+        all_email_payload = evaluate_snapshot(
+            all_email
+        ).to_dict()
+        all_email_assessment = next(
+            item
+            for item in all_email_payload[
+                "budget_assessments"
+            ]
+            if item["kind"] == "cost-anomaly"
+        )
+        self.assertEqual(
+            "FAIL",
+            all_email_assessment["status"],
+        )
+        self.assertEqual(
+            1,
+            all_email_assessment[
+                "excluded_non_anomaly_action_count"
+            ],
+        )
+        self.assertEqual(
+            0,
+            all_email_assessment[
+                "unrecognized_action_count"
+            ],
+        )
+        self.assertNotIn(
+            "Complete the scheduled-action inventory",
+            all_email_assessment["action"],
+        )
+
+        government = copy.deepcopy(snapshot)
+        government["metadata"]["cloud"] = (
+            "AzureUSGovernment"
+        )
+        government_payload = evaluate_snapshot(
+            government
+        ).to_dict()
+        government_assessment = next(
+            item
+            for item in government_payload[
+                "budget_assessments"
+            ]
+            if item["kind"] == "cost-anomaly"
+        )
+        self.assertEqual(
+            "NOT_APPLICABLE",
+            government_assessment["status"],
+        )
+        self.assertEqual(
+            "INFO",
+            government_assessment["severity"],
+        )
+        self.assertIn(
+            "cloud-specific cost anomaly",
+            government_assessment["action"].lower(),
+        )
+        self.assertNotIn(
+            "insightalert",
+            government_assessment["action"].lower(),
+        )
+        government_finding = next(
+            item
+            for item in government_payload["findings"]
+            if item["control"] == "Cost Management"
+            and item["evidence"][0]["data"].get(
+                "assessment_id"
+            )
+            == government_assessment["assessment_id"]
+        )
+        self.assertIn(
+            "cloud-specific cost anomaly",
+            government_finding["guidance"][
+                "customer_short_action"
+            ].lower(),
+        )
+        self.assertNotIn(
+            "insightalert",
+            government_finding["guidance"][
+                "customer_short_action"
+            ].lower(),
+        )
+        self.assertIn(
+            "cloud-specific cost monitoring",
+            government_finding["guidance"][
+                "inspect_destination"
+            ].lower(),
+        )
+        self.assertNotIn(
+            "+ add > anomaly",
+            government_finding["guidance"][
+                "inspect_destination"
+            ].lower(),
+        )
+        self.assertNotIn(
+            "insightalert",
+            government_finding["guidance"][
+                "closure_evidence"
+            ].lower(),
+        )
+
+        unrecognized = copy.deepcopy(snapshot)
+        unrecognized["cost"]["scheduled_actions"][
+            subscription_id
+        ] = [
+            {
+                "id": (
+                    f"/subscriptions/{subscription_id}/providers/"
+                    "Microsoft.CostManagement/scheduledActions/future-kind"
+                ),
+                "name": "future-kind",
+                "kind": "FutureKind",
+                "properties": {},
+            }
+        ]
+        unrecognized_assessment = next(
+            item
+            for item in evaluate_snapshot(
+                unrecognized
+            ).to_dict()["budget_assessments"]
+            if item["kind"] == "cost-anomaly"
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            unrecognized_assessment["status"],
+        )
+        self.assertIn(
+            "kind evidence was missing or unrecognized",
+            unrecognized_assessment["reasons"][0],
+        )
 
     def test_governance_reconciles_policy_findings(self) -> None:
         payload = self.report.to_dict()
@@ -6430,6 +9720,18 @@ class EvaluateTests(unittest.TestCase):
             "grant",
             finding["recommendation"].lower(),
         )
+        self.assertEqual(
+            assessment["presentation_summary"],
+            finding["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertEqual(
+            assessment["presentation_destination"],
+            finding["guidance"][
+                "inspect_destination"
+            ],
+        )
 
         snapshot["coverage_gaps"] = []
         payload = evaluate_snapshot(snapshot).to_dict()
@@ -6448,6 +9750,22 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(
             confirmed["action"],
             confirmed_finding["recommendation"],
+        )
+        self.assertEqual(
+            "No budget is configured for this subscription.",
+            confirmed["presentation_summary"],
+        )
+        self.assertEqual(
+            "Cost Management > Budgets",
+            confirmed["presentation_destination"],
+        )
+        self.assertIn(
+            "create an approved budget",
+            confirmed["action"],
+        )
+        self.assertNotIn(
+            "Anomaly",
+            confirmed["action"],
         )
 
         scope = f"/subscriptions/{subscription_id}"
@@ -6491,7 +9809,7 @@ class EvaluateTests(unittest.TestCase):
             passing_finding["recommendation"],
         )
         self.assertIn(
-            "no configuration change",
+            "proves rule configuration, not anomaly occurrence",
             passing_finding["recommendation"].lower(),
         )
 
@@ -7215,6 +10533,149 @@ class EvaluateTests(unittest.TestCase):
                     "notification": {"to": [None]},
                 },
             },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/missing-status"
+                ),
+                "name": "missing-status",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {
+                        "to": ["owner@example.invalid"]
+                    },
+                },
+            },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/expired-status"
+                ),
+                "name": "expired-status",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Expired",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {
+                        "to": ["owner@example.invalid"]
+                    },
+                },
+            },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/missing-frequency"
+                ),
+                "name": "missing-frequency",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Enabled",
+                    "schedule": {
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {
+                        "to": ["owner@example.invalid"]
+                    },
+                },
+            },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/reversed-dates"
+                ),
+                "name": "reversed-dates",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2027-01-01T00:00:00Z",
+                        "endDate": "2026-01-01T00:00:00Z",
+                    },
+                    "notification": {
+                        "to": ["owner@example.invalid"]
+                    },
+                },
+            },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/malformed-properties"
+                ),
+                "name": "malformed-properties",
+                "kind": "InsightAlert",
+                "properties": ["malformed"],
+            },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/malformed-notification"
+                ),
+                "name": "malformed-notification",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": ["malformed"],
+                },
+            },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/invalid-email"
+                ),
+                "name": "invalid-email",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {
+                        "to": ["not-an-email"]
+                    },
+                },
+            },
+            {
+                "id": (
+                    f"{scope}/providers/Microsoft.CostManagement/"
+                    "scheduledActions/unreported-recipients"
+                ),
+                "name": "unreported-recipients",
+                "kind": "InsightAlert",
+                "properties": {
+                    "scope": scope,
+                    "status": "Enabled",
+                    "schedule": {
+                        "frequency": "Daily",
+                        "startDate": "2026-01-01T00:00:00Z",
+                        "endDate": "2027-01-01T00:00:00Z",
+                    },
+                    "notification": {},
+                },
+            },
         ]
         assessments = {
             item["name"]: item
@@ -7231,6 +10692,81 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(
             "UNKNOWN",
             assessments["malformed-recipient"]["status"],
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            assessments["missing-status"]["status"],
+        )
+        self.assertEqual(
+            "FAIL",
+            assessments["expired-status"]["status"],
+        )
+        self.assertEqual(
+            "expired",
+            assessments["expired-status"][
+                "status_state"
+            ],
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            assessments["missing-frequency"]["status"],
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            assessments["reversed-dates"]["status"],
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            assessments["malformed-properties"]["status"],
+        )
+        self.assertNotIn(
+            "no configured recipient",
+            " ".join(
+                assessments["malformed-properties"][
+                    "reasons"
+                ]
+            ).lower(),
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            assessments["malformed-notification"][
+                "status"
+            ],
+        )
+        malformed_reasons = " ".join(
+            assessments["malformed-notification"][
+                "reasons"
+            ]
+        ).lower()
+        self.assertIn(
+            "notification evidence is malformed",
+            malformed_reasons,
+        )
+        self.assertNotIn(
+            "no configured recipient",
+            malformed_reasons,
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            assessments["invalid-email"]["status"],
+        )
+        self.assertEqual(
+            "malformed",
+            assessments["invalid-email"][
+                "recipient_state"
+            ],
+        )
+        self.assertEqual(
+            "UNKNOWN",
+            assessments["unreported-recipients"][
+                "status"
+            ],
+        )
+        self.assertEqual(
+            "unreported",
+            assessments["unreported-recipients"][
+                "recipient_state"
+            ],
         )
 
 

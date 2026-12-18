@@ -212,6 +212,7 @@ With no `--subscription`, AIxSec scans all accessible subscriptions whose state 
 | Log Analytics query/data | `Log Analytics Data Reader`, plus approved workspace/table/export/metric metadata reads; broader `Log Analytics Reader` is optional |
 | Optional Sentinel configuration | `Microsoft Sentinel Reader`, or equivalent `Microsoft.SecurityInsights/*/read` |
 | Optional Defender evidence | `Security Reader`, or equivalent `Microsoft.Security/*/read` |
+| Optional Responsible AI/content-filter policy metadata | `Microsoft.CognitiveServices/accounts/raiPolicies/read` at the named AI account; an absent, partial, or denied read remains `UNKNOWN` and never means filters are disabled |
 | Optional budgets and cost alerts | `Cost Management Reader`, or equivalent approved reads |
 | Optional management-group evidence | Reader-equivalent access at the intended management-group scope |
 | Default APIM route metadata | `Microsoft.ApiManagement/service/apis/read`, product/workspace list reads, and Azure Resource Graph access for a server-side projection of backend route fields |
@@ -288,7 +289,10 @@ Always use the paths printed by the current successful run. AIxSec does not uplo
 The CSV contract preserves scoped cost-assessment identity, underlying budget
 or scheduled-action IDs, richer active/eligible PIM evidence, and
 landing-zone area/mapping/exclusion/finding-ID roll-ups. These are evidence
-exports, not compliance certification.
+exports, not compliance certification. Budget notification existence,
+enabled state and recipient path remain separate fields. A public-Azure daily
+InsightAlert establishes notification-rule configuration only; Cost Management
+alerts are not treated as an anomaly-event feed, and delivery is not inferred.
 
 The HTML workspace preserves scoped budget/anomaly assessment IDs through
 Details, Review and export, including repeated absence labels in different
@@ -302,7 +306,29 @@ shows only fields actually retained—such as configured category, destination
 workspace, table/window, query state, and matching count—and keeps configured
 routes, observed delivery, successful zero rows, partial/failed reads, skipped
 queries, and detection coverage distinct. JSON and `findings.csv` carry the
-same presentation contract; raw technical fields stay secondary.
+same presentation contract; raw technical fields stay secondary. Monitoring's
+destination inventory merges only exact source/setting/destination
+configuration and route-check records, labels configuration separately from
+measured arrival, and never treats a checked destination as verified delivery.
+
+Findings uses one paged resource-first table with explicit **Affected
+resource**, **What's missing**, and **Fix** columns. Resource counts reuse the
+authoritative Resources relation; grants, identities, policies, budgets,
+subscriptions, and tenant findings remain typed non-inventory subjects rather
+than being counted as assets. The compact fact and next action reuse the same
+evaluated decision as the full guidance, including incomplete-read and
+configured-but-not-enforced states. Full IDs, evidence, long action lists,
+owner, portal path, and verification remain available in Details.
+
+For each accessible Log Analytics route, AIxSec reads
+`logAnalyticsDestinationType`, resolves enabled category groups to concrete
+log categories, selects the documented resource-specific or
+`AzureDiagnostics` candidate for that mode, and performs source/category
+restricted aggregate checks. The modes are alternatives, not duplicate
+requirements. A denied or wrong-tenant query reports the exact blocked read;
+a completed zero remains a measured quiet result; an older report without the
+mode/per-category fields asks for a corrected rerun rather than a customer
+guess.
 
 ## Advanced options
 

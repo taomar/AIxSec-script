@@ -1113,8 +1113,10 @@
             "creationTime": "2026-12-15T12:00:00Z",
             "definition": {
               "type": "Budget",
-              "budgetName": "ai-monthly",
-              "threshold": 80
+              "budgetName": "ai-monthly"
+            },
+            "details": {
+              "threshold": 0.8
             }
           }
         }

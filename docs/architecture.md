@@ -142,6 +142,9 @@ review updates cannot accumulate handlers.
 Every finding owns one serialized presentation contract in `guidance`: checked
 sources, concrete result, evidence limit, consequence, owner, inspection
 destination, first action, closure evidence, and optional logging context.
+The same contract also owns a stable customer action band and work family.
+Saved report payloads are enriched through this single Python mapping before
+HTML rendering, so the browser does not maintain a second control-family map.
 Lists, Monitoring, Details, Review, JSON, and CSV consume that contract; raw
 evidence remains secondary. Logging context includes only retained fields and
 never collapses configuration, positive delivery, successful zero rows,
@@ -157,10 +160,15 @@ Sentinel route findings additionally serialize one evaluator-owned
 first action, and compact table label. The browser does not independently
 reinterpret raw route rows when that contract is present.
 
-The Overview is a flat security briefing rather than a scorecard or card
-dashboard. It visualizes the five mutually exclusive finding states as one
-proportional distribution, keeps the critical/high owner action list full
-width, and presents resource, principal, denial, privilege, and coverage
-evidence as separate exact-unit links and sections. Screen, keyboard, narrow
-viewport, and print paths consume the same report model without recomputing
-counts or changing disclosure state.
+The Overview starts with a flat customer action plan rather than a scorecard
+or a four-item priority preview. It groups exact finding IDs into **Fix now**,
+**Gain access or evidence**, **Verify or decide**, **Already configured**, and
+**Not applicable**, then groups repeated work only when action, owner,
+destination, reason, verification, limitation, and follow-up sequence all
+match. A compact confirmed-gap index keeps every work family discoverable
+before long RBAC/model lists. Scope/result links open the exact underlying
+records; raw IDs and technical traces remain behind Details. The proportional
+status distribution and resource, principal, denial, privilege, and coverage
+sections remain secondary. Screen, keyboard, narrow viewport, and print paths
+consume the same report model without recomputing counts or changing
+disclosure state.

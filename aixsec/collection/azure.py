@@ -128,6 +128,41 @@ AI_GATEWAY_TYPES = {
     "microsoft.apimanagement/service",
 }
 
+AML_WORKSPACE_LOG_CATEGORY_TABLES = {
+    "AmlComputeClusterEvent": "AmlComputeClusterEvent",
+    "AmlComputeClusterNodeEvent": "AmlComputeClusterNodeEvent",
+    "AmlComputeCpuGpuUtilization": "AmlComputeCpuGpuUtilization",
+    "AmlComputeJobEvent": "AmlComputeJobEvent",
+    "AmlRunStatusChangedEvent": "AmlRunStatusChangedEvent",
+    "ComputeInstanceEvent": "AmlComputeInstanceEvent",
+    "DataLabelChangeEvent": "AmlDataLabelEvent",
+    "DataLabelReadEvent": "AmlDataLabelEvent",
+    "DataSetChangeEvent": "AmlDataSetEvent",
+    "DataSetReadEvent": "AmlDataSetEvent",
+    "DataStoreChangeEvent": "AmlDataStoreEvent",
+    "DataStoreReadEvent": "AmlDataStoreEvent",
+    "DeploymentEventACI": "AmlDeploymentEvent",
+    "DeploymentEventAKS": "AmlDeploymentEvent",
+    "DeploymentReadEvent": "AmlDeploymentEvent",
+    "EnvironmentChangeEvent": "AmlEnvironmentEvent",
+    "EnvironmentReadEvent": "AmlEnvironmentEvent",
+    "InferencingOperationACI": "AmlInferencingEvent",
+    "InferencingOperationAKS": "AmlInferencingEvent",
+    "ManagedNetworkEvent": "AMLManagedNetworkEvent",
+    "ModelsActionEvent": "AmlModelsEvent",
+    "ModelsChangeEvent": "AmlModelsEvent",
+    "ModelsReadEvent": "AmlModelsEvent",
+    "PipelineChangeEvent": "AmlPipelineEvent",
+    "PipelineReadEvent": "AmlPipelineEvent",
+    "RunEvent": "AmlRunEvent",
+    "RunReadEvent": "AmlRunEvent",
+}
+
+_AML_WORKSPACE_CATEGORY_TABLES_BY_NORMALIZED_NAME = {
+    normalize_diagnostic_category(category): table
+    for category, table in AML_WORKSPACE_LOG_CATEGORY_TABLES.items()
+}
+
 RESOURCE_DIAGNOSTIC_TABLES = {
     "AzureDiagnostics",
     "AzureActivity",
@@ -139,7 +174,300 @@ RESOURCE_DIAGNOSTIC_TABLES = {
     "AmlOnlineEndpointConsoleLog",
     "AmlOnlineEndpointEventLog",
     "AmlOnlineEndpointTrafficLog",
+    *{
+        table
+        for table in AML_WORKSPACE_LOG_CATEGORY_TABLES.values()
+        if table
+    },
 }
+
+APIM_DIAGNOSTIC_CATEGORY_DEDICATED_TABLES = {
+    "developerportalauditlogs": "APIMDevPortalAuditDiagnosticLog",
+    "gatewayllmlogs": "ApiManagementGatewayLlmLog",
+    "gatewaylogs": "ApiManagementGatewayLogs",
+    "gatewaymcplogs": "ApiManagementGatewayMCPLog",
+    "websocketconnectionlogs": "ApiManagementWebSocketConnectionLogs",
+}
+
+AML_ONLINE_ENDPOINT_DIAGNOSTIC_CATEGORY_DEDICATED_TABLES = {
+    "amlonlineendpointconsolelog": "AmlOnlineEndpointConsoleLog",
+    "amlonlineendpointeventlog": "AmlOnlineEndpointEventLog",
+    "amlonlineendpointtrafficlog": "AmlOnlineEndpointTrafficLog",
+}
+
+AML_WORKSPACE_DIAGNOSTIC_CATEGORY_DEDICATED_TABLES = {
+    category: table
+    for category, table in (
+        _AML_WORKSPACE_CATEGORY_TABLES_BY_NORMALIZED_NAME.items()
+    )
+    if table
+}
+
+DIAGNOSTIC_SOURCE_CATEGORY_DEDICATED_TABLES = {
+    "microsoft.apimanagement/service": (
+        APIM_DIAGNOSTIC_CATEGORY_DEDICATED_TABLES
+    ),
+    "microsoft.machinelearningservices/workspaces": (
+        AML_WORKSPACE_DIAGNOSTIC_CATEGORY_DEDICATED_TABLES
+    ),
+    "microsoft.machinelearningservices/workspaces/onlineendpoints": (
+        AML_ONLINE_ENDPOINT_DIAGNOSTIC_CATEGORY_DEDICATED_TABLES
+    ),
+}
+
+DIAGNOSTIC_CATEGORY_DEDICATED_TABLES = {
+    category: table
+    for category_tables in (
+        DIAGNOSTIC_SOURCE_CATEGORY_DEDICATED_TABLES.values()
+    )
+    for category, table in category_tables.items()
+}
+
+_diagnostic_table_category_sets: dict[str, set[str]] = {}
+for _category, _table in DIAGNOSTIC_CATEGORY_DEDICATED_TABLES.items():
+    _diagnostic_table_category_sets.setdefault(
+        _table.casefold(),
+        set(),
+    ).add(_category)
+DIAGNOSTIC_TABLE_CATEGORIES = {
+    table: frozenset(categories)
+    for table, categories in _diagnostic_table_category_sets.items()
+}
+
+DIAGNOSTIC_TABLE_SOURCE_ID_STATES = {
+    "amlcomputeclusternodeevent": "SOURCE_ID_NOT_DOCUMENTED",
+}
+
+
+def _diagnostic_category_tables_for_source_type(
+    source_type: str,
+) -> dict[str, str]:
+    return DIAGNOSTIC_SOURCE_CATEGORY_DEDICATED_TABLES.get(
+        str(source_type or "").casefold(),
+        {},
+    )
+
+
+def _documented_group_categories(
+    source_type: str,
+    category_groups: list[str],
+) -> list[str]:
+    if str(source_type or "").casefold() != (
+        "microsoft.machinelearningservices/workspaces"
+    ):
+        return []
+    if not any(
+        normalize_diagnostic_category(group) == "alllogs"
+        for group in category_groups
+    ):
+        return []
+    return list(AML_WORKSPACE_LOG_CATEGORY_TABLES)
+
+
+def _diagnostic_category_unavailable_reason(
+    source_type: str,
+    category: str,
+    _destination_mode: str,
+) -> str:
+    normalized_type = str(source_type or "").casefold()
+    normalized_category = normalize_diagnostic_category(category)
+    if normalized_type != (
+        "microsoft.machinelearningservices/workspaces"
+    ):
+        return "UNMAPPED_CATEGORY"
+    if normalized_category not in (
+        _AML_WORKSPACE_CATEGORY_TABLES_BY_NORMALIZED_NAME
+    ):
+        return "UNSUPPORTED_OR_UNDOCUMENTED_CATEGORY"
+    return "UNMAPPED_CATEGORY"
+
+
+def _diagnostic_route_table_candidates(
+    source_type: str,
+    categories: list[str],
+    category_groups: list[str],
+    destination_mode: str,
+    resolved_group_categories: list[str],
+) -> dict[str, list[str]]:
+    normalized_type = str(source_type or "").lower()
+    normalized_mode = str(
+        destination_mode or "UNREPORTED"
+    ).upper()
+    source_category_tables = (
+        _diagnostic_category_tables_for_source_type(
+            normalized_type
+        )
+    )
+    if normalized_type == "microsoft.resources/subscriptions":
+        return {
+            category: ["AzureActivity"]
+            for category in (
+                categories
+                or resolved_group_categories
+                or category_groups
+                or ["ActivityLog"]
+            )
+        }
+    effective_categories = list(
+        dict.fromkeys(
+            [
+                *categories,
+                *resolved_group_categories,
+            ]
+        )
+    )
+    if not effective_categories and category_groups:
+        if normalized_type == "microsoft.apimanagement/service":
+            effective_categories = [
+                value
+                for value in source_category_tables
+            ]
+        elif documented_categories := _documented_group_categories(
+            normalized_type,
+            category_groups,
+        ):
+            effective_categories = documented_categories
+        else:
+            effective_categories = list(category_groups)
+    result: dict[str, list[str]] = {}
+    for category in effective_categories:
+        normalized_category = normalize_diagnostic_category(
+            category
+        )
+        dedicated = source_category_tables.get(
+            normalized_category
+        )
+        if normalized_mode in {
+            "DEDICATED",
+            "DEFAULT_DEDICATED",
+        }:
+            candidates = [dedicated] if dedicated else []
+        elif normalized_mode in {
+            "AZUREDIAGNOSTICS",
+            "DEFAULT_AZUREDIAGNOSTICS",
+        }:
+            candidates = ["AzureDiagnostics"]
+        elif dedicated:
+            candidates = [dedicated, "AzureDiagnostics"]
+        elif (
+            normalized_type
+            == "microsoft.machinelearningservices/workspaces"
+            and normalized_category
+            in _AML_WORKSPACE_CATEGORY_TABLES_BY_NORMALIZED_NAME
+        ):
+            candidates = ["AzureDiagnostics"]
+        elif normalized_type in {
+            "microsoft.apimanagement/service",
+            "microsoft.machinelearningservices/workspaces",
+        }:
+            candidates = []
+        else:
+            candidates = ["AzureDiagnostics"]
+        result[str(category)] = list(
+            dict.fromkeys(candidates)
+        )
+    return result
+
+
+def _plan_diagnostic_route_tables(
+    route: dict[str, Any],
+    table_plan_by_name: dict[str, str],
+) -> tuple[dict[str, dict[str, Any]], set[str], str]:
+    table_name_by_lower = {
+        name.lower(): name
+        for name in table_plan_by_name
+    }
+    category_plans: dict[str, dict[str, Any]] = {}
+    query_tables: set[str] = set()
+    unavailable_reasons = (
+        route.get("category_table_unavailable_reasons", {})
+        or {}
+    )
+    for category, candidates in (
+        route.get("category_table_candidates", {})
+        or {}
+    ).items():
+        available = []
+        skipped = []
+        missing = []
+        unattributable = []
+        for candidate in candidates or []:
+            actual_name = table_name_by_lower.get(
+                str(candidate).lower()
+            )
+            if actual_name is None:
+                missing.append(str(candidate))
+            elif source_id_state := (
+                DIAGNOSTIC_TABLE_SOURCE_ID_STATES.get(
+                    actual_name.casefold()
+                )
+            ):
+                unattributable.append(
+                    {
+                        "name": actual_name,
+                        "state": source_id_state,
+                    }
+                )
+            elif (
+                table_plan_by_name.get(
+                    actual_name,
+                    "",
+                ).lower()
+                == "analytics"
+            ):
+                available.append(actual_name)
+                query_tables.add(actual_name)
+            else:
+                skipped.append(
+                    {
+                        "name": actual_name,
+                        "plan": table_plan_by_name.get(
+                            actual_name
+                        ),
+                    }
+                )
+        category_plans[str(category)] = {
+            "candidates": list(candidates or []),
+            "queried_tables": available,
+            "skipped_tables": skipped,
+            "missing_tables": missing,
+            "unattributable_tables": unattributable,
+            "unavailable_reason": unavailable_reasons.get(
+                str(category)
+            ),
+            "state": (
+                "QUERY_PLANNED"
+                if available
+                else "TABLE_PLAN_UNSUPPORTED"
+                if skipped
+                else str(
+                    unattributable[0]["state"]
+                )
+                if unattributable
+                else "TABLE_NOT_FOUND"
+                if candidates
+                else str(
+                    unavailable_reasons.get(str(category))
+                    or "UNMAPPED_CATEGORY"
+                )
+            ),
+        }
+    state = (
+        "QUERY_PLANNED"
+        if category_plans
+        and all(
+            plan["queried_tables"]
+            for plan in category_plans.values()
+        )
+        else "PARTIAL_QUERY_PLAN"
+        if any(
+            plan["queried_tables"]
+            for plan in category_plans.values()
+        )
+        else "NO_SUPPORTED_TABLE"
+    )
+    return category_plans, query_tables, state
+
 
 ENTRA_DIAGNOSTIC_CATEGORY_TABLES = {
     "AuditLogs": "AuditLogs",
@@ -2054,6 +2382,20 @@ class LiveAzureCollector:
 
     def _enabled_diagnostic_routes(self) -> list[dict[str, Any]]:
         routes: dict[tuple[str, str, str], dict[str, Any]] = {}
+        resource_types = {
+            _normalized_resource_id(item.get("id")): str(
+                item.get("type") or ""
+            ).lower()
+            for item in self.snapshot.get("resources", []) or []
+            if item.get("id")
+        }
+        diagnostic_categories = (
+            self.snapshot.get("monitor", {}).get(
+                "diagnostic_categories",
+                {},
+            )
+            or {}
+        )
         for source_id, settings in (
             self.snapshot.get("monitor", {}).get(
                 "diagnostic_settings",
@@ -2119,10 +2461,159 @@ class LiveAzureCollector:
                         log.get("categoryGroup")
                     )
                 }
+                source_type = resource_types.get(
+                    _normalized_resource_id(source_id),
+                    (
+                        "microsoft.resources/subscriptions"
+                        if _resource_subscription_id(
+                            source_id
+                        )
+                        and _normalized_resource_id(source_id)
+                        == _normalized_resource_id(
+                            f"/subscriptions/{_resource_subscription_id(source_id)}"
+                        )
+                        else ""
+                    ),
+                )
+                source_categories = next(
+                    (
+                        value
+                        for key, value in diagnostic_categories.items()
+                        if _normalized_resource_id(key)
+                        == _normalized_resource_id(source_id)
+                    ),
+                    None,
+                )
+                advertised_log_categories = {
+                    str(category.get("name") or "").strip()
+                    for category in (source_categories or [])
+                    if isinstance(category, dict)
+                    and category.get("name")
+                    and str(
+                        (
+                            category.get("properties", {})
+                            or {}
+                        ).get("categoryType")
+                        or "Logs"
+                    ).lower()
+                    == "logs"
+                }
+                resolved_group_category_set = {
+                    str(category.get("name") or "").strip()
+                    for category in (source_categories or [])
+                    if isinstance(category, dict)
+                    and category.get("name")
+                    and str(
+                        (
+                            category.get("properties", {})
+                            or {}
+                        ).get("categoryType")
+                        or "Logs"
+                    ).lower()
+                    == "logs"
+                    and {
+                        normalize_diagnostic_category(value)
+                        for value in (
+                            (
+                                category.get("properties", {})
+                                or {}
+                            ).get("categoryGroups", [])
+                            or []
+                        )
+                        if normalize_diagnostic_category(value)
+                    }.intersection(category_group_names)
+                }
+                group_category_resolution = (
+                    "RESOURCE_CAPABILITIES"
+                    if resolved_group_category_set
+                    else "UNRESOLVED"
+                    if category_group_names
+                    else "NOT_APPLICABLE"
+                )
+                if "alllogs" in category_group_names:
+                    if isinstance(source_categories, list):
+                        resolved_group_category_set.update(
+                            advertised_log_categories
+                        )
+                        if advertised_log_categories:
+                            group_category_resolution = (
+                                "RESOURCE_CAPABILITIES"
+                            )
+                    elif documented_group_categories := (
+                        _documented_group_categories(
+                            source_type,
+                            list(category_group_names.values()),
+                        )
+                    ):
+                        resolved_group_category_set.update(
+                            documented_group_categories
+                        )
+                        group_category_resolution = (
+                            "DOCUMENTED_RESOURCE_TYPE_FALLBACK"
+                        )
+                resolved_group_categories = sorted(
+                    resolved_group_category_set,
+                    key=str.casefold,
+                )
+                raw_destination_type = properties.get(
+                    "logAnalyticsDestinationType"
+                )
+                if (
+                    isinstance(raw_destination_type, str)
+                    and raw_destination_type.strip().lower()
+                    == "dedicated"
+                ):
+                    destination_mode = "DEDICATED"
+                elif (
+                    isinstance(raw_destination_type, str)
+                    and raw_destination_type.strip().lower()
+                    == "azurediagnostics"
+                ):
+                    destination_mode = "AZUREDIAGNOSTICS"
+                elif raw_destination_type in {None, ""}:
+                    destination_mode = (
+                        "DEFAULT_DEDICATED"
+                        if source_type
+                        == "microsoft.machinelearningservices/workspaces"
+                        else "DEFAULT_AZUREDIAGNOSTICS"
+                    )
+                else:
+                    destination_mode = "UNRECOGNIZED"
+                category_table_candidates = (
+                    _diagnostic_route_table_candidates(
+                        source_type,
+                        list(category_names.values()),
+                        list(category_group_names.values()),
+                        destination_mode,
+                        resolved_group_categories,
+                    )
+                )
+                category_table_unavailable_reasons = {
+                    category: _diagnostic_category_unavailable_reason(
+                        source_type,
+                        category,
+                        destination_mode,
+                    )
+                    for category, candidates in (
+                        category_table_candidates.items()
+                    )
+                    if not candidates
+                }
                 route = {
                     "source_id": str(source_id),
+                    "source_type": source_type,
                     "workspace_id": str(workspace_id),
                     "setting_id": str(setting_id),
+                    "setting_name": str(
+                        setting.get("name")
+                        or str(setting_id).rstrip("/").split("/")[-1]
+                    ),
+                    "log_analytics_destination_type": (
+                        raw_destination_type
+                    ),
+                    "log_analytics_destination_mode": (
+                        destination_mode
+                    ),
                     "enabled_categories": sorted(
                         category_names.values(),
                         key=str.casefold,
@@ -2136,6 +2627,28 @@ class LiveAzureCollector:
                     ),
                     "normalized_enabled_category_groups": sorted(
                         category_group_names
+                    ),
+                    "resolved_group_categories": (
+                        resolved_group_categories
+                    ),
+                    "group_category_resolution": (
+                        group_category_resolution
+                    ),
+                    "category_table_candidates": (
+                        category_table_candidates
+                    ),
+                    "category_table_unavailable_reasons": (
+                        category_table_unavailable_reasons
+                    ),
+                    "candidate_tables": sorted(
+                        {
+                            table
+                            for values in (
+                                category_table_candidates.values()
+                            )
+                            for table in values
+                        },
+                        key=str.casefold,
                     ),
                 }
                 key = (
@@ -3267,12 +3780,38 @@ class LiveAzureCollector:
                     "MALFORMED_OR_DUPLICATE_TABLE_METADATA",
                 )
             table_names = set(table_plan_by_name)
-            ingestion_tables = sorted(
-                name
-                for name in table_names.intersection(
-                    RESOURCE_DIAGNOSTIC_TABLES
+            workspace_routes = [
+                route
+                for route in routes
+                if _normalized_resource_id(
+                    route.get("workspace_id")
                 )
-                if table_plan_by_name.get(name, "").lower() == "analytics"
+                == _normalized_resource_id(workspace_id)
+                and route.get("destination_status")
+                == "INCLUDED"
+                and route.get("source_id")
+            ]
+            route_query_tables: set[str] = set()
+            for route in workspace_routes:
+                (
+                    category_plans,
+                    planned_tables,
+                    table_query_state,
+                ) = _plan_diagnostic_route_tables(
+                    route,
+                    table_plan_by_name,
+                )
+                route_query_tables.update(planned_tables)
+                route["category_query_plans"] = category_plans
+                route["queried_tables"] = sorted(
+                    planned_tables,
+                    key=str.casefold,
+                )
+                route["lookback_days"] = self.lookback_days
+                route["table_query_state"] = table_query_state
+            ingestion_tables = sorted(
+                route_query_tables,
+                key=str.casefold,
             )
             sentinel["ingestion_skipped_tables"][workspace_id] = [
                 {
@@ -3298,13 +3837,7 @@ class LiveAzureCollector:
             ]
             workspace_source_ids = [
                 str(route.get("source_id"))
-                for route in routes
-                if _normalized_resource_id(
-                    route.get("workspace_id")
-                )
-                == _normalized_resource_id(workspace_id)
-                and route.get("destination_status") == "INCLUDED"
-                and route.get("source_id")
+                for route in workspace_routes
             ]
             sentinel["ingestion_queried_tables"][workspace_id] = (
                 list(ingestion_tables)
@@ -3324,14 +3857,52 @@ class LiveAzureCollector:
                 )
             elif workspace_source_ids:
                 sentinel["ingestion"][workspace_id] = None
+                category_plan_states = {
+                    str(plan.get("state") or "")
+                    for route in workspace_routes
+                    for plan in (
+                        route.get(
+                            "category_query_plans",
+                            {},
+                        )
+                        or {}
+                    ).values()
+                    if isinstance(plan, dict)
+                }
+                no_query_reasons = []
+                if (
+                    "SOURCE_ID_NOT_DOCUMENTED"
+                    in category_plan_states
+                ):
+                    no_query_reasons.append(
+                        "A configured resource-specific table has no "
+                        "Microsoft-documented _ResourceId or equivalent "
+                        "source key, so AIxSec did not issue an unscoped "
+                        "query or guess from resource-specific fields."
+                    )
+                if (
+                    "TABLE_PLAN_UNSUPPORTED"
+                    in category_plan_states
+                ):
+                    no_query_reasons.append(
+                        "A configured table is Basic, Auxiliary, or has "
+                        "an unreported plan; AIxSec does not issue billed "
+                        "/search queries."
+                    )
+                if "TABLE_NOT_FOUND" in category_plan_states:
+                    no_query_reasons.append(
+                        "A configured candidate table was absent from the "
+                        "complete workspace table inventory."
+                    )
+                if not no_query_reasons:
+                    no_query_reasons.append(
+                        "No configured category had a supported, "
+                        "source-attributable Analytics-plan table."
+                    )
                 self._gap(
                     "Log Analytics Aggregate Ingestion",
                     workspace_id,
-                    (
-                        "No relevant Analytics-plan table was eligible for the normal "
-                        "aggregate query endpoint. AIxSec did not issue a billed Basic/"
-                        "Auxiliary /search query."
-                    ),
+                    " ".join(no_query_reasons),
                     "NO_ELIGIBLE_ANALYTICS_TABLES",
                 )
             else:
