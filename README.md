@@ -7,11 +7,14 @@ This is the `taomar-aixsec-report-mockup` branch. Each run's `index.html` opens 
 - [Azure Cloud Shell Bash](#azure-cloud-shell-bash)
 - [Azure Cloud Shell PowerShell](#azure-cloud-shell-powershell)
 - [Windows PowerShell](#windows-powershell)
+- [Run from a downloaded scanner ZIP](#run-from-a-downloaded-scanner-zip)
 - [Offline demo](#offline-demo)
+
+Run AIxSec from a Git clone or an extracted scanner ZIP: both contain `run.sh` and `run.ps1`. The synthetic sample ZIP linked under [Offline demo](#offline-demo) is a finished report, not the scanner.
 
 ## Read this before a live scan
 
-- Live setup requires Python 3.9+, Git, and Azure CLI. No `pip install` is required. Cloud Shell already provides these tools.
+- Live scans require Python 3.9+ and Azure CLI. Git is only for cloning and updating; the [scanner ZIP](#run-from-a-downloaded-scanner-zip) needs no Git. No `pip install` is required. Cloud Shell already provides these tools.
 - With no `--subscription` option, AIxSec scans every accessible subscription whose state is `Enabled` in the active Azure CLI tenant.
 - Accessible, enabled, same-tenant subscriptions linked through enabled diagnostic-log workspace routes can also be added and assessed.
 - Azure `Reader`, or equivalent narrower reads, is the usual baseline on starting and linked subscriptions. Extra evidence needs the named optional access listed under [Roles and permissions](#roles-and-permissions).
@@ -190,23 +193,70 @@ py -3 -m aixsec
 
 The Python path prints the same `html:` and `zip:` locations but does not auto-open the report.
 
-## Offline demo
+## Run from a downloaded scanner ZIP
 
-The demo is fabricated and does not contact Azure. It needs Python 3.9+ but no Azure CLI login or Azure role.
+Use this instead of `git clone` when Git isn't available; Git is only for cloning and updating. The scanner ZIP is the GitHub branch download (**Code** > **Download ZIP**), and it contains a folder named `AIxSec-script-taomar-aixsec-report-mockup`. Run every command from that folder, the one that contains `run.sh` and `run.ps1`. Extract into a folder that doesn't exist yet. A ZIP does not update with `git pull`: for a newer version, download again and extract into a new folder name instead of over the old copy. Live scans still need Python, Azure CLI, and the account check shown above.
 
-From the repository root:
+Cloud Shell Bash:
 
 ```bash
-./run.sh --demo
+cd "$HOME"
+curl -fsSL -o aixsec-scanner.zip https://github.com/taomar/AIxSec-script/archive/refs/heads/taomar-aixsec-report-mockup.zip
+unzip -q aixsec-scanner.zip -d "$HOME/aixsec-scanner"
+cd "$HOME/aixsec-scanner/AIxSec-script-taomar-aixsec-report-mockup"
+./run.sh
+```
+
+Cloud Shell PowerShell:
+
+```powershell
+Set-Location $HOME
+Invoke-WebRequest -UseBasicParsing -Uri https://github.com/taomar/AIxSec-script/archive/refs/heads/taomar-aixsec-report-mockup.zip -OutFile aixsec-scanner.zip
+Expand-Archive -Path aixsec-scanner.zip -DestinationPath "$HOME/aixsec-scanner"
+Set-Location "$HOME/aixsec-scanner/AIxSec-script-taomar-aixsec-report-mockup"
+./run.ps1
 ```
 
 Windows PowerShell:
 
 ```powershell
+Set-Location $HOME
+Invoke-WebRequest -UseBasicParsing -Uri https://github.com/taomar/AIxSec-script/archive/refs/heads/taomar-aixsec-report-mockup.zip -OutFile aixsec-scanner.zip
+Expand-Archive -Path aixsec-scanner.zip -DestinationPath "$HOME\aixsec-scanner"
+Set-Location "$HOME\aixsec-scanner\AIxSec-script-taomar-aixsec-report-mockup"
+.\run.ps1
+```
+
+Add `--demo` to any of these runs for the offline demo. If PowerShell blocks `run.ps1`, use `python -m aixsec` from the same folder, as in [If PowerShell blocks the script](#if-powershell-blocks-the-script). Output, download, and open steps are the same as for a clone.
+
+## Offline demo
+
+The demo is fabricated and does not contact Azure. It needs Python 3.9+ but no Azure CLI login or Azure role. Run it from the clone, or from the extracted scanner ZIP folder instead of `AIxSec-script`.
+
+Cloud Shell Bash:
+
+```bash
+cd "$HOME/AIxSec-script"
+./run.sh --demo
+```
+
+Cloud Shell PowerShell:
+
+```powershell
+Set-Location "$HOME/AIxSec-script"
+./run.ps1 --demo
+```
+
+Windows PowerShell:
+
+```powershell
+Set-Location "$HOME\AIxSec-script"
 .\run.ps1 --demo
 ```
 
-Open the path printed after `html:`, or [download the committed synthetic ZIP directly](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip).
+Open or download the path printed after `html:`, exactly as for a live scan.
+
+To look at a report without running anything, [download the synthetic report ZIP](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip). It is report-only: the demo's `index.html`, `classic.html`, `report.json`, and CSV files, without the scanner. Extract it and open `index.html`, keeping `classic.html` in the same folder.
 
 ## Roles and permissions
 
@@ -222,6 +272,7 @@ Open the path printed after `html:`, or [download the committed synthetic ZIP di
 | Optional management-group evidence | Reader-equivalent access at the intended management-group scope |
 | Optional Conditional Access | Delegated `Policy.Read.All` |
 | Optional sign-ins and authentication registration | Delegated `AuditLog.Read.All` |
+| Optional applied Conditional Access details in sign-ins | Delegated `Policy.Read.All` or `Policy.Read.ConditionalAccess`, in addition to sign-in access |
 | Optional risky users | Delegated `IdentityRiskyUser.Read.All` |
 | Targeted user display names | Delegated `User.ReadBasic.All` for other users; `User.Read` covers only the signed-in user's own profile |
 | Targeted service-principal / managed-identity display names | Delegated `Application.Read.All` |
@@ -327,36 +378,45 @@ AIxSec creates a new timestamped `aixsec-output-...` directory for each run and 
 
 AIxSec does not upload or serve these files.
 
-`index.html` opens the security review workspace. Its persistent navigation
-lists the scanner's customer action bands (**Fix now**, **Gain access or
-evidence**, **Verify or decide**, **Information only**, **Already configured**, **Not applicable**,
-and the scan coverage summary) with exact counts from `report.json`.
+`index.html` opens the security review workspace. Its left navigation has a
+search box (`/`), then **Overview**, **Priorities**, **Findings** with each
+decision band that has findings (**Fix now**, **Gain access or evidence**,
+**Verify or decide**, **Information only**, **Already configured**, **Not
+applicable**) and, when present, **Scan coverage summary**: an `UNKNOWN`
+roll-up of the scan's read and access records, not another failure or a
+seventh status. Then **Log paths**, **Cost**, **Evidence**, the **Review
+areas** list, **Scope and coverage**, and **Classic report**, with exact counts
+from `report.json`. **Missing permissions** is pinned last, above the scan time
+and scan facts (scan state, coverage gaps, subscriptions). **Evidence** is
+unavailable until you open a finding, then returns to the last finding you
+viewed.
 **Overview** maps affected resources, subscriptions, identities, and tenant
 subjects against checks. Expand or collapse any **Priority N** in Overview or
 **Priorities**; leave several open to compare them. A priority groups work.
 **Finding N** opens one specific record, including its role and assignment
 scope when applicable. **Open N findings** opens the group's list.
 **Existing**, **Missing**, and **Next action** separate observations from
-confirmed gaps, unanswered questions and instructions. **Priorities**,
-**Findings**, **Evidence**, **Log paths**, and **Scope and coverage** are direct
-routes. Counts and map cells open exactly the matching findings, search covers
+confirmed gaps, unanswered questions and instructions. Counts and map cells
+open exactly the matching findings, search covers
 subjects, scopes, and checks, browser Back/Forward returns to the previous
-scope, and **Reset** returns to the default view. **Log paths** shows one row
+scope, and **Reset to Fix now** (shown on a narrowed Findings or Evidence
+view) reopens Findings at **Fix now** with no search, selection, or filters. **Log paths** shows one row
 per logging route (diagnostic setting, exported logs, destination, and the
 delivery decision for the lookback) and keeps a required log type that no
 setting sends, "No matching records", and "Not checked" distinct. Settings that
 could not be read fully show "Settings not read", never a missing setting.
-Raw evidence stays one click away in **Evidence**.
+Each finding and route links to its raw evidence in **Evidence**.
 
 **Findings**, **Priorities**, **Log paths**, and each **Scope and coverage**
 list have a filter bar under the title. Findings narrow by severity, check,
 type, resource, identity, and scope (subscription, management group, or
 tenant); log paths by result, destination, type, resource, and scope. The
-**Resource** and **Identity** pickers list exact subjects by name, with each
-resource's type, resource group and subscription (and, for a model deployment
-or other child resource, the account it belongs to); type part of a name, a
-type, a group or a subscription to narrow the list, or paste a full resource
-or object ID to find exactly that one. Resources are grouped as **Scan
+**Resource** picker lists resources by name, with each one's type, resource
+group and subscription (and, for a model deployment or other child resource,
+the account it belongs to); the **Identity** picker lists identities by name
+and type. Check one or more. Type part of a name, a type, a group or a
+subscription to narrow the list, or paste a full resource or object ID to find
+exactly that entry. Resources are grouped as **Scan
 inventory**, model deployments and child resources, budgets and cost alerts,
 and other resources outside the inventory. Every inventory resource is listed,
 including one no finding names directly, which shows 0 and "No direct
@@ -373,7 +433,7 @@ have direct findings and counts resources with findings outside the inventory
 by kind. Filters narrow the current section, search, or selection
 rather than replacing it; each option shows how many items match with the
 other active filters, the bar shows matched of total, and **Clear filters**
-restores the list. Filters are part of the address, so Back, Forward, links,
+removes only that list's filters, not a search, selection, or decision band. Filters are part of the address, so Back, Forward, links,
 and Evidence previous/next keep them, while a new section or drill-down starts
 without them.
 
@@ -388,10 +448,28 @@ the same one, and the counts, details and empty state agree. A budget or rule
 the filters hide reads "Hidden by the current filters", never "Not in this
 report", and a rule whose state Azure did not report is never shown as
 disabled. **Review areas** in the left
-navigation open each family of checks with its Fix now count, and **Missing
-permissions**, always the last item, lists the reads this scan could not
-complete for the person running it (see
-[docs/permissions.md](docs/permissions.md#missing-permissions-in-the-report)).
+navigation open each family of checks with its Fix now count.
+
+**Missing permissions**, always the last item, is for the person running
+AIxSec: the reads this scan could not complete, grouped as **Permissions to
+request**, **Sign-in and tenant**, **Blocked by a deny assignment**,
+**Blocked, cause not confirmed**, **Incomplete reads to retry**, **Looked up,
+not found**, and **Not attempted**. Its count is only **Permissions to
+request**: reads where Azure named the missing read action, or Microsoft Graph
+reported a missing token scope for a check whose permission is documented (the
+check supplies the permission name). A count of 0 does not mean every read
+completed: the synthetic sample shows 0 alongside 4 **Blocked, cause not
+confirmed** and 1 **Not attempted**. The other groups don't justify a new role
+or token grant, although a deny assignment's owner or another tenant's
+operator can still receive a request; a 401, 403, or `UNKNOWN` alone is not a
+missing grant. Historical Activity Log or sign-in
+denials are customer activity, not this scan's reads, and are only counted in
+a note. Only when no group has an item does the view show **Nothing to
+request**, with how many recorded reads completed. After access changes, rerun with the same options in the same
+tenant, then confirm in **Classic report** > **Governance & evidence** >
+**Source manifest** > **Show all source records** that the same component and
+scope shows **Assessed**. See
+[Missing permissions in the report](docs/permissions.md#missing-permissions-in-the-report).
 
 For each route, **Log paths** leads with the decision: required log types that
 no diagnostic setting on the source sends (named, with the Security logging
@@ -420,7 +498,8 @@ resolve a separate missing export, blocked read or retention issue.
 
 `classic.html` keeps the classic report. Its top is a customer action plan:
 **Fix now**, **Gain access or evidence**, **Verify or decide**, **Information
-only**, **Already configured** and **Not applicable**. Repeated work is grouped by owner/action, while every count and
+only**, **Already configured** and **Not applicable**, with any scan coverage
+summary noted separately rather than as another group. Repeated work is grouped by owner/action, while every count and
 affected scope opens the exact underlying finding. The same action, reason,
 owner, portal destination, verification evidence, and limitation are exported
 in `report.json` and `findings.csv`; raw identifiers and technical traces
@@ -458,11 +537,18 @@ explicitly limited to the current rendered view/page and labels that scope.
 | Identity | RBAC, PIM, risk, sign-in, and Conditional Access metadata where readable | MFA registration does not prove enforcement. |
 | Foundry logging | Automatic Activity Log recording, account/project diagnostics, Entra routing, and Application Insights metadata/aggregates | A shared connection or component traffic does not prove project or agent trace delivery. |
 | Shared logs | Exact routes, linked scope, retention, aggregate source evidence, and export metrics | Other workspace traffic or an export rule does not prove delivery for this source. |
-| Network | Public settings, firewall metadata, private endpoints, and APIM ingress | A private endpoint does not prove isolation. |
+| Network | Public settings, firewall metadata, private endpoints, APIM ingress, and each resource's service hostname from its own management properties | A private endpoint does not prove isolation, and a hostname names the service; it does not show the endpoint is reachable. |
 | Cost | Budgets, notification state, recipients, daily InsightAlert configuration, and budget-alert metadata | A budget is not a spending cap; a threshold object does not mean its notification is enabled, and scheduled anomaly notification configuration does not prove anomaly occurrence or receipt. |
 | Application AI security | Prompt, agent/tool, RAG, provenance, and supply-chain checklists | Metadata scanning is not a penetration test. |
 
 `PASS`, `FAIL`, `REVIEW`, `INFO`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
+
+Network findings name each resource's service hostname as Azure supplied it
+for that exact resource (Foundry/AI Services accounts and AI Search services),
+with private endpoint resources listed separately. Nothing is built from a
+resource name, resolved, or probed. A report saved before hostnames were
+recorded says "Not recorded in this saved report" until a rescan with the
+current version. See [`AI network exposure`](docs/controls.md#ai-network-exposure).
 
 Every finding also includes an operator disposition, responsible role, ordered
 next steps, where to work, closure evidence, and an unmet-outcome path. Lists

@@ -29,9 +29,13 @@ import hashlib
 import re
 from typing import Any
 
-from ..scope import describe_scope
+from ..identity import directory_id
+from ..scope import (
+    describe_reference, is_microsoft_graph, outside_tenant, principal_family, report_principals, report_scope_names,
+    subscription_list,
+)
 from .access import _gap_category
-from .guidance import access_guidance, least_privilege_read
+from .guidance import _merged_evidence_data, access_guidance, least_privilege_read
 
 GROUPS = (
     ("MISSING_PERMISSION", "Permissions to request", "The service named the read grant or token scope this sign-in is missing."),
@@ -57,7 +61,6 @@ _ISSUER_TENANT = re.compile(r"wrong issuer '?https://sts\.windows\.net/([0-9a-f-
 # The collector's own wording for a linked subscription that Azure reports in another tenant.
 _OWNER_TENANT = re.compile(r"belongs to tenant ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", re.IGNORECASE)
 _GRAPH_PERMISSION = re.compile(r"\b([A-Z][A-Za-z]+(?:\.[A-Za-z]+){1,3})\b")
-_GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 _CODE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,79}$")
 # The collector's wording for a typed Microsoft Graph lookup that returned 404 in the signed-in tenant.
 _NOT_FOUND = re.compile(r"not found in the active tenant", re.IGNORECASE)
@@ -205,36 +208,14 @@ def _subscription_scope(value: Any) -> str:
     return match.group(1).lower() if match else ""
 
 
-def _is_graph(component: str) -> bool:
-    """Microsoft Graph checks are named "Graph ..." or "Microsoft Graph ..."; Azure Resource Graph reads never are."""
-    lowered = component.lower()
-    return lowered.startswith("graph ") or lowered.startswith("microsoft graph")
+_is_graph = is_microsoft_graph
 
 
 def _is_resource_graph(component: str, urls: list[str]) -> bool:
     return component.lower() in _RESOURCE_GRAPH or any("/providers/microsoft.resourcegraph/resources" in u.lower() for u in urls)
 
 
-def _subscription_list(text: str) -> list[str]:
-    """A bare subscription ID or comma-separated list, as recorded for queries across the selected subscriptions."""
-    parts = [p.strip() for p in text.split(",")]
-    return parts if text and all(_GUID.match(p) for p in parts) else []
-
-
-def _scope_display(scope: Any, names: dict, graph: bool = False) -> dict:
-    text = str(scope or "").strip()
-    if graph and _GUID.match(text):
-        return {"type": "Object", "id": text, "name": names.get(text.lower(), "")}
-    subscriptions = [] if graph else _subscription_list(text)
-    if subscriptions:
-        labels = [names.get(f"/subscriptions/{s}".lower(), "") for s in subscriptions]
-        return {
-            "type": "Subscription" if len(subscriptions) == 1 else "Subscriptions",
-            "id": ", ".join(subscriptions),
-            "name": ", ".join(label for label in labels if label) if all(labels) else "",
-        }
-    shown = describe_scope(text, names)
-    return {"type": shown.get("type", ""), "id": shown.get("id", text), "name": shown.get("name", "")}
+_subscription_list = subscription_list
 
 
 def _scope_phrase(display: dict) -> str:
@@ -357,6 +338,7 @@ def _records(payload: dict) -> list[dict]:
         return merged.setdefault(key, {
             "component": row.get("component") or "Not reported", "scope": row.get("scope"), "codes": [], "statuses": [],
             "texts": [], "own": [], "skip_texts": [], "methods": set(), "urls": [], "records": 0, "no_error": False,
+            "kept": None,
         })
 
     for gap in payload.get("coverage_gaps") or []:
@@ -388,6 +370,10 @@ def _records(payload: dict) -> list[dict]:
         if key in merged:
             merged[key]["methods"].add(str(source.get("method") or "").upper())
             merged[key]["urls"].append(str(source.get("url") or ""))
+            count = source.get("item_count")
+            if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+                # Rows the read retained before it stopped (0 is a recorded none); None means no count was recorded.
+                merged[key]["kept"] = (merged[key]["kept"] or 0) + count
     return list(merged.values())
 
 
@@ -475,19 +461,16 @@ def _confirm(component: str, scope: Any, tenant_text: str) -> str:
     )
 
 
-def build_operator_access(payload: dict) -> dict:
-    metadata = payload.get("metadata") or {}
-    names = {_key(k): v for k, v in (metadata.get("scope_names") or {}).items()}
-    tenant = str(metadata.get("tenant_id") or "")
-    tenant_name = names.get(f"/tenants/{tenant}".lower(), "") or str(metadata.get("tenant_name") or "")
-    tenant_text = f"{tenant_name} ({tenant})" if tenant_name else (tenant or "the scan's tenant")
-    controls = {f.get("control") for f in payload.get("findings") or [] if isinstance(f, dict)}
-    rerun = f"Run AIxSec again with the same options as this scan, signed in to tenant {tenant_text}."
-    items: list[dict] = []
+def classify_reads(payload: dict) -> list[dict]:
+    """Each incomplete read, one per component and scope, with its group and kind.
+
+    The single classification behind Missing permissions and the findings that explain those reads, so a
+    finding never names a cause its Missing permissions item doesn't.
+    """
+    reads = []
     for record in _records(payload):
         component = record["component"]
         raw_code = next((c for c in record["codes"] if c), "")
-        code = _safe_code(raw_code)
         status = _safe_status(next((s for s in record["statuses"] if s not in (None, "")), None))
         text = _distinct_texts(record["texts"])
         category = _gap_category(component, raw_code or "UNKNOWN", status, text)
@@ -499,13 +482,41 @@ def build_operator_access(payload: dict) -> dict:
             ("UNCONFIRMED", "NO_ERROR", "") if record["no_error"] and not skipped
             else _classify(category, raw_code, status, text, component, record["scope"], skipped, arg)
         )
-        scope = _scope_display(record["scope"], names, graph)
+        profile = _GRAPH_READS.get(component.lower()) or {}
+        reads.append({
+            "record": record, "component": component, "scope": record["scope"], "urls": record["urls"],
+            "code": _safe_code(raw_code), "status": status, "text": text, "category": category, "skipped": skipped,
+            "graph": graph, "arg": arg, "group": group, "kind": kind, "detail": detail, "kept": record["kept"],
+            "permission": _first_permission(component) if kind == "TOKEN_SCOPE" else "",
+            "documented": _first_permission(component) if graph else "",
+            "roles": profile.get("roles", ""), "license": profile.get("license", ""),
+            "manual": profile.get("manual", ""), "manual_role": profile.get("manual_role", ""),
+        })
+    return reads
+
+
+def build_operator_access(payload: dict) -> dict:
+    metadata = payload.get("metadata") or {}
+    names = report_scope_names(payload)
+    principals = report_principals(payload)
+    tenant = str(metadata.get("tenant_id") or "")
+    tenant_name = names.get(f"/tenants/{tenant}".lower(), "") or str(metadata.get("tenant_name") or "")
+    tenant_text = f"{tenant_name} ({tenant})" if tenant_name else (tenant or "the scan's tenant")
+    controls = {f.get("control") for f in payload.get("findings") or [] if isinstance(f, dict)}
+    rerun = f"Run AIxSec again with the same options as this scan, signed in to tenant {tenant_text}."
+    items: list[dict] = []
+    for read in classify_reads(payload):
+        record, component, code, status, text = read["record"], read["component"], read["code"], read["status"], read["text"]
+        category, skipped, arg = read["category"], read["skipped"], read["arg"]
+        group, kind, detail = read["group"], read["kind"], read["detail"]
+        scope = describe_reference(component, record["scope"], record["urls"], names, principals)
         guidance = access_guidance(component, category)
         lowered = component.lower()
         item = {
             "id": hashlib.sha256(f"{lowered}|{_key(record['scope'])}".encode()).hexdigest()[:12],
             "group": group, "kind": kind, "category": category, "component": component,
             "scope": record["scope"], "scope_type": scope["type"], "scope_id": scope["id"], "scope_name": scope["name"],
+            "scope_id_label": scope["id_label"],
             "error_code": code, "http_status": status, "records": record["records"],
             "reason": _summary(group, kind, detail, category, record, arg, text, tenant, skipped and group == "NOT_ATTEMPTED"),
             "unverified": next(
@@ -660,6 +671,7 @@ def build_operator_access(payload: dict) -> dict:
             elif kind == "NO_ERROR":
                 item["safe_next_step"] = "Rerun with the same options. An incomplete read with no recorded error doesn't show a permission problem."
         items.append(item)
+    _link_object_findings(items, payload)
     _join_tenant_routes(items, payload, names)
     for item in items:
         if item["kind"] == "TENANT":
@@ -686,6 +698,63 @@ def _route_data(finding: dict) -> dict:
     ), {})
 
 
+# Microsoft Graph reads of one directory object, and the checks whose findings about that same object depend on
+# them. None means every finding whose subject is that object: its display name comes from that lookup.
+def _sign_in_evidence_incomplete(data: dict) -> bool:
+    return data.get("sign_in_evidence_state") in {"PARTIAL", "UNAVAILABLE"}
+
+
+def _uses_policy_targeting(data: dict) -> bool:
+    return "policy_targeting" in data
+
+
+# A read of one directory object, the findings it can explain, and the evidence a finding must carry for that read
+# to be one of its inputs. A separate registration-only MFA finding never used the sign-in or group membership read.
+_OBJECT_CHECKS = (
+    ("graph privileged sign-ins", frozenset({"MFA and Conditional Access"}), _sign_in_evidence_incomplete),
+    ("graph conditional access group membership", frozenset({"MFA and Conditional Access"}), _uses_policy_targeting),
+    ("graph user resolution", None, None),
+    ("graph group resolution", None, None),
+    ("graph service principal resolution", None, None),
+    ("graph device resolution", None, None),
+)
+
+
+def _link_object_findings(items: list[dict], payload: dict) -> None:
+    """Link a read of one directory object to the findings whose subject is that exact object in the scan's tenant.
+
+    The read's own type must be established (not a contradiction) and match the finding's principal type family.
+    """
+    tenant = (payload.get("metadata") or {}).get("tenant_id")
+    by_object: dict[str, list[tuple[dict, dict]]] = {}
+    for finding in payload.get("findings") or []:
+        subject = finding.get("subject") if isinstance(finding, dict) else None
+        if not (isinstance(subject, dict) and subject.get("kind") == "identity" and directory_id(subject.get("id"))):
+            continue
+        data = _merged_evidence_data(finding)
+        if outside_tenant(data, tenant) or (data.get("principal_id") and directory_id(data["principal_id"]) != directory_id(subject["id"])):
+            continue
+        by_object.setdefault(directory_id(subject["id"]), []).append((finding, data))
+    for item in items:
+        family = principal_family(item.get("scope_type"))
+        if item.get("scope_id_label") != "Object ID" or not family:
+            continue
+        lowered = item["component"].lower()
+        match = next(((controls, needs) for key, controls, needs in _OBJECT_CHECKS if lowered.startswith(key)), None)
+        if match is None:
+            continue
+        controls, needs = match
+        for finding, data in by_object.get(directory_id(item["scope_id"]), []):
+            if principal_family(data.get("principal_type") or finding["subject"].get("type")) != family:
+                continue
+            if controls is not None and finding.get("control") not in controls:
+                continue
+            if needs is not None and not needs(data):
+                continue
+            if finding.get("finding_id") not in item["finding_ids"]:
+                item["finding_ids"].append(finding.get("finding_id"))
+
+
 def _route_source(finding: dict) -> str:
     sub = finding.get("subscription_id")
     return _key(finding.get("resource_id") or (f"/subscriptions/{sub}" if sub else ""))
@@ -694,7 +763,7 @@ def _route_source(finding: dict) -> str:
 def _route(finding: dict, data: dict, names: dict, metadata: dict) -> dict:
     sub = finding.get("subscription_id")
     source = finding.get("resource_id") or (f"/subscriptions/{sub}" if sub else "")
-    shown = _scope_display(source, names)
+    shown = describe_reference("", source, (), names)
     is_subscription = shown["type"] == "Subscription"
     plans = data.get("category_query_plans") if isinstance(data.get("category_query_plans"), dict) else {}
     queried = {str(t) for plan in plans.values() if isinstance(plan, dict) for t in plan.get("queried_tables") or []}
@@ -760,6 +829,7 @@ def _join_tenant_routes(items: list[dict], payload: dict, names: dict) -> None:
             items.remove(skip)
             tenant_item["consequences"].append({
                 "component": skip["component"], "scope": skip["scope"], "scope_name": skip["scope_name"], "scope_id": skip["scope_id"],
+                "scope_type": skip["scope_type"], "scope_id_label": skip["scope_id_label"],
                 "error_code": skip["error_code"],
                 "reason": "Not checked: this source's log route sends to a workspace in the subscription above, which belongs to another tenant.",
             })

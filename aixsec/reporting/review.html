@@ -528,7 +528,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     return n + mid + (/[^aeiou]y$/i.test(w) ? w.slice(0, -1) + 'ies' : /(s|x|z|ch|sh)$/i.test(w) ? w + 'es' : w + 's');
   });
   const armKey = (id) => String(id || '').trim().replace(/\/+$/, '').toLowerCase();
-  const displayName = (path) => (META.scope_names || {})[armKey(path)] || '';
+  const displayName = (path) => (R.resolved_scope_names || META.scope_names || {})[armKey(path)] || '';
   const tenantName = displayName('/tenants/' + META.tenant_id) || META.tenant_name || '';
   const gd = (f) => (f && f.guidance) || {};
   function identifier(item) {
@@ -633,6 +633,15 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     return { k: 'none', n: 'No subscription' };
   }
   const scopeOfFinding = (f) => scopeRef(f.subject.kind === 'tenant' ? '/tenants/' + f.subject.id : field(f, 'assignment_scope') || f.scope, f.subscription_id, f.subscription_name);
+  // A read's scope as the report typed it: directory objects belong to the signed-in tenant, and a query across a
+  // list of subscriptions belongs to each of them. Older reports have no scope_display and keep their raw scope.
+  const DIRECTORY_TYPES = ['User', 'Group', 'Service principal', 'Device', 'Directory object', 'Application'];
+  function readScopes(c) {
+    const d = c.scope_display || {};
+    if (DIRECTORY_TYPES.includes(d.type) && META.tenant_id) return [scopeRef('/tenants/' + META.tenant_id)];
+    if (d.type === 'Subscription' || d.type === 'Subscriptions') return String(d.id || '').split(',').map((s) => scopeRef('/subscriptions/' + s.trim()));
+    return [scopeRef(c.scope, c.subscription_id, c.subscription_name)];
+  }
   // Identity rows name the role and scope of each finding's own assignment, not every role the principal holds.
   FINDINGS.forEach((f) => {
     if (f._s.kind !== 'identity') { f._m = f._s.meta; return; }
@@ -971,7 +980,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     ] },
     gaps: { noun: 'coverage gaps', all: () => R.coverage_gaps || [], facets: [
       { k: 'gc', label: 'Component', of: (c) => [{ k: String(c.component || '-'), n: String(c.component || 'Not reported') }] },
-      { k: 'gs', label: 'Scope', of: (c) => [scopeRef(c.scope)] },
+      { k: 'gs', label: 'Scope', of: (c) => readScopes(c) },
       { k: 'gh', label: 'HTTP', of: (c) => [c.http_status != null && c.http_status !== '' ? { k: String(c.http_status), n: String(c.http_status) } : { k: '-', n: 'No HTTP status' }] },
     ] },
     subjects: { noun: 'subjects', none: 'No direct findings', all: () => ALLSUBJ, facets: [
@@ -1628,6 +1637,13 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     if (/^\/tenants\/|^tenant$/i.test(scope) || (META.tenant_id && armKey(scope) === armKey(META.tenant_id))) return scopeRef(scope).n;
     return displayName(scope) || lastSeg(scope) || String(scope || '');
   }
+  // The saved name and type of a read's scope, with its full ID one click away; the raw scope for older reports.
+  function scopeCell(row) {
+    const d = row.scope_display;
+    if (!d) return esc(scopeText(row.scope));
+    return (d.name ? '<span class="x">' + esc(d.name) + '</span> ' : '') + '<span class="cvm">' + esc(d.type || 'Scope') + '</span>' +
+      identifier({ id: d.id, id_label: d.id_label || 'ID', name: d.name });
+  }
   function scopeHtml(s) {
     const sc = META.scope || {};
     const subs = R.subscriptions || [];
@@ -1669,7 +1685,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const gm = facetModel('gaps', gaps, X(s));
     const gapT = !gaps.length ? '' : !gm.rows.length ? noMatch('gaps', 'Coverage gaps', gm) :
       '<div class="ixw"><table class="idx"><colgroup><col class="c-nm"><col class="c-sc"><col><col class="c-h"></colgroup><thead><tr><th scope="col">Component</th><th scope="col">Scope</th><th scope="col">Reason</th><th scope="col">HTTP</th></tr></thead><tbody>' +
-      gm.rows.map((c) => '<tr><td class="nm x">' + esc(c.component) + '</td><td class="ty x">' + esc(scopeText(c.scope)) + '</td><td class="x">' + esc(c.reason) + '</td><td class="x">' + esc(c.http_status || '') + '</td></tr>').join('') + '</tbody></table></div>';
+      gm.rows.map((c) => '<tr><td class="nm x">' + esc(c.component) + '</td><td class="ty x">' + scopeCell(c) + '</td><td class="x">' + esc(c.reason) + '</td><td class="x">' + esc(c.http_status || '') + '</td></tr>').join('') + '</tbody></table></div>';
     const idxT = (m, head, body, label) => !m.rows.length ? noMatch(m.bar, label, m) : '<div class="ixw"><table class="idx">' + cg + '<thead><tr>' + head + nHead + '</tr></thead><tbody>' + body + '</tbody></table></div>';
     return '<section class="sec" aria-labelledby="sc-f"><div class="sech"><h2 id="sc-f">Report facts</h2></div><dl class="facts">' +
       facts.map(([k, v, html]) => '<dt>' + esc(k) + '</dt><dd>' + (html ? v : x(v)) + '</dd>').join('') + '</dl></section>' +
@@ -1831,7 +1847,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   function accessItem(it, i) {
     const rows = [];
     const row = (dt, html) => { if (html) rows.push('<div class="dr"><dt>' + esc(dt) + '</dt><dd>' + html + '</dd></div>'); };
-    const where = (it.scope_name ? x(it.scope_name) + ' ' : '') + '<span class="cvm">' + esc(it.scope_type || 'Scope') + '</span>' + identifier({ id: it.scope_id, id_label: it.scope_type === 'Subscriptions' ? 'Subscription IDs' : (it.scope_type || 'Scope') + ' ID', name: it.scope_name });
+    const where = (it.scope_name ? x(it.scope_name) + ' ' : '') + '<span class="cvm">' + esc(it.scope_type || 'Scope') + '</span>' + identifier({ id: it.scope_id, id_label: it.scope_id_label || (it.scope_type === 'Subscriptions' ? 'Subscription IDs' : (it.scope_type || 'Scope') + ' ID'), name: it.scope_name });
     row('Read', '<p><b class="x">' + esc(it.component) + '</b></p><p>' + where + '</p>');
     row('Error', '<p>' + x([it.error_code, it.http_status ? 'HTTP ' + it.http_status : ''].filter(Boolean).join(' \u00b7 ') || 'No error code recorded') + (it.records > 1 ? ' <span class="cvm">(' + it.records + ' records of the same read)</span>' : '') + '</p>' + (it.reason ? '<p class="cvm x">' + pathText(it.reason) + '</p>' : ''));
     row('Not verified', x(it.unverified));
@@ -1847,7 +1863,8 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
         identifier({ id: r.workspace_id, id_label: 'Workspace ID', name: r.workspace_name }) + '</li>';
     }).join('') + '</ul>');
     row('Who decides', it.approver ? x(it.approver) : '');
-    if ((it.consequences || []).length) row('Also explains', it.consequences.map((c) => '<p><b class="x">' + esc(c.component) + '</b> ' + (c.scope_name ? x(c.scope_name) + ' ' : '') + '<span class="cvm">' + esc(c.error_code || '') + '</span></p><p class="cvm x">' + pathText(c.reason || '') + '</p>').join('') + '<p class="cvm">The same route, not a second permission.</p>');
+    if ((it.consequences || []).length) row('Also explains', it.consequences.map((c) => '<p><b class="x">' + esc(c.component) + '</b> ' + (c.scope_name ? x(c.scope_name) + ' ' : '') + (c.scope_type ? '<span class="cvm">' + esc(c.scope_type) + '</span> ' : '') + '<span class="cvm">' + esc(c.error_code || '') + '</span></p>' +
+      (c.scope_id ? identifier({ id: c.scope_id, id_label: c.scope_id_label || (c.scope_type || 'Scope') + ' ID', name: c.scope_name }) : '') + '<p class="cvm x">' + pathText(c.reason || '') + '</p>').join('') + '<p class="cvm">The same route, not a second permission.</p>');
     if ((it.steps || []).length) row('Steps', '<ol class="ast">' + it.steps.map((st) => '<li><b>' + esc(st.label) + '.</b> ' + x(st.text) + '</li>').join('') + '</ol>');
     else if (it.safe_next_step) row('Next check', x(it.safe_next_step));
     if (it.request) row('Request to send', '<p class="req" id="req-' + i + '">' + esc(it.request) + '</p>' + copyBtn('req-' + i, 'request'));

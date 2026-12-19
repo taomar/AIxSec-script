@@ -155,7 +155,8 @@
   const attr = escapeHtml;
   const normalizeArmId = (value) =>
     String(value ?? "").trim().replace(/\/+$/, "").toLowerCase();
-  const scopeName = (id) => report.metadata?.scope_names?.[normalizeArmId(id)] || "";
+  const scopeName = (id) =>
+    (report.resolved_scope_names || report.metadata?.scope_names || {})[normalizeArmId(id)] || "";
   const tenantName = scopeName(`/tenants/${report.metadata?.tenant_id}`) || report.metadata?.tenant_name;
   const normalizeIdentityPart = (value) =>
     String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -266,9 +267,31 @@
       report.access_events.map((item) => [item.event_id, item]),
     ),
   };
-  const shortId = (value) => {
-    const text = String(value ?? "");
-    return text.length > 46 ? `${text.slice(0, 21)}…${text.slice(-18)}` : text;
+  // A reference's saved name beside its full identifier; an unnamed reference keeps its full raw ID.
+  // A resource group or resource path ends in that resource's own name, as the shared resolver also shows it.
+  const armResourceName = (value) => {
+    const parts = String(value ?? "").trim().replace(/\/+$/, "").split("/");
+    const tail = parts[parts.length - 1] || "";
+    const underGroup =
+      parts.length >= 5 &&
+      parts[0] === "" &&
+      parts[1].toLowerCase() === "subscriptions" &&
+      parts[3].toLowerCase() === "resourcegroups";
+    // A resource group, or a resource (/providers/{namespace}/{type}/{name}, children adding {type}/{name}); never a type collection.
+    const named = parts.length === 5 || (parts.length >= 9 && parts.length % 2 === 1 && parts[5].toLowerCase() === "providers");
+    return underGroup && named && tail && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(tail) ? tail : "";
+  };
+  const referenceText = (value) => {
+    const id = String(value ?? "").trim();
+    const name = id ? scopeName(id) || armResourceName(id) : "";
+    return name ? `${name} (${id})` : id;
+  };
+  const referenceList = (values, fallback) => {
+    const seen = new Set();
+    const ids = (Array.isArray(values) ? values : [values])
+      .map((value) => String(value ?? "").trim())
+      .filter((id) => id && !seen.has(normalizeArmId(id)) && seen.add(normalizeArmId(id)));
+    return ids.length ? ids.map(referenceText).join(", ") : fallback;
   };
   const countedLabel = (count, singular, plural = `${singular}s`) =>
     `${count} ${count === 1 ? singular : plural}`;
@@ -318,10 +341,20 @@
       : item?.principal_id
         ? "Full object ID shown; display name unavailable"
         : "Object ID unavailable";
-  const subscriptionLabel = (id) =>
-    distinctSubscriptions.find((item) => item.subscriptionId === id)?.displayLabel ||
-    id ||
-    tenantName || "Tenant/shared";
+  const subscriptionLabel = (id) => {
+    const exact = distinctSubscriptions.find((item) => item.subscriptionId === id);
+    const key = String(id ?? "").trim().toLowerCase();
+    const loose = exact || !key
+      ? []
+      : distinctSubscriptions.filter(
+          (item) => String(item.subscriptionId ?? "").trim().toLowerCase() === key,
+        );
+    return (
+      (exact || (loose.length === 1 ? loose[0] : null))?.displayLabel ||
+      id ||
+      tenantName || "Tenant/shared"
+    );
+  };
   const singleSubscription = () =>
     distinctSubscriptions.length === 1
       ? distinctSubscriptions.find(() => true)
@@ -1987,6 +2020,19 @@
       ${identifierHtml({ ...scope, name: scope.name || "Unavailable", id_label: `${scope.type} ID` })}`;
   }
 
+  // The saved name and type of a read's scope above its recorded value; older reports keep the raw scope.
+  function readScopeHtml(row, scope = row?.scope) {
+    const raw = `<code>${escapeHtml(scope)}</code>`;
+    const shown = row?.scope_display;
+    if (!shown) {
+      const name = scopeName(scope) || armResourceName(scope);
+      return name ? `<strong>${escapeHtml(name)}</strong><br>${raw}` : raw;
+    }
+    return `${shown.name ? `<strong>${escapeHtml(shown.name)}</strong> · ` : ""}${escapeHtml(
+      shown.type || "Scope",
+    )}<br><span class="micro">${escapeHtml(shown.id_label || "ID")}</span> ${raw}`;
+  }
+
   function findingLinkLabel(finding) {
     const rank = finding.priority_number;
     return `Finding ${finding.finding_number}${rank ? ` · Priority ${rank}` : ""}`;
@@ -3578,7 +3624,7 @@
           )}<br><span class="micro">${escapeHtml(event.observed_at || "Time unavailable")}</span></td>
           <td><strong>${escapeHtml(
             event.subscription_name || "Tenant/shared",
-          )}</strong><br><code>${escapeHtml(event.scope)}</code></td>
+          )}</strong><br>${readScopeHtml(event)}</td>
           <td>${escapeHtml(event.reason)}<br><span class="micro">Code: ${escapeHtml(
             event.error_code,
           )} · Actor: ${escapeHtml(event.actor || "Not available")} · Correlation: ${escapeHtml(
@@ -4022,7 +4068,7 @@
                   `<li><strong>${escapeHtml(
                     source.name || "Named source",
                   )}</strong> · setting ${escapeHtml(
-                    shortId(source.setting),
+                    referenceList(source.setting, "not reported"),
                   )} · ${escapeHtml(
                     source.categories.join(", ") || "category not reported",
                   )} · ${
@@ -4084,9 +4130,7 @@
                     (destination) =>
                       `<span class="micro">${escapeHtml(
                         destination.destination_type || "Destination",
-                      )}</span><br><code>${escapeHtml(
-                        shortId(destination.destination),
-                      )}</code>`,
+                      )}</span><br>${readScopeHtml(null, destination.destination)}`,
                   )
                   .join("<br>")
               : "No destination"
@@ -4112,7 +4156,7 @@
             source.component,
           )}</td><td>${escapeHtml(
             source.subscription_name || "Tenant/shared",
-          )}</td><td><code>${escapeHtml(source.scope)}</code></td><td><strong>${
+          )}</td><td>${readScopeHtml(source)}</td><td><strong>${
             source.item_count
           }</strong> aggregate evidence rows</td><td>${
             source.complete ? badge("ASSESSED") : badge("PARTIAL")
@@ -4315,9 +4359,10 @@
           }
           return `<tr><td>${findingBadge(finding)}</td><td><strong>${escapeHtml(
             finding.title.replace(/^Diagnostic route ingestion:\s*/, ""),
-          )}</strong><br><code>${escapeHtml(finding.scope)}</code></td><td><code>${escapeHtml(
-            shortId(workspaceId),
-          )}</code><br>${destinationBadge}</td><td>${escapeHtml(
+          )}</strong><br>${readScopeHtml(null, finding.scope)}</td><td>${readScopeHtml(
+            null,
+            workspaceId,
+          )}<br>${destinationBadge}</td><td>${escapeHtml(
             data.destination_status || "Unresolved",
           )}<br><span class="micro">${escapeHtml(
             data.destination_reason || "No destination decision was exported.",
@@ -4403,8 +4448,9 @@
                     : "Not reported"
               }`,
               `Tables: ${(data.configured_tables || []).join(", ") || "none observed"}`,
-              `Target: ${data.destination_type || "unknown"} · ${shortId(
-                data.destination_resource_id || "not reported",
+              `Target: ${data.destination_type || "unknown"} · ${referenceList(
+                data.destination_resource_id,
+                "not reported",
               )}`,
               `Recent metrics: records ${data.records_exported ?? "no data"}, bytes ${
                 data.bytes_exported ?? "no data"
@@ -4432,10 +4478,9 @@
                   .flatMap(([name, value]) =>
                     (value.destinations || []).map(
                       (destination) =>
-                        `${name} → ${shortId(
-                          destination.workspace_id ||
-                            destination.destination_type ||
-                            "unreported",
+                        `${name} → ${referenceList(
+                          destination.workspace_id,
+                          destination.destination_type || "unreported",
                         )}: ${destination.status || "UNKNOWN"}`,
                     ),
                   )
@@ -4448,10 +4493,10 @@
                   (data.missing_categories || []).join(", ") ||
                   "none observed"
                 }`,
-                `Aligned Foundry workspace: ${
-                  (data.aligned_workspace_ids || []).join(", ") ||
-                  "not established"
-                }`,
+                `Aligned Foundry workspace: ${referenceList(
+                  data.aligned_workspace_ids,
+                  "not established",
+                )}`,
               ]
                 .map(escapeHtml)
                 .join("<br>");
@@ -4459,15 +4504,13 @@
           finding.control === "Foundry application observability"
         ) {
           evidenceSummary = [
-            `Component: ${shortId(
-              data.selected_component_id ||
-                (data.component_ids || []).join(", ") ||
-                "not established",
+            `Component: ${referenceList(
+              data.selected_component_id || data.component_ids,
+              "not established",
             )}`,
-            `Workspace: ${shortId(
-              data.workspace_id ||
-                (data.workspace_ids || []).join(", ") ||
-                "not established",
+            `Workspace: ${referenceList(
+              data.workspace_id || data.workspace_ids,
+              "not established",
             )}`,
             `Split workspace: ${
               data.split_workspace === undefined
@@ -5806,7 +5849,7 @@
       .map(
         (item) => `<tr><td>${escapeHtml(item.component)}</td><td>${badge(
           item.status,
-        )}</td><td><code>${escapeHtml(item.scope)}</code></td><td>${escapeHtml(
+        )}</td><td>${readScopeHtml(item)}</td><td>${escapeHtml(
           item.reason,
         )}<br><strong>Read needed:</strong> ${escapeHtml(
           item.least_privilege_read,
@@ -5817,7 +5860,7 @@
       .map(
         (item) => `<tr><td>${escapeHtml(item.component)}</td><td>${escapeHtml(
           item.method,
-        )}</td><td><code>${escapeHtml(item.scope)}</code></td><td>${
+        )}</td><td>${readScopeHtml(item)}</td><td>${
           item.item_count
         } items · ${item.page_count} pages</td><td>${
           item.complete ? badge("ASSESSED") : badge("PARTIAL")

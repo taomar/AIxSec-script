@@ -3,8 +3,9 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, urlparse
 
-from ..identity import principal_type_label
-from ..scope import describe_scope
+from ..identity import canonical_principal_type, directory_id, principal_type_label
+from ..scope import describe_reference, describe_scope, graph_object_family, outside_tenant, report_principals, report_scope_names
+from ..scope import principal_name as _report_principal_name
 
 QUIET_EXPLANATION = (
     "The feature may not have been used, or no relevant activity occurred in this period. "
@@ -122,6 +123,11 @@ def _customer_status(finding: dict) -> tuple[str, str]:
             ),
         )
     if control == "Compromised identities":
+        if guidance.get("customer_read_outcome"):
+            return (
+                str(guidance.get("customer_read_status_label") or "Risky users: evidence unavailable"),
+                str(guidance.get("concrete_result") or "Current risky identities were not assessed."),
+            )
         codes = {
             str(value).upper()
             for value in data.get("error_codes", []) or []
@@ -3266,6 +3272,8 @@ def _customer_missing_summary(finding: dict) -> str:
             str(value).upper()
             for value in data.get("error_codes", []) or []
         ]
+        if guidance.get("customer_read_outcome"):
+            return concrete
         if any(
             "403" in value or "FORBIDDEN" in value
             for value in codes
@@ -3421,19 +3429,22 @@ def _customer_short_action(finding: dict) -> str:
             or data.get("principal_id")
             or "the privileged user"
         )
+        sign_in = str((guidance.get("customer_sign_in_read") or {}).get("short") or "")
         if (
             data.get("registration_evidence_state")
             == "OBSERVED_VALID"
             and data.get("is_mfa_registered") is False
         ):
-            return (
+            return " ".join(filter(None, [
                 f"Enroll {principal} in the required MFA method, then verify "
-                "Conditional Access enforcement with a permitted sign-in."
-            )
-        return (
+                "Conditional Access enforcement with a permitted sign-in.",
+                sign_in,
+            ]))
+        return " ".join(filter(None, [
             f"Verify Conditional Access targeting, exclusions, device/risk "
-            f"conditions, and a permitted sign-in for {principal}."
-        )
+            f"conditions, and a permitted sign-in for {principal}.",
+            sign_in,
+        ]))
     if control == "Sentinel ingestion":
         return str(
             guidance.get(
@@ -6044,7 +6055,7 @@ def _scope_label(display: dict) -> str:
     return " ".join(filter(None, [display["type"], display.get("name")]))
 
 
-def _principal_facts(principal: dict) -> tuple[list[dict], list[dict], list[dict]]:
+def _principal_facts(principal: dict, principals: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
     facts, unknowns, steps = [], [], []
     state = principal.get("identity_lookup_state")
     kind = principal.get("principal_type")
@@ -6087,10 +6098,13 @@ def _principal_facts(principal: dict) -> tuple[list[dict], list[dict], list[dict
             continue
         read = result.get("state")
         for owner in result.get("owners") or []:
-            owner_name = owner.get("display_name") or "Name unavailable"
+            # An owner the owner read returned without a name keeps it from the report's own record of that
+            # exact object ID, never from a record of another type.
+            known_name = owner.get("display_name") or _report_principal_name(principals, owner.get("id"), owner.get("type"))
+            owner_name = known_name or "Name unavailable"
             owner_type = principal_type_label(owner.get("type"))
             facts.append(_line(f"{owner_name} ({owner_type})", f"{label} owner", owner.get("id"), "Owner object ID"))
-            if not owner.get("display_name"):
+            if not known_name:
                 reason = "Name read denied (403)." if owner.get("name_state") == "DENIED" else "Graph returned only limited object information."
                 unknowns.append(_line(reason, f"{label} owner name"))
                 required = {"User": "User.ReadBasic.All", "ServicePrincipal": "Application.Read.All"}.get(owner.get("type"))
@@ -6234,7 +6248,7 @@ def _enrich_access_action(
     )
     if not principal_id and not principal_name and control == "RBAC and PIM":
         return
-    principal_facts, lookup_gaps, lookup_steps = _principal_facts(review)
+    principal_facts, lookup_gaps, lookup_steps = _principal_facts(review, context.get("principals"))
     target = principal_label if principal_label != principal_id else "this principal"
     assignment_id = _scope_key(data.get("assignment_id") or finding.get("resource_id"))
     grant = [
@@ -9470,7 +9484,7 @@ def _attach_decision(finding: dict, context: dict) -> None:
             facts.append(_line(f"{grant.get('role_name') or 'Role unknown'} at {_scope_label(display)}",
                                "Grant", display["id"], display["type"] + " ID"))
             if pid and pid not in seen:
-                owner_facts, limits, lookups = _principal_facts(principal)
+                owner_facts, limits, lookups = _principal_facts(principal, context.get("principals"))
                 facts.extend(owner_facts)
                 gaps.extend(limits)
                 steps.extend(lookups)
@@ -9504,6 +9518,10 @@ def _attach_decision(finding: dict, context: dict) -> None:
             gaps.append(_line("Effective MFA enforcement not established. Check targeting and exclusions."))
         elif status != "PASS":
             gaps.append(_line(summary))
+        sign_in = guidance.get("customer_sign_in_read") or {}
+        if sign_in.get("missing"):
+            gaps.append(_line(sign_in["missing"], "Sign-in evidence"))
+            steps.append(_line(sign_in["action"], "Sign-in read"))
     elif control == "Linked Key Vault" and status == "FAIL":
         facts.append(_line(summary))
         if data.get("network_posture") == "UNRESTRICTED":
@@ -9694,6 +9712,8 @@ def enrich_customer_action_findings(
         _enrich_key_action(finding)
         _enrich_manual_action(finding)
         _enrich_mfa_action(finding)
+        _enrich_sign_in_read(finding, context)
+        _enrich_risky_user_read(finding, context)
         _enrich_context_action(
             finding,
             context,
@@ -10197,12 +10217,27 @@ def enrich_customer_action_payload(
         ):
             entra_setting_count = source.get("item_count")
             break
+    from .operator_access import classify_reads
+
+    names = report_scope_names(payload)
+    principals = report_principals(payload)
+    # Derived, never saved scan evidence: the typed names both HTML views show beside full IDs.
+    payload["resolved_scope_names"] = names
+    _annotate_scope_displays(payload, names, principals)
     access_assignment_index: dict[str, list[dict]] = {}
     principal_index = {}
+    conflicting_principals = set()
     for review in payload.get("access_reviews", []) or []:
         if review.get("principal_id"):
-            principal_index[str(review["principal_id"]).lower()] = review
-            facts, limits, steps = _principal_facts(review)
+            key = str(review["principal_id"]).lower()
+            # Two reviews of one object ID that disagree on name or type, or a review naming another directory
+            # tenant, are not a safe display source.
+            if outside_tenant(review, metadata.get("tenant_id")):
+                conflicting_principals.add(key)
+            elif key in principal_index and _review_identity(principal_index[key]) != _review_identity(review):
+                conflicting_principals.add(key)
+            principal_index.setdefault(key, review)
+            facts, limits, steps = _principal_facts(review, principals)
             review["identity_evidence"] = {"existing": facts, "missing": limits, "action": steps}
         for assignment in review.get("assignments", []) or []:
             assignment_id = str(
@@ -10236,6 +10271,8 @@ def enrich_customer_action_payload(
                     ),
                 }
             )
+    for key in conflicting_principals:
+        principal_index.pop(key, None)
     route_findings_by_source: dict[str, list[dict]] = {}
     related_findings_by_resource: dict[str, list[dict]] = {}
     for finding in payload.get("findings", []) or []:
@@ -10260,9 +10297,11 @@ def enrich_customer_action_payload(
         context={
             "entra_setting_count": entra_setting_count,
             "principal_index": principal_index,
+            "principals": principals,
+            "access_reads": classify_reads(payload),
             "tenant_id": metadata.get("tenant_id"),
             "resource_index": {_scope_key(row.get("id")): row for row in payload.get("inventory") or [] if row.get("id")},
-            "scope_names": metadata.get("scope_names") or {},
+            "scope_names": names,
             "lookback_days": (
                 payload.get("metadata", {}).get(
                     "lookback_days"
@@ -10324,7 +10363,330 @@ def enrich_customer_action_payload(
                 safe_next_step=derived["safe_next_step"],
             )
     payload["operator_access"] = build_operator_access(payload)
+    _apply_coverage_records(payload)
     return payload
+
+
+def _review_identity(review: dict) -> tuple[str, str]:
+    return (
+        str(review.get("principal_name") or "").strip().casefold(),
+        canonical_principal_type(review.get("principal_type")),
+    )
+
+
+def _annotate_scope_displays(payload: dict, names: dict, principals: dict) -> None:
+    """Name each coverage gap, source read and access event's scope beside its raw ID, which never changes.
+
+    A read's own request URLs, joined by exact component and scope, decide a directory object's type.
+    """
+    urls: dict[tuple[str, str], list[str]] = {}
+    for source in payload.get("sources") or []:
+        if isinstance(source, dict) and source.get("url"):
+            key = (str(source.get("component") or "").lower(), _scope_key(source.get("scope")))
+            urls.setdefault(key, []).append(str(source["url"]))
+    for rows, field in (
+        (payload.get("coverage_gaps"), "component"),
+        (payload.get("sources"), "component"),
+        (payload.get("access_events"), "source"),
+    ):
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            row.pop("scope_display", None)
+            if not str(row.get("scope") or "").strip():
+                continue
+            component = str(row.get(field) or "")
+            row["scope_display"] = describe_reference(
+                component, row["scope"], urls.get((component.lower(), _scope_key(row["scope"])), ()), names, principals,
+            )
+
+
+_READ_CAUSES = {
+    "TOKEN_SCOPE": "Microsoft Graph said the token is missing a required scope",
+    "AZURE_ROLE": "Azure's standard authorization error named the missing read",
+    "TENANT": "the subscription belongs to another tenant",
+    "SESSION": "it wasn't signed in with a valid session",
+    "DENY_ASSIGNMENT": "a deny assignment blocks it",
+    "PARTIAL_DENIED": "a later page was refused after earlier pages were read",
+    "PARTIAL": "paging stopped before the last page",
+}
+_GROUP_CAUSES = {
+    "SIGN_IN": "the sign-in wasn't valid for it",
+    "UNCONFIRMED": "it failed, and the record doesn't show a missing permission",
+    "NOT_FOUND": "the object wasn't found in the signed-in tenant",
+    "NOT_ATTEMPTED": "AIxSec didn't run it",
+}
+
+
+def _read_cause(read: dict) -> str:
+    """What stopped a read, from its Missing permissions classification only; never the provider's text."""
+    status = f" (HTTP {read['status']})" if read.get("status") else ""
+    if read.get("kind") in _READ_CAUSES:
+        cause = _READ_CAUSES[read["kind"]]
+    elif read.get("group") == "RETRY":
+        cause = {
+            "THROTTLED": "the service throttled it",
+            "TRANSIENT": "a timeout or service error interrupted it",
+        }.get(str(read.get("category") or ""), "it didn't complete")
+    else:
+        cause = _GROUP_CAUSES.get(str(read.get("group") or ""), "it didn't complete")
+    return cause + status
+
+
+def _reads_for(context: dict, component: str, scope: object = None) -> list[dict]:
+    target = component.casefold()
+    return [
+        read for read in context.get("access_reads") or []
+        if str(read.get("component") or "").casefold() == target
+        and (scope is None or _scope_key(read.get("scope")) == _scope_key(scope))
+    ]
+
+
+def _sign_in_read_note(finding: dict, context: dict) -> dict:
+    """The privileged user's own sign-in read, when this MFA finding's sign-in evidence is incomplete."""
+    if finding.get("control") != "MFA and Conditional Access":
+        return {}
+    data = _merged_evidence_data(finding)
+    if data.get("sign_in_evidence_state") not in {"PARTIAL", "UNAVAILABLE"}:
+        return {}
+    pid = directory_id(data.get("principal_id"))
+    review = context.get("principal_index", {}).get(pid, {}) if pid else {}
+    principal = str(
+        review.get("principal_name") or data.get("principal_name") or data.get("principal_label") or pid or "this user"
+    )
+    reads = [
+        read for read in (_reads_for(context, "Graph Privileged Sign-ins", pid) if pid else [])
+        if not graph_object_family(read["component"], read["scope"], read.get("urls") or ())[1]
+    ]
+    base = str((finding.get("guidance") or {}).get("first_action") or "")
+    registration = (
+        " It is separate from the MFA registration result, which was already read."
+        if data.get("registration_evidence_state") == "OBSERVED_VALID" and "registration" not in base.lower() else ""
+    )
+    partial = data.get("sign_in_evidence_state") == "PARTIAL"
+    if not reads:
+        return {
+            "group": "",
+            "missing": f"Recent sign-ins for {principal} weren't fully read in this scan, so sign-in enforcement wasn't checked from the logs.",
+            "action": "For the sign-in evidence, see Missing permissions for the Microsoft Graph reads that didn't complete; don't request access from this finding alone.",
+            "short": "See Missing permissions for the incomplete sign-in read.",
+        }
+    read = reads[0]
+    kept = read.get("kept")
+    # The finding's PARTIAL state only says this user's read had a gap; the read's own retained rows say how much.
+    if kept:
+        missing = (
+            f"Recent sign-ins for {principal} were only partly read: {_read_cause(read)}; {kept} sign-in record(s) "
+            "were kept before it stopped. Sign-in enforcement for this user wasn't fully checked from the logs."
+        )
+    elif kept == 0 or not partial:
+        missing = (
+            f"Recent sign-ins for {principal} weren't read: {_read_cause(read)}"
+            + ("; no sign-in records were kept" if kept == 0 else "")
+            + ". Sign-in enforcement for this user wasn't checked from the logs."
+        )
+    else:
+        missing = (
+            f"Recent sign-ins for {principal} weren't fully read: {_read_cause(read)}. "
+            "Sign-in enforcement for this user wasn't fully checked from the logs."
+        )
+    if read["group"] == "RETRY":
+        action = (
+            f"Rerun AIxSec later to repeat the sign-in read for {principal}; no permission change is indicated."
+            + registration
+        )
+        short = "Rerun AIxSec later for the sign-in read that didn't complete."
+    elif read["group"] == "MISSING_PERMISSION":
+        action = (
+            f"For the sign-in read, send the Graph Privileged Sign-ins request under Missing permissions"
+            + (f" ({read['permission']}, delegated)" if read.get("permission") else "")
+            + "; it is separate from MFA registration."
+        )
+        short = "Send the Missing permissions request for the sign-in read."
+    else:
+        action = (
+            "For the sign-in read, follow its item under Missing permissions; don't request access from this "
+            "finding alone." + registration
+        )
+        short = "See Missing permissions for the sign-in read."
+    return {"group": read["group"], "missing": missing, "action": action, "short": short}
+
+
+def _enrich_sign_in_read(finding: dict, context: dict) -> None:
+    guidance = finding.setdefault("guidance", {})
+    previous = guidance.pop("customer_sign_in_read", None) or {}
+    fragment = previous.get("action") if isinstance(previous, dict) else ""
+    if fragment:
+        guidance["first_action"] = _strip_guidance_fragment(guidance.get("first_action"), fragment)
+        finding["recommendation"] = _strip_guidance_fragment(finding.get("recommendation"), fragment)
+        guidance["next_steps"] = _unique_guidance_texts(
+            [_strip_guidance_fragment(step, fragment) for step in guidance.get("next_steps") or []]
+        )
+    note = _sign_in_read_note(finding, context)
+    if not note:
+        return
+    guidance["customer_sign_in_read"] = note
+    base = str(guidance.get("first_action") or finding.get("recommendation") or "")
+    steps = list(guidance.get("next_steps") or [])
+    action = " ".join(filter(None, [base, note["action"]]))
+    guidance["first_action"] = action
+    finding["recommendation"] = action
+    guidance["next_steps"] = _unique_guidance_texts(
+        [action, *steps[1:]] if steps and " ".join(steps[0].split()) == " ".join(base.split()) else [action, *steps]
+    )
+
+
+def _enrich_risky_user_read(finding: dict, context: dict) -> None:
+    """Risky-user evidence that a read didn't return: say what the read's own record establishes, nothing more."""
+    if finding.get("control") != "Compromised identities":
+        return
+    finding.setdefault("guidance", {}).pop("customer_read_outcome", None)
+    finding["guidance"].pop("customer_read_status_label", None)
+    data = _merged_evidence_data(finding)
+    if "gap_count" not in data or data.get("risk_level"):
+        return
+    reads = _reads_for(context, "Graph Risky Users")
+    if not reads:
+        return
+    order = ["MISSING_PERMISSION", "SIGN_IN", "DENIED", "UNCONFIRMED", "RETRY", "NOT_FOUND", "NOT_ATTEMPTED"]
+    read = min(reads, key=lambda r: order.index(r["group"]) if r["group"] in order else len(order))
+    group = read["group"]
+    status = f" (HTTP {read['status']})" if read.get("status") else ""
+    manual = read.get("manual") or "Microsoft Entra admin center > ID Protection > Risky users"
+    review = (
+        f"Until the read completes, someone signed in as {read.get('manual_role') or 'at least Security Reader'} "
+        f"can review {manual}."
+    )
+    confirm = (
+        "The read is fixed only when a new scan in the same tenant records Graph Risky Users as complete."
+    )
+    owner = "AIxSec scan operator"
+    roles = read.get("roles") or "a supported Microsoft Entra role"
+    license_text = str(read.get("license") or "Microsoft Entra ID P2 licensing").rstrip(".")
+    label = "Risky users: evidence unavailable"
+    if group == "MISSING_PERMISSION":
+        permission = read.get("permission") or "the documented permission"
+        label = "Risky users: token scope missing"
+        result = (
+            f"Microsoft Graph refused the risky-user read{status} and said the token is missing a required "
+            "scope; current risky identities were not assessed."
+        )
+        action = (
+            "Send the Graph Risky Users request under Missing permissions to a Microsoft Entra administrator. "
+            f"It asks whether Azure CLI sign-ins in this tenant can be issued {permission} (delegated). "
+            "Don't inspect or share tokens, and don't request an administrator role for this."
+        )
+        steps = [
+            action, review,
+            f"Microsoft also documents a supported Microsoft Entra role ({roles}) and {license_text} for this read; "
+            "this error doesn't show either missing.",
+            "If the scope is made available, sign in again and rerun AIxSec in the same tenant. " + confirm,
+        ]
+        owner = "AIxSec scan operator and a Microsoft Entra administrator"
+    elif group == "SIGN_IN":
+        result = (
+            f"The risky-user read{status} wasn't signed in with a valid session for this tenant; current risky "
+            "identities were not assessed."
+        )
+        action = "Sign in again in the same tenant and rerun AIxSec, as its Missing permissions item says. No role change is indicated."
+        steps = [action, review, confirm]
+    elif group == "RETRY":
+        result = f"The risky-user read didn't complete: {_read_cause(read)}. Current risky identities were not assessed."
+        action = "Rerun AIxSec later with the same options. No permission change is indicated."
+        steps = [action, review, confirm]
+    elif group == "NOT_ATTEMPTED":
+        result = "AIxSec didn't run the risky-user read; current risky identities were not assessed."
+        action = "See the Graph Risky Users item under Missing permissions for why it wasn't run. No permission change is indicated."
+        steps = [action, review, confirm]
+    else:
+        denied = read.get("status") == 403
+        label = "Risky users: access denied" if denied else label
+        result = (
+            ("The risky-user read was denied (HTTP 403)" if denied else f"The risky-user read failed{status}")
+            + ", and the record doesn't establish which permission, if any, is missing. Current risky identities "
+            "were not assessed."
+        )
+        action = (
+            "Check the Graph Risky Users item under Missing permissions before requesting any access, then rerun "
+            "AIxSec with the same options."
+        )
+        documented = (
+            f"If an administrator confirms a missing read, Microsoft documents {read['documented']} (delegated) "
+            f"for it, with a supported Microsoft Entra role ({roles}) and {license_text}; this error doesn't show "
+            "which, if any, is missing."
+        ) if read.get("documented") else ""
+        steps = [action, *([documented] if documented else []), review, confirm]
+    _set_customer_action(
+        finding, result=result, action=action, steps=steps,
+        closure="A new scan in the same tenant records the Graph Risky Users read as complete, and any risky users it returns are reviewed.",
+        owner=owner, destination="Missing permissions > Graph Risky Users",
+    )
+    finding["guidance"]["customer_read_outcome"] = group
+    finding["guidance"]["customer_read_status_label"] = label
+
+
+def _apply_coverage_records(payload: dict) -> None:
+    """One row per coverage gap in the scan coverage summary, classified exactly as Missing permissions shows it.
+
+    A record that only follows from another item (a route into another tenant's subscription) says so and is
+    never a second permission.
+    """
+    from .operator_access import GROUPS
+
+    labels = {key: label for key, label, _ in GROUPS}
+    owners: dict[tuple[str, str], tuple[dict, dict | None]] = {}
+    for item in (payload.get("operator_access") or {}).get("items") or []:
+        owners[(str(item.get("component") or "").lower(), _scope_key(item.get("scope")))] = (item, None)
+        for consequence in item.get("consequences") or []:
+            key = (str(consequence.get("component") or "").lower(), _scope_key(consequence.get("scope")))
+            owners[key] = (item, consequence)
+    gaps = [gap for gap in payload.get("coverage_gaps") or [] if isinstance(gap, dict)]
+    for finding in payload.get("findings") or []:
+        if finding.get("control") != "Coverage" or not gaps or not _merged_evidence_data(finding).get("gap_count"):
+            continue
+        lines, reads, follow = [], {}, 0
+        for gap in gaps:
+            component = str(gap.get("component") or "Not reported")
+            display = gap.get("scope_display") or describe_reference(component, gap.get("scope"))
+            where = " ".join(filter(None, [display.get("type"), display.get("name")]))
+            item, consequence = owners.get((component.lower(), _scope_key(gap.get("scope"))), (None, None))
+            status = f" (HTTP {gap['http_status']})" if gap.get("http_status") else ""
+            if item and consequence:
+                follow += 1
+                source = " ".join(filter(None, [item.get("scope_type"), item.get("scope_name") or item.get("scope_id")]))
+                outcome = f"Not checked because of the {item['component']} item for {source}; same cause, not a separate permission"
+            elif item:
+                reads[item["id"]] = item["group"]
+                outcome = labels.get(item["group"], "Incomplete read") + status
+            else:
+                outcome = "Incomplete read" + status
+            lines.append(_line(f"{where} \u00b7 {outcome}" if where else outcome, component,
+                               str(display.get("id") or ""), str(display.get("id_label") or "")))
+        counts = {}
+        for group in reads.values():
+            counts[group] = counts.get(group, 0) + 1
+        summary = ", ".join(f"{labels[key]}: {counts[key]}" for key, _, _ in GROUPS if counts.get(key))
+        recorded = _merged_evidence_data(finding).get("gap_count")
+        recorded = recorded if _is_nonnegative_int(recorded) else len(gaps)
+        lead = (
+            f"Review the {recorded} linked coverage record(s) under Missing permissions: they are"
+            if recorded == len(gaps) else
+            f"Review the {recorded} linked coverage record(s). The {len(gaps)} coverage gap(s) in this report are"
+        )
+        action = (
+            f"{lead} {len(reads)} read(s) there"
+            + (f" ({summary})" if summary else "")
+            + (f", plus {follow} record(s) that follow from one of those items and need no separate access" if follow else "")
+            + ". Restore or repeat only the exact read each item names; this summary is not another missing security control."
+        )
+        guidance = finding.setdefault("guidance", {})
+        guidance["first_action"] = action
+        guidance["next_steps"] = [action]
+        guidance["customer_short_action"] = action
+        finding["recommendation"] = action
+        decision = finding.setdefault("decision", {})
+        decision["missing"] = lines
+        decision["action"] = [_line(action)]
 
 
 def build_priority_actions(

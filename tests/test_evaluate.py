@@ -1,4 +1,5 @@
 import copy
+import json
 import unittest
 from pathlib import Path
 
@@ -7541,14 +7542,75 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("IdentityRiskyUser.Read.All", guidance)
         self.assertIn("Security Reader", guidance)
         self.assertIn("Microsoft Entra ID P2", guidance)
-        self.assertIn(
-            "does not add a missing token scope",
-            guidance,
-        )
+        # A generic 403 doesn't establish which of them, if any, is missing, and never sends anyone to inspect tokens.
+        self.assertIn("doesn't show which, if any, is missing", guidance)
+        self.assertNotIn("token contains", guidance)
+        self.assertIn("denied (HTTP 403)", finding["guidance"]["concrete_result"])
         self.assertEqual(
             ["AUTHORIZATION_REQUESTDENIED"],
             finding["evidence"][0]["data"]["error_codes"],
         )
+
+    def test_risky_user_guidance_follows_the_read_outcome_without_token_inspection(
+        self,
+    ) -> None:
+        def risky_finding(code, status, reason):
+            snapshot = copy.deepcopy(load_fixture(FIXTURE))
+            snapshot["graph"]["risky_users"] = None
+            snapshot["coverage_gaps"] = [
+                gap for gap in snapshot["coverage_gaps"]
+                if gap.get("component") != "Graph Risky Users"
+            ] + [{
+                "component": "Graph Risky Users", "scope": "/tenants/synthetic", "reason": reason,
+                "error_code": code, "http_status": status, "status": "UNKNOWN",
+                "collected_at": "2026-12-17T00:00:00Z",
+            }]
+            return next(
+                item for item in evaluate_snapshot(snapshot).to_dict()["findings"]
+                if item["finding_id"] == "identity-risk-unavailable"
+            )
+
+        scoped = risky_finding(
+            "Forbidden", 403,
+            "You cannot perform the requested operation, required scopes are missing in the token.",
+        )
+        steps = " ".join(scoped["guidance"]["next_steps"])
+        self.assertEqual("Risky users: token scope missing", scoped["guidance"]["customer_status_label"])
+        self.assertIn("Send the Graph Risky Users request under Missing permissions", steps)
+        self.assertIn("IdentityRiskyUser.Read.All (delegated)", steps)
+        self.assertIn("Don't inspect or share tokens", steps)
+        self.assertIn("this error doesn't show either missing", steps)
+        throttled = risky_finding("TooManyRequests", 429, "Throttled.")
+        steps = " ".join(throttled["guidance"]["next_steps"])
+        self.assertEqual("Risky users: evidence unavailable", throttled["guidance"]["customer_status_label"])
+        self.assertIn("Rerun AIxSec later", steps)
+        self.assertIn("No permission change is indicated", steps)
+        for finding in (scoped, throttled):
+            text = json.dumps(finding["guidance"]) + finding["recommendation"]
+            self.assertNotIn("token contains", text)
+            self.assertNotIn("Global Administrator", text)
+
+    def test_equally_authoritative_conflicting_principal_names_keep_only_the_id(
+        self,
+    ) -> None:
+        from aixsec.assessment.evaluate import _principal_identity_index
+
+        principal = "a3b2c3d4-0000-4000-8000-00000000000a"
+        agreed = "a4b2c3d4-0000-4000-8000-00000000000a"
+
+        def assignment(pid, name):
+            return {"properties": {"principalId": pid, "principalName": name, "principalType": "User"}}
+
+        index = _principal_identity_index({
+            "metadata": {"tenant_id": "a5b2c3d4-0000-4000-8000-00000000000a"},
+            "role_assignments": [
+                assignment(principal, "Jordan Diaz"), assignment(principal, "Jordan Dias"),
+                assignment(agreed, "Riley Chen"), assignment(agreed.upper(), "riley chen"),
+            ],
+        })
+        self.assertEqual((index[principal]["name"], index[principal]["source"]), (None, None))
+        self.assertEqual(index[principal]["types"], ["User"])
+        self.assertEqual(index[agreed]["name"].casefold(), "riley chen")
 
     def test_identity_labels_propagate_to_rbac_mfa_and_key_references(
         self,

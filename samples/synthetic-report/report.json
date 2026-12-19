@@ -29,10 +29,20 @@
       "excluded_disabled_subscription_count": 0
     },
     "scope_names": {
+      "/providers/microsoft.authorization/policydefinitions/037eea7a-bd0a-46c5-9a66-03aea78705d3": "Azure AI Services resources should restrict network access",
+      "/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000001": "SYNTHETIC Restrict Azure AI and GPU resource types",
+      "/providers/microsoft.authorization/policydefinitions/71ef260a-8f18-47b7-abcb-62d0673d94dc": "Azure AI Services resources should have key access disabled",
+      "/providers/microsoft.authorization/policydefinitions/8791d062-ba96-4c34-b604-8538f7e30ca0": "Foundry model eligibility",
+      "/providers/microsoft.authorization/policydefinitions/aafe3651-cb78-4f68-9f81-e7e41509110f": "Foundry approved model publishers and assets",
+      "/providers/microsoft.authorization/policydefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3": "Azure AI Search services should disable public network access",
+      "/providers/microsoft.authorization/roledefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635": "Owner",
+      "/providers/microsoft.authorization/roledefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa": "SYNTHETIC AI Data Operator",
+      "/providers/microsoft.authorization/roledefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c": "Contributor",
       "/providers/microsoft.management/managementgroups/synthetic-ai": "SYNTHETIC AI",
       "/subscriptions/11111111-1111-1111-1111-111111111111": "SYNTHETIC-AI-Production",
       "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-ai-prod/providers/microsoft.cognitiveservices/accounts/foundry-private/projects/assistant-project": "SYNTHETIC Assistant Project",
       "/subscriptions/22222222-2222-2222-2222-222222222222": "SYNTHETIC-AI-Research",
+      "/subscriptions/22222222-2222-2222-2222-222222222222/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000002": "SYNTHETIC Deny public OpenAI at selected scope",
       "/tenants/00000000-0000-0000-0000-000000000001": "SYNTHETIC AI Directory"
     }
   },
@@ -5953,7 +5963,7 @@
       "scope": "/tenants/00000000-0000-0000-0000-000000000001",
       "subscription_id": null,
       "resource_id": null,
-      "recommendation": "Review the 4 linked coverage record(s). Restore or repeat only the exact read, query, or access path named by each record; do not assume the records are distinct missing permissions, and do not count this summary as another missing security control.",
+      "recommendation": "Review the 4 linked coverage record(s) under Missing permissions: they are 4 read(s) there (Blocked, cause not confirmed: 4). Restore or repeat only the exact read each item names; this summary is not another missing security control.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -5984,7 +5994,7 @@
         "responsible_role": "AIxSec scan operator and named source owners",
         "where_to_go": "Governance & evidence > Coverage gaps and source manifest",
         "next_steps": [
-          "Review the 4 linked coverage record(s). Restore or repeat only the exact read, query, or access path named by each record; do not assume the records are distinct missing permissions, and do not count this summary as another missing security control."
+          "Review the 4 linked coverage record(s) under Missing permissions: they are 4 read(s) there (Blocked, cause not confirmed: 4). Restore or repeat only the exact read each item names; this summary is not another missing security control."
         ],
         "expected_outcome": "Each underlying coverage record is resolved or has an approved exclusion/owner; the summary then becomes complete.",
         "if_unmet": "Use an independently authorized verification path or document the coverage gap; do not mark the control as passed.",
@@ -5998,7 +6008,7 @@
         "consequence": "This roll-up explains scan visibility; it is not an independent protection gap.",
         "suggested_owner": "AIxSec scan operator and named source owners",
         "inspect_destination": "Governance & evidence > Coverage gaps and source manifest",
-        "first_action": "Review the 4 linked coverage record(s). Restore or repeat only the exact read, query, or access path named by each record; do not assume the records are distinct missing permissions, and do not count this summary as another missing security control.",
+        "first_action": "Review the 4 linked coverage record(s) under Missing permissions: they are 4 read(s) there (Blocked, cause not confirmed: 4). Restore or repeat only the exact read each item names; this summary is not another missing security control.",
         "closure_evidence": "Each underlying coverage record is resolved or has an approved exclusion/owner; the summary then becomes complete.",
         "evidence_state": "INCOMPLETE_OR_UNREADABLE",
         "evidence_context": {},
@@ -6008,7 +6018,7 @@
         "customer_status_reason": "4 underlying read/access record(s) are summarized here; use the linked evidence items rather than treating this roll-up as another missing control.",
         "customer_missing_label": "Could not check",
         "customer_missing_summary": "Scan coverage summary: 4 underlying evidence/access record(s) were incomplete.",
-        "customer_short_action": "Review the 4 linked coverage record(s). Restore or repeat only the exact read, query, or access path named by each record; do not assume the records are distinct missing permissions, and do not count this summary as another missing security control.",
+        "customer_short_action": "Review the 4 linked coverage record(s) under Missing permissions: they are 4 read(s) there (Blocked, cause not confirmed: 4). Restore or repeat only the exact read each item names; this summary is not another missing security control.",
         "customer_subject_label": "SYNTHETIC AI Directory",
         "customer_subject_type": "Tenant"
       },
@@ -6030,25 +6040,33 @@
         ],
         "missing": [
           {
-            "text": "API Management API Relationships",
-            "label": "Incomplete read"
+            "text": "Subscription SYNTHETIC-AI-Research · Blocked, cause not confirmed (HTTP 403)",
+            "label": "Defender for Cloud Assessments",
+            "id": "22222222-2222-2222-2222-222222222222",
+            "id_label": "Subscription ID"
           },
           {
-            "text": "Azure Policy States",
-            "label": "Incomplete read"
+            "text": "Group SYNTHETIC Research team · Blocked, cause not confirmed (HTTP 403)",
+            "label": "Graph Group Membership",
+            "id": "50000000-0000-0000-0000-000000000002",
+            "id_label": "Object ID"
           },
           {
-            "text": "Defender for Cloud Assessments",
-            "label": "Incomplete read"
+            "text": "Resource internal-gateway · Blocked, cause not confirmed (HTTP 403)",
+            "label": "API Management API Relationships",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+            "id_label": "Resource ID"
           },
           {
-            "text": "Graph Group Membership",
-            "label": "Incomplete read"
+            "text": "Subscription SYNTHETIC-AI-Research · Blocked, cause not confirmed (HTTP 403)",
+            "label": "Azure Policy States",
+            "id": "22222222-2222-2222-2222-222222222222",
+            "id_label": "Subscription ID"
           }
         ],
         "action": [
           {
-            "text": "Review the 4 linked coverage record(s). Restore or repeat only the exact read, query, or access path named by each record; do not assume the records are distinct missing permissions, and do not count this summary as another missing security control."
+            "text": "Review the 4 linked coverage record(s) under Missing permissions: they are 4 read(s) there (Blocked, cause not confirmed: 4). Restore or repeat only the exact read each item names; this summary is not another missing security control."
           }
         ]
       },
@@ -19738,7 +19756,13 @@
       "explicit_denial": false,
       "historical_count_complete": false,
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
     },
     {
       "event_id": "ccb3a20af73f28b3",
@@ -19762,7 +19786,13 @@
       "explicit_denial": false,
       "historical_count_complete": false,
       "subscription_name": null,
-      "subscription_label": "Tenant or shared scope"
+      "subscription_label": "Tenant or shared scope",
+      "scope_display": {
+        "type": "Group",
+        "id": "50000000-0000-0000-0000-000000000002",
+        "id_label": "Object ID",
+        "name": "SYNTHETIC Research team"
+      }
     },
     {
       "event_id": "fe0edbd9a2aded9c",
@@ -19786,7 +19816,13 @@
       "explicit_denial": true,
       "historical_count_complete": false,
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
     },
     {
       "event_id": "801dd1146b54f4c8",
@@ -19810,7 +19846,13 @@
       "explicit_denial": true,
       "historical_count_complete": false,
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+        "id_label": "Resource ID",
+        "name": "internal-gateway"
+      }
     },
     {
       "event_id": "80000000-0000-0000-0000-000000000005",
@@ -19834,7 +19876,13 @@
       "explicit_denial": false,
       "historical_count_complete": false,
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "11111111-1111-1111-1111-111111111111",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Production"
+      }
     },
     {
       "event_id": "80000000-0000-0000-0000-000000000004",
@@ -19858,7 +19906,13 @@
       "explicit_denial": false,
       "historical_count_complete": false,
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+        "id_label": "Resource ID",
+        "name": "aoai-public"
+      }
     },
     {
       "event_id": "80000000-0000-0000-0000-000000000003",
@@ -19882,7 +19936,13 @@
       "explicit_denial": true,
       "historical_count_complete": false,
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/blocked-public-account",
+        "id_label": "Resource ID",
+        "name": "blocked-public-account"
+      }
     },
     {
       "event_id": "b0000000-0000-0000-0000-000000000002",
@@ -19909,7 +19969,13 @@
       "explicit_denial": true,
       "historical_count_complete": false,
       "subscription_name": null,
-      "subscription_label": "Tenant or shared scope"
+      "subscription_label": "Tenant or shared scope",
+      "scope_display": {
+        "type": "Tenant",
+        "id": "current",
+        "id_label": "Tenant ID",
+        "name": ""
+      }
     }
   ],
   "policy_decisions": [
@@ -22459,7 +22525,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
     },
     {
       "component": "Graph Group Membership",
@@ -22473,7 +22545,13 @@
       "subscription_id": null,
       "subscription_ids": [],
       "subscription_name": null,
-      "subscription_label": "Tenant or shared scope"
+      "subscription_label": "Tenant or shared scope",
+      "scope_display": {
+        "type": "Group",
+        "id": "50000000-0000-0000-0000-000000000002",
+        "id_label": "Object ID",
+        "name": "SYNTHETIC Research team"
+      }
     },
     {
       "component": "API Management API Relationships",
@@ -22489,7 +22567,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+        "id_label": "Resource ID",
+        "name": "internal-gateway"
+      }
     },
     {
       "component": "Azure Policy States",
@@ -22505,7 +22589,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
     }
   ],
   "sources": [
@@ -22525,7 +22615,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": null,
-      "subscription_label": "2 subscriptions"
+      "subscription_label": "2 subscriptions",
+      "scope_display": {
+        "type": "Subscriptions",
+        "id": "11111111-1111-1111-1111-111111111111, 22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription IDs",
+        "name": "SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+      }
     },
     {
       "component": "API Management API Relationships",
@@ -22542,7 +22638,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+        "id_label": "Resource ID",
+        "name": "ai-public-gateway"
+      }
     },
     {
       "component": "API Management API Relationships",
@@ -22559,7 +22661,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+        "id_label": "Resource ID",
+        "name": "private-gateway"
+      }
     },
     {
       "component": "API Management API Relationships",
@@ -22576,7 +22684,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+        "id_label": "Resource ID",
+        "name": "internal-gateway"
+      }
     },
     {
       "component": "RBAC Assignments",
@@ -22591,7 +22705,13 @@
       "subscription_id": null,
       "subscription_ids": [],
       "subscription_name": null,
-      "subscription_label": "Tenant or shared scope"
+      "subscription_label": "Tenant or shared scope",
+      "scope_display": {
+        "type": "Management group",
+        "id": "synthetic-ai",
+        "id_label": "Management group ID",
+        "name": "SYNTHETIC AI"
+      }
     },
     {
       "component": "RBAC Assignments",
@@ -22608,7 +22728,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "11111111-1111-1111-1111-111111111111",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Production"
+      }
     },
     {
       "component": "RBAC Assignments",
@@ -22625,7 +22751,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
     },
     {
       "component": "Defender for Cloud Assessments",
@@ -22642,7 +22774,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
     },
     {
       "component": "Graph Group Membership",
@@ -22657,7 +22795,13 @@
       "subscription_id": null,
       "subscription_ids": [],
       "subscription_name": null,
-      "subscription_label": "Tenant or shared scope"
+      "subscription_label": "Tenant or shared scope",
+      "scope_display": {
+        "type": "Group",
+        "id": "50000000-0000-0000-0000-000000000002",
+        "id_label": "Object ID",
+        "name": "SYNTHETIC Research team"
+      }
     },
     {
       "component": "Foundry Projects",
@@ -22674,7 +22818,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+        "id_label": "Resource ID",
+        "name": "foundry-private"
+      }
     },
     {
       "component": "Foundry App Insights Connections",
@@ -22692,7 +22842,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": null,
-      "subscription_label": "2 subscriptions"
+      "subscription_label": "2 subscriptions",
+      "scope_display": {
+        "type": "Subscriptions",
+        "id": "11111111-1111-1111-1111-111111111111, 22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription IDs",
+        "name": "SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+      }
     },
     {
       "component": "Application Insights Components",
@@ -22710,7 +22866,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": null,
-      "subscription_label": "2 subscriptions"
+      "subscription_label": "2 subscriptions",
+      "scope_display": {
+        "type": "Subscriptions",
+        "id": "11111111-1111-1111-1111-111111111111, 22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription IDs",
+        "name": "SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+      }
     },
     {
       "component": "Subscription Activity Log Diagnostic Settings",
@@ -22727,7 +22889,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "11111111-1111-1111-1111-111111111111",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Production"
+      }
     },
     {
       "component": "Subscription Activity Log Diagnostic Settings",
@@ -22744,7 +22912,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
     },
     {
       "component": "Subscription Diagnostic Settings Categories",
@@ -22761,7 +22935,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "11111111-1111-1111-1111-111111111111",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Production"
+      }
     },
     {
       "component": "Subscription Diagnostic Settings Categories",
@@ -22778,7 +22958,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
     },
     {
       "component": "AI Resource Diagnostic Settings",
@@ -22795,7 +22981,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+        "id_label": "Resource ID",
+        "name": "foundry-private"
+      }
     },
     {
       "component": "AI Resource Diagnostic Settings",
@@ -22812,7 +23004,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
+        "id_label": "Resource ID",
+        "name": "SYNTHETIC Assistant Project"
+      }
     },
     {
       "component": "AI Resource Diagnostic Settings",
@@ -22829,7 +23027,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+        "id_label": "Resource ID",
+        "name": "search-with-private-endpoint"
+      }
     },
     {
       "component": "Microsoft Entra Diagnostic Settings",
@@ -22844,7 +23048,13 @@
       "subscription_id": null,
       "subscription_ids": [],
       "subscription_name": null,
-      "subscription_label": "Tenant or shared scope"
+      "subscription_label": "Tenant or shared scope",
+      "scope_display": {
+        "type": "Tenant",
+        "id": "00000000-0000-0000-0000-000000000001",
+        "id_label": "Tenant ID",
+        "name": "SYNTHETIC AI Directory"
+      }
     },
     {
       "component": "Microsoft Entra Diagnostic Categories",
@@ -22859,7 +23069,13 @@
       "subscription_id": null,
       "subscription_ids": [],
       "subscription_name": null,
-      "subscription_label": "Tenant or shared scope"
+      "subscription_label": "Tenant or shared scope",
+      "scope_display": {
+        "type": "Tenant",
+        "id": "00000000-0000-0000-0000-000000000001",
+        "id_label": "Tenant ID",
+        "name": "SYNTHETIC AI Directory"
+      }
     },
     {
       "component": "Log Analytics Workspaces",
@@ -22876,7 +23092,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "id_label": "Resource ID",
+        "name": "security"
+      }
     },
     {
       "component": "Log Analytics Tables",
@@ -22893,7 +23115,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "id_label": "Resource ID",
+        "name": "security"
+      }
     },
     {
       "component": "Log Analytics Aggregate Ingestion",
@@ -22910,7 +23138,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "id_label": "Resource ID",
+        "name": "security"
+      }
     },
     {
       "component": "Microsoft Entra Aggregate Ingestion",
@@ -22927,7 +23161,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "id_label": "Resource ID",
+        "name": "security"
+      }
     },
     {
       "component": "Application Insights Aggregate Ingestion",
@@ -22944,7 +23184,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "id_label": "Resource ID",
+        "name": "security"
+      }
     },
     {
       "component": "Microsoft Sentinel Onboarding",
@@ -22961,7 +23207,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "id_label": "Resource ID",
+        "name": "security"
+      }
     },
     {
       "component": "Microsoft Sentinel Data Connectors",
@@ -22978,7 +23230,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "id_label": "Resource ID",
+        "name": "security"
+      }
     },
     {
       "component": "Microsoft Sentinel Analytics Rules",
@@ -22995,7 +23253,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "id_label": "Resource ID",
+        "name": "security"
+      }
     },
     {
       "component": "Microsoft Sentinel Health",
@@ -23012,7 +23276,13 @@
         "11111111-1111-1111-1111-111111111111"
       ],
       "subscription_name": "SYNTHETIC-AI-Production",
-      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "id_label": "Resource ID",
+        "name": "security"
+      }
     },
     {
       "component": "Cross-subscription Log Analytics Route",
@@ -23029,7 +23299,13 @@
         "22222222-2222-2222-2222-222222222222"
       ],
       "subscription_name": "SYNTHETIC-AI-Research",
-      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
     }
   ],
   "references": [
@@ -23154,6 +23430,23 @@
       "url": "https://learn.microsoft.com/azure/sentinel/extend-sentinel-across-workspaces-tenants"
     }
   ],
+  "resolved_scope_names": {
+    "/providers/microsoft.authorization/policydefinitions/037eea7a-bd0a-46c5-9a66-03aea78705d3": "Azure AI Services resources should restrict network access",
+    "/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000001": "SYNTHETIC Restrict Azure AI and GPU resource types",
+    "/providers/microsoft.authorization/policydefinitions/71ef260a-8f18-47b7-abcb-62d0673d94dc": "Azure AI Services resources should have key access disabled",
+    "/providers/microsoft.authorization/policydefinitions/8791d062-ba96-4c34-b604-8538f7e30ca0": "Foundry model eligibility",
+    "/providers/microsoft.authorization/policydefinitions/aafe3651-cb78-4f68-9f81-e7e41509110f": "Foundry approved model publishers and assets",
+    "/providers/microsoft.authorization/policydefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3": "Azure AI Search services should disable public network access",
+    "/providers/microsoft.authorization/roledefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635": "Owner",
+    "/providers/microsoft.authorization/roledefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa": "SYNTHETIC AI Data Operator",
+    "/providers/microsoft.authorization/roledefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c": "Contributor",
+    "/providers/microsoft.management/managementgroups/synthetic-ai": "SYNTHETIC AI",
+    "/subscriptions/11111111-1111-1111-1111-111111111111": "SYNTHETIC-AI-Production",
+    "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-ai-prod/providers/microsoft.cognitiveservices/accounts/foundry-private/projects/assistant-project": "SYNTHETIC Assistant Project",
+    "/subscriptions/22222222-2222-2222-2222-222222222222": "SYNTHETIC-AI-Research",
+    "/subscriptions/22222222-2222-2222-2222-222222222222/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000002": "SYNTHETIC Deny public OpenAI at selected scope",
+    "/tenants/00000000-0000-0000-0000-000000000001": "SYNTHETIC AI Directory"
+  },
   "operator_access": {
     "groups": [
       {
@@ -23210,6 +23503,7 @@
         "scope_type": "Resource",
         "scope_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
         "scope_name": "internal-gateway",
+        "scope_id_label": "Resource ID",
         "error_code": "AuthorizationFailed",
         "http_status": 403,
         "records": 2,
@@ -23239,6 +23533,7 @@
         "scope_type": "Subscription",
         "scope_id": "22222222-2222-2222-2222-222222222222",
         "scope_name": "SYNTHETIC-AI-Research",
+        "scope_id_label": "Subscription ID",
         "error_code": "AuthorizationFailed",
         "http_status": 403,
         "records": 1,
@@ -23270,6 +23565,7 @@
         "scope_type": "Subscription",
         "scope_id": "22222222-2222-2222-2222-222222222222",
         "scope_name": "SYNTHETIC-AI-Research",
+        "scope_id_label": "Subscription ID",
         "error_code": "AuthorizationFailed",
         "http_status": 403,
         "records": 2,
@@ -23298,9 +23594,10 @@
         "category": "GRAPH_PERMISSION_OR_SCOPE",
         "component": "Graph Group Membership",
         "scope": "50000000-0000-0000-0000-000000000002",
-        "scope_type": "Object",
+        "scope_type": "Group",
         "scope_id": "50000000-0000-0000-0000-000000000002",
-        "scope_name": "",
+        "scope_name": "SYNTHETIC Research team",
+        "scope_id_label": "Object ID",
         "error_code": "Authorization_RequestDenied",
         "http_status": 403,
         "records": 2,
@@ -23330,6 +23627,7 @@
         "scope_type": "Subscription",
         "scope_id": "22222222-2222-2222-2222-222222222222",
         "scope_name": "SYNTHETIC-AI-Research",
+        "scope_id_label": "Subscription ID",
         "error_code": "",
         "http_status": null,
         "records": 1,

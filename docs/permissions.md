@@ -130,12 +130,14 @@ Azure Owner does not grant Microsoft Graph consent and does not automatically co
 The last item in the report's left navigation, **Missing permissions**, is for
 the person running AIxSec. It lists this scan's own reads that could not
 complete, not changes to customer resources and not historical Activity Log or
-sign-in denials. It is shown on every report, including a clean one, and is
+sign-in denials, which are customer activity; the view only notes how many it
+left out. It is shown on every report, including a clean one, and is
 built from the saved coverage gaps and failed source rows, so refreshing an
 older `report.json` adds it without a rescan.
 
 - Records for the same read and scope are one item; different scopes stay
-  separate. The navigation count is only the **Permissions to request** group.
+  separate. The navigation count is only the **Permissions to request** group,
+  so 0 doesn't mean every read completed; groups with items are still listed.
 - **Permissions to request** needs an explicit, recognized error about a read
   AIxSec actually performs. Azure's standard `AuthorizationFailed` message
   names the exact action ("does not have authorization to perform action
@@ -184,9 +186,11 @@ older `report.json` adds it without a rescan.
   read Conditional Access data; the item notes that, but a sign-in error
   doesn't show them missing. Without a documented permission the error is
   **Blocked, cause not confirmed**.
-- Never a request: a deny assignment (**Blocked by a deny assignment**; a new
-  role doesn't override it, and Access control (IAM) > Deny assignments shows
-  it), a refusal on a later page after earlier pages were read, a generic 403,
+- Never a permission request: a deny assignment (**Blocked by a deny
+  assignment**; a new role doesn't override it, Access control (IAM) > Deny
+  assignments shows it, and the item's request asks whoever manages it whether
+  your account should be excluded), a refusal on a later page after earlier
+  pages were read, a generic 403,
   `LinkedAuthorizationFailed`, or a message AIxSec doesn't recognize, even
   with the `AuthorizationFailed` code (**Blocked, cause not confirmed**).
 - AIxSec signs in with Azure CLI. Azure CLI receives only the Microsoft Graph
@@ -224,8 +228,8 @@ older `report.json` adds it without a rescan.
 - **Blocked, cause not confirmed**, **Incomplete reads to retry**, **Looked
   up, not found** and **Not attempted** never ask for access. A 401, 403 or
   `UNKNOWN` alone does not prove a missing grant. A read recorded as
-  incomplete with no error is listed here too, so it is never reported as
-  complete.
+  incomplete with no error is listed under **Blocked, cause not confirmed**,
+  so it is never reported as complete.
 - Reasons, requests and route consequences are written from validated facts
   (the read, scope and ID, status and code, the validated action and the
   route) in AIxSec's own words. The service's raw error text, which can name
@@ -233,17 +237,30 @@ older `report.json` adds it without a rescan.
   copy text. The saved evidence in `report.json` and the Source manifest is
   unchanged.
 
-Each item names the read, the scope with its ID, the error, what the scan
-could not verify, the approver, plain-text steps and a copyable request, and
-how to confirm the next run read it. Steps contain no commands built from
+Each item names the read, the scope with its ID, the error and what the scan
+could not verify, then, where they apply, who decides, plain-text steps or a
+next check, and how to confirm the next run read it. The scope shows its type
+(for example User, Tenant or Subscription) and a name only when the report's
+own records name that exact scope; otherwise it shows the full ID alone. An
+application (client) ID is never named from a user or service-principal
+record. **Affected** links a read of one user, group or service principal only
+to findings about that same object; a sign-in or Conditional Access
+group-membership read links only the MFA finding that used it. For example, a
+throttled sign-in read links that user's MFA finding, which says whether any
+sign-in records were kept and to run AIxSec again later; no permission change
+is indicated. **Request to send**, with
+a copy button, appears only on items with something to ask: a **Permissions to
+request** item, a deny assignment's owner, or the other tenant's operator
+under **Sign-in and tenant**. Steps contain no commands built from
 report data, and never sign you out, switch your subscription or show a
 token. After a role change, wait up to 10 minutes and rerun with the same
 options in the same tenant; if the read is still denied, sign in again (on
 your own computer `az login` with the same account; in Azure Cloud Shell,
 restart Cloud Shell). Confirm in the new report's Classic report >
-Governance & evidence > Source manifest that the read's row for that scope
-shows Assessed; a read missing from the manifest didn't run, which is not a
-pass. When nothing is listed, the view says how many recorded reads completed
+Governance & evidence > Source manifest > Show all source records that the
+row for the same component and scope shows Assessed; a read missing from the
+manifest didn't run, which is not a pass. Only when no group has an item does
+the view show **Nothing to request**, with how many recorded reads completed,
 rather than claiming every check passed. AIxSec needs read access only; don't
 request Owner or administrator roles to run it.
 

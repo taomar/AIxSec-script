@@ -259,7 +259,14 @@ def write_payload_bundle(
     _write_access_csv(paths["access_csv"], payload["access_reviews"])
     _write_rows_csv(
         paths["access_events_csv"],
-        payload["access_events"],
+        [
+            {
+                **event,
+                "scope_type": (event.get("scope_display") or {}).get("type"),
+                "scope_name": (event.get("scope_display") or {}).get("name"),
+            }
+            for event in payload["access_events"]
+        ],
         [
             "event_id",
             "origin",
@@ -282,6 +289,8 @@ def write_payload_bundle(
             "safe_next_step",
             "explicit_denial",
             "historical_count_complete",
+            "scope_type",
+            "scope_name",
         ],
     )
     _write_rows_csv(

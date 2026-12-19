@@ -10,7 +10,7 @@ API shapes, versions, permissions, and recommendations were grounded against cur
 - [Role management policy assignments](https://learn.microsoft.com/rest/api/authorization/role-management-policy-assignments/list-for-scope)
 - [Conditional Access policies](https://learn.microsoft.com/graph/api/conditionalaccessroot-list-policies)
 - [Sign-ins](https://learn.microsoft.com/graph/api/signin-list)
-- [Risky users list](https://learn.microsoft.com/graph/api/riskyusers-list?view=graph-rest-1.0)
+- [Risky users list](https://learn.microsoft.com/graph/api/riskyuser-list?view=graph-rest-1.0)
 - [Risky user states](https://learn.microsoft.com/graph/api/resources/riskyuser?view=graph-rest-1.0)
 - [Get a user by object ID](https://learn.microsoft.com/graph/api/user-get?view=graph-rest-1.0)
 - [Get a group by object ID](https://learn.microsoft.com/graph/api/group-get?view=graph-rest-1.0)

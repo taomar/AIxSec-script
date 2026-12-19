@@ -5269,9 +5269,12 @@ def _principal_identity_index(
                 item[2],
             ),
         )
+        # Different names from equally authoritative evidence are a contradiction: keep the ID, not the first name.
+        top = [item for item in names if item[0] == names[0][0]] if names else []
+        chosen = top[0] if top and len({item[1].casefold() for item in top}) == 1 else None
         index[principal_id] = {
-            "name": names[0][1] if names else None,
-            "source": names[0][2] if names else None,
+            "name": chosen[1] if chosen else None,
+            "source": chosen[2] if chosen else None,
             "types": sorted(entry["types"]),
             "subtypes": sorted(
                 entry["subtypes"],
@@ -5920,13 +5923,12 @@ def _evaluate_identity(
             )
         else:
             risk_recommendation = (
-                "Verify that the current Graph token contains "
-                "IdentityRiskyUser.Read.All, the signed-in user has a "
-                "supported role such as Global Reader, Security Operator, "
-                "Security Reader, or Security Administrator, and the tenant "
-                "has Microsoft Entra ID P2. A directory admin role does not "
-                "add a missing token scope; use the approved consent path "
-                "rather than granting tenant-wide admin automatically."
+                "Open the Graph Risky Users item under Missing permissions: "
+                "it names a permission only when Microsoft Graph's error "
+                "establishes one. A supported role and Microsoft Entra ID P2 "
+                "are prerequisites this error alone doesn't show missing; "
+                "don't inspect tokens or request an administrator role for "
+                "this. Rerun in the same tenant after any approved change."
             )
         findings.append(
             Finding(

@@ -57,7 +57,7 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 ## Where to locate and verify evidence
 
 1. In `index.html`, open **Findings**, filter by **Check**, then select **Finding N** for its evidence. Expand **Priority N** to compare the related records.
-2. Use **Log paths** for routes and delivery. In **Classic report** (`classic.html`), use **Monitoring & detections**, **Access**, **Budgets**, **Policies / guardrails**, **Blocked / unreadable**, or **Governance & evidence** for the relevant workflow.
+2. Use **Log paths** for routes and delivery, **Cost** for budgets and anomaly notification rules, and **Missing permissions** for this scan's reads that didn't complete. In **Classic report** (`classic.html`), use **Monitoring & detections**, **Access**, **Budgets**, **Policies / guardrails**, **Blocked / unreadable**, or **Governance & evidence** for the relevant workflow.
 3. In `report.json`, filter `findings[]` by the exact `control` value.
 4. In `findings.csv`, filter the `control`, `status`, `severity`, `scope`, and `resource_id` columns.
 5. Review `coverage.csv` before interpreting an absent finding.
@@ -121,7 +121,7 @@ Status and severity are independent. `PASS` is not a score, `REVIEW` is not a fa
 - **Purpose:** Prevent incomplete collection from looking like a clean tenant or a passing control.
 - **Reads:** Subscription visibility, source manifests, pagination completion, explicit exclusions, permissions, providers, tables, APIs, licenses, and query outcomes.
 - **Expected result:** Required sources complete for the intended scope. If no subscription is assessable, the evaluator emits coverage-only results rather than clean RBAC, identity, inventory, or posture conclusions. `UNKNOWN` or a partial scan is expected when a required source is not attempted, denied, skipped, unsupported, malformed, or incomplete.
-- **Next steps and limits:** Open **Governance & evidence** or `coverage.csv` and follow each gap's classified cause. Scanner request defects, provider-management failures, intentionally excluded linked destinations, unresolved linked-destination decisions, Graph token/consent failures, throttling, and generic bad requests do not imply an Azure RBAC change. A destination that was not included is called excluded only when retained evidence establishes an intentional scope decision. Grant only a documented read operation when the provider returned evidence of an applicable authorization denial. An absent resource/finding is meaningful only when the corresponding source is complete.
+- **Next steps and limits:** In `index.html`, open **Scope and coverage** > **Coverage gaps** and **Missing permissions**; in `classic.html`, **Governance & evidence**; or use `coverage.csv`. Follow each gap's classified cause. Scanner request defects, provider-management failures, intentionally excluded linked destinations, unresolved linked-destination decisions, Graph token/consent failures, throttling, and generic bad requests do not imply an Azure RBAC change. A destination that was not included is called excluded only when retained evidence establishes an intentional scope decision. Grant only a documented read operation when the provider returned evidence of an applicable authorization denial. An absent resource/finding is meaningful only when the corresponding source is complete.
 
 ## Identity, RBAC, and secrets
 
@@ -356,11 +356,18 @@ kind/scope/subject fallback; the display name is never the identity by itself.
 
 ## Supporting report views (not controls)
 
-These views organize evidence but do not create an additional control result:
+These views organize evidence but do not create an additional control result.
+
+The security review workspace (`index.html`) has **Overview** (action map and
+the resource and identity pickers), **Priorities**, **Findings**, **Log
+paths**, **Cost**, **Evidence** (the last finding opened), **Review areas**,
+**Scope and coverage**, and **Missing permissions**, pinned last; the
+[README report guide](../README.md#output-files) describes them. The classic
+report (`classic.html`, linked as **Classic report**) has these views:
 
 | View | Purpose |
 |---|---|
-| **Overview** | Flat security briefing: one proportional five-state finding distribution (not a score), compact scope/access/visibility links, a full-width critical/high action list, then resource, privilege, and coverage evidence separated by light rules rather than dashboard cards. |
+| **Overview** | Flat security briefing: one proportional finding distribution (not a score) across the six customer action bands, plus any **Scan coverage summary**, an `UNKNOWN` roll-up of read and access records that is not another failure or status; compact scope/access/visibility links, a full-width critical/high action list, then resource, privilege, and coverage evidence separated by light rules rather than dashboard cards. |
 | **Resources** | Exact resource inventory, families, direct findings, and wider/unlinked findings. |
 | **Policies / guardrails** | Effective Policy decision traces. |
 | **Blocked / unreadable** | Scanner coverage gaps, historical Activity Log operations, and historical sign-in denials with separate filterable origins. `FORBIDDEN_AMBIGUOUS` alone does not identify which origin produced the record. |

@@ -11,7 +11,7 @@ Use the section that matches where you are now:
 
 **If any command fails, stop and fix that step before continuing.**
 
-Live setup requires Python 3.9+, Git, and Azure CLI. No `pip install` is required. Cloud Shell already provides these tools.
+Live scans require Python 3.9+ and Azure CLI. Git is only for cloning and updating. No `pip install` is required. Cloud Shell already provides these tools. Without Git, use the [downloaded scanner ZIP](../README.md#run-from-a-downloaded-scanner-zip) and run the same commands from its extracted `AIxSec-script-taomar-aixsec-report-mockup` folder. The synthetic sample ZIP is a finished report, not the scanner.
 
 This is the `taomar-aixsec-report-mockup` branch. Each run's `index.html` opens the desktop security review workspace, and `classic.html` keeps the classic report.
 
@@ -208,27 +208,34 @@ The Python path prints the same absolute report paths but does not auto-open the
 
 ## Offline demo
 
-The demo is fabricated and does not contact Azure.
+The demo is fabricated and does not contact Azure. It needs Python 3.9+ but no Azure CLI login or Azure role.
 
-Repository root:
+Run it from the repository folder (the clone, or the extracted scanner ZIP folder instead of `AIxSec-script`).
+
+Cloud Shell Bash:
 
 ```bash
+cd "$HOME/AIxSec-script"
 ./run.sh --demo
+```
+
+Cloud Shell PowerShell:
+
+```powershell
+Set-Location "$HOME/AIxSec-script"
+./run.ps1 --demo
 ```
 
 Windows PowerShell:
 
 ```powershell
+Set-Location "$HOME\AIxSec-script"
 .\run.ps1 --demo
 ```
 
-Inside this `aixsec/` folder:
+Inside this `aixsec/` folder, use `python3 __main__.py --demo` (Bash), `python3 ./__main__.py --demo` (Cloud Shell PowerShell), or `python .\__main__.py --demo` (Windows PowerShell).
 
-```bash
-python3 __main__.py --demo
-```
-
-Open the path printed after `html:`, or use the [direct synthetic ZIP download](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip).
+Open or download the path printed after `html:`. The [synthetic report ZIP](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip) is report-only: extract it and open `index.html`, keeping `classic.html` beside it. It contains no scanner.
 
 ## Live scope and access
 
@@ -337,43 +344,56 @@ enabled state and recipient path remain separate fields. A public-Azure daily
 InsightAlert establishes notification-rule configuration only; Cost Management
 alerts are not treated as an anomaly-event feed, and delivery is not inferred.
 
-`index.html` is the security review workspace. Its persistent navigation
-lists the scanner's customer action bands with exact counts from
-`report.json`, plus direct routes to **Overview**, **Priorities**,
-**Findings**, **Evidence**, **Log paths**, **Scope and coverage**, and the
-**Classic report**. Overview maps affected resources, subscriptions,
-identities, and tenant subjects against checks. In Overview and Priorities,
-toggle any **Priority N** with Enter, Space or a click. Open multiple groups
-to compare grants. **Finding N** opens that record; **Open N findings** lists
-the group's records. Filtering does not renumber them. The report separates
-**Existing**, **Missing** and **Next action** for each named subject and check.
-Counts and map cells open exactly the matching findings; search covers
-subjects, scopes, and checks; browser Back/Forward returns to the previous
-scope; and **Reset** returns to the default view. **Log paths** shows one row
-per logging route, each with its own setting, exported logs, destination,
-delivery decision for the lookback, and matching findings, and keeps a required
-log type that no setting sends, "No matching records", "Not checked", and
-"Settings not read" distinct. Per route it leads with any required log type the
-source does not send (linked to its Security logging finding and fix), then
-whether required logs reached the workspace, which enabled log types had logs
-found, and which had no matching records, a measured 0, or no check, with the
-scanner's reason, exact Azure category name, and any required, recommended,
-operational, or optional role from the matching Security logging evidence.
-The delivery stop accounts for every enabled log type (for example, "5 enabled
-log types: 3 with records, 2 with no records (may be unused)"), each log type is
-listed on its own line, and an **Impact** line states whether required logging
-is confirmed. No records for an enabled log type after a completed check is not
-a configuration gap: the feature might not have been used. The next step names
-each such log type: no setting change is needed, and that log type is checked
-for the source, destination, and period only if the activity was expected.
-Matching log record counts per log type are in **Evidence**; they support the
-delivery check and are not API requests or usage totals. Tenant **Identity
-logging** findings follow the routes with exact links. Findings, Priorities, Log paths,
-and each Scope and coverage list have a filter bar: filters narrow the current
-section, search, or selection, count each option against the other active
-filters, show matched of total, and stay in the address for Back, Forward,
-links, and Evidence previous/next; **Clear filters** restores the list. Keep
-`classic.html` in the same folder; the ZIP does.
+`index.html` is the security review workspace. Its left navigation lists
+**Overview**, **Priorities**, **Findings** with the customer action bands
+(**Fix now**, **Gain access or evidence**, **Verify or decide**, **Information
+only**, **Already configured**, **Not applicable**) and, when present, **Scan
+coverage summary** (an `UNKNOWN` roll-up of read and access records, not
+another failure), **Log paths**, **Cost**,
+**Evidence**, **Review areas**, **Scope and coverage**, and **Classic report**,
+with **Missing permissions** pinned last. **Evidence** is unavailable until you
+open a finding, then returns to the last finding you viewed. Counts and map
+cells open exactly the matching items. Filters stay in the address for Back
+and Forward. **Clear filters** removes only that list's filters, and **Reset
+to Fix now** reopens Findings at **Fix now** with no search, selection, or
+filters. Each finding separates **Existing**, **Missing**, and **Next action**
+for its named subject and check.
+
+- **Overview** maps affected subjects against checks, with **Filter findings
+  by resource** and **Filter findings by identity**. The **Resource** picker
+  (Findings, Priorities, Log paths, Scope and coverage) lists resources by
+  name with type, resource group, and subscription; the **Identity** picker
+  (all of those except Log paths) lists identities by name and type. Check one
+  or more. A full resource or object ID finds exactly that entry, and two
+  entries that read the same also show their ID. A resource shows only its
+  own findings. Findings on its model
+  deployments and access findings scoped to it are separate related links,
+  never added to its count. Every inventory resource is listed, including one
+  with 0 direct findings.
+- **Log paths** has one row per route. Each enabled log type has its own
+  outcome: logs found, **No matching records** (configured and checked; the
+  feature might be unused, so no setting change is needed), **0 records
+  measured**, **Not attributed** (a shared table), or **Not checked** with the
+  reason. A required type that no setting sends is under **Missing** with its
+  Security logging finding, and **Impact** says whether required logging is
+  confirmed. Record counts per type are in **Evidence**.
+- **Cost** groups budgets and anomaly notification rules by subscription:
+  what exists, what is missing, what could not be verified and why, and the
+  next action.
+- Network findings name each resource's service hostname from its own
+  management properties. A hostname names the service; it does not show the
+  endpoint is reachable. A report saved before hostnames were recorded says
+  "Not recorded in this saved report" until a rescan.
+- **Missing permissions** lists the reads this scan could not complete, for
+  the person running AIxSec. Its count is only **Permissions to request**, so
+  0 doesn't mean every read completed. The other groups don't justify a new
+  role or token grant (a deny assignment's owner or another tenant's operator
+  can still receive a request), and historical Activity Log or sign-in
+  denials are not listed. See
+  [Missing permissions in the report](../docs/permissions.md#missing-permissions-in-the-report).
+
+The [project README](../README.md#output-files) describes each view in more
+detail. Keep `classic.html` in the same folder as `index.html`; the ZIP does.
 
 For a confirmed required gap, edit the intended existing setting or add one
 if none exists. Select the named log types, confirm the destination, save
@@ -451,6 +471,7 @@ python -m aixsec
 --no-zip                    Write HTML/JSON/CSV without a ZIP
 --no-open                   Do not auto-open successful Windows HTML
 --quiet                     Suppress progress output
+--version                   Print the AIxSec version and exit
 ```
 
 Live progress is written only to stderr. It reports the current phase,
@@ -521,7 +542,13 @@ Refresh the intended login and run `az account show`. `--tenant-id` only asserts
 
 ### Some controls are UNKNOWN
 
-Open **Governance & evidence** in the HTML report or inspect `coverage.csv`. The exact source, scope, error, and least-privilege read are recorded where known.
+`UNKNOWN` means the evidence wasn't available, not that a control is missing. In `index.html`:
+
+- **Findings** > **Gain access or evidence** lists the affected findings, each with what wasn't checked and why.
+- **Missing permissions** (last in the navigation) lists this scan's reads that didn't complete and says which ones need access requested; the rest don't.
+- **Scope and coverage** > **Coverage gaps** lists every recorded gap with its component, scope, and HTTP status.
+
+**Governance & evidence** is in the classic report: open **Classic report** (`classic.html`), then **Governance & evidence** > **Source manifest** > **Show all source records** for every read and its state. For offline filtering, `coverage.csv` gives each subscription and control's coverage state with gap counts, reasons, and least-privilege reads, and `blocked-access.csv` lists blocked scanner reads separately from historical Activity Log and sign-in events (`origin` column).
 
 ### Authentication registration shows UnknownError
 

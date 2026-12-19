@@ -140,6 +140,29 @@ neither the owner list nor an operation proves business need. The scope
 index uses typed paths so a tenant and its root management group can share
 an ID without sharing a display name.
 
+Reports name IDs through one shared resolver in `aixsec/scope.py`, applied
+during the same enrichment that rebuilds a saved report. Typed ARM paths take
+the names saved at scan time (`metadata.scope_names`) first. A path with no
+saved name can take a name from the report's own same-tenant subscription or
+inventory row for that exact path, or from a role or policy definition name
+recorded beside an assignment or policy trace for that definition. A directory
+object ID gets a name only from a same-tenant principal record whose type
+family matches the read's (or, when the read records no type, the record's
+single family), and only when the read's URL names no different object.
+Conflicting names or types, a foreign tenant or an application (client) ID
+leave the full ID without a name. The result is additive: `scope_display` on
+coverage gaps, source rows and access events, `scope_id_label` on Missing
+permissions items and `resolved_scope_names` on the payload. Raw `scope`, IDs,
+evidence and counts are unchanged. Both HTML reports show the name beside the
+full ID, and `blocked-access.csv` adds `scope_type` and `scope_name` columns;
+an older report without these fields falls back to its saved names.
+Missing permissions and finding guidance share one read classification
+(`operator_access.classify_reads`). A read of one directory object links only
+findings about that same object in the scan's tenant, with a matching type.
+Sign-in and Conditional Access group-membership reads link only the MFA
+findings that used them, so a failed sign-in read never links a separate
+registration-only finding.
+
 ### Offline investigation workspace
 
 The report serializes canonical subscription labels, per-budget and per-principal decision records, control/subscription summaries, a coverage matrix, and CAF Landing Zone evidence alignment. Operators can act without treating passing observations as a score or expanding raw evidence by default.
@@ -180,6 +203,17 @@ one or more enabled types. It is counted separately from actionable work.
 Explicit zeros, partial reads and independent configuration gaps retain
 their own decisions.
 
+The same enrichment (`enrich_customer_action_payload`, applied when a report
+is serialized, rendered, or rebuilt from a saved `report.json`) derives
+`operator_access`, the **Missing permissions** view, with
+`assessment.operator_access.build_operator_access`. It reads only the saved
+coverage gaps and incomplete source rows, after refreshing the derived
+guidance text on scanner coverage-gap access events; the saved evidence is
+unchanged, so an older report gains the view without a rescan. Historical
+Activity Log and sign-in access events are counted
+(`historical_event_count`) but never become items, and only the
+`MISSING_PERMISSION` group sets the navigation count.
+
 The review workspace allows multiple independent priority disclosures on
 Overview and in filtered Priorities. Back restores the selection, open
 groups, focus and position. Both lists render the same finding rows.
@@ -187,7 +221,8 @@ groups, focus and position. Both lists render the same finding rows.
 The classic Overview starts with a flat customer action plan rather than a scorecard
 or a four-item priority preview. It groups exact finding IDs into **Fix now**,
 **Gain access or evidence**, **Verify or decide**, **Information only**, **Already configured**, and
-**Not applicable**, then groups repeated work only when action, owner,
+**Not applicable** (a scan coverage summary is noted separately, not as a
+seventh group), then groups repeated work only when action, owner,
 destination, reason, verification, limitation, and follow-up sequence all
 match. A compact confirmed-gap index keeps every work family discoverable
 before long RBAC/model lists. Scope/result links open the exact underlying

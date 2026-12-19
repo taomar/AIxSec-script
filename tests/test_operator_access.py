@@ -3,6 +3,7 @@ import unittest
 
 from aixsec.assessment.guidance import enrich_customer_action_payload
 from aixsec.assessment.operator_access import build_operator_access
+from aixsec.scope import describe_reference, principal_name, report_principals, report_scope_names, scope_names
 
 SIGNED = "10000000-0000-0000-0000-000000000001"
 OTHER = "20000000-0000-0000-0000-000000000002"
@@ -248,13 +249,15 @@ class OperatorAccessTests(unittest.TestCase):
         counts = {g["key"]: g["count"] for g in result["groups"]}
         self.assertEqual((counts["NOT_FOUND"], counts["NOT_ATTEMPTED"], counts["MISSING_PERMISSION"], counts["UNCONFIRMED"]), (1, 3, 0, 1))
         found = by_component["Graph Service Principal Resolution"]
-        self.assertEqual((found["group"], found["scope_type"], found["scope_id"]), ("NOT_FOUND", "Object", principal))
+        self.assertEqual((found["group"], found["scope_type"], found["scope_id"], found["scope_id_label"]), ("NOT_FOUND", "Service principal", principal, "Object ID"))
         self.assertEqual((found["permission"], found["request"], found["steps"], found["confirm"], found["approver"], found["prerequisites"]), ("", "", [], "", "", []))
         self.assertIn("in the signed-in tenant", found["reason"])
         self.assertNotIn("did not attempt", found["reason"])
         self.assertIn("Nothing to request, retry or sign in again for", found["safe_next_step"])
         self.assertNotIn("az login", json.dumps(found))
         self.assertEqual(by_component["Graph User Resolution"]["group"], "UNCONFIRMED")
+        # Its URL reads a service principal but the component says user: a contradiction keeps only the ID.
+        self.assertEqual((by_component["Graph User Resolution"]["scope_type"], by_component["Graph User Resolution"]["scope_name"]), ("Directory object", ""))
         for component in ("Microsoft Graph", "Management Groups", "Cross-subscription Log Analytics Route"):
             self.assertEqual(by_component[component]["group"], "NOT_ATTEMPTED")
         groups = by_component["Management Groups"]
@@ -304,7 +307,7 @@ class OperatorAccessTests(unittest.TestCase):
         self.assertIn("(Entra ID > Conditional Access > Policies)", policies["request"])
         self.assertIn("signed in as at least Security Reader", policies["steps"][1]["text"])
         sign_ins = by_component["Graph Privileged Sign-ins"]
-        self.assertEqual((sign_ins["permission"], sign_ins["scope_type"]), ("AuditLog.Read.All", "Object"))
+        self.assertEqual((sign_ins["permission"], sign_ins["scope_type"], sign_ins["scope_id_label"]), ("AuditLog.Read.All", "User", "Object ID"))
         self.assertIn("Reports Reader", sign_ins["prerequisites"][0])
         self.assertIn("P1 or P2", sign_ins["prerequisites"][1])
         self.assertIn("Policy.Read.ConditionalAccess", sign_ins["notes"][1])
@@ -452,6 +455,281 @@ class OperatorAccessTests(unittest.TestCase):
         for key in ("event_id", "category", "source", "scope", "error_code", "explicit_denial", "reason"):
             self.assertEqual(event[key], saved[key])
         self.assertEqual(activity, historical)
+
+
+USER = "a1b2c3d4-0000-4000-8000-00000000000a"
+GROUP = "b1b2c3d4-0000-4000-8000-00000000000b"
+WORKLOAD = "c1b2c3d4-0000-4000-8000-00000000000c"
+CLASH = "d1b2c3d4-0000-4000-8000-00000000000d"
+MIXED = "e1b2c3d4-0000-4000-8000-00000000000e"
+GRAPH = "https://graph.microsoft.com/v1.0/"
+SIGN_INS = GRAPH + "auditLogs/signIns?%24filter=userId+eq+%27{}%27&%24top=50"
+ROLE = SUB + "/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
+
+
+def review(principal_id, name, principal_type, **extra):
+    return {"principal_id": principal_id, "principal_name": name, "principal_type": principal_type, **extra}
+
+
+def mfa_finding(finding_id, principal_id, **data):
+    return {
+        "finding_id": finding_id, "control": "MFA and Conditional Access", "title": finding_id, "status": "REVIEW",
+        "severity": "HIGH", "scope": f"/tenants/{SIGNED}", "resource_id": f"/tenants/{SIGNED}",
+        "recommendation": "Generic action.",
+        "guidance": {"concrete_result": "Generic result.", "first_action": "Generic action.",
+                     "next_steps": ["Generic action."], "closure_evidence": "Generic closure."},
+        "evidence": [{"kind": "OBSERVED", "summary": "Observed.", "source": "Synthetic", "collected_at": "2026-12-18T00:00:00Z",
+                      "data": {"principal_id": principal_id, "principal_label": "Privileged user",
+                               "matching_required_mfa_policy_ids": ["p1"], "matching_optional_mfa_policy_ids": [],
+                               "unresolved_policy_ids": [], "policy_targeting": [], **data}}],
+    }
+
+
+class NamedReferenceTests(unittest.TestCase):
+    """One typed rule names a recorded scope only from evidence about that exact object; the raw ID never changes."""
+
+    def principals(self):
+        return report_principals({
+            "access_reviews": [
+                review(USER.upper(), "Avery Lee", "User"),
+                review(GROUP, "Platform admins", "Group"),
+                review(WORKLOAD, "deploy-identity", "ManagedIdentity"),
+                review(CLASH, "Sam Ortiz", "User"),
+                review(MIXED, "Shared label", "User"),
+            ],
+            "findings": [
+                {"evidence": [{"data": review(CLASH, "Sam Ortega", "User")}]},
+                {"evidence": [{"data": review(MIXED, "Shared label", "Group")}]},
+                {"evidence": [{"data": review("f1b2c3d4-0000-4000-8000-00000000000f", "Guess", "User", name_resolution="unresolved")}]},
+            ],
+        })
+
+    def test_directory_reads_are_named_only_from_the_same_object_and_type_family(self):
+        principals = self.principals()
+        self.assertEqual(principals[USER], {"name": "Avery Lee", "family": "user"})
+        self.assertEqual(principals[CLASH], {"name": "", "family": "user"})
+        self.assertEqual(principals[MIXED], {"name": "", "family": ""})
+        self.assertNotIn("f1b2c3d4-0000-4000-8000-00000000000f", principals)
+
+        def shown(component, scope, *urls):
+            return describe_reference(component, scope, urls, {}, principals)
+
+        self.assertEqual(shown("Graph Privileged Sign-ins", USER, SIGN_INS.format(USER)),
+                         {"type": "User", "id": USER, "id_label": "Object ID", "name": "Avery Lee"})
+        self.assertEqual(shown("Graph User Resolution", USER.upper())["name"], "Avery Lee")
+        self.assertEqual(shown("Graph User Resolution", USER.upper())["id"], USER.upper())
+        self.assertEqual(shown("Graph Service Principal Resolution", WORKLOAD)[("type")], "Service principal")
+        self.assertEqual(shown("Graph Service Principal Resolution", WORKLOAD)["name"], "deploy-identity")
+        # A group read of a user's object ID, a URL that disagrees with the component, conflicting names and an
+        # application client ID that happens to equal an object ID all keep only the ID.
+        self.assertEqual((shown("Graph Group Owners", USER)["type"], shown("Graph Group Owners", USER)["name"]), ("Group", ""))
+        self.assertEqual(shown("Graph User Resolution", USER, GRAPH + "groups/" + USER)["type"], "Directory object")
+        self.assertEqual(shown("Graph User Resolution", USER, GRAPH + "groups/" + USER)["name"], "")
+        self.assertEqual(shown("Graph User Resolution", CLASH)["name"], "")
+        self.assertEqual(shown("Graph User Resolution", MIXED)["name"], "")
+        self.assertEqual(shown("Graph Application Owners", USER, GRAPH + f"applications(appId='{USER}')/owners"),
+                         {"type": "Application", "id": USER, "id_label": "Application (client) ID", "name": ""})
+        self.assertEqual(shown("Graph User Resolution", "f1b2c3d4-0000-4000-8000-00000000000f")["name"], "")
+        # A request URL that reads a different object is a contradiction, never the scope's own name.
+        self.assertEqual(shown("Graph User Resolution", USER, GRAPH + "users/" + CLASH)["type"], "Directory object")
+        self.assertEqual(shown("Graph Privileged Sign-ins", USER, SIGN_INS.format(GROUP))["name"], "")
+        # A record that names another directory tenant never names an object in the scan's tenant.
+        foreign = report_principals({
+            "metadata": {"tenant_id": SIGNED},
+            "access_reviews": [review(GROUP, "Guest group", "Group", tenant_id=OTHER), review(USER, "Avery Lee", "User", tenantId=SIGNED)],
+        })
+        self.assertNotIn(GROUP, foreign)
+        self.assertEqual(foreign[USER]["name"], "Avery Lee")
+        self.assertEqual((principal_name(principals, USER, "User"), principal_name(principals, USER, "Group")), ("Avery Lee", ""))
+        self.assertEqual(principal_name(principals, WORKLOAD, "ServicePrincipal"), "deploy-identity")
+
+    def test_typed_paths_keep_tenant_root_group_definitions_and_foreign_subscriptions_apart(self):
+        tenant, sub = SIGNED, SUB[15:]
+        root = f"/providers/Microsoft.Management/managementGroups/{tenant}"
+        other_role = SUB + "/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c"
+        moved_role = DEST + "/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
+        root_role = "/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
+        policy = root + "/providers/Microsoft.Authorization/policyDefinitions/deny-public"
+        below_group = SUB + "/resourceGroups/rg/providers/Microsoft.Authorization/policyDefinitions/local"
+        names = scope_names({
+            "metadata": {"tenant_id": tenant, "tenant_name": "Contoso"},
+            "management_groups": [{"id": root, "name": tenant, "properties": {"displayName": "Tenant Root Group", "tenantId": tenant}}],
+            "subscriptions": [{"subscriptionId": sub, "displayName": "Research", "tenantId": tenant},
+                              {"subscriptionId": DEST[15:], "displayName": "Partner", "tenantId": OTHER}],
+            "role_definitions": {ROLE.lower(): {"id": ROLE, "properties": {"roleName": "Reader"}},
+                                 other_role.lower(): {"id": ROLE, "properties": {"roleName": "Not this one"}},
+                                 # The same role GUID read at two different subscriptions is not the same path...
+                                 moved_role.lower(): {"id": ROLE, "properties": {"roleName": "Moved"}},
+                                 # ...but a tenant-root built-in role read through a subscription is.
+                                 root_role.lower(): {"id": SUB + root_role, "properties": {"roleName": "Owner"}}},
+            "policy": {"definitions": {policy.lower(): {"id": policy, "properties": {"displayName": "Deny public network access"}},
+                                       below_group.lower(): {"id": below_group, "properties": {"displayName": "Local"}}}},
+        })
+
+        self.assertNotIn(moved_role.lower(), names)
+        self.assertEqual(names[root_role.lower()], "Owner")
+        self.assertEqual(describe_reference("Tenant", f"/tenants/{tenant}", (), names)["name"], "Contoso")
+        self.assertEqual(describe_reference("Management Groups", root, (), names),
+                         {"type": "Management group", "id": tenant, "id_label": "Management group ID", "name": "Tenant Root Group"})
+        self.assertEqual(describe_reference("RBAC Role Definitions", ROLE.upper(), (), names),
+                         {"type": "Role definition", "id": ROLE.upper(), "id_label": "Role definition ID", "name": "Reader"})
+        self.assertEqual(describe_reference("RBAC Role Definitions", other_role, (), names)["name"], "")
+        self.assertEqual(describe_reference("Azure Policy Definitions", policy, (), names)["name"], "Deny public network access")
+        self.assertNotIn(below_group.lower(), names)
+        foreign = describe_reference("Linked Subscription Visibility", DEST[15:], (), names)
+        self.assertEqual((foreign["type"], foreign["name"]), ("Subscription", ""))
+
+        # An older report kept definition names only beside its assignments and policy traces; a definition
+        # named two ways, or whose role definition wasn't readable, keeps its ID.
+        older = report_scope_names({
+            "metadata": {"scope_names": {SUB: "Research"}},
+            "access_reviews": [{"assignments": [
+                {"role_definition_id": ROLE, "role_name": "Reader"},
+                {"role_definition_id": other_role, "role_name": "Contributor"},
+                {"role_definition_id": other_role, "role_name": "Contributor (custom)"},
+                {"role_definition_id": SUB + "/providers/Microsoft.Authorization/roleDefinitions/x", "role_name": "Guess",
+                 "role_definition_state": "UNREADABLE"},
+            ]}],
+            "policy_decisions": [{"traces": [{"definition_id": policy, "definition_display_name": "Deny public network access"},
+                                             {"definition_id": SUB, "definition_display_name": "Not a definition"}]}],
+        })
+        self.assertEqual(older, {SUB: "Research", ROLE.lower(): "Reader", policy.lower(): "Deny public network access"})
+
+        # A saved name always wins; subscriptions and inventory in the scan's tenant fill paths with none saved.
+        account = SUB + "/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acct"
+        project = account + "/projects/proj"
+        foreign_account = DEST + "/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/elsewhere"
+        filled = report_scope_names({
+            "metadata": {"tenant_id": SIGNED, "scope_names": {account.lower(): "Saved display name"}},
+            "subscriptions": [{"subscriptionId": SUB[15:], "displayName": "Research", "tenantId": SIGNED},
+                              {"subscriptionId": DEST[15:], "displayName": "Partner", "tenantId": OTHER}],
+            "inventory": [{"id": account, "name": "acct-inventory"}, {"id": project, "name": "acct/proj"},
+                          {"id": foreign_account, "name": "elsewhere-name"}],
+        })
+        self.assertEqual(filled, {account.lower(): "Saved display name", project.lower(): "acct/proj", SUB: "Research"})
+
+    def test_enriched_reads_carry_typed_names_and_sign_in_reads_reach_only_their_mfa_finding(self):
+        second = "a2b2c3d4-0000-4000-8000-00000000000a"
+        third = "a6b2c3d4-0000-4000-8000-00000000000a"
+        fourth = "a7b2c3d4-0000-4000-8000-00000000000a"
+        data = payload(
+            gaps=[gap("Graph Privileged Sign-ins", USER, "TooManyRequests", 429, "Throttled."),
+                  gap("Graph Privileged Sign-ins", second, "TooManyRequests", 429, "Throttled."),
+                  gap("Graph Privileged Sign-ins", third, "TooManyRequests", 429, "Throttled."),
+                  gap("Graph Privileged Sign-ins", fourth, "TooManyRequests", 429, "Throttled.")],
+            sources=[
+                {"component": "Graph Privileged Sign-ins", "scope": USER, "method": "GET", "url": SIGN_INS.format(USER),
+                 "complete": False, "error": "Throttled.", "item_count": 3},
+                # The read stopped on its first page: none of this user's sign-ins were kept.
+                {"component": "Graph Privileged Sign-ins", "scope": second, "method": "GET", "url": SIGN_INS.format(second),
+                 "complete": False, "error": "Throttled.", "item_count": 0},
+                # Recorded for one user, but its request read another: never this user's evidence.
+                {"component": "Graph Privileged Sign-ins", "scope": third, "method": "GET", "url": SIGN_INS.format(USER),
+                 "complete": False, "error": "Throttled."},
+                {"component": "RBAC Role Definitions", "scope": ROLE, "method": "GET", "url": "https://management.azure.com" + ROLE, "complete": True},
+                {"component": "Graph Application Owners", "scope": USER, "method": "GET",
+                 "url": GRAPH + f"applications(appId='{USER}')/owners", "complete": True},
+            ],
+            findings=[
+                mfa_finding("mfa-user", USER, principal_type="User", sign_in_evidence_state="PARTIAL",
+                            registration_evidence_state="OBSERVED_VALID", is_mfa_registered=True, is_mfa_capable=True),
+                # A separate registration-only finding for the same user never used the sign-in read.
+                {**mfa_finding("registration-user", USER, principal_type="User", registration_evidence_state="UNAVAILABLE"),
+                 "title": "Authentication registration evidence is unknown"},
+                mfa_finding("mfa-unread", second, principal_type="User", sign_in_evidence_state="PARTIAL"),
+                mfa_finding("mfa-contradicted", third, principal_type="User", sign_in_evidence_state="UNAVAILABLE"),
+                mfa_finding("mfa-uncounted", fourth, principal_type="User", sign_in_evidence_state="PARTIAL"),
+                mfa_finding("mfa-other", GROUP.replace("b1", "b2")),
+            ],
+        )
+        for finding in data["findings"][1:2]:
+            for evidence in finding["evidence"]:
+                for key in ("matching_required_mfa_policy_ids", "matching_optional_mfa_policy_ids", "unresolved_policy_ids", "policy_targeting"):
+                    evidence["data"].pop(key)
+        data["access_reviews"] = [
+            review(USER, "Avery Lee", "User", assignments=[
+                {"assignment_id": SUB + "/providers/Microsoft.Authorization/roleAssignments/1", "role_definition_id": ROLE, "role_name": "Reader"}]),
+            review(second, "Blake Kim", "User"), review(third, "Casey Fox", "User"), review(fourth, "Drew Park", "User"),
+        ]
+        data["access_events"] = [{"origin": "SCANNER_COVERAGE_GAP", "category": "GRAPH_PERMISSION_OR_SCOPE",
+                                  "source": "Graph Privileged Sign-ins", "scope": USER, "reason": "Saved."}]
+
+        enrich_customer_action_payload(data)
+        first = json.loads(json.dumps(data))
+        enrich_customer_action_payload(data)
+        self.assertEqual(data, first)
+
+        items = {it["scope_id"]: it for it in data["operator_access"]["items"]}
+        item = items[USER]
+        self.assertEqual((item["group"], item["scope_type"], item["scope_name"], item["scope_id"], item["scope_id_label"]),
+                         ("RETRY", "User", "Avery Lee", USER, "Object ID"))
+        self.assertEqual(item["finding_ids"], ["mfa-user"])
+        self.assertEqual(items[second]["finding_ids"], ["mfa-unread"])
+        self.assertEqual((items[third]["scope_type"], items[third]["scope_name"], items[third]["finding_ids"]), ("Directory object", "", []))
+        self.assertEqual(data["coverage_gaps"][0]["scope"], USER)
+        self.assertEqual(data["coverage_gaps"][0]["scope_display"]["name"], "Avery Lee")
+        by_component = {s["component"]: s for s in data["sources"]}
+        self.assertEqual(by_component["RBAC Role Definitions"]["scope_display"]["name"], "Reader")
+        self.assertEqual(by_component["Graph Application Owners"]["scope_display"]["name"], "")
+        self.assertEqual(data["access_events"][0]["scope_display"]["type"], "User")
+        self.assertEqual(data["resolved_scope_names"][ROLE.lower()], "Reader")
+
+        by_id = {f["finding_id"]: f for f in data["findings"]}
+        note = by_id["mfa-user"]["guidance"]["customer_sign_in_read"]
+        self.assertEqual(note["group"], "RETRY")
+        # Retained rows mean the read was partly done, never "not read".
+        self.assertIn("Recent sign-ins for Avery Lee were only partly read: the service throttled it (HTTP 429); "
+                      "3 sign-in record(s) were kept before it stopped", note["missing"])
+        self.assertNotIn("weren't read", note["missing"])
+        self.assertIn("no permission change is indicated", note["action"])
+        # The MFA action already says registration was observed, so the sign-in note doesn't repeat it.
+        self.assertIn("registration", by_id["mfa-user"]["guidance"]["first_action"].lower())
+        self.assertNotIn("registration", note["action"].lower())
+        self.assertEqual(by_id["mfa-user"]["guidance"]["first_action"].count(note["action"]), 1)
+        self.assertEqual(by_id["mfa-user"]["recommendation"], by_id["mfa-user"]["guidance"]["first_action"])
+        self.assertIn("Recent sign-ins for Blake Kim weren't read: the service throttled it (HTTP 429); no sign-in records were kept",
+                      by_id["mfa-unread"]["guidance"]["customer_sign_in_read"]["missing"])
+        self.assertIn("Recent sign-ins for Drew Park weren't fully read: the service throttled it (HTTP 429).",
+                      by_id["mfa-uncounted"]["guidance"]["customer_sign_in_read"]["missing"])
+        self.assertEqual(by_id["mfa-contradicted"]["guidance"]["customer_sign_in_read"]["group"], "")
+        for finding_id in ("registration-user", "mfa-other"):
+            self.assertNotIn("customer_sign_in_read", by_id[finding_id]["guidance"])
+        self.assertEqual(data["operator_access"]["missing_permission_count"], 0)
+
+    def test_coverage_summary_lists_each_record_once_and_a_route_consequence_is_not_a_permission(self):
+        coverage = {
+            "finding_id": "coverage", "control": "Coverage", "title": "Scan coverage", "status": "UNKNOWN", "severity": "HIGH",
+            "scope": f"/tenants/{SIGNED}", "resource_id": f"/tenants/{SIGNED}", "recommendation": "Generic action.",
+            "guidance": {"concrete_result": "r", "first_action": "Generic action.", "next_steps": ["Generic action."], "closure_evidence": "c"},
+            "evidence": [{"kind": "OBSERVED", "summary": "s", "source": "Synthetic", "collected_at": "2026-12-18T00:00:00Z",
+                          "data": {"gap_count": 4}}],
+        }
+        second = "a2b2c3d4-0000-4000-8000-00000000000a"
+        routed = route("route-1", SUB, WORKSPACE)
+        routed.update(title="Diagnostic route ingestion: Research", status="UNKNOWN", severity="HIGH", scope=SUB, recommendation="r")
+        routed["guidance"].update(concrete_result="r", first_action="r", next_steps=["r"], closure_evidence="c")
+        data = payload(
+            gaps=[tenant_gap(), skip_gap(), gap("Graph Privileged Sign-ins", USER, "TooManyRequests", 429, "Throttled."),
+                  gap("Graph Privileged Sign-ins", second, "TooManyRequests", 429, "Throttled.")],
+            findings=[routed, coverage],
+        )
+        data["access_reviews"] = [review(USER, "Avery Lee", "User"), review(second, "Blake Kim", "User")]
+
+        enrich_customer_action_payload(data)
+
+        result = data["findings"][-1]
+        missing = [(line["text"], line.get("id")) for line in result["decision"]["missing"]]
+        self.assertEqual(len(missing), 4)
+        self.assertIn(("User Avery Lee \u00b7 Incomplete reads to retry (HTTP 429)", USER), missing)
+        self.assertIn(("User Blake Kim \u00b7 Incomplete reads to retry (HTTP 429)", second), missing)
+        self.assertIn(("Subscription \u00b7 Sign-in and tenant (HTTP 401)", DEST[15:]), missing)
+        consequence = next(text for text, _ in missing if text.startswith("Subscription Research"))
+        self.assertIn("Not checked because of the Linked Subscription Visibility item", consequence)
+        self.assertIn("same cause, not a separate permission", consequence)
+        action = result["guidance"]["first_action"]
+        self.assertIn("Review the 4 linked coverage record(s) under Missing permissions: they are 3 read(s) there", action)
+        self.assertIn("plus 1 record(s) that follow from one of those items", action)
+        self.assertEqual(data["operator_access"]["missing_permission_count"], 0)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from aixsec.assessment.guidance import (
     _attach_related_finding_ids,
     enrich_customer_action_payload,
 )
-from aixsec.assessment.models import _with_scope_subscription
+from aixsec.assessment.models import _with_scope_subscription, _with_subscription
 from aixsec.progress import ProgressReporter
 from aixsec.reporting import write_bundle, write_payload_bundle
 from aixsec.reporting.bundle import (
@@ -3247,6 +3247,16 @@ class ReportingTests(unittest.TestCase):
             "Outside assessed subscription scope",
             external["subscription_label"],
         )
+        # A differently cased ID still finds its one subscription and keeps its own casing; two candidates find neither.
+        lettered = "abcdef12-3456-4789-8abc-def012345678"
+        named = {"displayName": "Lettered", "displayLabel": f"Lettered ({lettered})"}
+        cased = _with_subscription({"subscription_id": lettered.upper()}, {lettered: named})
+        self.assertEqual(("Lettered", lettered.upper()), (cased["subscription_name"], cased["subscription_id"]))
+        ambiguous = _with_subscription(
+            {"subscription_id": lettered.title()},
+            {lettered: named, lettered.upper(): subscriptions[second]},
+        )
+        self.assertEqual((None, lettered.title()), (ambiguous["subscription_name"], ambiguous["subscription_label"]))
 
     def test_summary_counts_distinct_subscription_ids(self) -> None:
         snapshot = load_fixture(FIXTURE)
@@ -4111,6 +4121,16 @@ class ReportingTests(unittest.TestCase):
                 encoding="utf-8"
             ).splitlines()[0]
             self.assertIn("origin", blocked_header.split(","))
+            # Each blocked-access row keeps its recorded scope and adds the typed scope shown beside it.
+            with paths["access_events_csv"].open(encoding="utf-8-sig", newline="") as handle:
+                blocked_rows = list(csv.DictReader(handle))
+            saved_events = json.loads(paths["json"].read_text(encoding="utf-8"))["access_events"]
+            self.assertEqual(
+                [row["scope"] for row in blocked_rows],
+                [str(event.get("scope") or "") for event in saved_events],
+            )
+            self.assertTrue(blocked_rows)
+            self.assertTrue(all(row["scope_type"] for row in blocked_rows if row["scope"]))
             findings_header = paths["findings_csv"].read_text(
                 encoding="utf-8"
             ).splitlines()[0]

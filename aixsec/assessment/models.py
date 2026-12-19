@@ -260,7 +260,13 @@ def _with_subscription(
     subscription_map: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     subscription_id = item.get("subscription_id") or item.get("subscriptionId")
-    subscription = subscription_map.get(str(subscription_id), {})
+    key = str(subscription_id or "").strip()
+    subscription = subscription_map.get(key)
+    if subscription is None and key:
+        # Subscription IDs are case-insensitive; use a case-variant only when exactly one subscription matches.
+        matches = [value for known, value in subscription_map.items() if known.strip().lower() == key.lower()]
+        subscription = matches[0] if len(matches) == 1 else None
+    subscription = subscription or {}
     return {
         **item,
         "subscription_id": subscription_id,
