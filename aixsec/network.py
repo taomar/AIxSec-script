@@ -1,6 +1,199 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
+
+# Resource-specific service host suffixes per AI resource type. A regional or
+# shared host (for example <region>.api.cognitive.microsoft.com) never matches.
+_SERVICE_HOST_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "microsoft.cognitiveservices/accounts": (
+        ".openai.azure.com",
+        ".openai.azure.us",
+        ".openai.azure.cn",
+        ".cognitiveservices.azure.com",
+        ".cognitiveservices.azure.us",
+        ".cognitiveservices.azure.cn",
+        ".services.ai.azure.com",
+        ".services.ai.azure.us",
+        ".services.ai.azure.cn",
+    ),
+    "microsoft.search/searchservices": (
+        ".search.windows.net",
+        ".search.azure.us",
+        ".search.azure.cn",
+    ),
+}
+# Management properties that Azure documents as service endpoint URLs for these types.
+_ENDPOINT_PROPERTIES = ("endpoint", "endpointUrl", "endpoints")
+
+
+def safe_https_host(value: Any) -> str | None:
+    """Hostname of an HTTPS URL without credentials; path, query and fragment are dropped."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    return parsed.hostname.rstrip(".").lower()
+
+
+def resource_specific_ai_endpoint_host(resource_type: str, host: str) -> bool:
+    lowered = host.lower().rstrip(".")
+    return any(
+        lowered.endswith(suffix)
+        and len(lowered) > len(suffix)
+        and lowered[: -len(suffix)].rstrip(".")
+        for suffix in _SERVICE_HOST_SUFFIXES.get(resource_type.lower(), ())
+    )
+
+
+def endpoint_property_values(properties: Any) -> list[Any]:
+    """Raw endpoint URL values Azure supplied in the resource's management properties."""
+    if not isinstance(properties, dict):
+        return []
+    values: list[Any] = [properties.get("endpoint"), properties.get("endpointUrl")]
+    endpoints = properties.get("endpoints")
+    if isinstance(endpoints, dict):
+        values.extend(endpoints.values())
+    resolved = []
+    for value in values:
+        if isinstance(value, dict):
+            value = value.get("endpoint") or value.get("url")
+        if value:
+            resolved.append(value)
+    return resolved
+
+
+def ai_service_endpoint_hosts(resource: dict[str, Any]) -> list[str]:
+    """Resource-specific HTTPS service hostnames Azure supplied for one AI resource."""
+    resource_type = str(resource.get("type") or "").lower()
+    hosts = []
+    for value in endpoint_property_values(resource.get("properties")):
+        host = safe_https_host(value)
+        if host and resource_specific_ai_endpoint_host(resource_type, host) and host not in hosts:
+            hosts.append(host)
+    return sorted(hosts)
+
+
+def service_endpoint_claims(resources: list[dict[str, Any]]) -> dict[str, set[str]]:
+    """Host -> resource IDs that supplied it, so a host claimed twice is never attributed to one."""
+    claims: dict[str, set[str]] = {}
+    for resource in resources:
+        for host in ai_service_endpoint_hosts(resource):
+            claims.setdefault(host, set()).add(str(resource.get("id") or "").lower())
+    return claims
+
+
+def service_endpoint_evidence(
+    resource: dict[str, Any],
+    claims: dict[str, set[str]],
+) -> dict[str, Any]:
+    """Which service hostname(s) the saved management properties establish for this resource.
+
+    Only values Azure supplied are used; a hostname is never constructed from
+    the resource name. A hostname identifies the service; it is not evidence
+    of reachability or exposure.
+    """
+    resource_type = str(resource.get("type") or "").lower()
+    resource_id = str(resource.get("id") or "").lower()
+    properties = resource.get("properties")
+    endpoint_evidence = resource.get("serviceEndpointEvidence")
+    source = (
+        endpoint_evidence.get("source")
+        if isinstance(endpoint_evidence, dict) and endpoint_evidence.get("source")
+        else "Azure Resource Graph"
+    )
+    if resource_type not in _SERVICE_HOST_SUFFIXES:
+        return {
+            "service_endpoint_state": "NOT_SUPPORTED",
+            "service_endpoint_hosts": [],
+            "service_endpoint_reason": (
+                "This resource type publishes regional or feature-specific URLs, not one "
+                "resource-specific service hostname, in the management properties AIxSec reads."
+            ),
+        }
+    if not isinstance(properties, dict):
+        return {
+            "service_endpoint_state": "PROPERTIES_UNAVAILABLE",
+            "service_endpoint_hosts": [],
+            "service_endpoint_reason": "The resource's management properties were not available.",
+        }
+    if isinstance(endpoint_evidence, dict) and endpoint_evidence.get("state") in {"DENIED", "UNAVAILABLE", "PARTIAL"}:
+        unread = {
+            "service_endpoint_state": "NOT_READ",
+            "service_endpoint_hosts": [],
+            "service_endpoint_source": source,
+            "service_endpoint_reason": (
+                "The exact resource read that supplies the service endpoint did not complete."
+            ),
+        }
+    else:
+        unread = None
+    values = endpoint_property_values(properties)
+    hosts = ai_service_endpoint_hosts(resource)
+    unique = [host for host in hosts if claims.get(host, {resource_id}) == {resource_id}]
+    if unique:
+        result = {
+            "service_endpoint_state": "OBSERVED",
+            "service_endpoint_hosts": unique,
+            "service_endpoint_source": source,
+        }
+        if len(unique) < len(hosts):
+            result["service_endpoint_reason"] = (
+                "Another scanned resource reported the same hostname, so it is not attributed here."
+            )
+        return result
+    if unread:
+        return unread
+    if hosts:
+        return {
+            "service_endpoint_state": "SHARED",
+            "service_endpoint_hosts": [],
+            "service_endpoint_source": source,
+            "service_endpoint_reason": (
+                "Another scanned resource reported the same hostname, so it is not attributed to this resource."
+            ),
+        }
+    if any(safe_https_host(value) for value in values):
+        return {
+            "service_endpoint_state": "NOT_RESOURCE_SPECIFIC",
+            "service_endpoint_hosts": [],
+            "service_endpoint_source": source,
+            "service_endpoint_reason": (
+                "Azure supplied only a regional or shared endpoint, which does not identify this resource."
+            ),
+        }
+    if values:
+        return {
+            "service_endpoint_state": "UNTRUSTED",
+            "service_endpoint_hosts": [],
+            "service_endpoint_source": source,
+            "service_endpoint_reason": "The supplied endpoint value is not a valid HTTPS service URL.",
+        }
+    if isinstance(endpoint_evidence, dict) and endpoint_evidence.get("state") == "COMPLETE":
+        return {
+            "service_endpoint_state": "NOT_SUPPLIED",
+            "service_endpoint_hosts": [],
+            "service_endpoint_source": source,
+            "service_endpoint_reason": "Azure's exact resource read returned no service endpoint.",
+        }
+    return {
+        "service_endpoint_state": "NOT_RETAINED",
+        "service_endpoint_hosts": [],
+        "service_endpoint_source": source,
+        "service_endpoint_reason": (
+            "Not in this scan's inventory row, and not read from the exact resource. "
+            "A rescan with the current AIxSec version reads it."
+        ),
+    }
 
 
 def resource_network_posture(

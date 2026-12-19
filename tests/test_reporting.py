@@ -2564,6 +2564,21 @@ class ReportingTests(unittest.TestCase):
             "recorded destination read blocker",
             unrelated_action,
         )
+        # The decision shown in Log paths, Findings and Evidence keeps the route's own scoped action and reason.
+        activity_decision = by_id["activity-destination"]["decision"]
+        decision_action = " ".join(line["text"] for line in activity_decision["action"])
+        self.assertIn("destination tenant's authorized workspace owner", decision_action)
+        self.assertIn("AzureActivity for the last 30 days", decision_action)
+        self.assertNotIn("resolve the destination read", decision_action)
+        blocker = " ".join(line["text"] for line in activity_decision["missing"])
+        self.assertIn("different tenant than workspace subscription", blocker)
+        self.assertIn("InvalidAuthenticationTokenTenant, HTTP 401", blocker)
+        # The subscription is shown by name and labeled ID, never as a raw scope dict.
+        self.assertIn("workspace subscription destination (InvalidAuthenticationTokenTenant, HTTP 401)", blocker)
+        self.assertNotIn("{'", blocker)
+        self.assertIn("not a missing role or export", blocker)
+        unrelated_blocker = " ".join(line["text"] for line in by_id["activity-unrelated-403"]["decision"]["missing"])
+        self.assertNotIn("different tenant", unrelated_blocker)
         foundry_unreadable = by_id[
             "foundry-destination-unreadable"
         ]
@@ -4505,10 +4520,19 @@ class ReportingTests(unittest.TestCase):
                 "--include-apim-policy-routing",
                 serialized,
             )
-            self.assertNotIn(
-                "foundry-private.services.ai.azure.com",
-                serialized,
-            )
+            # The resource's own Azure-supplied hostname is shown for that resource only,
+            # never as APIM route or backend evidence.
+            gateway_evidence = json.dumps([
+                item for item in payload["findings"]
+                if item["control"] in {"AI gateway ingress", "AI gateway relationship"}
+            ] + [item.get("ai_gateway_relationship") for item in payload["inventory"]])
+            self.assertNotIn("foundry-private.services.ai.azure.com", gateway_evidence)
+            host_owners = {
+                item["resource_id"].rsplit("/", 1)[-1]
+                for item in payload["findings"]
+                if "foundry-private.services.ai.azure.com" in json.dumps(item)
+            }
+            self.assertEqual({"foundry-private"}, host_owners)
             self.assertNotIn("InstrumentationKey", serialized)
             self.assertNotIn("ConnectionString", serialized)
             self.assertNotIn("sensitive.example", serialized)

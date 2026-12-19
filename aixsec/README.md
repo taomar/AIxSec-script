@@ -359,6 +359,13 @@ whether required logs reached the workspace, which enabled log types had logs
 found, and which had no matching records, a measured 0, or no check, with the
 scanner's reason, exact Azure category name, and any required, recommended,
 operational, or optional role from the matching Security logging evidence.
+The delivery stop accounts for every enabled log type (for example, "5 enabled
+log types: 3 with records, 2 with no records (may be unused)"), each log type is
+listed on its own line, and an **Impact** line states whether required logging
+is confirmed. No records for an enabled log type after a completed check is not
+a configuration gap: the feature might not have been used. The next step names
+each such log type: no setting change is needed, and that log type is checked
+for the source, destination, and period only if the activity was expected.
 Matching log record counts per log type are in **Evidence**; they support the
 delivery check and are not API requests or usage totals. Tenant **Identity
 logging** findings follow the routes with exact links. Findings, Priorities, Log paths,

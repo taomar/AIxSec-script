@@ -6,7 +6,7 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 
 | Evidence | Relevant read operations |
 |---|---|
-| Resources and dependencies | `*/read`, Resource Graph query |
+| Resources and dependencies | `*/read`; Azure Resource Graph queries need `Microsoft.ResourceGraph/resources/read` and return only resources the account can read |
 | Explicit linked-subscription validation | `Microsoft.Resources/subscriptions/read` on each referenced destination subscription; it must be readable, enabled, and in the active tenant before automatic inclusion |
 | Management groups | `Microsoft.Management/managementGroups/read` |
 | RBAC | `Microsoft.Authorization/roleAssignments/read`, `roleDefinitions/read` |
@@ -18,6 +18,7 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Monitor | resource diagnostic settings/categories, subscription Activity Log diagnostic settings, activity log alerts, scheduled query rules, action groups, Activity Log read |
 | Defender | `Microsoft.Security/assessments/read`, `Microsoft.Security/pricings/read` |
 | AI configuration | Cognitive Services deployments/RAI policies, Search/ML/resource read |
+| AI service endpoint names | `Microsoft.CognitiveServices/accounts/read` or `Microsoft.Search/searchServices/read` on the exact resource, only when its Resource Graph row omits the endpoint; the same read already covered by `Reader`. AIxSec keeps only the documented endpoint hostnames, never keys, paths, or query strings, and does not resolve or probe them |
 | Foundry projects | `Microsoft.CognitiveServices/accounts/projects/read` on each project-capable Foundry account |
 | Foundry App Insights connection metadata | Azure Resource Graph read access; AIxSec projects only category, sharing flag, and `metadata.ResourceId`, never target or credentials |
 | Application Insights component metadata | `Microsoft.Insights/components/read` for exact referenced components |
@@ -123,6 +124,128 @@ retained, other users are not exported, and missing/invalid targeted records
 remain `UNKNOWN`.
 
 Azure Owner does not grant Microsoft Graph consent and does not automatically confer cross-subscription workspace-context access. At its own resource scope, Owner/Reader-style resource permissions can allow resource-context logs when the workspace access-control mode and table permissions permit it. AIxSec evaluates the actual readable query result and continues independent ARM checks when Graph or workspace evidence is denied.
+
+## Missing permissions in the report
+
+The last item in the report's left navigation, **Missing permissions**, is for
+the person running AIxSec. It lists this scan's own reads that could not
+complete, not changes to customer resources and not historical Activity Log or
+sign-in denials. It is shown on every report, including a clean one, and is
+built from the saved coverage gaps and failed source rows, so refreshing an
+older `report.json` adds it without a rescan.
+
+- Records for the same read and scope are one item; different scopes stay
+  separate. The navigation count is only the **Permissions to request** group.
+- **Permissions to request** needs an explicit, recognized error about a read
+  AIxSec actually performs. Azure's standard `AuthorizationFailed` message
+  names the exact action ("does not have authorization to perform action
+  '…' over scope '…'"). The item requests that action only when all of these
+  hold:
+  - it's a `*/read` operation. AIxSec's transport allows no other Azure
+    Resource Manager operation: its only other requests are Azure Resource
+    Graph and Log Analytics queries, covered below;
+  - it belongs to the resource provider the check reads, for example
+    `Microsoft.Security` for Defender for Cloud, or the resource's own
+    provider for a read of one resource;
+  - it isn't a key, secret, password, credential, token, certificate or
+    connection-string read;
+  - the read ran at one subscription, resource group, resource or management
+    group, and the error names that scope or one inside it.
+
+  Anything else, such as a write or any `/action`, another provider's
+  operation, a missing or different scope, or a read across a list of
+  subscriptions or the tenant, is listed under **Blocked, cause not
+  confirmed** with the reason it isn't requested.
+- Reader is offered only for a `*/read` control-plane action, because Reader
+  grants `*/read` and nothing else. Querying Log Analytics takes two grants:
+  `Microsoft.OperationalInsights/workspaces/query/read` to run the query and
+  the data action `Microsoft.OperationalInsights/workspaces/tables/data/read`
+  for each table it reads. Reader has no data actions, so these items ask for
+  Log Analytics Data Reader or an equivalent custom role, never Reader and not
+  the broader Log Analytics Reader. Azure returns the same error when a scope
+  is invalid, so the approver's Access control (IAM) > Check access settles
+  which applies. Roles are granted by an Owner, User Access Administrator or
+  Role Based Access Control Administrator, or activated in Privileged
+  Identity Management.
+- Microsoft Graph (Microsoft Entra data) and Azure Resource Graph (Azure
+  resource inventory) are different services. Azure Resource Graph queries
+  need `Microsoft.ResourceGraph/resources/read` and return only resources the
+  account can read. AIxSec runs them across the selected subscriptions
+  together, so a failed query names no single place to grant access: it is
+  never a request, and the item points to the per-subscription reads in the
+  Source manifest instead.
+- A Microsoft Graph error that says the token is missing a required scope is
+  a request only for a check with a documented, named permission in the
+  Microsoft Graph table above, for example `IdentityRiskyUser.Read.All` for
+  risky users, `Policy.Read.All` for Conditional Access policies and
+  `AuditLog.Read.All` for privileged users' sign-ins. The applied
+  Conditional Access details inside sign-ins separately need
+  `Policy.Read.All` or `Policy.Read.ConditionalAccess` and a role that can
+  read Conditional Access data; the item notes that, but a sign-in error
+  doesn't show them missing. Without a documented permission the error is
+  **Blocked, cause not confirmed**.
+- Never a request: a deny assignment (**Blocked by a deny assignment**; a new
+  role doesn't override it, and Access control (IAM) > Deny assignments shows
+  it), a refusal on a later page after earlier pages were read, a generic 403,
+  `LinkedAuthorizationFailed`, or a message AIxSec doesn't recognize, even
+  with the `AuthorizationFailed` code (**Blocked, cause not confirmed**).
+- AIxSec signs in with Azure CLI. Azure CLI receives only the Microsoft Graph
+  scopes Microsoft preauthorizes for it. Consent in your tenant, a new sign-in
+  or a directory role does not add a scope to its tokens. The item gives a
+  copyable request for the Microsoft Entra administrator, says who reviews app
+  consent (Cloud Application Administrator, Application Administrator or
+  Privileged Role Administrator) and who assigns or makes Microsoft Entra roles
+  eligible (Privileged Role Administrator), and the portal fallback when Azure
+  CLI can't get the scope, in the Microsoft Entra admin center: ID
+  Protection > Risky users (at least Security Reader), Entra ID > Conditional
+  Access > Policies (at least Security Reader), or Entra ID > Monitoring &
+  health > Sign-in logs (at least Reports Reader). Supported roles and
+  licences (Microsoft Entra ID P2 for risky users, P1 or P2 for sign-in logs)
+  are listed as also required, not as proven gaps. The report never asks you
+  to request, print or inspect a token.
+- **Sign-in and tenant** covers expired sessions and subscriptions in another
+  tenant (`InvalidAuthenticationTokenTenant`). AIxSec never switches tenants.
+  When log routes send into a workspace in that subscription, the item lists
+  each exact route (source, diagnostic setting, log types, workspace,
+  `AzureActivity` for Activity Log exports, and the scan's lookback period)
+  and a request for the destination tenant's authorized workspace operator to
+  check whether those records arrived. A separate scan of the destination
+  subscription doesn't show that. The source's skipped-route record is shown
+  under the same item only when every skipped route from that source goes into
+  that subscription; it is never counted as a second permission.
+- **Looked up, not found** is an optional Microsoft Graph display-name lookup
+  that ran in the signed-in tenant and didn't find that object ID. It asks for
+  no grant, retry or new sign-in. AIxSec doesn't search other tenants, so it
+  doesn't show whether the object was deleted or belongs to another tenant;
+  the report keeps the principal type and object ID that Azure returned.
+- **Not attempted** comes from how the read was recorded (a skipped read,
+  `--skip-graph`, explicit-subscription scope, or a linked destination that
+  wasn't included), never from the wording of an error.
+- **Blocked, cause not confirmed**, **Incomplete reads to retry**, **Looked
+  up, not found** and **Not attempted** never ask for access. A 401, 403 or
+  `UNKNOWN` alone does not prove a missing grant. A read recorded as
+  incomplete with no error is listed here too, so it is never reported as
+  complete.
+- Reasons, requests and route consequences are written from validated facts
+  (the read, scope and ID, status and code, the validated action and the
+  route) in AIxSec's own words. The service's raw error text, which can name
+  the signed-in account or its object ID, isn't repeated in this view or its
+  copy text. The saved evidence in `report.json` and the Source manifest is
+  unchanged.
+
+Each item names the read, the scope with its ID, the error, what the scan
+could not verify, the approver, plain-text steps and a copyable request, and
+how to confirm the next run read it. Steps contain no commands built from
+report data, and never sign you out, switch your subscription or show a
+token. After a role change, wait up to 10 minutes and rerun with the same
+options in the same tenant; if the read is still denied, sign in again (on
+your own computer `az login` with the same account; in Azure Cloud Shell,
+restart Cloud Shell). Confirm in the new report's Classic report >
+Governance & evidence > Source manifest that the read's row for that scope
+shows Assessed; a read missing from the manifest didn't run, which is not a
+pass. When nothing is listed, the view says how many recorded reads completed
+rather than claiming every check passed. AIxSec needs read access only; don't
+request Owner or administrator roles to run it.
 
 ## No automated grants
 

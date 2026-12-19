@@ -17,6 +17,12 @@ from ..identity import (
     managed_identity_links,
     normalize_principal_id,
 )
+from ..network import (
+    ai_service_endpoint_hosts,
+    endpoint_property_values,
+    resource_specific_ai_endpoint_host,
+    safe_https_host,
+)
 from ..permissions import (
     pim_activation_rule_kind,
     role_definition_decision,
@@ -858,6 +864,7 @@ class LiveAzureCollector:
         )
         self._collect_management_groups()
         self._collect_ai_network_configuration()
+        self._collect_ai_service_endpoints()
         self._collect_linked_vault_configuration()
         self._collect_foundry_observability(subscription_ids)
         self._collect_entra_diagnostics()
@@ -1680,6 +1687,16 @@ class LiveAzureCollector:
             for key in keys:
                 if key in exact_properties:
                     projected[key] = exact_properties.get(key)
+            # Keep Azure's own service endpoint values from the same exact read.
+            if not endpoint_property_values(projected):
+                for key in ("endpoint", "endpointUrl", "endpoints"):
+                    if key in exact_properties:
+                        projected[key] = exact_properties.get(key)
+                if endpoint_property_values(projected):
+                    resource["serviceEndpointEvidence"] = {
+                        "state": "COMPLETE",
+                        "source": "Exact-scope ARM configuration read",
+                    }
             resource["properties"] = projected
             resource["networkConfigurationEvidence"] = {
                 "state": (
@@ -1699,6 +1716,81 @@ class LiveAzureCollector:
                     authentication_evidence_state
                 ),
                 "documented_default_fields": defaulted_fields,
+            }
+
+    def _collect_ai_service_endpoints(self) -> None:
+        """Read Azure's service endpoint for AI accounts and search services whose row omitted it.
+
+        Uses the same exact-scope ARM GET as the network configuration read and
+        keeps only the documented endpoint properties. Nothing is constructed
+        from resource names, probed or resolved.
+        """
+        targets = []
+        for resource in self.snapshot.get("resources", []) or []:
+            resource_type = str(resource.get("type") or "").lower()
+            properties = resource.get("properties")
+            if (
+                resource_type not in {"microsoft.cognitiveservices/accounts", "microsoft.search/searchservices"}
+                or not self._is_primary_ai_resource(resource)
+                or not isinstance(properties, dict)
+                or endpoint_property_values(properties)
+                or resource.get("serviceEndpointEvidence")
+            ):
+                continue
+            network_state = (resource.get("networkConfigurationEvidence") or {}).get("state")
+            if network_state in {"PARTIAL", "MALFORMED"}:
+                # The same exact read already failed; its gap carries the reason.
+                resource["serviceEndpointEvidence"] = {
+                    "state": "PARTIAL",
+                    "source": "Exact-scope ARM configuration read",
+                }
+                continue
+            targets.append(resource)
+        if not targets:
+            return
+
+        def collect_resource(resource: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+            resource_id = str(resource.get("id") or "")
+            api_version = (
+                COGNITIVE_API
+                if str(resource.get("type") or "").lower() == "microsoft.cognitiveservices/accounts"
+                else SEARCH_API
+            )
+            payload = self._get(
+                "AI Resource Service Endpoint",
+                resource_id,
+                self._arm_url(resource_id, {"api-version": api_version}),
+            )
+            return resource, payload if isinstance(payload, dict) else None
+
+        for resource, payload in self._parallel_map(
+            "Exact AI service endpoint reads",
+            targets,
+            collect_resource,
+            succeeded=lambda item: item[1] is not None,
+        ):
+            source = "Exact-scope ARM resource read"
+            exact = payload.get("properties") if payload else None
+            if (
+                not isinstance(exact, dict)
+                or (
+                    payload.get("id")
+                    and _normalized_resource_id(payload.get("id"))
+                    != _normalized_resource_id(resource.get("id"))
+                )
+            ):
+                resource["serviceEndpointEvidence"] = {
+                    "state": "UNAVAILABLE" if payload is None else "PARTIAL",
+                    "source": source,
+                }
+                continue
+            properties = resource["properties"]
+            for key in ("endpoint", "endpointUrl", "endpoints"):
+                if key in exact:
+                    properties[key] = exact.get(key)
+            resource["serviceEndpointEvidence"] = {
+                "state": "COMPLETE",
+                "source": source,
             }
 
     def _collect_linked_vault_configuration(self) -> None:
@@ -4810,25 +4902,8 @@ class LiveAzureCollector:
             }:
                 continue
             resource_id = str(resource.get("id", ""))
-            properties = resource.get("properties", {}) or {}
-            candidates: list[Any] = [
-                properties.get("endpoint"),
-                properties.get("endpointUrl"),
-            ]
-            endpoints = properties.get("endpoints")
-            if isinstance(endpoints, dict):
-                candidates.extend(endpoints.values())
-            for candidate in candidates:
-                if isinstance(candidate, dict):
-                    candidate = candidate.get("endpoint") or candidate.get(
-                        "url"
-                    )
-                host = _safe_https_host(candidate)
-                if host and _resource_specific_ai_endpoint_host(
-                    resource_type,
-                    host,
-                ):
-                    candidates_by_host.setdefault(host, set()).add(resource_id)
+            for host in ai_service_endpoint_hosts(resource):
+                candidates_by_host.setdefault(host, set()).add(resource_id)
         return {
             host: resource_ids
             for host, resource_ids in candidates_by_host.items()
@@ -6440,20 +6515,7 @@ def _normalized_resource_id(value: Any) -> str:
 
 
 def _safe_https_host(value: Any) -> str | None:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        parsed = urlsplit(value)
-    except ValueError:
-        return None
-    if (
-        parsed.scheme.lower() != "https"
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-    ):
-        return None
-    return parsed.hostname.rstrip(".").lower()
+    return safe_https_host(value)
 
 
 def _apim_direct_child_id(
@@ -6999,34 +7061,7 @@ def _resource_specific_ai_endpoint_host(
     resource_type: str,
     host: str,
 ) -> bool:
-    lowered = host.lower().rstrip(".")
-    suffixes = (
-        (
-            ".openai.azure.com",
-            ".openai.azure.us",
-            ".openai.azure.cn",
-            ".cognitiveservices.azure.com",
-            ".cognitiveservices.azure.us",
-            ".cognitiveservices.azure.cn",
-            ".services.ai.azure.com",
-            ".services.ai.azure.us",
-            ".services.ai.azure.cn",
-        )
-        if resource_type == "microsoft.cognitiveservices/accounts"
-        else (
-            ".search.windows.net",
-            ".search.azure.us",
-            ".search.azure.cn",
-        )
-        if resource_type == "microsoft.search/searchservices"
-        else ()
-    )
-    return any(
-        lowered.endswith(suffix)
-        and len(lowered) > len(suffix)
-        and lowered[: -len(suffix)].rstrip(".")
-        for suffix in suffixes
-    )
+    return resource_specific_ai_endpoint_host(resource_type, host)
 
 
 def _status_code(status: int | None) -> str | None:

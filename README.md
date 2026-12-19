@@ -350,13 +350,48 @@ Raw evidence stays one click away in **Evidence**.
 
 **Findings**, **Priorities**, **Log paths**, and each **Scope and coverage**
 list have a filter bar under the title. Findings narrow by severity, check,
-type, subject, and scope (subscription, management group, or tenant); log
-paths by result, destination, type, and scope. Filters narrow the current
-section, search, or selection rather than replacing it; each option shows how
-many items match with the other active filters, the bar shows matched of
-total, and **Clear filters** restores the list. Filters are part of the
-address, so Back, Forward, links, and Evidence previous/next keep them, while a
-new section or drill-down starts without them.
+type, resource, identity, and scope (subscription, management group, or
+tenant); log paths by result, destination, type, resource, and scope. The
+**Resource** and **Identity** pickers list exact subjects by name, with each
+resource's type, resource group and subscription (and, for a model deployment
+or other child resource, the account it belongs to); type part of a name, a
+type, a group or a subscription to narrow the list, or paste a full resource
+or object ID to find exactly that one. Resources are grouped as **Scan
+inventory**, model deployments and child resources, budgets and cost alerts,
+and other resources outside the inventory. Every inventory resource is listed,
+including one no finding names directly, which shows 0 and "No direct
+findings" and can still be selected to see its exact ID; nothing is attributed
+to it. Two subjects that would read the same also show their full ID.
+Selecting a resource shows only that
+resource's own findings, never people, subscriptions or the tenant. Under the
+bar, its name, type and ID are shown with its own finding count; findings on
+its model deployments, and access findings for identities scoped to it, are
+offered as separate related links and never added to its count. **Overview**
+has **Filter findings by resource** and **Filter findings by identity** above
+the action map. **Scope and coverage** reports how many inventory resources
+have direct findings and counts resources with findings outside the inventory
+by kind. Filters narrow the current section, search, or selection
+rather than replacing it; each option shows how many items match with the
+other active filters, the bar shows matched of total, and **Clear filters**
+restores the list. Filters are part of the address, so Back, Forward, links,
+and Evidence previous/next keep them, while a new section or drill-down starts
+without them.
+
+**Cost** lists each subscription's budgets and cost-anomaly notification rules
+with their findings: what exists (amount, period, scope and filters, spend
+when Azure returned it, actual and forecast thresholds, recipients and fired
+alerts), what is missing, and what could not be verified and why. An
+unreadable or incomplete list is never shown as "none configured", and a rule,
+a fired alert, spend and delivery stay separate. Cost filters apply to each
+budget or rule, so a **Decision** and an **Item** chosen together must hold for
+the same one, and the counts, details and empty state agree. A budget or rule
+the filters hide reads "Hidden by the current filters", never "Not in this
+report", and a rule whose state Azure did not report is never shown as
+disabled. **Review areas** in the left
+navigation open each family of checks with its Fix now count, and **Missing
+permissions**, always the last item, lists the reads this scan could not
+complete for the person running it (see
+[docs/permissions.md](docs/permissions.md#missing-permissions-in-the-report)).
 
 For each route, **Log paths** leads with the decision: required log types that
 no diagnostic setting on the source sends (named, with the Security logging
@@ -370,7 +405,8 @@ Security logging evidence classifies them. Record counts are not shown there:
 each route links to **Evidence**, which lists the matching log records per log
 type for the lookback. These counts support the delivery check; they are not
 API requests or usage totals. Tenant **Identity logging** findings are listed
-below the routes with exact links.
+below the routes with exact links, except while the paths are narrowed to a
+resource, or to a type or scope those findings don't match.
 
 For example, if a Search service has no settings, **Missing** names
 **Operation logs** (`OperationLogs`). Under **Monitoring > Diagnostic settings**,

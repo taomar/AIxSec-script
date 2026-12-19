@@ -168,6 +168,10 @@
           "keyVaultProperties": {
             "keyVaultUri": "https://synthetic-vault.example/"
           }
+        },
+        "endpoints": {
+          "AI Foundry API": "https://foundry-private.services.ai.azure.com/",
+          "OpenAI Language Model Instance API": "https://foundry-private.openai.azure.com/"
         }
       },
       "identity": {

@@ -1584,19 +1584,27 @@ def _route_found_text(breakdown: list[dict], period: str) -> str:
     else:
         required = [entry for entry in typed if entry.get("role") == "required"]
         unconfirmed = [entry for entry in required if entry["state"] != "SEEN"]
-        if required:
+        if unconfirmed:
             sentences.append(
                 "Required logs were not confirmed for "
                 f"{_role_list([{'category': entry['category']} for entry in unconfirmed])}."
-                if unconfirmed
-                else "Required logs reached the workspace: "
-                f"{_role_list([{'category': entry['category']} for entry in required])}."
             )
         if found:
-            noun = "type" if len(typed) == 1 else "types"
+            total = len(typed)
+            noun = "type" if total == 1 else "types"
+            lead = (
+                f"The enabled log {noun} had" if total == 1
+                else f"All {total} enabled log types had" if len(found) == total
+                else f"Of the {total} enabled log types, {len(found)} had"
+            )
+            # Every required type was received: say so once, the role labels mark which.
+            including = (
+                "" if not required or unconfirmed
+                else ", including the required type" if len(required) == 1
+                else f", including all {len(required)} required types"
+            )
             sentences.append(
-                f"Logs were found for {len(found)} of {len(typed)} enabled log "
-                f"{noun} during {period}: {_role_list(found)}."
+                f"{lead} matching records during {period}{including}: {_role_list(found)}."
             )
     tables = [
         entry["tables"][0]
@@ -1632,8 +1640,158 @@ def _route_counts_text(breakdown: list[dict], counts: list) -> str:
     return "; ".join(items)
 
 
+def _quiet_route_steps(
+    quiet: list[dict], period: str, destination: str = "", source: str = "this source",
+) -> tuple[str, list[str], list[dict]]:
+    """Follow-up for enabled log types whose completed check found no matching records.
+
+    Names every such type with its own step. A complete no-match alone never
+    indicates a setting change: the activity may not have occurred, so the type
+    is checked for this source, destination and period only if it was expected.
+    Returns the summary sentence, one step per type and one decision line per type.
+    """
+    where = f" in {destination}" if destination else ""
+    categories = list(dict.fromkeys(str(entry["category"]) for entry in quiet))
+    named = _human_list([
+        f"{_plain_category(name)} ({name})" if _category_friendly(name) else name
+        for name in categories
+    ])
+    one = len(categories) == 1
+    summary = (
+        f"{named[:1].upper() + named[1:]} " + ("is" if one else "are")
+        + f" enabled but had no records during {period}. This is not a configuration gap: "
+        "the feature might not have been used. No setting change is needed; check "
+        + ("that log type" if one else "each of them")
+        + f" for {source}{where} only if you expected that activity."
+    )
+    steps: list[str] = []
+    lines: list[dict] = []
+    for entry in quiet:
+        name = str(entry["category"])
+        if name not in categories:
+            continue
+        categories.remove(name)
+        place = f" in {entry['destination']}" if entry.get("destination") else where
+        check = (
+            f"Enabled, no records during {period}: the feature might not have been used. "
+            f"No setting change is needed. If you expected {_plain_category(name)}, "
+            f"check this log type for {source}{place}."
+        )
+        friendly = _category_friendly(name)
+        steps.append(f"{_category_label(name)}: {_lead_lower(check)}")
+        lines.append(_line(check, friendly or name, name))
+    # The summary is the first step; a single type needs no repeated per-type step.
+    return summary, [summary, *(steps if len(steps) > 1 else [])], lines
+
+
+def _route_quiet_steps(finding: dict) -> tuple[str, list[str], list[dict]] | None:
+    """Per-type quiet follow-up for a route finding, from its own retained category breakdown."""
+    guidance = finding.get("guidance", {}) or {}
+    quiet = [
+        entry for entry in guidance.get("customer_route_categories") or []
+        if isinstance(entry, dict) and entry.get("category") and entry.get("state") == "NONE_SEEN"
+    ]
+    if not quiet:
+        return None
+    data = _first_observed_data(finding)
+    lookback = data.get("lookback_days") or guidance.get("customer_route_lookback_days")
+    period = f"the last {lookback} days" if lookback is not None else "the saved report window"
+    workspace = _resource_tail(data.get("workspace_id") or guidance.get("customer_route_workspace"))
+    return _quiet_route_steps(quiet, period, f"workspace {workspace}" if workspace else "")
+
+
+def _route_type_actions(
+    breakdown: list[dict], period: str, destination: str = "",
+) -> list[dict]:
+    """One next-action line per enabled log type a route check did not confirm, each for its own state.
+
+    Quiet types get the quiet follow-up; measured zeros, shared-table results,
+    unrecorded and unattempted checks keep their own reason and step, so the
+    quiet explanation is never applied to a type that was not checked.
+    """
+    typed = [entry for entry in breakdown if entry.get("category")]
+    if any(entry.get("attribution") == "AMBIGUOUS" for entry in typed):
+        return []
+    order = ("NONE_SEEN", "ZERO", "SHARED_TABLE", "NOT_RECORDED", "NOT_CHECKED")
+    rest = sorted(
+        (entry for entry in typed if entry["state"] in order),
+        key=lambda entry: order.index(entry["state"]),
+    )
+    quiet = {
+        line["id"]: line
+        for line in _quiet_route_steps(
+            [entry for entry in rest if entry["state"] == "NONE_SEEN"], period, destination,
+        )[2]
+    } if any(entry["state"] == "NONE_SEEN" for entry in rest) else {}
+    lines: list[dict] = []
+    for entry in rest:
+        name = str(entry["category"])
+        state = entry["state"]
+        if state == "NONE_SEEN":
+            lines.append(quiet[name])
+            continue
+        if state == "ZERO":
+            text = (
+                f"0 records measured during {period}. Confirm that normal approved activity generates "
+                f"{_plain_category(name)}, then repeat the measured check; do not change logging from a 0 count alone."
+            )
+        elif state == "SHARED_TABLE" and entry.get("shared_result") == "ZERO":
+            tables = _human_list(list(entry.get("tables") or [])) or "the shared table"
+            text = (
+                f"A table-level 0 was measured for {tables}; no 0 is inferred for this log type. "
+                "Confirm expected activity before treating it as a delivery issue."
+            )
+        elif state == "SHARED_TABLE":
+            text = (
+                "Rows reached a shared table that does not identify the log type. Keep the shared-table "
+                "evidence; no logging change is indicated."
+            )
+        elif state == "NOT_RECORDED":
+            text = (
+                "No per-category check was recorded. Have the AIxSec operator rerun the route check "
+                "for this log type; no logging change is indicated."
+            )
+        else:
+            reason = str(entry.get("reason") or "no per-category check was recorded").rstrip(".")
+            step = str(entry.get("step") or "Have the AIxSec operator rerun the route check for this log type.")
+            text = f"Not checked: {_lead_lower(reason)}. {step}"
+        friendly = _category_friendly(name)
+        lines.append(_line(text, friendly or name, name))
+    return lines
+
+
+def _route_type_actions_for(finding: dict) -> list[dict]:
+    """Per-type next actions for a route finding from its own saved route evidence.
+
+    Uses the same breakdown as customer_route_categories, but keeps each
+    unchecked type's own step, which the stored copy omits.
+    """
+    guidance = finding.get("guidance", {}) or {}
+    data = _first_observed_data(finding)
+    breakdown = _route_category_breakdown(data, guidance.get("customer_route_category_roles"))
+    if not breakdown:
+        return []
+    lookback = data.get("lookback_days") or guidance.get("customer_route_lookback_days")
+    period = f"the last {lookback} days" if lookback is not None else "the saved report window"
+    workspace = _resource_tail(data.get("workspace_id") or guidance.get("customer_route_workspace"))
+    return _route_type_actions(breakdown, period, f"workspace {workspace}" if workspace else "")
+
+
+def _identity_quiet_steps(data: dict, period: str) -> tuple[str, list[str], list[dict]] | None:
+    """Per-type quiet follow-up for Entra categories whose completed tenant query found no matches."""
+    quiet = []
+    for category, item in (data.get("category_ingestion") or {}).items():
+        places = [
+            _destination_summary(dest) for dest in item.get("destinations") or []
+            if dest.get("status") == "NO_RECENT_EXACT_ROWS"
+        ]
+        if places:
+            quiet.append({"category": category, "destination": _human_list(places)})
+    return _quiet_route_steps(quiet, period, source="the active tenant") if quiet else None
+
+
 def _route_unconfirmed_text(
-    breakdown: list[dict],
+    breakdown: list[dict], period: str = "the saved report window", destination: str = "",
 ) -> tuple[list[str], list[str]]:
     """Sentences and next steps for the categories a route check did not confirm."""
     groups: dict[str, list[dict]] = {}
@@ -1650,7 +1808,7 @@ def _route_unconfirmed_text(
         facts.append(
             f"No matching records were found for {_role_list(groups['NONE_SEEN'])}. {QUIET_EXPLANATION}"
         )
-        steps.append(QUIET_ACTION)
+        steps.append(_quiet_route_steps(groups["NONE_SEEN"], period, destination)[0])
     if groups.get("ZERO"):
         unattributed = any(
             entry.get("attribution") == "AMBIGUOUS" for entry in groups["ZERO"]
@@ -2311,7 +2469,7 @@ def _sentinel_route_compact_core(
         guidance.get("customer_route_category_roles"),
     )
     unconfirmed_facts, unconfirmed_steps = _route_unconfirmed_text(
-        breakdown
+        breakdown, period, f"workspace {workspace}" if workspace else ""
     )
     counted = [
         row.get("category") for row in counts if isinstance(row, dict)
@@ -2323,7 +2481,11 @@ def _sentinel_route_compact_core(
         [entry for entry in breakdown if entry["state"] == "SEEN"]
     ) or _category_list(counted)
     if finding.get("status") == "INFO":
-        return _quiet_route_report(setting, f"workspace {workspace}", period, breakdown, decision), QUIET_ACTION
+        quiet = [entry for entry in breakdown if entry["state"] == "NONE_SEEN"]
+        return (
+            _quiet_route_report(setting, f"workspace {workspace}", period, breakdown, decision),
+            _quiet_route_steps(quiet, period, f"workspace {workspace}" if workspace else "")[0] if quiet else QUIET_ACTION,
+        )
     unverified = [
         str(value)
         for value in data.get(
@@ -3163,7 +3325,15 @@ def _customer_short_action(finding: dict) -> str:
     if guidance.get("diagnostic_action"):
         return guidance["diagnostic_action"]
     if status == "INFO" and not guidance.get("customer_route_source_missing"):
-        return QUIET_ACTION
+        if control == "Sentinel ingestion":
+            quiet_steps = _route_quiet_steps(finding)
+        elif control == "Identity logging" and data.get("category_ingestion"):
+            quiet_steps = _identity_quiet_steps(
+                data, guidance.get("diagnostic_window") or "the scan window"
+            )
+        else:
+            quiet_steps = None
+        return quiet_steps[0] if quiet_steps else QUIET_ACTION
     if control == "Security logging":
         if data.get("source_evidence_complete") is False:
             return str(
@@ -3292,6 +3462,7 @@ def _customer_short_action(finding: dict) -> str:
         )[1]
     if control == "AI network exposure":
         kind = _resource_kind(finding)
+        hosts = _service_hosts_text(data)
         if (
             kind == "Search service"
             and data.get("search_ip_rule_count") == 0
@@ -3301,7 +3472,7 @@ def _customer_short_action(finding: dict) -> str:
             == "enabled"
         ):
             return (
-                "Confirm every authorized Search client, then add approved IP "
+                f"Confirm every authorized Search client{' of ' + hosts if hosts else ''}, then add approved IP "
                 "rules or disable public access."
             )
         if status in {"UNKNOWN", "REVIEW"}:
@@ -3316,7 +3487,7 @@ def _customer_short_action(finding: dict) -> str:
                 "access after material network changes."
             )
         return (
-            "Confirm authorized client paths, then apply the approved service "
+            f"Confirm authorized client paths{' to ' + hosts if hosts else ''}, then apply the approved service "
             "firewall or private-access restriction."
         )
     if control == "Security monitoring":
@@ -3436,6 +3607,8 @@ def _resource_kind(finding: dict) -> str:
         return "Foundry account"
     if "microsoft.apimanagement/service" in resource_id:
         return "API Management service"
+    if "microsoft.costmanagement/scheduledactions" in resource_id:
+        return "Cost Management alert rule"
     if "microsoft.machinelearningservices/workspaces" in resource_id:
         if "/onlineendpoints/" in resource_id:
             return "Azure Machine Learning online endpoint"
@@ -3595,12 +3768,21 @@ def _quiet_route_report(
     *, configuration: str = "",
 ) -> str:
     quiet = [row for row in breakdown if row["state"] == "NONE_SEEN"]
-    received = _route_found_text(breakdown, period) if any(row["state"] == "SEEN" for row in breakdown) else ""
+    seen = [row for row in breakdown if row["state"] == "SEEN"]
+    typed = [row for row in breakdown if row.get("category")]
+    received = _route_found_text(breakdown, period) if seen else ""
     query = "The query returned no aggregate rows. " if decision == "QUIET_COMPLETE" else ""
+    if received and quiet and len(seen) + len(quiet) == len(typed):
+        remainder = (
+            f"The remaining enabled log type had no matching records: {_role_list(quiet)}. " if len(quiet) == 1
+            else f"The other {len(quiet)} had no matching records: {_role_list(quiet)}. "
+        )
+    else:
+        remainder = f"No matching records were found for {_role_list(quiet) or 'the checked log types'}. "
     return (
         (configuration or f"Setting {setting} to {destination}.") + " "
         + (received + " " if received else f"During {period}: ")
-        + query + f"No matching records were found for {_role_list(quiet) or 'the checked log types'}. "
+        + query + remainder
         + f"This is not a measured zero. {QUIET_EXPLANATION}"
     )
 
@@ -3636,7 +3818,7 @@ def _security_route_outcome_decision(
         guidance.get("customer_route_category_roles"),
     )
     unconfirmed_facts, unconfirmed_steps = _route_unconfirmed_text(
-        breakdown
+        breakdown, period, destination_label
     )
     counted = [
         row.get("category") for row in counts if isinstance(row, dict)
@@ -3686,7 +3868,8 @@ def _security_route_outcome_decision(
     if route_finding.get("status") == "INFO":
         fact = _quiet_route_report(setting_name, destination_label, period, breakdown, decision,
                                    configuration=configuration if "category group" in category_text else "")
-        followup = QUIET_ACTION
+        quiet = [entry for entry in breakdown if entry["state"] == "NONE_SEEN"]
+        followup = _quiet_route_steps(quiet, period, destination_label)[0] if quiet else QUIET_ACTION
     elif decision == "POSITIVE_EXACT":
         fact = f"{configuration} {found_text}"
         followup = (
@@ -4534,11 +4717,13 @@ def _enrich_identity_logging_action(
                 target = received if dest["status"] == "VERIFIED" else quiet
                 target.append(f"{_category_label(category)} at {_destination_summary(dest)}")
         period = finding["guidance"].get("diagnostic_window") or "the scan window"
+        quiet_steps = _identity_quiet_steps(data, period)
+        summary, steps = quiet_steps[:2] if quiet_steps else (QUIET_ACTION, [QUIET_ACTION])
         _set_customer_action(
             finding, result=f"Active tenant, {period}. "
             + (f"Received: {_human_list(received)}. " if received else "")
             + f"No matching records: {_human_list(quiet)}. {QUIET_EXPLANATION}",
-            action=QUIET_ACTION, steps=[QUIET_ACTION], reason=QUIET_EXPLANATION,
+            action=summary, steps=steps, reason=QUIET_EXPLANATION,
             closure="No remediation is required for an empty window alone.",
             limit="Only the queried tenant, categories and destinations were checked.",
         )
@@ -4795,13 +4980,23 @@ def _enrich_sentinel_route_core(
         breakdown = _route_category_breakdown(data, route_guidance.get("customer_route_category_roles"))
         observed = _quiet_route_report(setting, f"workspace {destination}", lookback_text, breakdown, decision)
         counts = _route_counts_text(breakdown, outcome.get("category_counts") or [])
+        quiet = [entry for entry in breakdown if entry["state"] == "NONE_SEEN"]
+        summary, steps = (
+            _quiet_route_steps(quiet, lookback_text, f"workspace {destination}")[:2] if quiet
+            else (QUIET_ACTION, [QUIET_ACTION])
+        )
+        # Keep each other unconfirmed type's own step; the quiet explanation never covers them.
+        steps = [*steps, *_route_unconfirmed_text(
+            [entry for entry in breakdown if entry["state"] != "NONE_SEEN"],
+            lookback_text, f"workspace {destination}",
+        )[1]]
         _set_customer_action(
             finding, result=observed + (f" Matching log records during {lookback_text}: {counts}." if counts else ""),
-            action=QUIET_ACTION, steps=[QUIET_ACTION],
+            action=summary, steps=steps,
             closure="No remediation is required for an empty window alone.",
             reason=QUIET_EXPLANATION,
             limit="No matching row is not a measured zero. It does not establish delivery or a delivery failure.",
-            if_unmet=QUIET_ACTION,
+            if_unmet=summary,
         )
         return
     kind = _resource_kind(finding)
@@ -4978,6 +5173,17 @@ def _enrich_sentinel_route_core(
         route_guidance[
             "customer_route_tenant_mismatch"
         ] = tenant_mismatch
+        if tenant_mismatch:
+            code = str((tenant_gap or {}).get("error_code") or "").strip()
+            status_code = str((tenant_gap or {}).get("http_status") or "").strip()
+            detail = ", ".join(value for value in (code, f"HTTP {status_code}" if status_code else "") if value)
+            shown = describe_scope(destination_subscription, context.get("scope_names", {}))
+            route_guidance["customer_route_blocker"] = (
+                "Not checked: this scan's Azure sign-in is in a different tenant than workspace "
+                f"subscription {shown['name'] + ' (' + shown['id'] + ')' if shown.get('name') else shown['id'] or '(not recorded)'}"
+                + (f" ({detail})" if detail else "")
+                + ". This is a sign-in tenant mismatch, not a missing role or export."
+            )
         if tenant_mismatch:
             action = (
                 (
@@ -6257,6 +6463,35 @@ def _enrich_access_action(
     guidance["customer_subject_role"] = role
 
 
+def _service_hosts(data: dict) -> list[str]:
+    return [str(host) for host in data.get("service_endpoint_hosts") or [] if str(host).strip()]
+
+
+def _service_hosts_text(data: dict) -> str:
+    hosts = _service_hosts(data)
+    return _human_list(hosts) if hosts else ""
+
+
+def _network_endpoint_lines(data: dict) -> list[dict]:
+    """Service hostname(s) for this exact resource, or why none is shown, then private endpoint resources."""
+    hosts = _service_hosts(data)
+    lines = [_line(host, "Service endpoint") for host in hosts]
+    if not hosts:
+        state = data.get("service_endpoint_state")
+        if state == "NOT_SUPPORTED":
+            pass
+        elif state:
+            lines.append(_line(str(data.get("service_endpoint_reason") or "Not established."), "Service endpoint"))
+        elif "posture" in data:
+            lines.append(_line(
+                "Not recorded in this saved report. A rescan with the current AIxSec version records "
+                "the hostname Azure supplies for this resource.", "Service endpoint",
+            ))
+    for endpoint in data.get("private_endpoint_ids") or []:
+        lines.append(_line(_resource_tail(endpoint), "Private endpoint resource", str(endpoint), "Private endpoint ID"))
+    return lines
+
+
 def _enrich_network_action(finding: dict) -> None:
     if finding.get("control") != "AI network exposure":
         return
@@ -6268,6 +6503,7 @@ def _enrich_network_action(finding: dict) -> None:
     private_endpoint = bool(
         data.get("private_endpoint_observed")
     )
+    hosts = _service_hosts_text(data)
     portal = f"{kind} > Networking"
     if (
         kind == "Search service"
@@ -6275,7 +6511,7 @@ def _enrich_network_action(finding: dict) -> None:
         and (data.get("search_ip_rule_count") or 0) == 0
     ):
         result = (
-            "Public Search endpoint is enabled with zero IP firewall rules "
+            f"Public Search endpoint {hosts + ' ' if hosts else ''}is enabled with zero IP firewall rules "
             f"and {'an observed' if private_endpoint else 'no observed'} "
             "private endpoint."
         )
@@ -6293,6 +6529,7 @@ def _enrich_network_action(finding: dict) -> None:
     elif posture == "unrestricted-public":
         result = (
             f"{kind} allows public access"
+            + (f" to {hosts}" if hosts else "")
             + (
                 f" with firewall default {default_action}"
                 if default_action
@@ -6325,7 +6562,9 @@ def _enrich_network_action(finding: dict) -> None:
         )
     else:
         result = (
-            f"{kind} network posture is {posture.replace('-', ' ')}; the "
+            f"{kind} network posture"
+            + (f" for {hosts}" if hosts else "")
+            + f" is {posture.replace('-', ' ')}; the "
             "effective client path still needs owner verification."
         )
         action = (
@@ -6352,6 +6591,7 @@ def _enrich_network_action(finding: dict) -> None:
         limit=(
             "Management settings and private-endpoint presence do not prove "
             "DNS, routing, reachability, authentication, or isolation."
+            + (" A service hostname identifies the service; it is not evidence that it is reachable." if hosts else "")
         ),
     )
 
@@ -7601,7 +7841,7 @@ def _cost_anomaly_customer_result(
             result = (
                 "The scheduled-action inventory for subscription "
                 f"{data.get('subscription_id')} was denied: "
-                f"{inventory_evidence.get('denial_reason') or 'reason not retained'}."
+                f"{str(inventory_evidence.get('denial_reason') or 'reason not retained').rstrip('.')}."
             )
         elif (
             inventory_evidence
@@ -7611,7 +7851,7 @@ def _cost_anomaly_customer_result(
         ):
             result = (
                 "The scheduled-action inventory for this subscription was "
-                f"incomplete: {inventory_evidence['incomplete_reason']}."
+                f"incomplete: {str(inventory_evidence['incomplete_reason']).rstrip('.')}."
             )
         elif (
             inventory_evidence
@@ -8857,6 +9097,29 @@ def _apply_exact_coverage_blocker(
     )
 
 
+_CHILD_RESOURCE_LABELS = {
+    "deployments": "Model deployment",
+    "projects": "Foundry project",
+    "raipolicies": "Content filter policy",
+    "onlineendpoints": "Online endpoint",
+    "connections": "Connection",
+    "dataexports": "Workspace data export",
+}
+
+
+def _arm_parent(path: object) -> tuple[str, str] | None:
+    """(parent resource ID, child type) when an ARM ID names a child of a top-level resource."""
+    text = str(path or "").rstrip("/")
+    marker = text.lower().rfind("/providers/")
+    if marker < 0:
+        return None
+    segments = text[marker + len("/providers/"):].split("/")
+    # namespace / type / name / childType / childName [...]
+    if len(segments) < 5 or len(segments) % 2 == 0:
+        return None
+    return text[: marker + len("/providers/")] + "/".join(segments[:3]), segments[-2].lower()
+
+
 def _subject_display(finding: dict, data: dict, context: dict) -> dict:
     names = context.get("scope_names", {})
     guidance = finding["guidance"]
@@ -8891,6 +9154,18 @@ def _subject_display(finding: dict, data: dict, context: dict) -> dict:
             name = data["rule_name"]
         elif data.get("budget_id"):
             kind = "Budget"
+    parent = _arm_parent(display["id"]) if display.get("id") and not inventory else None
+    if parent and kind not in {"Budget", "Sentinel rule"}:
+        parent_id, child_type = parent
+        parent_row = context.get("resource_index", {}).get(_scope_key(parent_id), {})
+        kind = _CHILD_RESOURCE_LABELS.get(child_type, f"Child resource ({child_type})")
+        name = name or _resource_tail(display["id"])
+        return {
+            "kind": "resource", "type": kind, "id": display["id"], "id_label": "Resource ID",
+            "name": name, "resource_group": parent_row.get("resource_group") or inventory.get("resource_group"),
+            "parent_id": parent_id, "parent_name": parent_row.get("name") or _resource_tail(parent_id),
+            "parent_type": parent_row.get("resource_family") or _resource_kind({"resource_id": parent_id}),
+        }
     return {
         "kind": {"Subscription": "subscription", "Tenant": "tenant"}.get(kind, "resource"),
         "type": kind, "id": display["id"], "id_label": display["type"] + " ID",
@@ -8922,7 +9197,7 @@ def _route_observations(route: dict) -> tuple[list[dict], list[dict]]:
     period = f" in {days} days" if days else " in the scan window"
     facts, limits = [], []
     if not categories:
-        reason = guidance.get("customer_exact_blocker_result") or (
+        reason = guidance.get("customer_route_blocker") or guidance.get("customer_exact_blocker_result") or (
             data.get("destination_reason") if data.get("destination_status") == "UNREADABLE" else None
         )
         for name in data.get("effective_attribution_categories") or data.get("enabled_categories") or []:
@@ -9009,6 +9284,10 @@ def _logging_decision(finding: dict, data: dict, context: dict) -> dict:
             gaps.append(_line("None identified by this delivery check."))
         if status == "PASS":
             actions = [_line("Keep the tenant routes. Recheck after a routing change.")]
+        elif status == "INFO":
+            quiet_steps = _identity_quiet_steps(data, period)
+            if quiet_steps:
+                actions = quiet_steps[2]
     elif control == "Sentinel ingestion":
         setting = data.get("diagnostic_setting_id") or data.get("setting_id")
         if setting:
@@ -9041,16 +9320,23 @@ def _logging_decision(finding: dict, data: dict, context: dict) -> dict:
             gaps.append(_category_line(name, "Recommended only · not exported"))
         gaps.extend(limits)
         if status == "UNKNOWN" and data.get("destination_status") == "UNREADABLE" and not missing:
-            actions = [_line("Have the workspace owner resolve the destination read and rerun this route. "
+            # Keep the route's own scoped action (tenant, workspace, tables, period) from its enrichment.
+            actions = [_line(guidance.get("first_action") or
+                             "Have the workspace owner resolve the destination read and rerun this route. "
                              "Do not change the export based on an unreadable destination.")]
         if status == "PASS" and not missing:
             actions = [_line("Keep the existing exports. Recheck after a routing change.")]
+        type_actions = _route_type_actions_for(finding) if status == "INFO" else []
+        if type_actions and not missing:
+            actions = type_actions
         if status == "REVIEW" and not limits:
             gaps.append(_line("Delivery not confirmed. A measured zero does not establish a failure."
                               if data.get("zero_count_rows") else guidance["customer_missing_summary"]))
         if missing and source and source["guidance"].get("diagnostic_steps"):
             actions = _diagnostic_actions(source["guidance"])
-            if status == "INFO":
+            if type_actions:
+                actions.extend(type_actions)
+            elif status == "INFO":
                 actions.append(_line(QUIET_ACTION, "Existing exports"))
             elif status != "PASS" and guidance.get("delivery_followup"):
                 actions.append(_line(guidance["delivery_followup"], "Existing exports"))
@@ -9065,6 +9351,7 @@ def _logging_decision(finding: dict, data: dict, context: dict) -> dict:
         settings = data.get("setting_details") or []
         linked = context.get("route_index", {})
         quiet = False
+        quiet_lines: list[dict] = []
         if complete and data.get("setting_count") == 0:
             facts.append(_line("0 diagnostic settings"))
             facts.append(_line("No destination"))
@@ -9091,6 +9378,8 @@ def _logging_decision(finding: dict, data: dict, context: dict) -> dict:
                     facts.extend(observations)
                     gaps.extend(limits)
                     quiet |= route.get("status") == "INFO"
+                    if route.get("status") == "INFO":
+                        quiet_lines.extend(_route_type_actions_for(route))
                     observed_keys.update(_category_key(item["category"]) for item in
                                          route["guidance"]["customer_route_categories"] if item.get("category"))
                     observed_keys.update(_category_key(name) for name in _first_observed_data(route).get("enabled_categories") or [])
@@ -9112,7 +9401,7 @@ def _logging_decision(finding: dict, data: dict, context: dict) -> dict:
         elif required and complete:
             gaps.insert(0, _line("None.", "Required configuration missing"))
             if status == "PASS" and not gaps[1:]:
-                actions = [_line(QUIET_ACTION if quiet else "Keep the existing exports. Verify delivery after relevant activity.")]
+                actions = quiet_lines or [_line(QUIET_ACTION if quiet else "Keep the existing exports. Verify delivery after relevant activity.")]
         elif not required:
             gaps.append(_line("No required category defined for this source." if complete else
                               "No required baseline was confirmed."))
@@ -9198,10 +9487,14 @@ def _attach_decision(finding: dict, context: dict) -> None:
     elif control == "Keyless authentication" and status == "FAIL":
         facts.append(_line(summary))
         gaps.append(_line("Entra-only authentication is not enforced."))
-    elif control == "AI network exposure" and status == "FAIL":
-        facts.append(_line(summary))
-        gaps.append(_line("The public endpoint is not restricted to approved networks."
-                          if data.get("posture") == "unrestricted-public" else "Public access remains enabled."))
+    elif control == "AI network exposure":
+        if status == "FAIL":
+            facts.append(_line(summary))
+            hosts = _service_hosts_text(data)
+            gaps.append(_line(
+                (f"Public endpoint {hosts} is not restricted to approved networks." if hosts
+                 else "The public endpoint is not restricted to approved networks.")
+                if data.get("posture") == "unrestricted-public" else "Public access remains enabled."))
     elif control == "MFA and Conditional Access":
         registered = data.get("is_mfa_registered")
         facts.append(_line("Registered" if registered is True else "Not registered" if registered is False
@@ -9303,6 +9596,8 @@ def _attach_decision(finding: dict, context: dict) -> None:
             facts.append(_line(finding["title"]))
         else:
             facts.append(_line(summary))
+    if control == "AI network exposure":
+        facts.extend(_network_endpoint_lines(data))
     if not gaps:
         gaps.append(_line({
             "PASS": "None for this check.", "INFO": "No gap established.",
@@ -10015,6 +10310,20 @@ def enrich_customer_action_payload(
     for number, finding in enumerate(payload.get("findings", []), 1):
         finding["finding_number"] = number
         finding["priority_number"] = priority_by_id.get(finding.get("finding_id"))
+    from .operator_access import build_operator_access
+
+    # Coverage-gap events keep their saved evidence; only the guidance text derived from component and category
+    # is refreshed, so an older report never keeps superseded advice.
+    for event in payload.get("access_events") or []:
+        if isinstance(event, dict) and event.get("origin") == "SCANNER_COVERAGE_GAP" and event.get("category"):
+            component = str(event.get("source") or "")
+            derived = access_guidance(component, str(event["category"]))
+            event.update(
+                portal_path=derived["portal_path"],
+                least_privilege_read=least_privilege_read(component),
+                safe_next_step=derived["safe_next_step"],
+            )
+    payload["operator_access"] = build_operator_access(payload)
     return payload
 
 
@@ -10120,6 +10429,21 @@ def least_privilege_read(component: str) -> str:
             "transitive group memberships; Member.Read.Hidden can be "
             "required for hidden memberships."
         )
+    if lowered == "graph conditional access":
+        return (
+            "Policy.Read.All (delegated) to list Conditional Access policies, "
+            "plus a supported Microsoft Entra role such as Security Reader, "
+            "Global Reader or Conditional Access Administrator."
+        )
+    if "graph privileged sign-ins" in lowered:
+        return (
+            "AuditLog.Read.All (delegated) to list sign-ins, plus a supported "
+            "Microsoft Entra role such as Reports Reader or Security Reader "
+            "and Microsoft Entra ID P1 or P2. Applied Conditional Access "
+            "details also need Policy.Read.All or Policy.Read.ConditionalAccess "
+            "and a role that can read Conditional Access data; without them "
+            "Microsoft Graph omits those details."
+        )
     if "graph privileged group membership" in lowered:
         return (
             "GroupMember.ReadBasic.All or GroupMember.Read.All for typed "
@@ -10149,6 +10473,13 @@ def least_privilege_read(component: str) -> str:
         )
     if "graph" in lowered:
         return "The specific Microsoft Graph read scope documented for the requested check."
+    if lowered in _RESOURCE_GRAPH_READS:
+        return (
+            "Azure Resource Graph: Microsoft.ResourceGraph/resources/read plus "
+            f"read access to the queried {_RESOURCE_GRAPH_READS[lowered]} in "
+            "each listed subscription. Results include only what the account "
+            "can read."
+        )
     if "microsoft entra diagnostic" in lowered:
         return (
             "Tenant-scoped microsoft.aadiam/diagnosticsettings/read; "
@@ -10156,10 +10487,6 @@ def least_privilege_read(component: str) -> str:
         )
     if "foundry projects" in lowered:
         return "Microsoft.CognitiveServices/accounts/projects/read on the named Foundry account."
-    if "foundry app insights connection" in lowered:
-        return "Azure Resource Graph read access for safe Foundry connection metadata."
-    if "application insights components" in lowered:
-        return "Microsoft.Insights/components/read for the exact referenced component."
     if "application insights aggregate ingestion" in lowered:
         return (
             "Log Analytics Data Reader or equivalent workspaces/query/read plus "
@@ -10193,11 +10520,6 @@ def least_privilege_read(component: str) -> str:
         return "The specific Microsoft.SecurityInsights read operation at the named workspace."
     if "pim" in lowered or "rbac" in lowered or "role" in lowered:
         return "Microsoft.Authorization role/PIM read operations at the named scope."
-    if "api management safe backend metadata" in lowered:
-        return (
-            "Azure Resource Graph read access for the server-side projected "
-            "Microsoft.ApiManagement/service/backends route fields."
-        )
     if "api management api defaults" in lowered:
         return (
             "Microsoft.ApiManagement/service/apis/read at the named API "
@@ -10245,9 +10567,35 @@ def least_privilege_read(component: str) -> str:
         return "Azure Monitor diagnostic, alert, action-group, or Activity Log read operations."
     if "management group" in lowered:
         return "Management-group read only when tenant-wide scope is intentionally requested."
-    if "inventory" in lowered or "resource" in lowered:
-        return "Azure Resource Graph and resource read access for the named subscription."
+    if "inventory" in lowered:
+        return (
+            "Azure Resource Graph: Microsoft.ResourceGraph/resources/read plus "
+            "read access to the queried resources in each listed subscription. "
+            "Results include only what the account can read."
+        )
+    if "resource" in lowered:
+        return (
+            "Read access to the named resource: its resource provider's read "
+            "operation, for example Microsoft.CognitiveServices/accounts/read."
+        )
     return "The provider-specific read operation at the named scope."
+
+
+# Collector reads that run as Azure Resource Graph queries across the selected
+# subscriptions, and what each one queries.
+_RESOURCE_GRAPH_READS = {
+    "subscription container inventory": "subscription records",
+    "ai resource inventory": "AI resources",
+    "resource group inventory": "resource groups",
+    "ai dependency inventory": "dependency resources",
+    "foundry app insights connections": "Foundry connection metadata",
+    "application insights components": "Microsoft.Insights/components",
+    "azure policy states": "Azure Policy compliance states",
+    "api management safe backend metadata": (
+        "server-side projected Microsoft.ApiManagement/service/backends route fields"
+    ),
+    "managed identity resource links": "managed identities and the resources they're assigned to",
+}
 
 
 def access_guidance(component: str, category: str) -> dict[str, str]:
@@ -10277,10 +10625,11 @@ def access_guidance(component: str, category: str) -> dict[str, str]:
                 "Authentication methods > Activity"
             ),
             "safe_next_step": (
-                "Verify AuditLog.Read.All in the current token, the "
-                "supported delegated role, report availability, license, "
-                "and user state. UnknownError or HTTP 403 does not prove "
-                "missing registration or justify a tenant-wide admin grant."
+                "AuditLog.Read.All (delegated), the supported delegated role, "
+                "report availability, license, and user state all apply. "
+                "UnknownError or HTTP 403 does not prove missing registration "
+                "or justify a tenant-wide admin grant. Confirm with the next "
+                "AIxSec scan in the same tenant, not by inspecting a token."
             ),
         }
     if (
@@ -10322,14 +10671,14 @@ def access_guidance(component: str, category: str) -> dict[str, str]:
     ):
         return {
             "portal_path": (
-                "Microsoft Entra admin center > Protection > Risky users"
+                "Microsoft Entra admin center > ID Protection > Risky users"
             ),
             "safe_next_step": (
-                "Verify IdentityRiskyUser.Read.All in the current token, "
-                "a supported role such as Global Reader or Security "
-                "Reader/Operator/Administrator, Microsoft Entra ID P2, "
-                "and the active tenant. A role does not add a missing "
-                "token scope."
+                "IdentityRiskyUser.Read.All (delegated), a supported role "
+                "such as Global Reader or Security Reader/Operator/"
+                "Administrator, and Microsoft Entra ID P2 all apply. A role "
+                "does not add a missing token scope. Confirm with the next "
+                "AIxSec scan in the same tenant, not by inspecting a token."
             ),
         }
     if (
@@ -10439,14 +10788,15 @@ def access_guidance(component: str, category: str) -> dict[str, str]:
     if "graph risky users" in lowered:
         return {
             "portal_path": (
-                "Microsoft Entra admin center > Protection > "
+                "Microsoft Entra admin center > ID Protection > "
                 "Risky users"
             ),
             "safe_next_step": (
-                "Verify IdentityRiskyUser.Read.All in the current token, "
-                "a supported role such as Global Reader or Security "
-                "Reader/Operator/Administrator, and Microsoft Entra ID P2. "
-                "A tenant admin role does not add a missing token scope."
+                "IdentityRiskyUser.Read.All (delegated), a supported role "
+                "such as Global Reader or Security Reader/Operator/"
+                "Administrator, and Microsoft Entra ID P2 all apply. A tenant "
+                "admin role does not add a missing token scope. Confirm with "
+                "the next AIxSec scan in the same tenant."
             ),
         }
     if "graph" in lowered or "conditional" in lowered:

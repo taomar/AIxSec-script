@@ -31,6 +31,7 @@ button,input{font:inherit;color:inherit}
 a{color:var(--act)}
 b{font-weight:600}
 .sr{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.hnl{white-space:nowrap}
 :focus-visible{outline:2px solid var(--act);outline-offset:2px}
 .rail :focus-visible{outline-color:var(--nav-act)}
 .skip{position:fixed;left:1rem;top:-4rem;z-index:30;padding:.5rem .875rem;border-radius:6px;background:var(--paper);color:var(--act);font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,.22)}
@@ -38,7 +39,8 @@ b{font-weight:600}
 
 /* Frame: persistent rail, sticky location bar, one view at a time. */
 .app{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-height:100vh}
-.rail{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;padding:1.25rem .875rem 1rem;background:var(--nav);color:var(--nav-ink);scrollbar-width:thin;scrollbar-color:#2c4a65 transparent}
+.rail{position:sticky;top:0;height:100vh;overflow:hidden;display:flex;flex-direction:column;padding:1.25rem .875rem 1rem;background:var(--nav);color:var(--nav-ink)}
+.rail > .nav{flex:1 1 auto;min-height:0;overflow-y:auto;margin:0 -.375rem;padding:0 .375rem;scrollbar-width:thin;scrollbar-color:#2c4a65 transparent}
 .work{min-width:0;display:flex;flex-direction:column}
 .top{position:sticky;top:0;z-index:8;display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:var(--top);padding:.625rem var(--pad);background:var(--paper);border-bottom:1px solid var(--rule)}
 main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline:none}
@@ -70,8 +72,12 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .nav .ext{margin-top:.5rem;padding-top:.5rem;border-top:1px solid var(--nav-line)}
 .nav .ext a{color:var(--nav-mute);font-weight:450}
 .nav a.off:hover{background:none}
-.rfoot{margin-top:auto;padding:1rem .625rem 0;border-top:1px solid var(--nav-line)}
-.rfoot dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.3125rem .75rem;margin:0;font-size:.875rem;line-height:1.35}
+.rfoot{flex:none;margin-top:auto;padding:.75rem .625rem 0;border-top:1px solid var(--nav-line)}
+.rfoot .pin{margin:0 -.625rem .625rem}
+.rfoot dl{display:none}
+@media (min-height:1000px){.rfoot dl{display:grid}}
+body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display:none}
+.rfoot dl{grid-template-columns:max-content minmax(0,1fr);gap:.3125rem .75rem;margin:0;font-size:.875rem;line-height:1.35}
 .rfoot dt{color:var(--nav-mute)}
 .rfoot .scan{margin:0 0 .5rem;font-size:.875rem;line-height:1.35;color:var(--nav-mute)}
 .rfoot .scan .x{color:var(--nav-ink);white-space:nowrap}
@@ -310,6 +316,49 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .nb:hover{background:var(--act-bg)}
 .z{padding:.125rem .375rem;font:400 1rem/1.3 var(--num);color:var(--na)}
 
+/* Rail sections: review areas open Findings on exactly their checks; red marks count Fix now. */
+.nav .grp{margin-top:.5rem;padding-top:.5rem;border-top:1px solid var(--nav-line)}
+.nav .nh{display:block;padding:.125rem .625rem .25rem;font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--nav-dim)}
+.nav .areas{margin:0 0 .5rem}
+.nav .areas a{min-height:1.875rem;padding:.1875rem .625rem;font-size:.875rem;font-weight:450;color:#cbd9e6}
+.nav .areas a[aria-current="true"]{background:var(--nav-2);color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px #35577a}
+.nav a .fx{display:inline-flex;align-items:center;gap:.3125rem;margin-left:auto;font:600 .8125rem/1 var(--num);font-variant-numeric:tabular-nums;color:#f6b0a6}
+.nav a .fx .g{width:.5rem;height:.5rem}
+.nav a .fx + .n{margin-left:.625rem}
+
+/* Cost: one section per subscription; budgets and anomaly rules are separate tables. */
+.cvl{display:block;font-size:.875rem;line-height:1.45}
+.cvl + .cvl{margin-top:.1875rem}
+.cvl.miss{color:var(--fix)}
+.cvl.unv{color:var(--ev)}
+.cvl.cvq,.cvm{color:var(--ink-3)}
+.cvn{display:block;font-weight:600;overflow-wrap:anywhere}
+.cvh{margin-top:1.5rem}
+/* Missing permissions: one ruled sheet per blocked read, the same grid as Log paths. */
+.oai{margin-top:1.5rem;scroll-margin-top:calc(var(--top) + 1rem)}
+.oai + .oai{padding-top:1.25rem;border-top:2px solid var(--ink)}
+.oah{margin:0 0 .5rem;font:600 1.0625rem/1.35 var(--display);overflow-wrap:anywhere}
+.oah .cvm{margin-left:.375rem;font:400 .9375rem/1.35 var(--ui)}
+.ast{margin:0;padding-left:1.25rem}
+.ast li + li{margin-top:.5rem}
+.req{margin:.375rem 0 .375rem;padding:.5rem .75rem;border:1px solid var(--rule);border-radius:6px;background:var(--paper-2);font:400 .8125rem/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);user-select:all}
+.req{max-width:75ch;font-family:var(--ui);font-size:.875rem}
+.btn.cpy{min-height:1.75rem;padding:.1875rem .625rem;font-size:.8125rem}
+.rfoot .pin a{font-weight:600}
+.sec.cvs{margin-top:2.75rem;padding-top:1.25rem;border-top:2px solid var(--ink);scroll-margin-top:calc(var(--top) + var(--fbh,0px) + 1rem);outline:none}
+.cvs > .identifier{margin:-.5rem 0 1rem}
+.cvs .sech .sm .st,.cvd .st{font-size:.875rem}
+.cvd .st{display:flex}
+.cvd .st + .st{margin-top:.25rem}
+.cvr thead th{position:static}
+.idx col.c-pd{width:9.5rem}
+.idx col.c-am{width:12.5rem}
+.idx col.c-dc{width:14rem}
+.cvt{min-width:60rem}
+.cva{min-width:42rem}
+.cvi td{font-size:.875rem}
+.cvi .sjb{font-size:1rem}
+
 .open,.pqr,.pdh,.reg tr,.reg .lnk{scroll-margin-top:calc(var(--top) + var(--fbh,0px) + 3rem)}
 .lpt th .st{display:flex;margin-top:.375rem;font-size:.875rem}
 .pmeta .x{color:var(--ink-2)}
@@ -350,11 +399,27 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .fo:hover,.fo:focus-within{background:var(--paper-2)}
 .fo input{width:1rem;height:1rem;margin:.125rem 0 0;accent-color:var(--act);cursor:inherit}
 .fo .ft{overflow-wrap:anywhere}
+.fo .fm{display:block;margin-top:.0625rem;font-size:.8125rem;line-height:1.3;color:var(--ink-3)}
+.fo .fid{font-family:var(--mono);font-size:.75rem;overflow-wrap:anywhere}
+.fo[hidden],.fog[hidden]{display:none}
+.fpsw{position:sticky;top:2.5rem;z-index:1;padding:.5rem .875rem;background:var(--paper);border-bottom:1px solid var(--rule)}
+.fps{box-sizing:border-box;width:100%;min-height:2.25rem;padding:.375rem .625rem;border:1px solid var(--rule-2);border-radius:6px;background:var(--paper);font:400 .9375rem/1.3 var(--ui);color:var(--ink)}
+.fps:focus{outline:2px solid var(--act);outline-offset:1px;border-color:var(--act)}
+.fpn{margin:.5rem .875rem 0;font-size:.875rem;color:var(--ink-3)}
+.fpn:empty{display:none}
+/* Picked resources and identities: exactly what the filter means. */
+.pkd{display:grid;gap:.75rem 2rem;grid-template-columns:repeat(auto-fill,minmax(min(22rem,100%),1fr));margin:0 0 1.25rem;padding:.75rem 0 1rem;list-style:none;border-bottom:1px solid var(--rule)}
+.pk{min-width:0}
+.pkn{margin:0;overflow-wrap:anywhere}
+.pkn .cvm{margin-left:.25rem;font-size:.875rem}
+.pkc,.pkr{margin:.25rem 0 0;font-size:.875rem;color:var(--ink-2)}
+.pkr .lnk{font-size:inherit}
+.sech .picks{display:flex;flex-wrap:wrap;gap:.5rem;margin-left:auto}
 .fo .fc{font:600 .875rem/1.5 var(--num);font-variant-numeric:tabular-nums;color:var(--ink-3)}
 .fo.dis{cursor:default;color:var(--ink-3)}
 .fo.dis:hover{background:none}
 
-/* Log path decision: one labelled line per outcome, log types inline with their role, then the next step. */
+/* Log path decision: one labelled line per outcome, log types one per line with their role, then the next step. */
 .dg{display:grid;grid-template-columns:11.5rem minmax(0,1fr);margin:0;border-top:1px solid var(--rule)}
 .dr{display:contents}
 .dr dt{display:flex;align-items:baseline;gap:.5rem;padding:.5rem 1rem .5rem 0;border-bottom:1px solid var(--rule);font-size:.875rem;font-weight:600;line-height:1.4;color:var(--ink)}
@@ -362,15 +427,14 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .dr dd{min-width:0;margin:0;padding:.5rem 0;border-bottom:1px solid var(--rule);font-size:.9375rem;line-height:1.45;color:var(--ink)}
 .dr dd p{margin:0}
 .dr dd .tl + p,.dr dd p + p,.dr dd .ds + p,.dr dd p + .ds{margin-top:.25rem}
-.dv{margin-right:.75rem;font-weight:600;color:var(--ink-2)}
-.tl{display:inline;margin:0;padding:0;list-style:none}
-.tl li{display:inline}
-.tl li + li::before{content:"\00b7";margin:0 .5rem;color:var(--ink-3)}
-.tl.each{display:block}
-.tl.each li{display:block}
-.tl.each li + li{margin-top:.25rem}
-.tl.each li + li::before{content:none}
-.tl.each .cd{margin-left:.5rem}
+.dv{display:block;margin:0 0 .25rem;font-weight:600;color:var(--ink-2)}
+/* Log types, one per line: name and exact ID, role badge, then state; columns align within one list. */
+.tl{display:grid;grid-template-columns:minmax(0,max-content) max-content minmax(0,1fr);column-gap:.75rem;row-gap:.25rem;margin:0;padding:0;list-style:none}
+.tl li{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline}
+.tl .ctag{margin-left:0}
+.tl.ts{row-gap:.5rem}
+.tl.ts .cm{grid-column:1/-1}
+.ca{display:block;font-size:.875rem;color:var(--ink-2)}
 .ds{margin:0;padding-left:1.25rem}
 .ds li + li{margin-top:.125rem}
 .dn{font-size:.875rem;color:var(--ink-2)}
@@ -401,7 +465,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .sdesc{max-width:75ch;margin:-.375rem 0 .875rem;font-size:.875rem;color:var(--ink-3)}
 
 @media (max-width:1180px){:root{--rail:14.5rem;--pad:1.75rem}.evr{padding-left:1.75rem}.pqr{grid-template-columns:6.75rem 1fr 1fr}.pqr .st{grid-column:2}}
-@media (max-width:900px){.app{display:block}.rail{position:static;height:auto}.evgrid{grid-template-columns:minmax(0,1fr)}.evr{padding-left:0;border-left:0}}
+@media (max-width:900px){.app{display:block}.rail{position:static;height:auto;overflow:visible}.rail > .nav{overflow:visible}.evgrid{grid-template-columns:minmax(0,1fr)}.evr{padding-left:0;border-left:0}}
 @media (max-width:1366px){.map{--lab:15rem;--colw:6rem}}
 @media (max-width:720px){
   :root{--pad:1rem}.top{position:static;flex-wrap:wrap}.fbar.stk{top:0}.tools{flex-wrap:wrap;max-width:100%}.btn .lbl{max-width:12rem}
@@ -412,9 +476,12 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   .evd,.facts{grid-template-columns:minmax(0,1fr)}.evbar{gap:1rem}.pn{flex-wrap:wrap}.mini{grid-template-columns:repeat(2,minmax(0,1fr))}.mini .nd{grid-row:auto;display:block}.mini .node::after{display:none}
   .rct{table-layout:fixed}.rct tbody th,.rct td{overflow-wrap:anywhere}
   .lpw{overflow-x:auto}.lpw .lpt{min-width:56rem}
+  .cvt,.cva,.cvi,.cvt tbody,.cvi tbody,.cvt tr,.cvi tr,.cvt td,.cvi td{display:block;width:100%;min-width:0}.cvt colgroup,.cvt thead,.cvi colgroup,.cvi thead{display:none}.cvt td,.cvi td{padding:.375rem 0;border:0}.cvt tr,.cvi tr{padding:.5rem 0;border-bottom:1px solid var(--rule)}
+  .cvt td[data-label]::before,.cvi td[data-label]::before{display:block;content:attr(data-label);font:600 .8125rem/1.4 var(--ui);color:var(--ink-3)}
   .mapwrap{max-width:100%}.map{--lab:min(42vw,11rem)}.chip{max-width:80vw}
 }
-@media (max-height:800px){.srch{margin:.75rem 0 .5rem}.nav a{min-height:2.125rem;padding-top:.25rem;padding-bottom:.25rem}.nav .bands a{min-height:1.75rem}.keys{display:none}.rfoot{padding-top:.75rem}}
+@media (max-height:940px){.nav .areas a{min-height:1.5rem;padding-top:.0625rem;padding-bottom:.0625rem}.nav .areas a > .x{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.nav .grp{margin-top:.375rem;padding-top:.375rem}.nav .areas{margin-bottom:.25rem}}
+@media (max-height:800px){.srch{margin:.75rem 0 .5rem}.nav a{min-height:2.125rem;padding-top:.25rem;padding-bottom:.25rem}.nav .bands a{min-height:1.75rem}.nav a{min-height:2rem}.keys{display:none}.rfoot{padding-top:.5rem}.rfoot .scan{margin-bottom:.25rem}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{.rail,.top .tools,.skip,.fpop{display:none}.app{display:block}.top{position:static}.reg thead th,.fbar.stk{position:static}}
 </style>
@@ -442,7 +509,10 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 
   // Text helpers. Report-provided text is wrapped in .x so authored labels can be audited separately.
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const pathText = (v) => esc(v).replace(/\/(?=\w)/g, '/<wbr>');
+  // Hostnames break only after a dot, never at the hyphen inside a label; copied text is unchanged.
+  const hostText = (h) => h.replace(/\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?){2,}\.(?:com|net|us|cn|io|ms)\b/gi,
+    (host) => host.split('.').map((label) => label.includes('-') ? '<span class="hnl">' + label + '</span>' : label).join('.<wbr>'));
+  const pathText = (v) => hostText(esc(v).replace(/\/(?=\w)/g, '/<wbr>'));
   const x = (v) => '<span class="x">' + pathText(v) + '</span>';
   const $ = (id) => document.getElementById(id);
   const lastSeg = (id) => String(id || '').replace(/\/+$/, '').split('/').pop();
@@ -464,7 +534,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   function identifier(item) {
     if (!item || !item.id) return '';
     if (!item.id_label) return '<span class="cid x">' + esc(item.id) + '</span>';
-    const visible = !item.name && !item.text || /unavailable/i.test(item.name || item.text);
+    const visible = item.open || !item.name && !item.text || /unavailable/i.test(item.name || item.text);
     return '<details class="identifier"' + (visible ? ' open' : '') + '><summary>' + esc(item.id_label) +
       '</summary><code class="x">' + esc(item.id) + '</code></details>';
   }
@@ -695,13 +765,21 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     return d === 'POSITIVE_EXACT' ? 'Logs found' : ROUTE_PARTIAL.has(d) ? 'Logs found for some types' : d === 'POSITIVE_AMBIGUOUS' ? 'Not attributed' :
       ['NO_EXACT_ROWS', 'QUIET_COMPLETE'].includes(d) ? 'No matching records' : ROUTE_UNCHECKED.has(d) ? 'Not checked' : /^ZERO_/.test(d) ? '0 records measured' : 'Not confirmed';
   }
+  // The Records stop accounts for every enabled log type, so "3 of 5" never reads as "3 of 5 enabled".
   function recordsNode(ing, br) {
     const res = deliveryOf(ing, br);
     if (!ing) return { st: 'none', l: res };
     const st = NODE_BAND[bandOf(ing)] || 'none';
     const cats = typedOf(br);
     const seen = cats.filter((c) => c.state === 'SEEN').length;
-    if (seen && !ambiguous(cats)) return { st, l: 'Logs found for ' + seen + ' of ' + typesText(cats.length) };
+    if (cats.length && !ambiguous(cats)) {
+      const n = (k) => cats.filter((c) => [].concat(k).includes(c.state)).length;
+      const parts = [[seen, 'with records'], [n('NONE_SEEN'), 'with no records (may be unused)'], [n('ZERO'), 'measured 0'],
+        [n('SHARED_TABLE'), 'not attributed'], [n(['NOT_CHECKED', 'NOT_RECORDED']), 'not checked']].filter(([k]) => k);
+      const rest = cats.length - parts.reduce((a, [k]) => a + k, 0);
+      if (seen === cats.length) return { st, l: cats.length === 1 ? 'Records for the enabled log type' : 'Records for all ' + typesText(cats.length) };
+      if (seen || parts.length > 1) return { st, l: typesText(cats.length) + ': ' + parts.map(([k, t]) => k + '\u00a0' + t).concat(rest > 0 ? [rest + '\u00a0other'] : []).join(', ') };
+    }
     if (res === 'Not attributed') return { st, l: seen ? 'Logs found, not attributed to this setting' : cats.some((c) => c.state === 'ZERO') ? '0 matching log records measured, not attributed to this setting' : 'Not attributed' };
     if (res === '0 records measured') return { st, l: '0 matching log records measured' };
     return { st, l: res };
@@ -748,6 +826,68 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   // Tenant identity logging (Microsoft Entra routing and delivery) has no resource route; Log paths lists it separately.
   const IDLOG = ORDERED.filter((f) => f.control === 'Identity logging');
 
+  // Cost: every budget and cost-anomaly notification assessment, grouped by its own subscription and joined to its finding.
+  const COSTF = new Map();
+  FINDINGS.forEach((f) => { const id = f.control === 'Cost Management' && field(f, 'assessment_id'); if (id) COSTF.set(id, f); });
+  const COST_KIND = { budget: 'Budget', 'budget-coverage': 'Budget', 'cost-anomaly': 'Anomaly notification' };
+  const COST = (function () {
+    const groups = new Map();
+    const group = (sid) => {
+      const k = armKey(sid) || '-';
+      if (!groups.has(k)) {
+        const sub = subsById.get(k) || {};
+        groups.set(k, { key: 'sub:' + k, sid: sid || '', name: (sid && displayName('/subscriptions/' + sid)) || sub.displayName || '', items: [] });
+      }
+      return groups.get(k);
+    };
+    (Array.isArray(R.budget_assessments) ? R.budget_assessments : []).forEach((a) => {
+      if (!a || typeof a !== 'object') return;
+      const g = group(a.subscription_id);
+      if (!g.name) g.name = a.subscription_name || '';
+      const f = COSTF.get(a.assessment_id);
+      const kind = String(a.kind || '').toLowerCase();
+      g.items.push({ a, f, kind, g, item: COST_KIND[kind] || 'Cost item', band: f ? bandOf(f) : (STATUS_BAND[a.status] || 'VERIFY_DECIDE') });
+    });
+    const order = { 'budget-coverage': 0, budget: 1, 'cost-anomaly': 2 };
+    const list = [...groups.values()].filter((g) => g.items.length);
+    list.forEach((g) => {
+      g.name = g.name || (g.sid ? 'Display name unavailable' : 'No subscription reported');
+      g.items.sort((p, q) => (order[p.kind] ?? 3) - (order[q.kind] ?? 3) || BAND[p.band].idx - BAND[q.band].idx || String(p.a.name || '').localeCompare(String(q.a.name || '')));
+      g.worst = g.items.map((it) => it.band).sort((p, q) => BAND[p].idx - BAND[q].idx)[0];
+    });
+    const names = new Map();
+    list.forEach((g) => names.set(g.name, (names.get(g.name) || 0) + 1));
+    list.forEach((g) => { g.label = names.get(g.name) > 1 && g.sid ? g.name + ' \u00b7 ' + g.sid : g.name; });
+    return list.sort((p, q) => BAND[p.worst].idx - BAND[q.worst].idx || p.label.localeCompare(q.label));
+  })();
+  const COST_ITEMS = COST.flatMap((g) => g.items);
+  // The cost items the current filters select, grouped under their own subscription. The bar, counts, details and the
+  // empty state all use this one set.
+  function costGroups(s) {
+    const m = facetModel('cost', COST_ITEMS, X(s));
+    const on = new Set(m.rows);
+    return { m, groups: COST.map((g) => ({ g, items: g.items.filter((it) => on.has(it)) })).filter((r) => r.items.length) };
+  }
+
+  // Review areas: the scanner's own action families, each opening Findings on exactly its checks.
+  const AREAS = (function () {
+    const m = new Map();
+    ORDERED.forEach((f) => {
+      const fam = gd(f).customer_action_family;
+      if (!fam) return;
+      if (!m.has(fam)) m.set(fam, { name: fam, checks: [], fs: [] });
+      const a = m.get(fam);
+      a.fs.push(f);
+      if (!a.checks.includes(f.control)) a.checks.push(f.control);
+    });
+    return [...m.values()].map((a) => {
+      const p = new URLSearchParams({ b: 'ALL' });
+      a.checks.slice().sort().forEach((c) => p.append('ck', c));
+      a.href = '#/findings?' + p.toString();
+      return a;
+    }).sort((p, q) => countBand(q.fs, 'FIX_NOW') - countBand(p.fs, 'FIX_NOW') || p.name.localeCompare(q.name));
+  })();
+
   // Filters: each list view narrows its own items by facets built from report fields. Options are counted
   // against the other active facets, so combinations never lead to a hidden dead end.
   const ALLSUBJ = KINDS.flatMap((k) => byKind[k.key]);
@@ -756,26 +896,77 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     return { c, fs, family: (fs[0].guidance || {}).customer_action_family || '' };
   });
   const kindOpt = (sj) => ({ k: sj.type, n: sj.type, g: KIND[sj.kind].label, gi: KIND[sj.kind].idx });
+  // Resource and identity pickers: each option is one exact subject, named with its type, group, subscription and,
+  // for a child resource such as a model deployment, its parent. A parent never counts its children's findings or the
+  // access findings scoped to it as its own; they stay one click away as related selections.
+  const INV = new Set((R.inventory || []).map((i) => armKey(i.id)));
+  const RCAT = [['inv', 'Scan inventory'], ['child', 'Model deployments and child resources'], ['cost', 'Budgets and cost alerts'], ['other', 'Other resources outside the inventory']];
+  const RCATI = Object.fromEntries(RCAT.map(([k], i) => [k, i]));
+  const SBYREF = new Map(byKind.resource.map((sj) => [armKey(sj.ref.id), sj]));
+  // Inventory resources that no finding names directly: offered by exact name with zero findings, never given anyone else's.
+  const INVONLY = new Map();
+  INVENTORY.forEach((i) => {
+    const key = armKey(i && i.id);
+    if (!key || SBYREF.has(key) || INVONLY.has('res:' + key)) return;
+    const type = i.resource_family || i.type || 'Resource';
+    INVONLY.set('res:' + key, { id: 'res:' + key, kind: 'resource', name: i.name || lastSeg(i.id), type, findings: [], nb: {},
+      sub: displayName('/subscriptions/' + i.subscription_id) || i.subscription_name || (subsById.get(armKey(i.subscription_id)) || {}).displayName || '',
+      ref: { kind: 'resource', id: i.id, name: i.name, type, resource_group: i.resource_group, id_label: 'Resource ID' } });
+  });
+  const RESALL = byKind.resource.concat([...INVONLY.values()]);
+  const RBYREF = new Map(RESALL.map((sj) => [armKey(sj.ref.id), sj]));
+  RESALL.forEach((sj) => {
+    const parent = sj.ref.parent_id ? armKey(sj.ref.parent_id) : '';
+    sj.parentKey = parent;
+    sj.parentName = parent ? sj.ref.parent_name || (RBYREF.get(parent) || {}).name || lastSeg(parent) : '';
+    sj.cat = INV.has(armKey(sj.ref.id)) ? 'inv' : parent ? 'child' : /budget|cost management/i.test(sj.type || '') ? 'cost' : 'other';
+    sj.pick = uniq([sj.type, parent ? 'under ' + sj.parentName : '', sj.ref.resource_group, sj.findings.length ? sj.findings[0].subscription_name : sj.sub]).join(' \u00b7 ');
+    sj.kids = [];
+  });
+  RESALL.forEach((sj) => { const p = RBYREF.get(sj.parentKey); if (p && p !== sj) p.kids.push(sj); });
+  RESALL.forEach((sj) => {
+    const key = armKey(sj.ref.id);
+    sj.kidFs = sj.kids.flatMap((k) => k.findings).sort(byOrder);
+    sj.accessFs = FINDINGS.filter((f) => f._s.kind === 'identity' && (armKey(f.resource_id) === key || armKey(f.scope) === key)).sort(byOrder);
+  });
+  // Two subjects that would read the same in a picker are told apart by their exact ID.
+  const sameLabel = (list, label) => { const n = new Map(); list.forEach((sj) => n.set(label(sj), (n.get(label(sj)) || 0) + 1)); list.forEach((sj) => { sj.dup = n.get(label(sj)) > 1; }); };
+  sameLabel(RESALL, (sj) => sj.name + '\u0000' + sj.pick);
+  sameLabel(byKind.identity, (sj) => sj.name + '\u0000' + sj.type);
+  const IDT = uniq(byKind.identity.map((sj) => sj.type)).sort();
+  const resOpt = (sj) => ({ k: sj.id, n: sj.name, m: sj.pick, g: RCAT[RCATI[sj.cat]][1], gi: RCATI[sj.cat], o: (sj.parentName ? sj.parentName + '\u0000' : '') + sj.name,
+    q: (sj.name + ' ' + sj.pick + ' ' + sj.ref.id).toLowerCase(), ref: armKey(sj.ref.id), id: sj.ref.id, dup: sj.dup, zn: sj.findings.length ? '' : 'No direct findings' });
+  const idnOpt = (sj) => ({ k: sj.id, n: sj.name, m: sj.type, g: sj.type, gi: IDT.indexOf(sj.type), q: (sj.name + ' ' + sj.type + ' ' + sj.ref.id).toLowerCase(), ref: armKey(sj.ref.id), id: sj.ref.id, dup: sj.dup });
+  const pickOrder = (a, b) => (a.gi || 0) - (b.gi || 0) || String(a.o || a.n).localeCompare(String(b.o || b.n));
+  const isRes = (f) => f._s.kind === 'resource';
+  const isIdn = (f) => f._s.kind === 'identity';
+  // Every inventory resource stays findable in each Resource picker; one with no row in that view shows 0 and is not counted.
+  const RES_FACET = (of) => ({ k: 'rn', label: 'Resource', search: 'Name, type, group, subscription or full ID', order: pickOrder, of, extra: () => RESALL.filter((sj) => sj.cat === 'inv').map(resOpt) });
+  const IDN_FACET = (of) => ({ k: 'ip', label: 'Identity', search: 'Name, type or object ID', order: pickOrder, of });
   const sevOpt = (sv) => ({ k: sv || '-', n: SEV_LABEL[sv] || sv || 'Not rated' });
   const bySev = (a, b) => sevIdx(a.k) - sevIdx(b.k);
   const FILTERS = {
-    findings: { noun: 'findings', all: () => FINDINGS, facets: [
+    findings: { noun: 'findings', none: 'No direct findings', all: () => FINDINGS, facets: [
       { k: 'sv', label: 'Severity', of: (f) => [sevOpt(severityOf(f))], order: bySev },
       { k: 'ck', label: 'Check', of: (f) => [{ k: f.control, n: f.control }] },
       { k: 'ty', label: 'Type', of: (f) => [kindOpt(f._s)] },
-      { k: 'sj', label: 'Subject', of: (f) => [{ k: f._s.id, n: subjectLabel(f._s), g: KIND[f._s.kind].label, gi: KIND[f._s.kind].idx }] },
+      RES_FACET((f) => isRes(f) ? [resOpt(f._s)] : []),
+      IDN_FACET((f) => isIdn(f) ? [idnOpt(f._s)] : []),
       { k: 'sc', label: 'Scope', of: (f) => [scopeOfFinding(f)] },
     ] },
-    priorities: { noun: 'priorities', all: () => PRIO.items, facets: [
+    priorities: { noun: 'priorities', none: 'Not in a priority group', all: () => PRIO.items, facets: [
       { k: 'sv', label: 'Severity', of: (p) => [sevOpt(p.severity)], order: bySev },
       { k: 'ck', label: 'Check', of: (p) => [{ k: p.control, n: p.control }] },
       { k: 'ty', label: 'Type', of: (p) => p.subjects.map(kindOpt) },
+      RES_FACET((p) => p.fs.filter(isRes).map((f) => resOpt(f._s))),
+      IDN_FACET((p) => p.fs.filter(isIdn).map((f) => idnOpt(f._s))),
       { k: 'sc', label: 'Scope', of: (p) => p.fs.map(scopeOfFinding) },
     ] },
-    logs: { noun: 'log paths', all: () => ROUTES, facets: [
+    logs: { noun: 'log paths', none: 'No log path', all: () => ROUTES, facets: [
       { k: 'rs', label: 'Result', of: (r) => r.results.map((v) => ({ k: v, n: v })), order: (a, b) => RESULTS.indexOf(a.k) - RESULTS.indexOf(b.k) },
       { k: 'ds', label: 'Destination', of: (r) => [r.destKey ? { k: r.destKey, n: r.destName } : { k: '-', n: 'No destination' }] },
       { k: 'ty', label: 'Type', of: (r) => [kindOpt(r.s)] },
+      RES_FACET((r) => r.s.kind === 'resource' ? [resOpt(r.s)] : []),
       { k: 'sc', label: 'Scope', of: (r) => r.ids.map((id) => scopeOfFinding(FBYID.get(id))) },
     ] },
     gaps: { noun: 'coverage gaps', all: () => R.coverage_gaps || [], facets: [
@@ -783,15 +974,23 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       { k: 'gs', label: 'Scope', of: (c) => [scopeRef(c.scope)] },
       { k: 'gh', label: 'HTTP', of: (c) => [c.http_status != null && c.http_status !== '' ? { k: String(c.http_status), n: String(c.http_status) } : { k: '-', n: 'No HTTP status' }] },
     ] },
-    subjects: { noun: 'subjects', all: () => ALLSUBJ, facets: [
+    subjects: { noun: 'subjects', none: 'No direct findings', all: () => ALLSUBJ, facets: [
       { k: 'st', label: 'Type', of: (sj) => [kindOpt(sj)] },
+      RES_FACET((sj) => sj.kind === 'resource' ? [resOpt(sj)] : []),
+      IDN_FACET((sj) => sj.kind === 'identity' ? [idnOpt(sj)] : []),
       { k: 'ss', label: 'Scope', of: (sj) => sj.findings.map(scopeOfFinding) },
     ] },
     checks: { noun: 'checks', all: () => CHECKS, facets: [
       { k: 'cf', label: 'Family', of: (c) => [c.family ? { k: c.family, n: c.family } : { k: '-', n: 'Not reported' }] },
     ] },
+    // One row per cost assessment, so a Decision and an Item selected together must hold for the same budget or rule.
+    cost: { noun: 'cost items', all: () => COST_ITEMS, facets: [
+      { k: 'cs', label: 'Subscription', of: (it) => [{ k: it.g.key, n: it.g.label }] },
+      { k: 'cd', label: 'Decision', of: (it) => [{ k: it.band, n: BAND[it.band].label }], order: (p, q) => BAND[p.k].idx - BAND[q.k].idx },
+      { k: 'ci', label: 'Item', of: (it) => [{ k: it.item, n: it.item }] },
+    ] },
   };
-  const BARS = { findings: ['findings'], evidence: ['findings'], priorities: ['priorities'], logs: ['logs'], scope: ['gaps', 'subjects', 'checks'] };
+  const BARS = { findings: ['findings'], evidence: ['findings'], priorities: ['priorities'], logs: ['logs'], scope: ['gaps', 'subjects', 'checks'], cost: ['cost'] };
   const optsOf = (d, it) => { const seen = new Set(); return d.of(it).filter((o) => o && o.k != null && o.k !== '' && !seen.has(o.k) && seen.add(o.k)); };
   const VOCAB = {};
   function vocab(bar, k) {
@@ -800,6 +999,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       const d = FILTERS[bar].facets.find((f) => f.k === k);
       const m = new Map();
       FILTERS[bar].all().forEach((it) => optsOf(d, it).forEach((o) => { if (!m.has(o.k)) m.set(o.k, o); }));
+      if (d.extra) d.extra().forEach((o) => { if (!m.has(o.k)) m.set(o.k, o); });
       VOCAB[key] = m;
     }
     return VOCAB[key];
@@ -811,13 +1011,15 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const defs = FILTERS[bar].facets;
     const matchesGrant = (f, except) =>
       (except === 'sc' || !sel.sc?.length || sel.sc.includes(scopeOfFinding(f).k)) &&
-      (except === 'ty' || !sel.ty?.length || sel.ty.includes(f._s.type));
+      (except === 'ty' || !sel.ty?.length || sel.ty.includes(f._s.type)) &&
+      (except === 'rn' || !sel.rn?.length || sel.rn.includes(f._s.id)) &&
+      (except === 'ip' || !sel.ip?.length || sel.ip.includes(f._s.id));
     const narrow = (p, except) => {
       const fs = p.fs.filter((f) => matchesGrant(f, except));
       return { ...p, fs, ids: idsOf(fs), subjects: uniq(fs.map((f) => f._s)) };
     };
-    const scoped = bar === 'priorities' && (sel.sc?.length || sel.ty?.length);
-    const keys = items.map((it) => defs.map((d) => optsOf(d, scoped && ['sc', 'ty'].includes(d.k) ? narrow(it, d.k) : it)));
+    const scoped = bar === 'priorities' && (sel.sc?.length || sel.ty?.length || sel.rn?.length || sel.ip?.length);
+    const keys = items.map((it) => defs.map((d) => optsOf(d, scoped && ['sc', 'ty', 'rn', 'ip'].includes(d.k) ? narrow(it, d.k) : it)));
     const hasD = (i, di) => { const want = sel[defs[di].k]; return !want || !want.length || keys[i][di].some((o) => want.includes(o.k)); };
     const pass = (i, skip) => defs.every((d, di) => di === skip || hasD(i, di));
     let rows = items.filter((it, i) => pass(i, -1));
@@ -825,10 +1027,16 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const facets = defs.map((d, di) => {
       const opts = new Map();
       items.forEach((it, i) => keys[i][di].forEach((o) => { if (!opts.has(o.k)) opts.set(o.k, Object.assign({ c: 0 }, o)); }));
-      items.forEach((it, i) => { if (pass(i, di)) keys[i][di].forEach((o) => { opts.get(o.k).c++; }); });
+      let pool = 0;
+      items.forEach((it, i) => { if (pass(i, di)) { pool++; keys[i][di].forEach((o) => { opts.get(o.k).c++; }); } });
+      // Listed for lookup with no row in this view: zero, never counted, still selectable to see the subject itself.
+      if (d.extra) d.extra().forEach((o) => { if (!opts.has(o.k)) opts.set(o.k, Object.assign({}, o, { c: 0, z: o.zn || FILTERS[bar].none || 'None in this view' })); });
       (sel[d.k] || []).forEach((k) => { if (!opts.has(k)) opts.set(k, Object.assign({ c: 0 }, vocab(bar, d.k).get(k) || { k, n: k })); });
       const list = [...opts.values()].sort(d.order || ((a, b) => (a.gi || 0) - (b.gi || 0) || String(a.n).localeCompare(String(b.n))));
-      return { d, list, on: (sel[d.k] || []).slice() };
+      const seen = new Map();
+      list.forEach((o) => { const l = o.n + '\u0000' + (o.m || ''); seen.set(l, (seen.get(l) || 0) + 1); });
+      list.forEach((o) => { if (seen.get(o.n + '\u0000' + (o.m || '')) > 1) o.dup = true; });
+      return { d, list, on: (sel[d.k] || []).slice(), pool };
     });
     return { bar, rows, facets, total: items.length, active: facets.some((fc) => fc.on.length) };
   }
@@ -838,19 +1046,44 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const noun = FILTERS[m.bar].noun;
     const btns = m.facets.map((fc) => {
       const names = fc.on.map((k) => (fc.list.find((o) => o.k === k) || { n: k }).n);
-      const usable = fc.list.length > 1 || fc.on.length;
+      // A single option still narrows the list when some rows have none (one resource among other subjects).
+      const usable = fc.on.length || fc.list.length > 1 || (fc.list.length === 1 && (!!fc.list[0].z || fc.list[0].c < fc.pool));
       return '<button type="button" class="fb' + (fc.on.length ? ' on' : '') + '" data-fbar="' + m.bar + '" data-fk="' + fc.d.k + '" aria-haspopup="dialog" aria-expanded="false"' + (usable ? '' : ' disabled') + '>' +
         '<span class="fk">' + esc(fc.d.label) + '</span>' + (names.length ? '<span class="fv x">' + esc(names.join(', ')) + '</span>' : '') + '<span class="chev" aria-hidden="true"></span></button>';
     }).join('');
     const status = m.active ? '<span class="fstat">Showing <b>' + m.rows.length + '</b> of <b>' + m.total + '</b> ' + esc(noun) + '</span><button type="button" class="lnk fclr" data-fclear="' + m.bar + '">Clear filters</button>' : '';
     return '<div class="fbar' + (sticky ? ' stk' : '') + '" data-bar="' + m.bar + '" role="group" aria-label="Filter ' + esc(noun) + '"><span class="fl" aria-hidden="true">Filter</span>' + btns +
-      '<span class="fend" role="status">' + status + '</span></div>';
+      '<span class="fend" role="status">' + status + '</span></div>' + pickedHtml(m);
+  }
+  // The picked resources and identities by exact name, type and ID, with their own finding count.
+  // Findings on child resources and access findings scoped to a resource are related, offered separately, never added in.
+  function pickedHtml(m) {
+    const on = (k) => ((m.facets.find((fc) => fc.d.k === k) || {}).on || []);
+    const picked = on('rn').concat(on('ip')).map((id) => subjects.get(id) || INVONLY.get(id)).filter(Boolean);
+    if (!picked.length) return '';
+    const rows = picked.map((sj) => {
+      const res = sj.kind === 'resource';
+      const rel = [];
+      if (res && sj.kidFs.length) {
+        const kt = uniq(sj.kids.map((k) => k.type));
+        const noun = kt.length === 1 ? kt[0].toLowerCase() : 'child resource';
+        rel.push('<button type="button" class="lnk"' + fAttr(idsOf(sj.kidFs), sj.name + ' \u00b7 ' + noun + 's') + '>' + plural(sj.kidFs.length, 'finding') + ' on ' + plural(sj.kids.length, noun) + '</button>');
+      }
+      if (res && sj.accessFs.length) rel.push('<button type="button" class="lnk"' + fAttr(idsOf(sj.accessFs), sj.name + ' \u00b7 access') + '>' + plural(sj.accessFs.length, 'access finding') + ' for identities on it</button>');
+      const parent = res && sj.parentKey ? RBYREF.get(sj.parentKey) : null;
+      const part = res && sj.parentKey ? '<p class="pkr">Part of ' + (parent ? '<a class="lnk" href="#/findings?b=ALL&amp;rn=' + encodeURIComponent(parent.id) + '">' + esc(parent.name) + '</a>' : '<b class="x">' + esc(sj.parentName) + '</b>') + '</p>' : '';
+      return '<li class="pk"><p class="pkn"><b class="x">' + esc(sj.name) + '</b> <span class="cvm x">' + esc(res ? sj.pick : sj.type) + '</span></p>' +
+        identifier({ id: sj.ref.id, id_label: res ? 'Resource ID' : 'Object ID', name: sj.name, open: sj.dup }) +
+        '<p class="pkc">' + plural(sj.findings.length, 'finding') + ' on this ' + (res ? 'resource' : 'identity') + ' in the report' + (res && sj.cat === 'inv' ? ' \u00b7 In the scan inventory' : '') + '</p>' + part +
+        (rel.length ? '<p class="pkr">Related, not counted above: ' + rel.join(' \u00b7 ') + '</p>' : '') + '</li>';
+    }).join('');
+    return '<ul class="pkd" aria-label="Picked resources and identities">' + rows + '</ul>';
   }
   const clearBtn = (bar) => '<button type="button" class="btn" data-fclear="' + bar + '">Clear filters</button>';
   const noMatch = (bar, label, m) => '<div class="empty" role="status"><p class="t">' + esc(label) + ' <b>0</b> of <b>' + m.total + '</b></p><p>No ' + esc(FILTERS[bar].noun) + ' match these filters.</p><div class="acts">' + clearBtn(bar) + '</div></div>';
   // Routing: one view at a time, each a hash route, so Back, Forward and reload restore the exact scope.
-  const VIEWS = ['overview', 'priorities', 'findings', 'evidence', 'logs', 'scope'];
-  const VIEW_LABEL = { overview: 'Overview', priorities: 'Priorities', findings: 'Findings', evidence: 'Evidence', logs: 'Log paths', scope: 'Scope and coverage' };
+  const VIEWS = ['overview', 'priorities', 'findings', 'evidence', 'logs', 'cost', 'scope', 'access'];
+  const VIEW_LABEL = { overview: 'Overview', priorities: 'Priorities', findings: 'Findings', evidence: 'Evidence', logs: 'Log paths', cost: 'Cost', scope: 'Scope and coverage', access: 'Missing permissions' };
   const DEF = { v: 'overview', b: 'FIX_NOW', q: '', f: null, id: null, p: null, t: null, x: null };
   const fresh = (o) => Object.assign({}, DEF, o);
   let state = fresh({});
@@ -871,6 +1104,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (PRIO.byRank.has(pr)) s.p = pr;
     const t = p.get('t');
     if (t && MAPS[t] && MAPS[t].rows.length) s.t = t;
+    // Links from before the Resource and Identity pickers used one mixed Subject list.
+    p.getAll('sj').forEach((v) => { const k = /^res:/.test(v) ? 'rn' : /^idn:/.test(v) ? 'ip' : ''; if (k) p.append(k, v); });
     const x = {};
     (BARS[s.v] || []).forEach((bar) => FILTERS[bar].facets.forEach((d) => {
       const vals = uniq(p.getAll(d.k)).filter((v) => vocab(bar, d.k).has(v));
@@ -937,9 +1172,13 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 
   // Rail and location bar
   function railHtml() {
-    const link = (v, label, n, href) => '<a href="' + (href || '#/' + v) + '" data-view="' + v + '"><span>' + esc(label) + '</span>' + (n != null ? ' <span class="n">' + n + '</span>' : '') + '</a>';
+    const fxMark = (fs) => { const n = countBand(fs, 'FIX_NOW'); return n ? '<span class="fx">' + gl('FIX_NOW') + '<span class="sr">Fix now </span>' + n + '</span>' : ''; };
+    const link = (v, label, n, href, fx) => '<a href="' + (href || '#/' + v) + '" data-view="' + v + '"><span>' + esc(label) + '</span>' + (fx || '') + (n != null ? ' <span class="n">' + n + '</span>' : '') + '</a>';
     const bands = BANDS.map((b) => [b, countBand(FINDINGS, b.key)]).filter(([, n]) => n).map(([b, n]) =>
       '<li><a href="#/findings?b=' + b.key + '" data-band="' + b.key + '">' + gl(b.key) + '<span>' + esc(b.label) + '</span> <span class="n">' + n + '</span></a></li>').join('');
+    const areas = AREAS.map((a, i) => '<li><a href="' + esc(a.href) + '" data-area="' + i + '" title="' + esc(a.name + ': ' + countBand(a.fs, 'FIX_NOW') + ' fix now of ' + a.fs.length + ' findings in ' + a.checks.length + (a.checks.length === 1 ? ' check' : ' checks')) + '"><span class="x">' + esc(a.name) + '</span>' +
+      fxMark(a.fs) + ' <span class="n">' + a.fs.length + '</span></a></li>').join('');
+    const costFs = COST_ITEMS.map((it) => ({ guidance: { customer_action_band: it.band } }));
     const facts = [['Scan state', META.scan_state ? cap(String(META.scan_state).toLowerCase()) : ''],
       ['Coverage gaps', (R.coverage_gaps || []).length], ['Subscriptions', (R.subscriptions || []).length]]
       .filter(([, v]) => v !== '' && v != null).map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('');
@@ -949,15 +1188,24 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       '<ul class="nav"><li>' + link('overview', 'Overview') + '</li><li>' + link('priorities', 'Priorities', PRIO.items.length) + '</li>' +
       '<li>' + link('findings', 'Findings', FINDINGS.length, '#/findings?b=ALL') + (bands ? '<ul class="bands" aria-label="Findings by decision">' + bands + '</ul>' : '') + '</li>' +
       '<li>' + link('logs', 'Log paths', ROUTES.length) + '</li>' +
+      '<li>' + link('cost', 'Cost', COST_ITEMS.length, null, fxMark(costFs)) + '</li>' +
       '<li><a id="nav-ev" class="off" aria-disabled="true" data-view="evidence"><span>Evidence</span> <span class="n" id="nav-ev-n"></span></a></li>' +
+      (areas ? '<li class="grp"><span class="nh" id="nav-areas">Review areas</span><ul class="areas" aria-labelledby="nav-areas">' + areas + '</ul></li>' : '') +
       '<li>' + link('scope', 'Scope and coverage') + '</li><li class="ext"><a href="classic.html">Classic report</a></li></ul>' +
-      '<div class="rfoot">' + (META.generated_at ? '<p class="scan">Scanned <span class="x">' + esc(when(META.generated_at)) + '</span></p>' : '') + '<dl>' + facts + '</dl><p class="keys"><span><kbd>/</kbd>Search</span><span><kbd>Esc</kbd>Back</span><span><kbd>\u2191</kbd><kbd>\u2193</kbd>Move</span></p></div>';
+      '<div class="rfoot"><ul class="nav pin"><li>' + link('access', 'Missing permissions', OA.missing_permission_count) + '</li></ul>' + (META.generated_at ? '<p class="scan">Scanned <span class="x">' + esc(when(META.generated_at)) + '</span></p>' : '') + '<dl>' + facts + '</dl><p class="keys"><span><kbd>/</kbd>Search</span><span><kbd>Esc</kbd>Back</span><span><kbd>\u2191</kbd><kbd>\u2193</kbd>Move</span></p></div>';
   }
   function syncRail(o) {
     const v = state.v;
     document.querySelectorAll('.nav a[data-view]').forEach((a) => { if (a.dataset.view === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     document.querySelectorAll('.nav a[data-band]').forEach((a) => {
       if (v === 'findings' && !state.f && !state.q && state.b === a.dataset.band) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+    });
+    const xs = X(state);
+    const onlyChecks = v === 'findings' && !state.f && !state.q && state.b === 'ALL' && Object.keys(xs).every((k) => k === 'ck' || !(xs[k] || []).length);
+    document.querySelectorAll('.nav a[data-area]').forEach((a) => {
+      const want = AREAS[Number(a.dataset.area)].checks;
+      const have = xs.ck || [];
+      if (onlyChecks && have.length === want.length && want.every((c) => have.includes(c))) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
     });
     const ev = $('nav-ev');
     if (lastEvidence && FBYID.has(lastEvidence.id)) {
@@ -988,9 +1236,11 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (s.v === 'findings' || s.v === 'evidence') ctx = chip(s) + ' ' + kv('Findings', rowsFor(s).length);
     else if (s.v === 'priorities') { const ps = facetModel('priorities', PRIO.items, X(s)).rows; ctx = kv('Items', ps.length) + ' ' + kv('Findings', uniq(ps.flatMap((p) => p.ids)).length); }
     else if (s.v === 'logs') ctx = kv('Routes', facetModel('logs', ROUTES, X(s)).rows.length);
+    else if (s.v === 'cost') { const gs = costGroups(s).groups; ctx = kv('Subscriptions', gs.length) + ' ' + kv('Items', gs.reduce((n, r) => n + r.items.length, 0)); }
     else if (s.v === 'overview') ctx = (tenantName ? '<span class="tenant">Tenant: ' + esc(tenantName) + '</span>' : '') +
       kv('Findings', FINDINGS.length) + ' ' + kv('Subjects', subjects.size);
     else if (s.v === 'scope') ctx = kv('Coverage gaps', (R.coverage_gaps || []).length);
+    else if (s.v === 'access') ctx = (OA.groups || []).filter((g) => g.count).map((g) => kv(g.label, g.count)).join(' ') || kv('Permissions to request', 0);
     const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset') : '';
     return '<div class="loc"><h1 id="vh" tabindex="-1">' + esc(VIEW_LABEL[s.v]) + '</h1> ' + ctx + '</div><div class="tools">' + backBtn('prev') + reset + '</div>';
   }
@@ -1010,7 +1260,9 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       return '<button type="button" class="tab" data-tab="' + k.key + '" aria-pressed="' + (k.key === tab) + '"' + (n ? '' : ' disabled') + '>' + esc(k.label) + ' <span class="n">' + n + '</span></button>';
     }).join('');
     const m = MAPS[tab];
-    const head = '<div class="sech"><h2 id="map-h">Action map</h2><div class="tabs" role="group" aria-label="Subject type">' + tabs + '</div></div>';
+    const picks = [['rn', 'resource', RESALL], ['ip', 'identity', byKind.identity]].filter(([, , list]) => list.length)
+      .map(([f, k]) => '<button type="button" class="btn ghost" data-pick="' + f + '">Filter findings by ' + k + '</button>').join('');
+    const head = '<div class="sech"><h2 id="map-h">Action map</h2><div class="tabs" role="group" aria-label="Subject type">' + tabs + '</div>' + (picks ? '<span class="picks">' + picks + '</span>' : '') + '</div>';
     if (!m.rows.length) return '<section class="sec" aria-labelledby="map-h">' + head + noneAction() + '</section>';
     const cols = m.cols.map((c) => {
       const fs = m.rows.flatMap((sj) => sj.findings.filter((f) => f.control === c));
@@ -1211,8 +1463,10 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   const catName = (c) => c.category
     ? (c.label ? '<span class="cf x">' + esc(cap(c.label)) + '</span> <span class="cx mono x">' + esc(c.category) + '</span>' : '<span class="cf mono x">' + esc(c.category) + '</span>')
     : '<span class="cf mono x">' + esc((c.tables || [])[0] || '') + '</span> <span class="cx">rows without a category field</span>';
-  const roleTag = (c) => c.role ? ' <span class="ctag">' + esc(cap(c.role)) + '</span>' : '';
-  const typeItems = (cs, more, cls) => '<ul class="tl' + (cls ? ' ' + cls : '') + '">' + cs.map((c) => '<li><span class="cn">' + catName(c) + roleTag(c) + '</span>' + (more ? more(c) : '') + '</li>').join('') + '</ul>';
+  const roleTag = (c) => c.role ? '<span class="ctag">' + esc(cap(c.role)) + '</span>' : '';
+  // One log type per line: name and exact ID, role badge and any state share aligned columns.
+  const typeItems = (cs, more, cls) => '<ul class="tl' + (cls ? ' ' + cls : '') + '">' + cs.map((c) => '<li><span class="cn">' + catName(c) + '</span><span class="cb">' + roleTag(c) + '</span>' +
+    (more ? '<span class="cm">' + more(c) + '</span>' : '') + '</li>').join('') + '</ul>';
   const routeScope = (r) => ({ b: 'ALL', q: '', f: { ids: r.ids, label: r.s.name + ' \u00b7 Log path ' + r.label }, x: null });
   const dline = (st, label, body) => '<div class="dr"><dt>' + gl(st) + '<span>' + esc(label) + '</span></dt><dd>' + body + '</dd></div>';
   const inPeriod = LOOKBACK ? ' in the last ' + LOOKBACK + ' days' : ' in this period';
@@ -1222,16 +1476,27 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const line = ((diag.decision && diag.decision.missing) || []).find((m) => m && m.id && String(m.id).toLowerCase() === key);
     return ' <span class="cd x">' + esc(line && line.label ? String(line.label).split(' \u00b7 ').pop() : 'not exported') + '</span>';
   }
-  // The scanner's ordered next actions: consecutive steps as a short numbered list, labelled checks on their own line.
-  function stepsHtml(lines) {
+  // The scanner's ordered next actions: consecutive steps as a short numbered list, labelled checks on their own line,
+  // and actions for one log type listed per type (name, exact ID and role from the route) with the action below.
+  function stepsHtml(lines, br) {
     let h = '';
     let run = [];
+    let types = [];
     const flush = () => {
       if (run.length) h += run.length > 1 ? '<ol class="ds">' + run.map((t) => '<li>' + x(pluralize(t)) + '</li>').join('') + '</ol>' : '<p>' + x(pluralize(run[0])) + '</p>';
+      if (types.length) h += typeItems(types, (c) => '<span class="ca x">' + x(pluralize(c.text)) + '</span>', 'ts');
       run = [];
+      types = [];
     };
     lines.forEach((l) => {
       if (!l || !l.text) return;
+      if (l.id) {
+        if (run.length) flush();
+        const c = (br || []).find((e) => e.category && String(e.category).toLowerCase() === String(l.id).toLowerCase()) || {};
+        types.push({ category: l.id, label: c.label || (l.label !== l.id ? l.label : ''), role: c.role, text: l.text });
+        return;
+      }
+      if (types.length) flush();
       if (!l.label) { run.push(l.text); return; }
       flush();
       h += '<p class="dn"><span class="ch">' + esc(l.label) + '</span>' + x(pluralize(l.text)) + '</p>';
@@ -1255,15 +1520,19 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
         esc(evHref(r.diag, sc)) + '">Finding ' + r.diag._no + '</a></p>');
     }
     const req = typed.filter((c) => c.role === 'required');
-    if (req.length && !amb) {
-      const open = req.filter((c) => c.state !== 'SEEN');
-      h += open.length ? dline('VERIFY_DECIDE', 'Required', '<span class="dv">Not confirmed</span>' + typeItems(open))
-        : dline('CONFIGURED', 'Required', '<span class="dv">Reached the workspace</span>' + typeItems(req));
-    }
-    if (seen.length) h += dline(amb ? 'VERIFY_DECIDE' : 'CONFIGURED', amb ? 'Found, not attributed' : 'Logs found', '<span class="dv">' + seen.length + ' of ' + typesText(typed.length) + '</span>' + typeItems(seen));
+    const reqOpen = req.filter((c) => c.state !== 'SEEN');
+    // Received required types are marked by their badge in Logs found; only unconfirmed required types get their own row.
+    if (reqOpen.length && !amb) h += dline('VERIFY_DECIDE', 'Required', '<span class="dv">Not confirmed</span>' + typeItems(reqOpen));
+    const including = req.length && !amb && !reqOpen.length ? (req.length === 1 ? ', including the required type' : ', including all ' + req.length + ' required types') : '';
+    const seenText = seen.length === typed.length ? (typed.length === 1 ? 'The enabled log type had records' : 'All ' + typesText(typed.length) + ' had records')
+      : seen.length + ' of the ' + typesText(typed.length) + ' had records';
+    if (seen.length) h += dline(amb ? 'VERIFY_DECIDE' : 'CONFIGURED', amb ? 'Found, not attributed' : 'Logs found', '<span class="dv">' + (amb ? seen.length + ' of ' + typesText(typed.length) : seenText + including) + '</span>' + typeItems(seen));
     const quiet = by('NONE_SEEN');
-    if (quiet.length) h += dline('VERIFY_DECIDE', 'No matching records', typeItems(quiet) + '<p class="dn">Enabled and checked. ' +
-      (quiet.length === 1 ? 'The feature' : 'These features') + ' may not have been used, or no relevant activity occurred' + inPeriod + '. This is not a missing setting.</p>');
+    const other = seen.length && !amb && seen.length + quiet.length === typed.length;
+    const quietAll = quiet.length === typed.length ? (typed.length === 1 ? 'The enabled log type' : 'All ' + typesText(typed.length)) : typesText(quiet.length);
+    if (quiet.length) h += dline('VERIFY_DECIDE', 'No matching records', '<span class="dv">' + (other ? 'The other ' + typesText(quiet.length) : quietAll) + ': configured, no records' + inPeriod + '</span>' + typeItems(quiet) +
+      '<p class="dn">This does not mean logging is not configured: ' + (quiet.length === 1 ? 'this log type is' : 'these log types are') + ' enabled and the check completed. ' +
+      (quiet.length === 1 ? 'The feature' : 'These features') + ' might not have been used. No setting change is needed.</p>');
     if (by('ZERO').length) h += dline('VERIFY_DECIDE', amb ? '0 records measured, not attributed' : '0 records measured', typeItems(by('ZERO')) +
       (amb ? '<p class="dn">Overlapping settings prevent attributing this result to this setting.</p>' : ''));
     const sharedRows = by('SHARED_TABLE').filter((c) => c.shared_result !== 'ZERO');
@@ -1276,12 +1545,32 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const tr = r.br.filter((c) => c.state === 'TABLE_ROWS');
     if (tr.length) h += dline('VERIFY_DECIDE', 'No log type', typeItems(tr));
     if (!typed.length && !tr.length && r.reading && !(r.notSent.length && r.diag)) h += dline(r.worst, 'Result', '<p>' + x(pluralize(r.reading)) + '</p>');
+    const impact = impactHtml(typed, amb);
+    if (impact) h += dline('step', 'Impact', impact);
     const decided = ((r.ing || r.diag || {}).decision || {}).action;
-    const next = stepsHtml(Array.isArray(decided) && decided.length ? decided : [{ text: r.step }]);
+    const next = stepsHtml(Array.isArray(decided) && decided.length ? decided : [{ text: r.step }], r.br);
     if (next) h += dline('step', 'Next step', next);
     const counts = r.ing && (seen.length || tr.length || by('ZERO').length) ? '<p class="dk"><a class="lnk" id="' + id + '-records" href="' + esc(evHref(r.ing, sc)) +
       '">Matching log records</a> <span>by log type, in Evidence</span></p>' : '';
     return '<dl class="dg">' + h + '</dl>' + counts;
+  }
+  // What the log types without records mean for this route, from their own roles and states only: whether required
+  // logging is confirmed, that a quiet type is not a configuration gap, and that an unchecked type is unknown, not absent.
+  function impactHtml(typed, amb) {
+    const rest = typed.filter((c) => c.state !== 'SEEN');
+    if (amb || !rest.length) return '';
+    const names = (cs, roles) => cs.map((c) => cap(c.label || c.category) + (roles && c.role ? ' (' + c.role + ')' : '')).join(', ').replace(/, ([^,]*)$/, ' and $1');
+    const req = typed.filter((c) => c.role === 'required');
+    const reqSeen = req.filter((c) => c.state === 'SEEN');
+    const reqOpen = req.filter((c) => c.state !== 'SEEN');
+    const quiet = rest.filter((c) => c.state === 'NONE_SEEN' && c.role !== 'required');
+    const unknown = rest.filter((c) => !['NONE_SEEN', 'SEEN'].includes(c.state));
+    const lines = [];
+    if (reqSeen.length && !reqOpen.length) lines.push('Required logging is confirmed: ' + names(reqSeen) + ' had records.');
+    if (reqOpen.length) lines.push('Required ' + (reqOpen.length === 1 ? 'type: ' : 'types: ') + names(reqOpen) + ' \u2014 configured, no confirmed records' + inPeriod + '. Confirm whether that activity occurred.');
+    if (quiet.length) lines.push('No configuration gap for ' + names(quiet, true) + '. ' + (quiet.length === 1 ? 'It matters' : 'They matter') + ' only if you expected that activity.');
+    if (unknown.length) lines.push(names(unknown) + ': delivery is not confirmed for this period; this is a check result, not a missing setting.');
+    return lines.map((t) => '<p>' + x(t) + '</p>').join('');
   }
   // Evidence: the route's matching log records per log type for the period, with exact Azure names; never summed.
   const COUNT_STATE = { NONE_SEEN: 'No matching records', SHARED_TABLE: 'Not attributed', NOT_CHECKED: 'Not checked', NOT_RECORDED: 'Not checked' };
@@ -1313,7 +1602,11 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       const key = [['CONFIGURED', 'Observed'], ['FIX_NOW', 'Missing'], ['VERIFY_DECIDE', 'Not confirmed or no matching records'], ['GET_EVIDENCE', 'Could not check'], ['none', 'No check']];
       h += '</tbody></table></div><ul class="legend" aria-label="Legend">' + key.map(([c, t]) => '<li>' + gl(c) + esc(t) + '</li>').join('') + '</ul>';
     }
-    return h + identityLogsHtml();
+    // Tenant identity logging belongs to the tenant: left out while the paths are narrowed to resources, types or scopes it doesn't match.
+    const sel = X(s);
+    const tenantFits = !(sel.rn || []).length && (!(sel.ty || []).length || IDLOG.some((f) => sel.ty.includes(f._s.type))) &&
+      (!(sel.sc || []).length || IDLOG.some((f) => sel.sc.includes(scopeOfFinding(f).k)));
+    return h + (tenantFits ? identityLogsHtml() : '');
   }
   // Tenant identity logging: the scanner's own routing and delivery findings, linked exactly; no resource route is implied.
   function identityLogsHtml() {
@@ -1339,6 +1632,11 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const sc = META.scope || {};
     const subs = R.subscriptions || [];
     const gaps = R.coverage_gaps || [];
+    // Inventory and direct-finding counts by exact ID; subjects outside the inventory are counted by their own kind, never added in.
+    const invKeys = uniq(INVENTORY.map((i) => armKey(i && i.id)));
+    const invDirect = invKeys.filter((k) => SBYREF.has(k)).length;
+    const OUTSIDE = { child: ['model deployment or child resource', 'model deployments and child resources'], cost: ['budget or cost alert', 'budgets and cost alerts'], other: ['other resource', 'other resources'] };
+    const outside = Object.keys(OUTSIDE).map((c) => { const n = byKind.resource.filter((sj) => sj.cat === c).length; return n ? n + ' ' + OUTSIDE[c][n === 1 ? 0 : 1] : ''; }).filter(Boolean).join(' \u00b7 ');
     const facts = [
       ['Data', META.synthetic === true ? 'Synthetic sample' : 'Report'],
       ['Live scan', META.live_scan === true ? 'Yes' : META.live_scan === false ? 'No' : ''],
@@ -1348,8 +1646,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
         identifier({ id: s.subscriptionId, id_label: 'Subscription ID', name: s.displayName })).join(''), true],
       ['Scope mode', sc.mode || ''],
       ['Assessed subscriptions', sc.assessed_subscription_count != null ? String(sc.assessed_subscription_count) : ''],
-      ['Inventory', String(INVENTORY.length)],
-      ['Resources with findings', String(byKind.resource.length)],
+      ['Inventory', plural(invKeys.length, 'resource') + (invKeys.length ? ' \u00b7 ' + invDirect + ' with direct findings \u00b7 ' + (invKeys.length - invDirect) + ' without' : '')],
+      ['Resources with findings outside the inventory', outside],
       ['Generated', when(META.generated_at)],
       ['Lookback', LOOKBACK ? LOOKBACK + ' days' : ''],
       ['Scan state', META.scan_state || ''],
@@ -1382,8 +1680,203 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
         idxT(cm, '<th scope="col">Check</th><th scope="col">Family</th>', byCheck, 'Checks') + '</section>' : '');
   }
 
+  // Cost: one section per subscription. Decision rows (existing, missing, next action) first, then the retained budget
+  // and anomaly-rule details. Values are never summed across currencies; missing spend or reads are never shown as zero.
+  const OPS = { GreaterThan: '>', GreaterThanOrEqualTo: '\u2265', EqualTo: '=' };
+  const num = (v) => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const isNum = (v) => v !== null && v !== '' && v !== undefined && Number.isFinite(Number(v));
+  const money = (v, cur) => isNum(v) ? num(v) + ' ' + (cur ? esc(cur) : '<span class="cvm">(currency not reported)</span>') : '';
+  const day = (iso) => esc(String(iso || '').slice(0, 10));
+  const cvl = (html, cls) => '<span class="cvl' + (cls ? ' ' + cls : '') + '">' + html + '</span>';
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const reasonOf = (a, re) => (a.reasons || []).find((r) => re.test(String(r))) || (a.reasons || [])[0] || '';
+  function filterText(fl) {
+    if (!fl || typeof fl !== 'object') return '';
+    const part = (o) => {
+      if (!o || typeof o !== 'object') return String(o || '');
+      if (Array.isArray(o.and)) return o.and.map(part).join(' and ');
+      if (Array.isArray(o.or)) return o.or.map(part).join(' or ');
+      if (o.not) return 'not ' + part(o.not);
+      const leaf = o.tags || o.tag || o.dimensions || o.dimension;
+      if (leaf) return ((o.tags || o.tag) ? 'tag ' : '') + (leaf.name || '') + ' ' + (leaf.operator || '') + ' ' + (leaf.values || []).join(', ');
+      return JSON.stringify(o);
+    };
+    return part(fl).trim();
+  }
+  function recipients(n) {
+    const out = [];
+    const emails = Array.isArray(n.contact_emails) ? n.contact_emails : [];
+    const roles = Array.isArray(n.contact_roles) ? n.contact_roles : [];
+    if (emails.length) out.push(plural(emails.length, 'email address'));
+    if (roles.length) out.push('role ' + roles.map(esc).join(', '));
+    (Array.isArray(n.contact_groups) ? n.contact_groups : []).forEach((g) => {
+      const nm = 'action group <span class="x">' + esc(lastSeg(g.id) || 'unnamed') + '</span>';
+      if (g.readable === false) out.push(nm + ' <span class="cvm">(not readable)</span>');
+      else out.push(nm + (isNum(g.receiver_count) ? ' (' + (isNum(g.enabled_receiver_count) ? g.enabled_receiver_count + ' of ' : '') + plural(Number(g.receiver_count), 'receiver') + (isNum(g.enabled_receiver_count) ? ' enabled' : '') + (g.enabled === false ? ', group disabled' : '') + ')' : ''));
+    });
+    return out;
+  }
+  const addresses = (list) => { const u = uniq(list); return u.length ? '<details class="identifier"><summary>' + (u.length === 1 ? 'Address' : 'Addresses') + '</summary><code class="x">' + u.map(esc).join('<br>') + '</code></details>' : ''; };
+  const TIME = { active: ['Active', ''], expired: ['Expired', 'miss'], future: ['Not started', 'unv'] };
+  const BHEAD = ['Budget', 'Period', 'Amount and spend', 'Thresholds', 'Recipients', 'Fired alerts'];
+  const AHEAD = ['Rule', 'Status', 'Schedule', 'Recipients'];
+  // An anomaly rule's status exactly as reported; a missing or unrecognized state is unverified, never disabled.
+  const anomalyStatus = (a) => {
+    const st = String(a.status_state || '').toLowerCase();
+    return st === 'enabled' || (!st && a.enabled === true) ? ['Enabled', ''] : st === 'disabled' || (!st && a.enabled === false) ? ['Disabled', 'miss'] :
+      st === 'expired' ? ['Expired', 'miss'] : [st && st !== 'not-reported' ? 'Unrecognized state <span class="x">' + esc(st) + '</span>' : 'Status not reported', 'unv'];
+  };
+  function budgetCells(a) {
+    const subScope = '/subscriptions/' + a.subscription_id;
+    const rg = String(a.scope || '').match(/\/resourceGroups\/([^/]+)/i);
+    const ft = a.filters && typeof a.filters === 'object' && Object.keys(a.filters).length ? filterText(a.filters) : '';
+    const name = '<span class="cvn x">' + esc(a.name || lastSeg(a.budget_id)) + '</span>' +
+      cvl(rg ? 'Scope: resource group <span class="x">' + esc(rg[1]) + '</span>' : a.scope && armKey(a.scope) !== armKey(subScope) ? 'Scope: <span class="x">' + esc(scopeText(a.scope)) + '</span>' : 'Scope: whole subscription') +
+      (ft ? cvl('Filtered: <span class="x">' + esc(ft) + '</span>', 'miss') : '') + identifier({ id: a.budget_id, id_label: 'Budget ID', name: a.name });
+    const t = TIME[a.time_state];
+    const period = cvl(esc(a.time_grain || 'Period not reported') + (t ? ' \u00b7 ' + t[0] : ''), t ? t[1] : '') +
+      (a.start_date || a.end_date ? cvl('<span class="cvm">' + (day(a.start_date) || 'start not reported') + ' to ' + (day(a.end_date) || 'no end date') + '</span>') : '');
+    const amount = (isNum(a.amount) ? cvl('Budget ' + money(a.amount, a.currency)) : cvl('Amount not reported', 'unv')) +
+      (isNum(a.current_spend) ? cvl('Spend ' + money(a.current_spend, a.currency) + (isNum(a.utilization_percent) ? ' \u00b7 ' + num(a.utilization_percent) + '% of budget' : '')) : cvl('Spend not reported; not treated as zero', 'unv'));
+    const ns = (Array.isArray(a.notifications) ? a.notifications : []).slice().sort((p, q) =>
+      String(p.threshold_type || '').localeCompare(String(q.threshold_type || '')) || (Number(p.threshold) || 0) - (Number(q.threshold) || 0));
+    const typeName = (v) => /^forecast/i.test(String(v || '')) ? 'Forecast' : /^actual/i.test(String(v || '')) ? 'Actual' : esc(v || 'Type not reported');
+    let thr = ns.map((n) => cvl(typeName(n.threshold_type) + ' ' + esc(OPS[n.operator] || n.operator || '') + ' ' + (isNum(n.threshold) ? num(n.threshold) + '%' : 'threshold not reported') +
+      ' \u00b7 ' + (n.enabled === true ? 'Enabled' : n.enabled === false ? 'Disabled' : 'State not reported') + ' <span class="cvm x">' + esc(n.name || '') + '</span>', n.enabled === false ? 'miss' : ''));
+    if (a.actual_threshold_present === false) thr.push(cvl('Actual: none configured', 'miss'));
+    if (a.forecast_threshold_present === false) thr.push(cvl('Forecast: none configured', 'miss'));
+    if (!thr.length) thr = [cvl('No notification retained', a.kind === 'budget' && Array.isArray(a.notifications) ? 'miss' : 'unv')];
+    const rec = ns.map((n) => { const r = recipients(n); return cvl('<span class="cvm x">' + esc(n.name || typeName(n.threshold_type)) + '</span> ' + (r.length ? r.join(' \u00b7 ') : 'no recipient'), r.length ? '' : 'miss'); });
+    const recAll = rec.join('') + cvl(a.delivery_verified === true ? 'Delivery verified' : 'Delivery not verified by this scan', 'cvq') +
+      addresses(ns.flatMap((n) => Array.isArray(n.contact_emails) ? n.contact_emails : []));
+    const alerts = Array.isArray(a.matching_alerts) ? a.matching_alerts : [];
+    let fired = alerts.map((al) => cvl('<span class="x">' + esc(al.name || 'Unnamed alert') + '</span> \u00b7 ' + esc(al.status || 'status not reported') +
+      (isNum(al.threshold_percent) ? ' \u00b7 ' + num(al.threshold_percent) + '%' : '') + (al.creation_time ? ' \u00b7 raised ' + day(al.creation_time) : '') + (al.close_time ? ' \u00b7 closed ' + day(al.close_time) : '')));
+    if (!alerts.length) {
+      fired = [a.fired_evidence_state === 'none-observed' ? cvl('None in the readable Cost Management alerts')
+        : a.fired_evidence_state === 'unknown' ? cvl('Not verified: <span class="x">' + esc(reasonOf(a, /alert/i) || 'alert history unreadable or incomplete') + '</span>', 'unv')
+        : cvl('Not reported', 'unv')];
+    }
+    if ((a.ambiguous_alerts || []).length) fired.push(cvl(plural(a.ambiguous_alerts.length, 'alert row') + ' could not be attributed to this budget', 'unv'));
+    return [name, period, amount, thr.join(''), recAll, fired.join('')];
+  }
+  function anomalyCells(a) {
+    const status = cvl(...anomalyStatus(a));
+    const sched = cvl(esc(a.frequency || 'Frequency not reported') + (a.schedule_state ? ' \u00b7 ' + esc(cap(a.schedule_state)) : ''), a.frequency_state && a.frequency_state !== 'daily' ? 'miss' : '') +
+      (a.start_date || a.end_date ? cvl('<span class="cvm">' + (day(a.start_date) || 'start not reported') + ' to ' + (day(a.end_date) || 'no end date') + '</span>') : '');
+    const rs = String(a.recipient_state || '').toLowerCase();
+    const list = Array.isArray(a.recipients) ? a.recipients : [];
+    const rec = (rs === 'absent' ? cvl('No recipient', 'miss') : rs === 'malformed' ? cvl('Recipient evidence malformed', 'unv') : rs === 'unreported' || (!rs && !Array.isArray(a.recipients)) ? cvl('Not reported', 'unv') : cvl(plural(list.length, 'recipient'))) +
+      cvl(a.delivery_verified === true ? 'Delivery verified' : 'Delivery not verified by this scan', 'cvq') + addresses(list);
+    return ['<span class="cvn x">' + esc(a.name || lastSeg(a.action_id)) + '</span>' + (a.action_kind ? cvl('<span class="cvm">' + esc(a.action_kind) + '</span>') : '') + identifier({ id: a.action_id, id_label: 'Rule ID', name: a.name }), status, sched, rec];
+  }
+  // A subscription without a retained rule or budget row: absent only when the complete read was empty.
+  function noneCell(it) {
+    const a = it.a;
+    const why = (a.reasons || []).join(' ');
+    const lead = a.status === 'FAIL' ? ['None configured', 'miss'] : a.status === 'NOT_APPLICABLE' ? ['Not applicable', ''] : ['Not verified', 'unv'];
+    return cvl('<b>' + lead[0] + '</b>' + (why ? ': <span class="x">' + esc(why) + '</span>' : ''), lead[1]) +
+      (isNum(a.scheduled_action_item_count) ? cvl('<span class="cvm">Rules read: ' + a.scheduled_action_item_count + (a.scheduled_action_inventory_complete === true ? ', complete list' : a.scheduled_action_inventory_complete === false ? ', incomplete list' : '') + '</span>') : '');
+  }
+  // Summary of one kind in a subscription. An item the filters hide is said to be hidden, never absent from the report.
+  function costSummary(items, kind, all) {
+    const ofKind = (list) => list.filter((it) => kind === 'budget' ? it.kind === 'budget' || it.kind === 'budget-coverage' : it.kind === 'cost-anomaly');
+    const rows = ofKind(items);
+    if (!rows.length) return ofKind(all || []).length ? cvl('Hidden by the current filters', 'cvq') : cvl('Not in this report', 'unv');
+    return rows.map((it) => {
+      const a = it.a;
+      if (it.kind === 'budget') {
+        const t = TIME[a.time_state];
+        return cvl('<span class="x">' + esc(a.name) + '</span>' + (isNum(a.amount) ? ' \u00b7 ' + money(a.amount, a.currency) : '') + (a.time_grain ? ' ' + esc(String(a.time_grain).toLowerCase()) : '') + (t ? ' \u00b7 ' + t[0] : ''), t ? t[1] : '');
+      }
+      if (it.kind === 'cost-anomaly' && a.action_id) { const [t, c] = anomalyStatus(a); return cvl('<span class="x">' + esc(a.name) + '</span>' + (a.frequency ? ' \u00b7 ' + esc(a.frequency) : '') + ' \u00b7 ' + t, c); }
+      return cvl(a.status === 'FAIL' ? 'None configured' : a.status === 'NOT_APPLICABLE' ? 'Not applicable' : 'Not verified', a.status === 'FAIL' ? 'miss' : a.status === 'NOT_APPLICABLE' ? '' : 'unv');
+    }).join('');
+  }
+  const decisionMarks = (items) => BANDS.map((b) => [b, items.filter((it) => it.band === b.key).length]).filter(([, n]) => n)
+    .map(([b, n]) => '<span class="st ' + b.key + '">' + gl(b.key) + esc(b.label) + ' <b>' + n + '</b></span>').join('');
+  function costHtml(s) {
+    if (!COST.length) return '<div class="empty" role="status"><p class="t">Cost <b>0</b></p><p>This report has no budget or cost-anomaly notification assessment.</p></div>';
+    const { m, groups } = costGroups(s);
+    const bar = barHtml(m, true);
+    if (!groups.length) return bar + noMatch('cost', 'Cost items', m);
+    const note = '<p class="sdesc">A budget sends notifications; it does not cap spending. Missing spend or an unreadable list is not zero. A rule, a fired alert, spend and delivery are separate evidence.</p>';
+    const index = '<section class="sec" aria-labelledby="co-i"><div class="sech"><h2 id="co-i">Subscriptions</h2>' + kv('Subscriptions', groups.length) + ' ' + kv('Items', groups.reduce((n, r) => n + r.items.length, 0)) + '</div>' + note +
+      '<div class="ixw"><table class="idx cvi"><colgroup><col class="c-nm"><col><col><col class="c-dc"></colgroup><thead><tr><th scope="col">Subscription</th><th scope="col">Budget</th><th scope="col">Anomaly notification</th><th scope="col">Decision</th></tr></thead><tbody>' +
+      groups.map(({ g, items }, i) => '<tr><td class="nm"><button type="button" class="sjb" data-jump="cost-' + i + '">' + esc(g.label) + '</button></td><td data-label="Budget">' + costSummary(items, 'budget', g.items) + '</td><td data-label="Anomaly notification">' + costSummary(items, 'anomaly', g.items) + '</td><td class="cvd" data-label="Decision">' + decisionMarks(items) + '</td></tr>').join('') +
+      '</tbody></table></div></section>';
+    const secs = groups.map(({ g, items }, i) => {
+      const fs = items.map((it) => it.f).filter(Boolean).sort((p, q) => BAND[bandOf(p)].idx - BAND[bandOf(q)].idx || byOrder(p, q));
+      const sc = { b: 'ALL', q: '', f: { ids: idsOf(fs), label: 'Cost \u00b7 ' + g.label }, x: null };
+      const budgets = items.filter((it) => it.kind === 'budget' || it.kind === 'budget-coverage');
+      const rules = items.filter((it) => it.kind === 'cost-anomaly');
+      const bt = budgets.length ? '<h3 class="rh cvh">Budgets</h3><div class="ixw"><table class="idx cvt"><colgroup><col class="c-nm"><col class="c-pd"><col class="c-am"><col><col><col></colgroup><thead><tr><th scope="col">Budget</th><th scope="col">Period</th><th scope="col">Amount and spend</th><th scope="col">Thresholds</th><th scope="col">Recipients</th><th scope="col">Fired alerts</th></tr></thead><tbody>' +
+        budgets.map((it) => it.kind === 'budget' ? '<tr>' + budgetCells(it.a).map((c, k) => '<td data-label="' + BHEAD[k] + '"' + (k ? '' : ' class="nm"') + '>' + c + '</td>').join('') + '</tr>' :
+          '<tr><td class="nm"><span class="cvn x">' + esc(it.a.name || 'Budget') + '</span></td><td colspan="5">' + noneCell(it) + '</td></tr>').join('') + '</tbody></table></div>' : '';
+      const rt = rules.length ? '<h3 class="rh cvh">Anomaly notification rules</h3><div class="ixw"><table class="idx cvt cva"><colgroup><col class="c-nm"><col class="c-pd"><col class="c-am"><col></colgroup><thead><tr><th scope="col">Rule</th><th scope="col">Status</th><th scope="col">Schedule</th><th scope="col">Recipients</th></tr></thead><tbody>' +
+        rules.map((it) => it.a.action_id ? '<tr>' + anomalyCells(it.a).map((c, k) => '<td data-label="' + AHEAD[k] + '"' + (k ? '' : ' class="nm"') + '>' + c + '</td>').join('') + '</tr>' :
+          '<tr><td class="nm"><span class="cvn x">' + esc(it.a.name || 'Anomaly notification') + '</span></td><td colspan="3">' + noneCell(it) + '</td></tr>').join('') +
+        '</tbody></table></div><p class="dk">Actual anomaly events are not assessed; a configured rule is not evidence that an anomaly occurred or was received.</p>' : '';
+      return '<section class="sec cvs" id="cost-' + i + '" tabindex="-1" aria-labelledby="cost-h-' + i + '"><div class="sech"><h2 id="cost-h-' + i + '"><span class="x">' + esc(g.label) + '</span></h2><span class="sm">' + decisionMarks(items) + '</span></div>' +
+        (g.sid ? identifier({ id: g.sid, id_label: 'Subscription ID', name: g.name }) : '') +
+        (fs.length ? registerHead('Cost decisions, ' + g.label, 'cvr') + '<tbody>' + fs.map((f) => regRow(f, sc)).join('') + '</tbody></table>' : '') + bt + rt + '</section>';
+    }).join('');
+    return bar + index + secs;
+  }
+
   // Rendering
-  const VIEW = { overview: overviewHtml, priorities: prioritiesHtml, findings: findingsHtml, evidence: evidenceHtml, logs: logsHtml, scope: scopeHtml };
+  // Missing permissions: this scan's own blocked reads, for the person running AIxSec. Never the customer's resources.
+  const OA = R.operator_access && Array.isArray(R.operator_access.items) ? R.operator_access : { items: [], groups: [], missing_permission_count: 0, historical_event_count: 0 };
+  const copyBtn = (id, what) => '<button type="button" class="btn ghost cpy" data-copy="' + id + '">Copy ' + esc(what) + '</button>';
+  function accessItem(it, i) {
+    const rows = [];
+    const row = (dt, html) => { if (html) rows.push('<div class="dr"><dt>' + esc(dt) + '</dt><dd>' + html + '</dd></div>'); };
+    const where = (it.scope_name ? x(it.scope_name) + ' ' : '') + '<span class="cvm">' + esc(it.scope_type || 'Scope') + '</span>' + identifier({ id: it.scope_id, id_label: it.scope_type === 'Subscriptions' ? 'Subscription IDs' : (it.scope_type || 'Scope') + ' ID', name: it.scope_name });
+    row('Read', '<p><b class="x">' + esc(it.component) + '</b></p><p>' + where + '</p>');
+    row('Error', '<p>' + x([it.error_code, it.http_status ? 'HTTP ' + it.http_status : ''].filter(Boolean).join(' \u00b7 ') || 'No error code recorded') + (it.records > 1 ? ' <span class="cvm">(' + it.records + ' records of the same read)</span>' : '') + '</p>' + (it.reason ? '<p class="cvm x">' + pathText(it.reason) + '</p>' : ''));
+    row('Not verified', x(it.unverified));
+    const notes = (it.notes || []).map((t) => '<p class="cvm">' + x(t) + '</p>').join('');
+    if (it.group === 'MISSING_PERMISSION') row('Needed', '<p><b class="x">' + esc(it.permission) + '</b></p>' + notes);
+    else if (it.group === 'UNCONFIRMED' && it.permission) row('Needed', '<p>Not established by this error. If an administrator confirms a missing read, the documented read is: ' + x(it.permission) + '</p>');
+    if ((it.prerequisites || []).length) row('Also required', '<ul class="ds">' + it.prerequisites.map((p) => '<li>' + x(p) + '</li>').join('') + '</ul><p class="cvm">Microsoft documents these too. This error does not show them missing.</p>');
+    if ((it.routes || []).length) row('Routes not checked', '<ul class="ds">' + it.routes.map((r) => {
+      const period = r.lookback_days && r.window_end ? 'the ' + r.lookback_days + ' days before ' + r.window_end : r.lookback_days ? 'the last ' + r.lookback_days + ' days' : 'the scan window';
+      return '<li><p>From ' + esc(cap(r.source_type || 'source')) + ' ' + x(r.source_name || r.source_id) + (r.setting ? ', diagnostic setting ' + x(r.setting) : '') + '</p>' +
+        identifier({ id: r.source_id, id_label: (r.source_type || 'Source') + ' ID', name: r.source_name }) +
+        '<p>' + x((r.categories || []).join(', ') || 'Its enabled log types') + ' to workspace ' + x(r.workspace_name) + (r.tables && r.tables.length ? ', table ' + x(r.tables.join(', ')) : '') + ', ' + esc(period) + '</p>' +
+        identifier({ id: r.workspace_id, id_label: 'Workspace ID', name: r.workspace_name }) + '</li>';
+    }).join('') + '</ul>');
+    row('Who decides', it.approver ? x(it.approver) : '');
+    if ((it.consequences || []).length) row('Also explains', it.consequences.map((c) => '<p><b class="x">' + esc(c.component) + '</b> ' + (c.scope_name ? x(c.scope_name) + ' ' : '') + '<span class="cvm">' + esc(c.error_code || '') + '</span></p><p class="cvm x">' + pathText(c.reason || '') + '</p>').join('') + '<p class="cvm">The same route, not a second permission.</p>');
+    if ((it.steps || []).length) row('Steps', '<ol class="ast">' + it.steps.map((st) => '<li><b>' + esc(st.label) + '.</b> ' + x(st.text) + '</li>').join('') + '</ol>');
+    else if (it.safe_next_step) row('Next check', x(it.safe_next_step));
+    if (it.request) row('Request to send', '<p class="req" id="req-' + i + '">' + esc(it.request) + '</p>' + copyBtn('req-' + i, 'request'));
+    row('Confirm', it.confirm ? x(it.confirm) : '');
+    const fs = (it.finding_ids || []).map((id) => FBYID.get(id)).filter(Boolean).sort(byOrder);
+    const links = (fs.length ? '<button type="button" class="lnk"' + fAttr(idsOf(fs), it.component + ' \u00b7 ' + (it.scope_name || it.scope_id)) + '>' + (fs.length === 1 ? 'Finding ' + fs[0]._no : 'Findings ' + fs.length) + '</button> ' : '') +
+      (it.related_checks || []).map((c) => '<a class="lnk" href="#/findings?b=ALL&amp;ck=' + encodeURIComponent(c) + '">Related check: ' + esc(c) + '</a>').join(' ');
+    row(fs.length ? 'Affected' : 'Related', links);
+    return '<article class="oai" id="oa-' + esc(it.id) + '" aria-labelledby="oah-' + i + '"><h3 class="oah" id="oah-' + i + '"><span class="x">' + esc(it.component) + '</span> <span class="cvm">' + esc(it.scope_name || it.scope_id || '') + '</span></h3><dl class="dg">' + rows.join('') + '</dl></article>';
+  }
+  function accessHtml() {
+    const tenant = OA.tenant_id ? x(displayName('/tenants/' + OA.tenant_id) || OA.tenant_id) : '';
+    const intro = '<p class="sdesc">For the person running AIxSec: reads this scan could not complete, what to ask for and how to confirm it worked. These are not changes to your Azure resources. AIxSec needs read access only; don\u2019t request Owner or administrator roles to run it.' +
+      (tenant ? ' Signed-in tenant: ' + tenant + '.' : '') + '</p>';
+    let n = 0;
+    const groups = (OA.groups || []).filter((g) => g.count).map((g) => '<section class="sec" aria-labelledby="oag-' + g.key + '"><div class="sech"><h2 id="oag-' + g.key + '">' + esc(g.label) + '</h2>' + kv('Reads', g.count) + '</div><p class="sdesc">' + esc(g.description) + '</p>' +
+      OA.items.filter((it) => it.group === g.key).map((it) => accessItem(it, n++)).join('') + '</section>').join('');
+    const hist = OA.historical_event_count ? '<p class="dk">' + OA.historical_event_count + ' historical access ' + (OA.historical_event_count === 1 ? 'event' : 'events') + ' from the Activity Log or sign-in logs are customer activity, not this scan\u2019s reads, and are not listed here.</p>' : '';
+    if (!OA.items.length) {
+      const reads = Number(OA.read_count) || 0;
+      const complete = Number(OA.complete_read_count) || 0;
+      const body = !reads ? 'This report records no read results, so it can\u2019t show which reads succeeded. Run AIxSec again to record them.' :
+        (complete === reads ? 'All ' + reads + ' reads recorded in this report completed.' : complete + ' of ' + reads + ' recorded reads are marked complete; the others have no completion state recorded.') +
+        ' Checks this scan didn\u2019t run, for example Microsoft Graph checks when Graph is skipped, leave no record and aren\u2019t covered by this.';
+      return intro + '<div class="empty" role="status"><p class="t">Nothing to request</p><p>' + body + '</p></div>' + hist;
+    }
+    return intro + groups + hist;
+  }
+  const VIEW = { overview: overviewHtml, priorities: prioritiesHtml, findings: findingsHtml, evidence: evidenceHtml, logs: logsHtml, cost: costHtml, scope: scopeHtml, access: accessHtml };
   function rove() {
     document.querySelectorAll('[data-rove="reg"]').forEach((el, i) => { el.tabIndex = i === 0 ? 0 : -1; });
   }
@@ -1457,28 +1950,52 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     popBusy = true;
     popAt = { bar, k };
     let g = null;
-    POP.innerHTML = '<div class="fph"><span class="fpt">' + esc(fc.d.label) + '</span>' + (fc.on.length ? '<button type="button" class="lnk" data-fclear="' + bar + '" data-fk="' + k + '">Clear</button>' : '') + '</div><div class="fol">' +
+    const srch = !!fc.d.search;
+    POP.innerHTML = '<div class="fph"><span class="fpt">' + esc(fc.d.label) + '</span>' + (fc.on.length ? '<button type="button" class="lnk" data-fclear="' + bar + '" data-fk="' + k + '">Clear</button>' : '') + '</div>' +
+      (srch ? '<div class="fpsw"><input type="search" class="fps" placeholder="' + esc(fc.d.search) + '" aria-label="Find a ' + esc(fc.d.label.toLowerCase()) + ' by ' + esc(fc.d.search.toLowerCase()) + '" autocomplete="off" spellcheck="false" value="' + esc(popQ[bar + '|' + k] || '') + '"></div>' : '') + '<div class="fol">' +
       fc.list.map((o) => {
         let head = '';
         if (o.g && o.g !== g) { g = o.g; head = '<p class="fog">' + esc(g) + '</p>'; }
         const on = fc.on.includes(o.k);
-        const off = !on && !o.c;
-        return head + '<label class="fo' + (off ? ' dis' : '') + '"><input type="checkbox" data-fv="' + esc(o.k) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '><span class="ft x">' + esc(o.n) + '</span><span class="fc">' + o.c + '</span></label>';
-      }).join('') + '</div>';
+        const off = !on && !o.c && !o.z;
+        const idLine = o.dup ? '<span class="fm fid x">' + pathText(o.id || String(o.k).replace(/^(sub|mg|tenant):/, '')) + '</span>' : '';
+        return head + '<label class="fo' + (off ? ' dis' : '') + '"' + (srch ? ' data-q="' + esc(o.q || (String(o.n) + ' ' + (o.m || '') + ' ' + (o.id || o.k)).toLowerCase()) + '" data-ref="' + esc(o.ref || '') + '"' : '') + '><input type="checkbox" data-fv="' + esc(o.k) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '><span class="ft"><span class="x">' + esc(o.n) + '</span>' + (o.m ? '<span class="fm x">' + esc(o.m) + '</span>' : '') + idLine + (o.z && !o.c ? '<span class="fm fz">' + esc(o.z) + '</span>' : '') + '</span><span class="fc">' + o.c + '</span></label>';
+      }).join('') + '</div>' + (srch ? '<p class="fpn" role="status"></p>' : '');
     POP.setAttribute('aria-label', fc.d.label);
     POP.hidden = false;
     document.querySelectorAll('.fb[aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
     btn.setAttribute('aria-expanded', 'true');
     placePop();
-    const boxes = [...POP.querySelectorAll('input:not([disabled])')];
-    const target = (focusV != null && boxes.find((b) => b.dataset.fv === focusV)) || boxes.find((b) => b.checked) || boxes[0];
+    if (srch) popFilter();
+    const boxes = popBoxes().filter((b) => b.dataset.fv != null);
+    const target = (focusV != null && boxes.find((b) => b.dataset.fv === focusV)) || (srch && POP.querySelector('.fps')) || boxes.find((b) => b.checked) || boxes[0];
     (target || POP).focus({ preventScroll: true });
     popBusy = false;
+  }
+  // The picker list narrows as you type: every word must appear in the name, type, group, subscription or ID.
+  // A complete resource or object ID matches that one subject only, not its child resources.
+  const popQ = {};
+  const popBoxes = () => [...POP.querySelectorAll('.fps, input[data-fv]:not([disabled])')].filter((b) => !b.closest('[hidden]'));
+  function popFilter() {
+    const inp = POP.querySelector('.fps');
+    if (!inp || !popAt) return;
+    const raw = inp.value.trim();
+    popQ[popAt.bar + '|' + popAt.k] = raw;
+    const terms = raw.toLowerCase().split(/\s+/).filter(Boolean);
+    const exact = armKey(raw);
+    const labels = [...POP.querySelectorAll('.fo')];
+    const byId = labels.some((l) => l.dataset.ref && l.dataset.ref === exact);
+    let shown = 0;
+    labels.forEach((l) => { const ok = !terms.length || (byId ? l.dataset.ref === exact : terms.every((w) => (l.dataset.q || '').includes(w))); l.hidden = !ok; if (ok) shown++; });
+    POP.querySelectorAll('.fog').forEach((h) => { let n = h.nextElementSibling, any = false; while (n && !n.classList.contains('fog')) { if (!n.hidden) any = true; n = n.nextElementSibling; } h.hidden = !any; });
+    const label = POP.querySelector('.fpt').textContent.toLowerCase();
+    POP.querySelector('.fpn').textContent = !terms.length ? '' : shown ? plural(shown, label) + (byId ? ' with this exact ID' : ' match') : 'No ' + label + ' matches \u201c' + raw + '\u201d.';
   }
   function closePop(returnFocus) {
     if (POP.hidden) return;
     const at = popAt;
     POP.hidden = true;
+    if (at) delete popQ[at.bar + '|' + at.k];
     popAt = null;
     const btn = at && facetBtn(at.bar, at.k);
     if (btn) { btn.setAttribute('aria-expanded', 'false'); if (returnFocus) btn.focus(); }
@@ -1511,15 +2028,17 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   });
   POP.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePop(true); return; }
+    if (e.key === 'Enter' && e.target.classList.contains('fps')) { e.preventDefault(); const first = popBoxes().find((b) => b.dataset.fv != null); if (first) first.click(); return; }
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       e.stopPropagation();
-      const boxes = [...POP.querySelectorAll('input:not([disabled])')];
+      const boxes = popBoxes();
       const i = boxes.indexOf(document.activeElement);
       const j = e.key === 'Home' ? 0 : e.key === 'End' ? boxes.length - 1 : i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1);
       if (j >= 0 && j < boxes.length) boxes[j].focus();
     }
   });
+  POP.addEventListener('input', (e) => { if (e.target.classList.contains('fps')) { popFilter(); placePop(); } });
   POP.addEventListener('focusout', (e) => {
     if (popBusy) return;
     const to = e.relatedTarget;
@@ -1545,6 +2064,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       if (clr) { e.preventDefault(); clearFacets(clr.dataset.fclear, clr.dataset.fk, true); }
       return;
     }
+    const pk = t.closest('[data-pick]');
+    if (pk) { e.preventDefault(); navigate(fresh({ v: 'findings', b: 'ALL' })); openPop('findings', pk.dataset.pick); return; }
     const fbtn = t.closest('.fb');
     if (fbtn) {
       e.preventDefault();
@@ -1580,6 +2101,17 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     }
     const go = t.closest('[data-go]');
     if (go) { navigate(Object.assign({}, state, { id: go.dataset.go }), { replace: true, focus: '#' + go.id }); return; }
+    const cp = t.closest('[data-copy]');
+    if (cp) {
+      const src = $(cp.dataset.copy);
+      const done = () => { cp.textContent = 'Copied'; setTimeout(() => { cp.textContent = cp.dataset.label; }, 1600); };
+      cp.dataset.label = cp.dataset.label || cp.textContent;
+      const pickText = () => { const r = document.createRange(); r.selectNodeContents(src); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); cp.textContent = 'Selected: press Ctrl+C'; setTimeout(() => { cp.textContent = cp.dataset.label; }, 2400); };
+      if (src && navigator.clipboard) navigator.clipboard.writeText(src.textContent).then(done, pickText); else if (src) pickText();
+      return;
+    }
+    const jump = t.closest('[data-jump]');
+    if (jump) { const sec = $(jump.dataset.jump); if (sec) { sec.scrollIntoView({ block: 'start' }); sec.focus({ preventScroll: true }); } return; }
     const a = t.closest('a[href^="#/"]');
     if (a) {
       e.preventDefault();

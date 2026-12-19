@@ -13,6 +13,10 @@ from aixsec.assessment.evaluate import (
     _route_table_requirements,
 )
 from aixsec.assessment.guidance import (
+    _identity_quiet_steps,
+    _quiet_route_report,
+    _quiet_route_steps,
+    _route_type_actions,
     _route_category_breakdown,
     _route_category_roles,
     _route_counts_text,
@@ -352,7 +356,7 @@ class EvaluateTests(unittest.TestCase):
             lambda item: item["status"] == "FAIL",
         )
         self.assertIn(
-            "public access with firewall default Allow",
+            "public access to aoai-public.openai.azure.com with firewall default Allow",
             network["guidance"]["concrete_result"],
         )
         search_network = find(
@@ -1026,6 +1030,208 @@ class EvaluateTests(unittest.TestCase):
             ),
         )
 
+    def test_quiet_route_counts_name_every_remaining_type_with_its_own_step(self) -> None:
+        period = "the last 30 days"
+        seen = [
+            {"category": "Audit", "state": "SEEN", "event_count": 4, "role": "required"},
+            {"category": "RequestResponse", "state": "SEEN", "event_count": 9, "role": "recommended"},
+        ]
+        quiet = [
+            {"category": "ManagedNetworkEvent", "state": "NONE_SEEN", "role": "operational"},
+            {"category": "Trace", "state": "NONE_SEEN", "role": "optional"},
+        ]
+        report = _quiet_route_report("diag", "workspace logs", period, seen + quiet, "POSITIVE_PARTIAL")
+        self.assertIn(
+            "Of the 4 enabled log types, 2 had matching records during the last 30 days, "
+            "including the required type: audit logs (Audit; required)", report,
+        )
+        self.assertIn(
+            "The other 2 had no matching records: managed network events "
+            "(ManagedNetworkEvent; operational) and diagnostic traces (Trace; optional).", report,
+        )
+        self.assertNotIn("Required logs reached", report)
+        # One remaining type reads as singular; a remainder that also has unchecked types stays explicit.
+        self.assertIn(
+            "The remaining enabled log type had no matching records: diagnostic traces",
+            _quiet_route_report("diag", "workspace logs", period, seen + quiet[1:], ""),
+        )
+        mixed = seen + quiet[:1] + [{"category": "Trace", "state": "NOT_CHECKED", "reason": "not queried"}]
+        mixed_report = _quiet_route_report("diag", "workspace logs", period, mixed, "")
+        self.assertIn("Of the 4 enabled log types, 2 had matching records", mixed_report)
+        self.assertIn("No matching records were found for managed network events", mixed_report)
+        self.assertNotIn("The other", mixed_report)
+        # A required type without records is never folded into "including the required type".
+        unconfirmed = _route_found_text(
+            [seen[1], {"category": "Audit", "state": "NONE_SEEN", "role": "required"}], period,
+        )
+        self.assertIn("Required logs were not confirmed for audit logs (Audit).", unconfirmed)
+        self.assertNotIn("including the required", unconfirmed)
+        self.assertIn(
+            "All 2 enabled log types had matching records during the last 30 days, including the required type",
+            _route_found_text(seen, period),
+        )
+        self.assertIn(
+            "including all 2 required types",
+            _route_found_text([{**seen[0]}, {**seen[1], "role": "required"}], period),
+        )
+
+        summary, steps, lines = _quiet_route_steps(quiet, period, "workspace logs")
+        self.assertEqual(
+            "Managed network events (ManagedNetworkEvent) and diagnostic traces (Trace) are enabled "
+            "but had no records during the last 30 days. This is not a configuration gap: the feature "
+            "might not have been used. No setting change is needed; check each of them for this source "
+            "in workspace logs only if you expected that activity.",
+            summary,
+        )
+        self.assertEqual(summary, steps[0])
+        self.assertEqual(
+            ["Managed network events (ManagedNetworkEvent)", "Diagnostic traces (Trace)"],
+            [step.split(":", 1)[0] for step in steps[1:]],
+        )
+        self.assertEqual(["ManagedNetworkEvent", "Trace"], [line["id"] for line in lines])
+        self.assertEqual(["Managed network events", "Diagnostic traces"], [line["label"] for line in lines])
+        for text in [summary, *steps, *(line["text"] for line in lines)]:
+            self.assertNotIn("missing", text.lower())
+            self.assertNotIn("enable ", text.lower())
+        single_summary, single_steps, single_lines = _quiet_route_steps(quiet[1:], period)
+        self.assertEqual([single_summary], single_steps)
+        self.assertIn("is enabled but had no records", single_summary)
+        self.assertIn("check that log type for this source only", single_summary)
+        self.assertEqual(1, len(single_lines))
+
+    def test_route_type_actions_keep_each_unconfirmed_types_own_step(self) -> None:
+        period = "the last 30 days"
+        mixed = [
+            {"category": "Audit", "state": "SEEN", "event_count": 4, "role": "required"},
+            {"category": "Trace", "state": "NOT_CHECKED", "reason": "eligible table AzureDiagnostics was not queried",
+             "step": "Run the exact eligible table check for Diagnostic traces (Trace) once."},
+            {"category": "ManagedNetworkEvent", "state": "NONE_SEEN", "role": "operational"},
+            {"category": "AzureOpenAIRequestUsage", "state": "ZERO", "event_count": 0},
+            {"category": "RequestResponse", "state": "SHARED_TABLE", "shared_result": "ROWS", "tables": ["AzureDiagnostics"]},
+        ]
+        lines = _route_type_actions(mixed, period, "workspace logs")
+        by_id = {line["id"]: line["text"] for line in lines}
+        # Quiet first, then each other state; the received type needs no action line.
+        self.assertEqual(["ManagedNetworkEvent", "AzureOpenAIRequestUsage", "RequestResponse", "Trace"], [line["id"] for line in lines])
+        self.assertIn("might not have been used", by_id["ManagedNetworkEvent"])
+        self.assertTrue(by_id["Trace"].startswith("Not checked: eligible table AzureDiagnostics was not queried."))
+        self.assertIn("Run the exact eligible table check", by_id["Trace"])
+        self.assertIn("0 records measured", by_id["AzureOpenAIRequestUsage"])
+        self.assertIn("shared table", by_id["RequestResponse"])
+        for name in ("Trace", "AzureOpenAIRequestUsage", "RequestResponse"):
+            self.assertNotIn("might not have been used", by_id[name])
+        # Unattributable results get no per-type action rather than a guess.
+        self.assertEqual([], _route_type_actions([{**mixed[3], "attribution": "AMBIGUOUS"}], period))
+
+    def test_network_findings_name_each_resources_own_service_endpoint(self) -> None:
+        snapshot = self._minimal_snapshot()
+        subscription_id = snapshot["subscriptions"][0]["subscriptionId"]
+        base = f"/subscriptions/{subscription_id}/resourceGroups/rg/providers/"
+
+        def account(name, properties, **extra):
+            return {"id": base + f"Microsoft.CognitiveServices/accounts/{name}", "name": name,
+                    "type": "Microsoft.CognitiveServices/accounts", "kind": "AIServices",
+                    "subscriptionId": subscription_id, "resourceGroup": "rg",
+                    "properties": {"publicNetworkAccess": "Enabled", "networkAcls": {"defaultAction": "Allow"},
+                                   "disableLocalAuth": True, **properties}, **extra}
+
+        snapshot["resources"] = [
+            account("alpha", {"endpoints": {
+                "OpenAI": "https://alpha.openai.azure.com/",
+                "Foundry": "https://alpha.services.ai.azure.com/api?sig=never",
+                "Shared": "https://shared.cognitiveservices.azure.com/",
+                "Regional": "https://westus.api.cognitive.microsoft.com/",
+            }}),
+            account("beta", {"endpoint": "https://shared.cognitiveservices.azure.com/"}),
+            account("regional", {"endpoint": "https://westus.api.cognitive.microsoft.com/"}),
+            account("untrusted", {"endpoint": "http://untrusted.openai.azure.com/",
+                                  "endpointUrl": "https://user:pass@untrusted.openai.azure.com/"}),
+            account("unread", {}, serviceEndpointEvidence={"state": "UNAVAILABLE", "source": "Exact-scope ARM resource read"}),
+            account("older", {}),
+            {"id": base + "Microsoft.Search/searchServices/find", "name": "find", "type": "Microsoft.Search/searchServices",
+             "subscriptionId": subscription_id, "resourceGroup": "rg",
+             "properties": {"publicNetworkAccess": "Enabled", "networkRuleSet": {"ipRules": []}, "disableLocalAuth": True,
+                            "endpoint": "https://find.search.windows.net/indexes?api-key=never"}},
+            {"id": base + "Microsoft.Network/privateEndpoints/pe-both", "name": "pe-both",
+             "type": "Microsoft.Network/privateEndpoints", "subscriptionId": subscription_id, "resourceGroup": "rg",
+             "properties": {
+                 "privateLinkServiceConnections": [{"properties": {"privateLinkServiceId": base + "Microsoft.CognitiveServices/accounts/alpha"}}],
+                 "manualPrivateLinkServiceConnections": [{"properties": {"privateLinkServiceId": base + "Microsoft.Search/searchServices/find"}}],
+             }},
+        ]
+        report = evaluate_snapshot(snapshot).to_dict()
+        network = {item["resource_id"].rsplit("/", 1)[-1]: item for item in report["findings"]
+                   if item["control"] == "AI network exposure"}
+
+        def data(name):
+            return network[name]["evidence"][0]["data"]
+
+        self.assertEqual(["alpha.openai.azure.com", "alpha.services.ai.azure.com"], data("alpha")["service_endpoint_hosts"])
+        self.assertIn("Another scanned resource reported the same hostname", data("alpha")["service_endpoint_reason"])
+        self.assertEqual("SHARED", data("beta")["service_endpoint_state"])
+        self.assertEqual("NOT_RESOURCE_SPECIFIC", data("regional")["service_endpoint_state"])
+        self.assertEqual("UNTRUSTED", data("untrusted")["service_endpoint_state"])
+        self.assertEqual("NOT_READ", data("unread")["service_endpoint_state"])
+        self.assertEqual("NOT_RETAINED", data("older")["service_endpoint_state"])
+        self.assertEqual(["find.search.windows.net"], data("find")["service_endpoint_hosts"])
+        # Both automatic and manual private-link connections are kept, each on its own target only.
+        self.assertEqual([base + "Microsoft.Network/privateEndpoints/pe-both"], data("alpha")["private_endpoint_ids"])
+        self.assertEqual([base + "Microsoft.Network/privateEndpoints/pe-both"], data("find")["private_endpoint_ids"])
+        self.assertEqual([], data("beta")["private_endpoint_ids"])
+        serialized = str(report)
+        for secret in ("never", "user:pass", "westus.api.cognitive"):
+            self.assertNotIn(secret, str([data(name).get("service_endpoint_hosts") for name in network]))
+        self.assertNotIn("sig=never", serialized)
+
+        alpha = network["alpha"]
+        self.assertIn("alpha.openai.azure.com and alpha.services.ai.azure.com", alpha["guidance"]["concrete_result"])
+        self.assertIn(
+            "Public endpoint alpha.openai.azure.com and alpha.services.ai.azure.com is not restricted",
+            alpha["decision"]["missing"][0]["text"],
+        )
+        endpoint_lines = [line for line in alpha["decision"]["existing"] if line.get("label") == "Service endpoint"]
+        self.assertEqual(["alpha.openai.azure.com", "alpha.services.ai.azure.com"], [line["text"] for line in endpoint_lines])
+        private = [line for line in alpha["decision"]["existing"] if line.get("label") == "Private endpoint resource"]
+        self.assertEqual(["pe-both"], [line["text"] for line in private])
+        beta_text = str(network["beta"]["decision"]) + network["beta"]["guidance"]["concrete_result"]
+        self.assertNotIn("alpha.", beta_text)
+        self.assertNotIn("shared.cognitiveservices", beta_text)
+        self.assertIn("Public Search endpoint find.search.windows.net is enabled", network["find"]["guidance"]["concrete_result"])
+        self.assertIn("not evidence that it is reachable", alpha["guidance"]["what_was_not_checked"])
+        pe_row = next(row for row in report["inventory"] if row["name"] == "pe-both")
+        self.assertEqual(
+            sorted([base + "Microsoft.CognitiveServices/accounts/alpha", base + "Microsoft.Search/searchServices/find"]),
+            sorted(item["resource_id"] for item in pe_row["linked_resources"] if item["relationship"] == "privateLinkServiceId"),
+        )
+
+        # A report saved before these fields existed says so instead of inventing a hostname.
+        older = copy.deepcopy(network["alpha"])
+        for key in [key for key in older["evidence"][0]["data"] if key.startswith("service_endpoint") or key == "private_endpoint_ids"]:
+            older["evidence"][0]["data"].pop(key)
+        older.pop("decision", None)
+        enrich_customer_action_findings([older])
+        lines = [line["text"] for line in older["decision"]["existing"] if line.get("label") == "Service endpoint"]
+        self.assertEqual(1, len(lines))
+        self.assertIn("Not recorded in this saved report", lines[0])
+        self.assertIn("The public endpoint is not restricted", older["decision"]["missing"][0]["text"])
+    def test_identity_quiet_steps_name_only_completed_no_match_types(self) -> None:
+        data = {"category_ingestion": {
+            "SignInLogs": {"status": "VERIFIED", "destinations": [
+                {"status": "VERIFIED", "destination_type": "Log Analytics workspace",
+                 "workspace_id": "/subscriptions/s/resourceGroups/r/providers/Microsoft.OperationalInsights/workspaces/law"}]},
+            "RiskyUsers": {"status": "NO_RECENT_EXACT_ROWS", "destinations": [
+                {"status": "NO_RECENT_EXACT_ROWS", "destination_type": "Log Analytics workspace",
+                 "workspace_id": "/subscriptions/s/resourceGroups/r/providers/Microsoft.OperationalInsights/workspaces/law"}]},
+        }}
+        summary, steps, lines = _identity_quiet_steps(data, "the last 30 days")
+        self.assertEqual(["RiskyUsers"], [line["id"] for line in lines])
+        self.assertIn("for the active tenant in Log Analytics workspace law", lines[0]["text"])
+        self.assertIn("RiskyUsers", summary)
+        self.assertNotIn("SignInLogs", summary)
+        self.assertEqual([summary], steps)
+        self.assertIsNone(_identity_quiet_steps({"category_ingestion": {
+            "SignInLogs": data["category_ingestion"]["SignInLogs"]}}, "the last 30 days"))
+
     def test_route_category_breakdown_keeps_each_category_result(self) -> None:
         def plan(tables: list[str]) -> dict:
             return {
@@ -1103,8 +1309,8 @@ class EvaluateTests(unittest.TestCase):
         )
         found = _route_found_text(breakdown, "the last 30 days")
         self.assertEqual(
-            "Required logs reached the workspace: audit logs (Audit). Logs "
-            "were found for 2 of 5 enabled log types during the last 30 days: "
+            "Of the 5 enabled log types, 2 had matching records during the last 30 days, "
+            "including the required type: "
             "audit logs (Audit; required) and request/response metadata "
             "(RequestResponse; recommended). ApiManagementGatewayLlmLog also "
             "received rows without a category field during the last 30 days; "
@@ -1133,9 +1339,10 @@ class EvaluateTests(unittest.TestCase):
         )
         self.assertEqual(3, len(steps))
         self.assertIn("No setting change", steps[0])
-        self.assertIn("only if relevant activity was expected", steps[0])
-        self.assertEqual(
-            steps[0],
+        self.assertIn("only if you expected that activity", steps[0])
+        self.assertIn("Azure OpenAI request usage (AzureOpenAIRequestUsage)", steps[0])
+        self.assertIn(
+            "Audit logs (Audit) is enabled but had no records",
             _route_unconfirmed_text(
                 [{"category": "Audit", "state": "NONE_SEEN", "role": "required"}]
             )[1][0],
@@ -1472,8 +1679,8 @@ class EvaluateTests(unittest.TestCase):
             [(e["category"], e["state"], e.get("event_count"), e.get("role")) for e in mixed_case],
         )
         found = _route_found_text(mixed_case, "the last 30 days")
-        self.assertIn("Logs were found for 1 of 1 enabled log type", found)
-        self.assertIn("Required logs reached the workspace", found)
+        self.assertIn("The enabled log type had matching records during the last 30 days, including the required type", found)
+        self.assertNotIn("Required logs reached the workspace", found)
         self.assertNotIn("not confirmed", found)
 
         # A table-level 0 is not a 0 for each log type sharing that table.
@@ -1629,14 +1836,19 @@ class EvaluateTests(unittest.TestCase):
             activity_route["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "No matching records were found for Policy Activity Log events "
+            "The remaining enabled log type had no matching records: Policy Activity Log events "
             "(Policy).",
             activity_route["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "Required logs reached the workspace: Administrative Activity Log "
-            "events (Administrative). Logs were found for 1 of 2 enabled log "
-            "types during the last 30 days",
+            "Of the 2 enabled log types, 1 had matching records during the last 30 days, "
+            "including the required type: Administrative Activity Log events (Administrative",
+            activity_route["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertNotIn(
+            "Required logs reached the workspace",
             activity_route["guidance"][
                 "customer_missing_summary"
             ],
@@ -1648,14 +1860,14 @@ class EvaluateTests(unittest.TestCase):
             ],
         )
         self.assertIn(
-            "No matching records were found for Policy Activity Log events "
+            "The remaining enabled log type had no matching records: Policy Activity Log events "
             "(Policy).",
             activity_route["guidance"][
                 "customer_missing_summary"
             ],
         )
         self.assertIn(
-            "Recheck delivery only if relevant activity was expected.",
+            "Policy Activity Log events (Policy) is enabled but had no records",
             activity_route["guidance"][
                 "customer_short_action"
             ],
@@ -1884,7 +2096,7 @@ class EvaluateTests(unittest.TestCase):
             r"keep (the existing )?setting",
         )
         self.assertIn(
-            "Logs were found for 3 of 3 enabled log types during the last 30 days",
+            "All 3 enabled log types had matching records during the last 30 days",
             logging_pass["guidance"][
                 "concrete_result"
             ],
@@ -2368,7 +2580,7 @@ class EvaluateTests(unittest.TestCase):
             "were found during the last 30 days",
             ambiguous_compact,
         )
-        self.assertNotIn("Logs were found for", ambiguous_compact)
+        self.assertNotIn("had matching records during", ambiguous_compact)
         self.assertIn(
             "Overlapping settings or category groups prevent identifying which setting",
             ambiguous_compact,
@@ -4441,7 +4653,30 @@ class EvaluateTests(unittest.TestCase):
                 decision["missing"],
             )
             self.assertIn("may not have been used", str(facts))
-            self.assertIn("only if relevant activity was expected", str(decision["action"]))
+            actions = decision["action"]
+            self.assertEqual(["ManagedNetworkEvent", "Trace"], [row.get("id") for row in actions])
+            for row in actions:
+                self.assertTrue(row["text"].startswith("Enabled, no records during the last 30 days: the feature might not have been used."))
+                self.assertIn("during the last 30 days", row["text"])
+                self.assertIn("in workspace security", row["text"])
+                self.assertNotIn("missing", row["text"].lower())
+        delivery_guidance = delivery["guidance"]
+        self.assertIn(
+            "Of the 5 enabled log types, 3 had matching records during the last 30 days",
+            delivery_guidance["concrete_result"],
+        )
+        self.assertIn("The other 2 had no matching records", delivery_guidance["concrete_result"])
+        for text in (
+            delivery_guidance["first_action"], delivery_guidance["customer_short_action"],
+            delivery_guidance["customer_route_compact_action"], delivery["recommendation"],
+        ):
+            self.assertIn("anaged network events (ManagedNetworkEvent)", text)
+            self.assertIn("diagnostic traces (Trace)", text)
+            self.assertIn("No setting change is needed", text)
+        self.assertEqual(
+            ["Managed network events (ManagedNetworkEvent)", "Diagnostic traces (Trace)"],
+            [step.split(":", 1)[0] for step in delivery_guidance["next_steps"][1:]],
+        )
 
     def test_security_logging_presentation_keeps_partial_and_configured_groups_distinct(
         self,
@@ -4456,11 +4691,11 @@ class EvaluateTests(unittest.TestCase):
         )
         self.assertNotIn("allLogs", activity_export["guidance"]["concrete_result"])
         self.assertIn(
-            "Logs were found for 1 of 2 enabled log types during the last 30 days",
+            "Of the 2 enabled log types, 1 had matching records during the last 30 days",
             activity_export["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "No matching records were found for Policy Activity Log events "
+            "The remaining enabled log type had no matching records: Policy Activity Log events "
             "(Policy).",
             activity_export["guidance"]["concrete_result"],
         )
@@ -6912,6 +7147,21 @@ class EvaluateTests(unittest.TestCase):
         manual = next(f for f in payload["findings"] if f["control"] == "Manual AI security assessment")
         self.assertEqual(manual["subject"]["id"], tenant)
         self.assertEqual(manual["subject"]["name"], "Example directory")
+
+    def test_child_deployment_subjects_name_their_own_type_and_parent_account(self):
+        payload = evaluate_snapshot(load_fixture(FIXTURE)).to_dict()
+        inventory = {row["id"].lower(): row for row in payload["inventory"]}
+        children = [f["subject"] for f in payload["findings"] if "/deployments/" in str(f["subject"].get("id", "")).lower()]
+        self.assertTrue(children)
+        for subject in children:
+            parent = subject["id"][: subject["id"].lower().index("/deployments/")]
+            self.assertNotIn(subject["id"].lower(), inventory)
+            self.assertEqual("Model deployment", subject["type"])
+            self.assertEqual(parent, subject["parent_id"])
+            self.assertEqual(inventory[parent.lower()]["name"], subject["parent_name"])
+        for finding in payload["findings"]:
+            if str(finding["subject"].get("id", "")).lower() in inventory:
+                self.assertNotIn("parent_id", finding["subject"])
 
     def test_workload_owner_evidence_distinguishes_skip_foreign_and_missing_names(self):
         snapshot = load_fixture(FIXTURE)

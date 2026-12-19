@@ -1140,6 +1140,9 @@
       },
       "identity": null,
       "linked_resources": [],
+      "service_endpoint_hosts": [
+        "aoai-public.openai.azure.com"
+      ],
       "apim_network": null,
       "ai_gateway_relationship": null,
       "identity_ai_resource_ids": [],
@@ -1184,6 +1187,10 @@
         "principalId": "30000000-0000-0000-0000-000000000001"
       },
       "linked_resources": [],
+      "service_endpoint_hosts": [
+        "foundry-private.openai.azure.com",
+        "foundry-private.services.ai.azure.com"
+      ],
       "apim_network": null,
       "ai_gateway_relationship": null,
       "identity_ai_resource_ids": [],
@@ -1224,6 +1231,7 @@
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "service_endpoint_hosts": [],
       "apim_network": null,
       "ai_gateway_relationship": null,
       "identity_ai_resource_ids": [],
@@ -1265,6 +1273,7 @@
         "principalId": "30000000-0000-0000-0000-000000000010"
       },
       "linked_resources": [],
+      "service_endpoint_hosts": [],
       "apim_network": {
         "public_network_access": "Enabled",
         "virtual_network_type": "None",
@@ -1371,6 +1380,7 @@
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "service_endpoint_hosts": [],
       "apim_network": null,
       "ai_gateway_relationship": null,
       "identity_ai_resource_ids": [],
@@ -1433,6 +1443,7 @@
       "sku": null,
       "identity": null,
       "linked_resources": [],
+      "service_endpoint_hosts": [],
       "apim_network": null,
       "ai_gateway_relationship": null,
       "identity_ai_resource_ids": [],
@@ -1515,6 +1526,7 @@
           "claim": "OBSERVED"
         }
       ],
+      "service_endpoint_hosts": [],
       "apim_network": null,
       "ai_gateway_relationship": null,
       "identity_ai_resource_ids": [],
@@ -1549,7 +1561,14 @@
       "boundary": null,
       "sku": null,
       "identity": null,
-      "linked_resources": [],
+      "linked_resources": [
+        {
+          "relationship": "privateLinkServiceId",
+          "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+          "claim": "OBSERVED"
+        }
+      ],
+      "service_endpoint_hosts": [],
       "apim_network": null,
       "ai_gateway_relationship": null,
       "identity_ai_resource_ids": [],
@@ -1585,6 +1604,7 @@
         "type": "SystemAssigned"
       },
       "linked_resources": [],
+      "service_endpoint_hosts": [],
       "apim_network": null,
       "ai_gateway_relationship": null,
       "identity_ai_resource_ids": [],
@@ -1661,6 +1681,7 @@
         "principalId": "30000000-0000-0000-0000-000000000012"
       },
       "linked_resources": [],
+      "service_endpoint_hosts": [],
       "apim_network": {
         "public_network_access": null,
         "virtual_network_type": "Internal",
@@ -1729,6 +1750,7 @@
         "principalId": "30000000-0000-0000-0000-000000000011"
       },
       "linked_resources": [],
+      "service_endpoint_hosts": [],
       "apim_network": {
         "public_network_access": "Disabled",
         "virtual_network_type": "None",
@@ -2736,7 +2758,7 @@
         "why_it_matters": "A retained identity-risk signal can affect privileged Azure operations, but is not proof of compromise.",
         "affected_scope": "/tenants/00000000-0000-0000-0000-000000000001",
         "responsible_role": "Identity protection or incident-response owner",
-        "where_to_go": "Microsoft Entra admin center > Protection > Risky users and sign-ins",
+        "where_to_go": "Microsoft Entra admin center > ID Protection > Risky users and Risky sign-ins",
         "next_steps": [
           "INCIDENT-RESPONSE ADVICE ONLY: validate the signal, then have an authorized identity administrator disable the account if appropriate, revoke sessions, reset credentials, and rotate potentially exposed application secrets or API keys.",
           "Validate the current risk state, sign-ins, principal ownership, and privileged assignments.",
@@ -2754,7 +2776,7 @@
         "what_was_not_checked": "This readable discrepancy does not by itself prove exploitation or an incident.",
         "consequence": "A retained identity-risk signal can affect privileged Azure operations, but is not proof of compromise.",
         "suggested_owner": "Identity protection or incident-response owner",
-        "inspect_destination": "Microsoft Entra admin center > Protection > Risky users and sign-ins",
+        "inspect_destination": "Microsoft Entra admin center > ID Protection > Risky users and Risky sign-ins",
         "first_action": "INCIDENT-RESPONSE ADVICE ONLY: validate the signal, then have an authorized identity administrator disable the account if appropriate, revoke sessions, reset credentials, and rotate potentially exposed application secrets or API keys.",
         "closure_evidence": "The risk is remediated/dismissed with incident evidence, or the identity is contained and access is reviewed.",
         "evidence_state": "READABLE_CONTRADICTION",
@@ -4318,7 +4340,13 @@
             "search_ip_rule_count": null,
             "ml_ip_rule_count": 0,
             "ml_ip_allowlist_count": null,
-            "private_endpoint_observed": false
+            "private_endpoint_observed": false,
+            "service_endpoint_state": "OBSERVED",
+            "service_endpoint_hosts": [
+              "aoai-public.openai.azure.com"
+            ],
+            "service_endpoint_source": "Azure Resource Graph",
+            "private_endpoint_ids": []
           }
         },
         {
@@ -4353,8 +4381,8 @@
         "severity_note": "HIGH describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "Readable evidence conflicts with the expected condition. Validate the evidence, then track correction through the named owner.",
         "what_was_checked": "Azure Resource Graph; AIxSec network invariant",
-        "concrete_result": "Foundry account allows public access with firewall default Allow.",
-        "what_was_not_checked": "Management settings and private-endpoint presence do not prove DNS, routing, reachability, authentication, or isolation.",
+        "concrete_result": "Foundry account allows public access to aoai-public.openai.azure.com with firewall default Allow.",
+        "what_was_not_checked": "Management settings and private-endpoint presence do not prove DNS, routing, reachability, authentication, or isolation. A service hostname identifies the service; it is not evidence that it is reachable.",
         "consequence": "Network restrictions must reduce exposure without blocking authorized clients.",
         "suggested_owner": "Network owner and service/application owner",
         "inspect_destination": "Foundry account > Networking",
@@ -4365,10 +4393,10 @@
         "customer_action_band": "FIX_NOW",
         "customer_action_family": "Network and gateways",
         "customer_status_label": "Confirmed gap",
-        "customer_status_reason": "Foundry account allows public access with firewall default Allow.",
+        "customer_status_reason": "Foundry account allows public access to aoai-public.openai.azure.com with firewall default Allow.",
         "customer_missing_label": "Gap",
-        "customer_missing_summary": "Foundry account allows public access with firewall default Allow.",
-        "customer_short_action": "Confirm authorized client paths, then apply the approved service firewall or private-access restriction.",
+        "customer_missing_summary": "Foundry account allows public access to aoai-public.openai.azure.com with firewall default Allow.",
+        "customer_short_action": "Confirm authorized client paths to aoai-public.openai.azure.com, then apply the approved service firewall or private-access restriction.",
         "customer_subject_label": "aoai-public",
         "customer_subject_type": "Azure OpenAI"
       },
@@ -4385,17 +4413,21 @@
       "decision": {
         "existing": [
           {
-            "text": "Foundry account allows public access with firewall default Allow."
+            "text": "Foundry account allows public access to aoai-public.openai.azure.com with firewall default Allow."
+          },
+          {
+            "text": "aoai-public.openai.azure.com",
+            "label": "Service endpoint"
           }
         ],
         "missing": [
           {
-            "text": "The public endpoint is not restricted to approved networks."
+            "text": "Public endpoint aoai-public.openai.azure.com is not restricted to approved networks."
           }
         ],
         "action": [
           {
-            "text": "Confirm authorized client paths, then apply the approved service firewall or private-access restriction."
+            "text": "Confirm authorized client paths to aoai-public.openai.azure.com, then apply the approved service firewall or private-access restriction."
           }
         ]
       },
@@ -4441,7 +4473,14 @@
             "search_ip_rule_count": 0,
             "ml_ip_rule_count": null,
             "ml_ip_allowlist_count": null,
-            "private_endpoint_observed": true
+            "private_endpoint_observed": true,
+            "service_endpoint_state": "NOT_RETAINED",
+            "service_endpoint_hosts": [],
+            "service_endpoint_source": "Azure Resource Graph",
+            "service_endpoint_reason": "Not in this scan's inventory row, and not read from the exact resource. A rescan with the current AIxSec version reads it.",
+            "private_endpoint_ids": [
+              "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Network/privateEndpoints/search-pe"
+            ]
           }
         },
         {
@@ -4509,6 +4548,16 @@
         "existing": [
           {
             "text": "Public Search endpoint is enabled with zero IP firewall rules and an observed private endpoint."
+          },
+          {
+            "text": "Not in this scan's inventory row, and not read from the exact resource. A rescan with the current AIxSec version reads it.",
+            "label": "Service endpoint"
+          },
+          {
+            "text": "search-pe",
+            "label": "Private endpoint resource",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Network/privateEndpoints/search-pe",
+            "id_label": "Private endpoint ID"
           }
         ],
         "missing": [
@@ -5643,7 +5692,7 @@
         ],
         "action": [
           {
-            "text": "Have the workspace owner resolve the destination read and rerun this route. Do not change the export based on an unreadable destination."
+            "text": "Keep the existing Activity Log export. Have the authorized workspace owner for inaccessible-central resolve the recorded destination read blocker (The synthetic destination subscription is intentionally unreadable.) and rerun this subscription's audit source/category check in AzureActivity for the last 30 days. Do not change logging, grant a role, or create a new route from this unreadable-destination result alone."
           }
         ]
       },
@@ -7669,17 +7718,20 @@
         "customer_missing_summary": "Deployment uses gpt-4o version 2024-11-20; provisioning state Succeeded; safety policy WeakPolicy.",
         "customer_short_action": "Have the model owner confirm support/retirement for gpt-4o 2024-11-20, deployment purpose, and the linked content-filter/RAI policy; record the upgrade or exception decision.",
         "customer_subject_label": "gpt4o-prod",
-        "customer_subject_type": "Foundry account"
+        "customer_subject_type": "Model deployment"
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "subject": {
         "kind": "resource",
-        "type": "Foundry account",
+        "type": "Model deployment",
         "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public/deployments/gpt4o-prod",
         "id_label": "Resource ID",
         "name": "gpt4o-prod",
-        "resource_group": null
+        "resource_group": "rg-ai-prod",
+        "parent_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+        "parent_name": "aoai-public",
+        "parent_type": "Azure OpenAI"
       },
       "decision": {
         "existing": [
@@ -11251,17 +11303,20 @@
         "customer_missing_summary": "Export rule is disabled for SigninLogs to /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-stream/providers/Microsoft.EventHub/namespaces/synthetic-security-stream. No usable RecordsExported and ExportFailed metric pair was retained; missing samples: BytesExported, ExportFailed, RecordsExported.",
         "customer_short_action": "Confirm the disabled rule is intentional and record the approved downstream retention path; enable it only if the baseline requires this export.",
         "customer_subject_label": "synthetic-disabled-export",
-        "customer_subject_type": "Azure resource"
+        "customer_subject_type": "Workspace data export"
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "subject": {
         "kind": "resource",
-        "type": "Azure resource",
+        "type": "Workspace data export",
         "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-disabled-export",
         "id_label": "Resource ID",
         "name": "synthetic-disabled-export",
-        "resource_group": null
+        "resource_group": "rg-monitor",
+        "parent_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "parent_name": "security",
+        "parent_type": "Related infrastructure"
       },
       "decision": {
         "existing": [
@@ -13087,7 +13142,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": null,
-      "recommendation": "Keep setting activity-export; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+      "recommendation": "Keep setting activity-export; policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -13198,7 +13253,7 @@
         "responsible_role": "Service owner and SOC logging owner",
         "where_to_go": "Subscription > Activity log > Export Activity Logs",
         "next_steps": [
-          "Keep setting activity-export; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected."
+          "Keep setting activity-export; policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity."
         ],
         "expected_outcome": "The required types remain configured. Check delivery separately only when activity is expected.",
         "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
@@ -13207,12 +13262,12 @@
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective.",
         "what_was_checked": "Microsoft.Insights/diagnosticSettings",
-        "concrete_result": "Setting activity-export to Log Analytics workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
+        "concrete_result": "Setting activity-export to Log Analytics workspace security. Of the 2 enabled log types, 1 had matching records during the last 30 days, including the required type: Administrative Activity Log events (Administrative; required). The remaining enabled log type had no matching records: Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
         "what_was_not_checked": "Configuration does not prove recent delivery, retention, or alert effectiveness.",
         "consequence": "The required configuration exists; the remaining task is to verify delivery without duplicating logs.",
         "suggested_owner": "Service owner and SOC logging owner",
         "inspect_destination": "Subscription > Activity log > Export Activity Logs",
-        "first_action": "Keep setting activity-export; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "first_action": "Keep setting activity-export; policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
         "closure_evidence": "The required types remain configured. Check delivery separately only when activity is expected.",
         "evidence_state": "NARROW_CONDITION_OBSERVED",
         "evidence_context": {
@@ -13230,14 +13285,14 @@
           "sentinel-route-1bf5fb97b87b"
         ],
         "customer_has_linked_route_outcome": true,
-        "customer_security_route_result": "Setting activity-export to Log Analytics workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
-        "customer_security_route_action": "Keep setting activity-export; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
-        "customer_security_route_followup": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "customer_security_route_result": "Setting activity-export to Log Analytics workspace security. Of the 2 enabled log types, 1 had matching records during the last 30 days, including the required type: Administrative Activity Log events (Administrative; required). The remaining enabled log type had no matching records: Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
+        "customer_security_route_action": "Keep setting activity-export; policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
+        "customer_security_route_followup": "Policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
         "customer_status_label": "Configured",
-        "customer_status_reason": "Setting activity-export to Log Analytics workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
+        "customer_status_reason": "Setting activity-export to Log Analytics workspace security. Of the 2 enabled log types, 1 had matching records during the last 30 days, including the required type: Administrative Activity Log events (Administrative; required). The remaining enabled log type had no matching records: Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting activity-export to Log Analytics workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
-        "customer_short_action": "Keep setting activity-export; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "customer_missing_summary": "Setting activity-export to Log Analytics workspace security. Of the 2 enabled log types, 1 had matching records during the last 30 days, including the required type: Administrative Activity Log events (Administrative; required). The remaining enabled log type had no matching records: Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
+        "customer_short_action": "Keep setting activity-export; policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
         "customer_subject_label": "SYNTHETIC-AI-Production",
         "customer_subject_type": "Subscription"
       },
@@ -13292,7 +13347,9 @@
         ],
         "action": [
           {
-            "text": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected."
+            "text": "Enabled, no records during the last 30 days: the feature might not have been used. No setting change is needed. If you expected Policy Activity Log events, check this log type for this source in workspace security.",
+            "label": "Policy Activity Log events",
+            "id": "Policy"
           }
         ]
       },
@@ -13944,13 +14001,13 @@
         "customer_missing_summary": "Anomaly notification rule daily-anomaly is enabled, daily, active, and has a configured recipient. This establishes rule configuration only, not anomaly occurrence or notification receipt.",
         "customer_short_action": "Keep this enabled daily InsightAlert and validate a known-safe notification; this proves rule configuration, not anomaly occurrence or receipt.",
         "customer_subject_label": "daily-anomaly",
-        "customer_subject_type": "Azure resource"
+        "customer_subject_type": "Cost Management alert rule"
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "subject": {
         "kind": "resource",
-        "type": "Azure resource",
+        "type": "Cost Management alert rule",
         "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CostManagement/scheduledActions/daily-anomaly",
         "id_label": "Resource ID",
         "name": "daily-anomaly",
@@ -14187,7 +14244,7 @@
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-      "recommendation": "Keep setting security; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+      "recommendation": "Keep setting security; operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -14293,7 +14350,7 @@
         "responsible_role": "Service owner and SOC logging owner",
         "where_to_go": "Search service > Monitoring > Diagnostic settings",
         "next_steps": [
-          "Keep setting security; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected."
+          "Keep setting security; operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity."
         ],
         "expected_outcome": "The required types remain configured. Check delivery separately only when activity is expected.",
         "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
@@ -14307,7 +14364,7 @@
         "consequence": "The required configuration exists; the remaining task is to verify delivery without duplicating logs.",
         "suggested_owner": "Service owner and SOC logging owner",
         "inspect_destination": "Search service > Monitoring > Diagnostic settings",
-        "first_action": "Keep setting security; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "first_action": "Keep setting security; operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
         "closure_evidence": "The required types remain configured. Check delivery separately only when activity is expected.",
         "evidence_state": "NARROW_CONDITION_OBSERVED",
         "evidence_context": {
@@ -14328,13 +14385,13 @@
         ],
         "customer_has_linked_route_outcome": true,
         "customer_security_route_result": "Setting security to Log Analytics workspace security. During the last 30 days: No matching records were found for operation logs (OperationLogs; required). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
-        "customer_security_route_action": "Keep setting security; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
-        "customer_security_route_followup": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "customer_security_route_action": "Keep setting security; operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
+        "customer_security_route_followup": "Operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
         "customer_status_label": "Configured",
         "customer_status_reason": "Setting security to Log Analytics workspace security. During the last 30 days: No matching records were found for operation logs (OperationLogs; required). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
         "customer_missing_label": "Found",
         "customer_missing_summary": "Setting security to Log Analytics workspace security. During the last 30 days: No matching records were found for operation logs (OperationLogs; required). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
-        "customer_short_action": "Keep setting security; no setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "customer_short_action": "Keep setting security; operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in Log Analytics workspace security only if you expected that activity.",
         "customer_subject_label": "search-with-private-endpoint",
         "customer_subject_type": "Azure AI Search"
       },
@@ -14384,7 +14441,9 @@
         ],
         "action": [
           {
-            "text": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected."
+            "text": "Enabled, no records during the last 30 days: the feature might not have been used. No setting change is needed. If you expected operation logs, check this log type for this source in workspace security.",
+            "label": "Operation logs",
+            "id": "OperationLogs"
           }
         ]
       },
@@ -14609,7 +14668,7 @@
         },
         "customer_route_lookback_days": 30,
         "customer_route_workspace": "security",
-        "customer_route_compact_result": "Setting security sends logs to workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "customer_route_compact_result": "Setting security sends logs to workspace security. The enabled log type had matching records during the last 30 days, including the required type: audit logs (Audit; required).",
         "customer_route_compact_action": "Keep the existing setting; logs were found for the listed log types, so no change to these exports is indicated. Repeat the source/category check after a material setting or destination change.",
         "customer_route_categories": [
           {
@@ -14626,7 +14685,7 @@
         "customer_status_label": "Configured",
         "customer_status_reason": "Configured setting security: Audit logs (Audit) to Log Analytics workspace security. Matching log records during the last 30 days: Audit: 48.",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting security sends logs to workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "customer_missing_summary": "Setting security sends logs to workspace security. The enabled log type had matching records during the last 30 days, including the required type: audit logs (Audit; required).",
         "customer_short_action": "Keep the existing setting; logs were found for the listed log types, so no change to these exports is indicated. Repeat the source/category check after a material setting or destination change.",
         "customer_subject_label": "SYNTHETIC Assistant Project",
         "customer_subject_type": "Foundry projects"
@@ -14951,7 +15010,7 @@
         },
         "customer_route_lookback_days": 30,
         "customer_route_workspace": "security",
-        "customer_route_compact_result": "Setting security sends logs to workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "customer_route_compact_result": "Setting security sends logs to workspace security. All 3 enabled log types had matching records during the last 30 days, including the required type: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
         "customer_route_compact_action": "Keep the existing setting; logs were found for the listed log types, so no change to these exports is indicated. Repeat the source/category check after a material setting or destination change.",
         "customer_route_categories": [
           {
@@ -14988,7 +15047,7 @@
         "customer_status_label": "Configured",
         "customer_status_reason": "Configured setting security: Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Matching log records during the last 30 days: Audit: 120; AzureOpenAIRequestUsage: 92; RequestResponse: 92.",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting security sends logs to workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "customer_missing_summary": "Setting security sends logs to workspace security. All 3 enabled log types had matching records during the last 30 days, including the required type: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
         "customer_short_action": "Keep the existing setting; logs were found for the listed log types, so no change to these exports is indicated. Repeat the source/category check after a material setting or destination change.",
         "customer_subject_label": "foundry-private",
         "customer_subject_type": "Microsoft Foundry / AI Services"
@@ -15172,17 +15231,20 @@
         "customer_missing_summary": "Export rule is enabled for AzureActivity, AuditLogs, ApiManagementGatewayLogs to /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-archive/providers/Microsoft.Storage/storageAccounts/syntheticsecurityarchive. Aggregate metrics retained 4200 exported record(s) and 0 failed export attempt(s).",
         "customer_short_action": "Retain this evidence and recheck the same condition after material configuration or scope changes.",
         "customer_subject_label": "synthetic-security-export",
-        "customer_subject_type": "Azure resource"
+        "customer_subject_type": "Workspace data export"
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "subject": {
         "kind": "resource",
-        "type": "Azure resource",
+        "type": "Workspace data export",
         "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security/dataExports/synthetic-security-export",
         "id_label": "Resource ID",
         "name": "synthetic-security-export",
-        "resource_group": null
+        "resource_group": "rg-monitor",
+        "parent_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+        "parent_name": "security",
+        "parent_type": "Related infrastructure"
       },
       "decision": {
         "existing": [
@@ -15525,7 +15587,7 @@
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective.",
         "what_was_checked": "Microsoft.Insights/diagnosticSettings",
-        "concrete_result": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "concrete_result": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. All 3 enabled log types had matching records during the last 30 days, including the required type: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
         "what_was_not_checked": "Configuration does not prove recent delivery, retention, or alert effectiveness.",
         "consequence": "The required configuration exists; the remaining task is to verify delivery without duplicating logs.",
         "suggested_owner": "Service owner and SOC logging owner",
@@ -15554,13 +15616,13 @@
           "sentinel-route-147bb344e5d0"
         ],
         "customer_has_linked_route_outcome": true,
-        "customer_security_route_result": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "customer_security_route_result": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. All 3 enabled log types had matching records during the last 30 days, including the required type: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
         "customer_security_route_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "customer_security_route_followup": "No change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "customer_status_label": "Configured",
-        "customer_status_reason": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "customer_status_reason": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. All 3 enabled log types had matching records during the last 30 days, including the required type: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "customer_missing_summary": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. All 3 enabled log types had matching records during the last 30 days, including the required type: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
         "customer_short_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "customer_subject_label": "foundry-private",
         "customer_subject_type": "Microsoft Foundry / AI Services"
@@ -16036,7 +16098,7 @@
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective.",
         "what_was_checked": "Microsoft.Insights/diagnosticSettings",
-        "concrete_result": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "concrete_result": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. The enabled log type had matching records during the last 30 days, including the required type: audit logs (Audit; required).",
         "what_was_not_checked": "Configuration does not prove recent delivery, retention, or alert effectiveness.",
         "consequence": "The required configuration exists; the remaining task is to verify delivery without duplicating logs.",
         "suggested_owner": "Service owner and SOC logging owner",
@@ -16061,13 +16123,13 @@
           "sentinel-route-53a321826bde"
         ],
         "customer_has_linked_route_outcome": true,
-        "customer_security_route_result": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "customer_security_route_result": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. The enabled log type had matching records during the last 30 days, including the required type: audit logs (Audit; required).",
         "customer_security_route_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "customer_security_route_followup": "No change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "customer_status_label": "Configured",
-        "customer_status_reason": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "customer_status_reason": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. The enabled log type had matching records during the last 30 days, including the required type: audit logs (Audit; required).",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "customer_missing_summary": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. The enabled log type had matching records during the last 30 days, including the required type: audit logs (Audit; required).",
         "customer_short_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "customer_subject_label": "SYNTHETIC Assistant Project",
         "customer_subject_type": "Foundry projects"
@@ -17050,7 +17112,14 @@
             "search_ip_rule_count": null,
             "ml_ip_rule_count": null,
             "ml_ip_allowlist_count": null,
-            "private_endpoint_observed": false
+            "private_endpoint_observed": false,
+            "service_endpoint_state": "OBSERVED",
+            "service_endpoint_hosts": [
+              "foundry-private.openai.azure.com",
+              "foundry-private.services.ai.azure.com"
+            ],
+            "service_endpoint_source": "Azure Resource Graph",
+            "private_endpoint_ids": []
           }
         },
         {
@@ -17086,7 +17155,7 @@
         "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective.",
         "what_was_checked": "Azure Resource Graph; AIxSec network invariant",
         "concrete_result": "Foundry account reports public disabled network posture; public and firewall settings match the narrow configured state.",
-        "what_was_not_checked": "Management settings and private-endpoint presence do not prove DNS, routing, reachability, authentication, or isolation.",
+        "what_was_not_checked": "Management settings and private-endpoint presence do not prove DNS, routing, reachability, authentication, or isolation. A service hostname identifies the service; it is not evidence that it is reachable.",
         "consequence": "Network restrictions must reduce exposure without blocking authorized clients.",
         "suggested_owner": "Network owner and service/application owner",
         "inspect_destination": "Foundry account > Networking",
@@ -17118,6 +17187,14 @@
         "existing": [
           {
             "text": "Foundry account reports public disabled network posture; public and firewall settings match the narrow configured state."
+          },
+          {
+            "text": "foundry-private.openai.azure.com",
+            "label": "Service endpoint"
+          },
+          {
+            "text": "foundry-private.services.ai.azure.com",
+            "label": "Service endpoint"
           }
         ],
         "missing": [
@@ -17176,7 +17253,11 @@
             "search_ip_rule_count": null,
             "ml_ip_rule_count": null,
             "ml_ip_allowlist_count": null,
-            "private_endpoint_observed": false
+            "private_endpoint_observed": false,
+            "service_endpoint_state": "NOT_SUPPORTED",
+            "service_endpoint_hosts": [],
+            "service_endpoint_reason": "This resource type publishes regional or feature-specific URLs, not one resource-specific service hostname, in the management properties AIxSec reads.",
+            "private_endpoint_ids": []
           }
         },
         {
@@ -18380,7 +18461,7 @@
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-      "recommendation": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+      "recommendation": "Operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -18517,10 +18598,10 @@
         "responsible_role": "Logging pipeline or SOC data owner",
         "where_to_go": "Logging paths > exact source/workspace route",
         "next_steps": [
-          "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected."
+          "Operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity."
         ],
         "expected_outcome": "No remediation is required for an empty window alone.",
-        "if_unmet": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "if_unmet": "Operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
         "manual_checklist": false,
         "detected_incident": false,
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
@@ -18531,7 +18612,7 @@
         "consequence": "The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
         "suggested_owner": "Logging pipeline or SOC data owner",
         "inspect_destination": "Logging paths > exact source/workspace route",
-        "first_action": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "first_action": "Operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
         "closure_evidence": "No remediation is required for an empty window alone.",
         "evidence_state": "COMPLETED_NO_MATCH",
         "evidence_context": {
@@ -18556,7 +18637,7 @@
         "customer_route_lookback_days": 30,
         "customer_route_workspace": "security",
         "customer_route_compact_result": "Setting security to workspace security. During the last 30 days: No matching records were found for operation logs (OperationLogs; required). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
-        "customer_route_compact_action": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "customer_route_compact_action": "Operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
         "customer_route_categories": [
           {
             "category": "OperationLogs",
@@ -18572,7 +18653,7 @@
         "customer_status_reason": "The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
         "customer_missing_label": "No matching records",
         "customer_missing_summary": "Setting security to workspace security. During the last 30 days: No matching records were found for operation logs (OperationLogs; required). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
-        "customer_short_action": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "customer_short_action": "Operation logs (OperationLogs) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
         "customer_subject_label": "search-with-private-endpoint",
         "customer_subject_type": "Azure AI Search"
       },
@@ -18622,7 +18703,9 @@
         ],
         "action": [
           {
-            "text": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected."
+            "text": "Enabled, no records during the last 30 days: the feature might not have been used. No setting change is needed. If you expected operation logs, check this log type for this source in workspace security.",
+            "label": "Operation logs",
+            "id": "OperationLogs"
           }
         ]
       },
@@ -18648,7 +18731,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111",
-      "recommendation": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+      "recommendation": "Policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -18812,21 +18895,21 @@
         "responsible_role": "Logging pipeline or SOC data owner",
         "where_to_go": "Logging paths > exact source/workspace route",
         "next_steps": [
-          "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected."
+          "Policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity."
         ],
         "expected_outcome": "No remediation is required for an empty window alone.",
-        "if_unmet": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "if_unmet": "Policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
         "manual_checklist": false,
         "detected_incident": false,
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
         "what_was_checked": "Aggregate-only Log Analytics query",
-        "concrete_result": "Setting activity-export to workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery. Matching log records during the last 30 days: Administrative: 85.",
+        "concrete_result": "Setting activity-export to workspace security. Of the 2 enabled log types, 1 had matching records during the last 30 days, including the required type: Administrative Activity Log events (Administrative; required). The remaining enabled log type had no matching records: Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery. Matching log records during the last 30 days: Administrative: 85.",
         "what_was_not_checked": "No matching row is not a measured zero. It does not establish delivery or a delivery failure.",
         "consequence": "The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
         "suggested_owner": "Logging pipeline or SOC data owner",
         "inspect_destination": "Logging paths > exact source/workspace route",
-        "first_action": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "first_action": "Policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
         "closure_evidence": "No remediation is required for an empty window alone.",
         "evidence_state": "COMPLETED_NO_MATCH",
         "evidence_context": {
@@ -18858,8 +18941,8 @@
         },
         "customer_route_lookback_days": 30,
         "customer_route_workspace": "security",
-        "customer_route_compact_result": "Setting activity-export to workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
-        "customer_route_compact_action": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "customer_route_compact_result": "Setting activity-export to workspace security. Of the 2 enabled log types, 1 had matching records during the last 30 days, including the required type: Administrative Activity Log events (Administrative; required). The remaining enabled log type had no matching records: Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
+        "customer_route_compact_action": "Policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
         "customer_route_categories": [
           {
             "category": "Administrative",
@@ -18884,8 +18967,8 @@
         "customer_status_label": "Information only",
         "customer_status_reason": "The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
         "customer_missing_label": "No matching records",
-        "customer_missing_summary": "Setting activity-export to workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
-        "customer_short_action": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected.",
+        "customer_missing_summary": "Setting activity-export to workspace security. Of the 2 enabled log types, 1 had matching records during the last 30 days, including the required type: Administrative Activity Log events (Administrative; required). The remaining enabled log type had no matching records: Policy Activity Log events (Policy). This is not a measured zero. The feature may not have been used, or no relevant activity occurred in this period. This is not evidence of failed delivery.",
+        "customer_short_action": "Policy Activity Log events (Policy) is enabled but had no records during the last 30 days. This is not a configuration gap: the feature might not have been used. No setting change is needed; check that log type for this source in workspace security only if you expected that activity.",
         "customer_subject_label": "SYNTHETIC-AI-Production",
         "customer_subject_type": "Subscription"
       },
@@ -18940,7 +19023,9 @@
         ],
         "action": [
           {
-            "text": "No setting change is indicated by the absence of records. Recheck delivery only if relevant activity was expected."
+            "text": "Enabled, no records during the last 30 days: the feature might not have been used. No setting change is needed. If you expected Policy Activity Log events, check this log type for this source in workspace security.",
+            "label": "Policy Activity Log events",
+            "id": "Policy"
           }
         ]
       },
@@ -19648,7 +19733,7 @@
       "reason": "One or more pages were retained, but the complete result set was not read. Code: AuthorizationFailed.",
       "unassessed": "The named scope/control can contain additional positive or negative evidence that AIxSec could not read.",
       "portal_path": "Azure portal > Policy > Assignments / Compliance; Azure Monitor > Activity log",
-      "least_privilege_read": "Azure Policy assignment, definition, exemption, and state read operations.",
+      "least_privilege_read": "Azure Resource Graph: Microsoft.ResourceGraph/resources/read plus read access to the queried Azure Policy compliance states in each listed subscription. Results include only what the account can read.",
       "safe_next_step": "Inspect the exact assignment, definition/member, effect, exemption, and policy state.",
       "explicit_denial": false,
       "historical_count_complete": false,
@@ -22414,7 +22499,7 @@
       "http_status": 403,
       "status": "UNKNOWN",
       "collected_at": "2026-12-16T18:45:00Z",
-      "least_privilege_read": "Azure Policy assignment, definition, exemption, and state read operations.",
+      "least_privilege_read": "Azure Resource Graph: Microsoft.ResourceGraph/resources/read plus read access to the queried Azure Policy compliance states in each listed subscription. Results include only what the account can read.",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "subscription_ids": [
         "22222222-2222-2222-2222-222222222222"
@@ -23068,5 +23153,207 @@
       "title": "Sentinel cross-workspace queries",
       "url": "https://learn.microsoft.com/azure/sentinel/extend-sentinel-across-workspaces-tenants"
     }
-  ]
+  ],
+  "operator_access": {
+    "groups": [
+      {
+        "key": "MISSING_PERMISSION",
+        "label": "Permissions to request",
+        "description": "The service named the read grant or token scope this sign-in is missing.",
+        "count": 0
+      },
+      {
+        "key": "SIGN_IN",
+        "label": "Sign-in and tenant",
+        "description": "The sign-in blocked the read, not a missing role.",
+        "count": 0
+      },
+      {
+        "key": "DENIED",
+        "label": "Blocked by a deny assignment",
+        "description": "Azure says a role allows this read, but a deny assignment blocks it. A new role assignment won't change that.",
+        "count": 0
+      },
+      {
+        "key": "UNCONFIRMED",
+        "label": "Blocked, cause not confirmed",
+        "description": "The read failed or stopped, but the record does not prove a missing permission. Don't request access from this alone.",
+        "count": 4
+      },
+      {
+        "key": "RETRY",
+        "label": "Incomplete reads to retry",
+        "description": "Throttling, a timeout or paging stopped the read. No permission change is indicated.",
+        "count": 0
+      },
+      {
+        "key": "NOT_FOUND",
+        "label": "Looked up, not found",
+        "description": "AIxSec ran this optional lookup in the signed-in tenant and the object wasn't there. No permission request, retry or new sign-in is indicated.",
+        "count": 0
+      },
+      {
+        "key": "NOT_ATTEMPTED",
+        "label": "Not attempted",
+        "description": "AIxSec did not run this read. No permission change is indicated.",
+        "count": 1
+      }
+    ],
+    "items": [
+      {
+        "id": "d1d2bcedb861",
+        "group": "UNCONFIRMED",
+        "kind": "",
+        "category": "AUTHORIZATION_DENIED",
+        "component": "API Management API Relationships",
+        "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+        "scope_type": "Resource",
+        "scope_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
+        "scope_name": "internal-gateway",
+        "error_code": "AuthorizationFailed",
+        "http_status": 403,
+        "records": 2,
+        "reason": "Azure returned an authorization error, but the record doesn't show a missing read for this check at this scope.",
+        "unverified": "Which APIs in this API Management instance front AI backends.",
+        "related_checks": [],
+        "finding_ids": [],
+        "consequences": [],
+        "routes": [],
+        "steps": [],
+        "prerequisites": [],
+        "notes": [],
+        "permission": "Microsoft.ApiManagement/service/apis/read at the named API Management instance.",
+        "role": "",
+        "approver": "",
+        "request": "",
+        "confirm": "In the new report, open Classic report > Governance & evidence > Source manifest > Show all source records. The API Management API Relationships row for scope /subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway must show Assessed, and the report must be for tenant SYNTHETIC AI Directory (00000000-0000-0000-0000-000000000001). A read missing from the manifest didn't run, which is not a pass.",
+        "safe_next_step": "Verify the exact component-specific APIM read named by this gap at the exact service. Preserve independent API default, backend, policy, and ingress evidence; do not grant a broader APIM role automatically."
+      },
+      {
+        "id": "6d376d7f966a",
+        "group": "UNCONFIRMED",
+        "kind": "PARTIAL_DENIED",
+        "category": "PARTIAL_READ",
+        "component": "Azure Policy States",
+        "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+        "scope_type": "Subscription",
+        "scope_id": "22222222-2222-2222-2222-222222222222",
+        "scope_name": "SYNTHETIC-AI-Research",
+        "error_code": "AuthorizationFailed",
+        "http_status": 403,
+        "records": 1,
+        "reason": "Earlier pages were read and kept; a later page was refused.",
+        "unverified": "Azure Policy compliance results for this scope.",
+        "related_checks": [
+          "AI policy guardrails"
+        ],
+        "finding_ids": [],
+        "consequences": [],
+        "routes": [],
+        "steps": [],
+        "prerequisites": [],
+        "notes": [],
+        "permission": "Azure Resource Graph: Microsoft.ResourceGraph/resources/read plus read access to the queried Azure Policy compliance states in each listed subscription. Results include only what the account can read.",
+        "role": "",
+        "approver": "",
+        "request": "",
+        "confirm": "In the new report, open Classic report > Governance & evidence > Source manifest > Show all source records. The Azure Policy States row for scope /subscriptions/22222222-2222-2222-2222-222222222222 must show Assessed, and the report must be for tenant SYNTHETIC AI Directory (00000000-0000-0000-0000-000000000001). A read missing from the manifest didn't run, which is not a pass.",
+        "safe_next_step": "Rerun with the same options. If it fails again, compare this scan's other reads for each listed subscription in the Source manifest; they're recorded one subscription at a time. Azure Resource Graph returns results only from subscriptions the account can read, so don't request access from this error alone."
+      },
+      {
+        "id": "4312d36041fb",
+        "group": "UNCONFIRMED",
+        "kind": "",
+        "category": "AUTHORIZATION_DENIED",
+        "component": "Defender for Cloud Assessments",
+        "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+        "scope_type": "Subscription",
+        "scope_id": "22222222-2222-2222-2222-222222222222",
+        "scope_name": "SYNTHETIC-AI-Research",
+        "error_code": "AuthorizationFailed",
+        "http_status": 403,
+        "records": 2,
+        "reason": "Azure returned an authorization error, but the record doesn't show a missing read for this check at this scope.",
+        "unverified": "Defender for Cloud recommendations for this scope.",
+        "related_checks": [
+          "Defender for Cloud"
+        ],
+        "finding_ids": [],
+        "consequences": [],
+        "routes": [],
+        "steps": [],
+        "prerequisites": [],
+        "notes": [],
+        "permission": "Microsoft.Security pricing and assessment read operations.",
+        "role": "",
+        "approver": "",
+        "request": "",
+        "confirm": "In the new report, open Classic report > Governance & evidence > Source manifest > Show all source records. The Defender for Cloud Assessments row for scope /subscriptions/22222222-2222-2222-2222-222222222222 must show Assessed, and the report must be for tenant SYNTHETIC AI Directory (00000000-0000-0000-0000-000000000001). A read missing from the manifest didn't run, which is not a pass.",
+        "safe_next_step": "Verify the provider's least-privilege read operation at the exact scope."
+      },
+      {
+        "id": "d0281b1fbd39",
+        "group": "UNCONFIRMED",
+        "kind": "",
+        "category": "GRAPH_PERMISSION_OR_SCOPE",
+        "component": "Graph Group Membership",
+        "scope": "50000000-0000-0000-0000-000000000002",
+        "scope_type": "Object",
+        "scope_id": "50000000-0000-0000-0000-000000000002",
+        "scope_name": "",
+        "error_code": "Authorization_RequestDenied",
+        "http_status": 403,
+        "records": 2,
+        "reason": "Microsoft Graph refused the read without naming a missing scope.",
+        "unverified": "Group memberships used to resolve who holds access.",
+        "related_checks": [],
+        "finding_ids": [],
+        "consequences": [],
+        "routes": [],
+        "steps": [],
+        "prerequisites": [],
+        "notes": [],
+        "permission": "",
+        "role": "",
+        "approver": "",
+        "request": "",
+        "confirm": "In the new report, open Classic report > Governance & evidence > Source manifest > Show all source records. The Graph Group Membership row for scope 50000000-0000-0000-0000-000000000002 must show Assessed, and the report must be for tenant SYNTHETIC AI Directory (00000000-0000-0000-0000-000000000001). A read missing from the manifest didn't run, which is not a pass.",
+        "safe_next_step": "Verify the exact Microsoft Graph scope, supported role, license, and tenant. This is separate from Azure RBAC."
+      },
+      {
+        "id": "83d9312235b6",
+        "group": "NOT_ATTEMPTED",
+        "kind": "",
+        "category": "UNKNOWN_READ_FAILURE",
+        "component": "Cross-subscription Log Analytics Route",
+        "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+        "scope_type": "Subscription",
+        "scope_id": "22222222-2222-2222-2222-222222222222",
+        "scope_name": "SYNTHETIC-AI-Research",
+        "error_code": "",
+        "http_status": null,
+        "records": 1,
+        "reason": "Synthetic linked workspace subscription is not readable.",
+        "unverified": "The Cross-subscription Log Analytics Route read for this scope.",
+        "related_checks": [],
+        "finding_ids": [],
+        "consequences": [],
+        "routes": [],
+        "steps": [],
+        "prerequisites": [],
+        "notes": [],
+        "permission": "",
+        "role": "",
+        "approver": "",
+        "request": "",
+        "confirm": "",
+        "safe_next_step": "AIxSec didn't send this request, so there's no service response here to act on. Don't request access based on this item alone."
+      }
+    ],
+    "missing_permission_count": 0,
+    "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "read_count": 31,
+    "complete_read_count": 27,
+    "historical_event_count": 4
+  }
 }

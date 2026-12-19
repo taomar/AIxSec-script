@@ -3852,6 +3852,65 @@ class CollectorScopeTests(unittest.TestCase):
             resource["networkConfigurationEvidence"]["state"],
         )
 
+    def test_ai_service_endpoint_reads_keep_only_documented_endpoint_values(self) -> None:
+        base = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/"
+        complete = base + "Microsoft.CognitiveServices/accounts/complete-firewall"
+        incomplete = base + "Microsoft.CognitiveServices/accounts/needs-network"
+        search = base + "Microsoft.Search/searchServices/denied-search"
+        supplied = base + "Microsoft.CognitiveServices/accounts/already-supplied"
+        calls = []
+
+        class Collector(LiveAzureCollector):
+            def _get(self, component, scope, url):
+                calls.append((component, scope))
+                if scope == search:
+                    return None
+                return {
+                    "id": scope,
+                    "properties": {
+                        "publicNetworkAccess": "Enabled",
+                        "networkAcls": {"defaultAction": "Deny"},
+                        "disableLocalAuth": True,
+                        "endpoint": f"https://{scope.rsplit('/', 1)[-1]}.openai.azure.com/",
+                        "apiProperties": {"secret": "never-kept"},
+                    },
+                }
+
+        collector = Collector(progress=ProgressReporter(stream=io.StringIO()), include_graph=False)
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(profile=SimpleNamespace(resource_manager="https://management.azure.com"))
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant", cloud_name="AzureCloud", generated_at="2026-12-17T00:00:00Z",
+            subscriptions=[], selectors=[], cli_candidates=[],
+        )
+        firewall = {"publicNetworkAccess": "Enabled", "networkAcls": {"defaultAction": "Deny"}, "disableLocalAuth": True}
+        collector.snapshot["resources"] = [
+            {"id": complete, "type": "Microsoft.CognitiveServices/accounts", "properties": dict(firewall)},
+            {"id": incomplete, "type": "Microsoft.CognitiveServices/accounts", "properties": {"publicNetworkAccess": "Enabled"}},
+            {"id": search, "type": "Microsoft.Search/searchServices",
+             "properties": {"publicNetworkAccess": "Disabled", "disableLocalAuth": True}},
+            {"id": supplied, "type": "Microsoft.CognitiveServices/accounts",
+             "properties": {**firewall, "endpoint": "https://already-supplied.openai.azure.com/"}},
+        ]
+        collector._collect_ai_network_configuration()
+        collector._collect_ai_service_endpoints()
+        rows = {row["id"]: row for row in collector.snapshot["resources"]}
+        # The network read supplies its endpoint in the same call; complete firewall rows get one scoped read.
+        self.assertEqual(
+            [("AI Resource Network Configuration", incomplete), ("AI Resource Service Endpoint", complete),
+             ("AI Resource Service Endpoint", search)],
+            sorted(calls, key=lambda call: (call[0], call[1] != complete)),
+        )
+        self.assertEqual("https://needs-network.openai.azure.com/", rows[incomplete]["properties"]["endpoint"])
+        self.assertEqual("Exact-scope ARM configuration read", rows[incomplete]["serviceEndpointEvidence"]["source"])
+        self.assertEqual("https://complete-firewall.openai.azure.com/", rows[complete]["properties"]["endpoint"])
+        self.assertEqual({"state": "COMPLETE", "source": "Exact-scope ARM resource read"},
+                         rows[complete]["serviceEndpointEvidence"])
+        self.assertNotIn("networkConfigurationEvidence", rows[complete])
+        self.assertNotIn("apiProperties", rows[complete]["properties"])
+        self.assertEqual("UNAVAILABLE", rows[search]["serviceEndpointEvidence"]["state"])
+        self.assertNotIn("serviceEndpointEvidence", rows[supplied])
+
     def test_exact_ml_network_configuration_preserves_selected_ip_rules(
         self,
     ) -> None:
