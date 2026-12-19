@@ -1,3 +1,4 @@
+import http.client
 import io
 import unittest
 import urllib.error
@@ -32,6 +33,8 @@ class _Response:
         return False
 
     def read(self):
+        if isinstance(self.payload, BaseException):
+            raise self.payload
         return self.payload
 
 
@@ -175,6 +178,455 @@ class TransportTests(unittest.TestCase):
             ["HTTP 429 retry 2/2; waiting 3s"],
             activity,
         )
+
+    def test_request_retry_recovers_from_response_read_reset(self) -> None:
+        calls = 0
+        sleeps = []
+        activity = []
+
+        def opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return _Response(
+                    ConnectionResetError(
+                        10054,
+                        "synthetic response-read reset",
+                    )
+                )
+            return _Response(b'{"value":[]}')
+
+        client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            _TokenProvider(),
+            max_retries=1,
+            sleep=sleeps.append,
+            opener=opener,
+            activity=activity.append,
+        )
+        result = client.request_json(
+            "GET",
+            "https://management.azure.com/subscriptions?api-version=1",
+            "tenant",
+        )
+        self.assertEqual({"value": []}, result)
+        self.assertEqual(2, calls)
+        self.assertEqual([1.0], sleeps)
+        self.assertEqual(
+            ["Network retry 2/2; waiting 1s"],
+            activity,
+        )
+
+    def test_response_read_reset_exhaustion_is_safe_network_error(
+        self,
+    ) -> None:
+        calls = 0
+        activity = []
+
+        def opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            return _Response(
+                OSError(
+                    10054,
+                    "synthetic private reset detail",
+                )
+            )
+
+        client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            _TokenProvider(),
+            max_retries=1,
+            sleep=lambda _: None,
+            opener=opener,
+            activity=activity.append,
+        )
+        with self.assertRaises(AzureRequestError) as raised:
+            client.request_json(
+                "GET",
+                (
+                    "https://management.azure.com/subscriptions"
+                    "?api-version=1"
+                ),
+                "tenant",
+            )
+        self.assertEqual("NETWORK_ERROR", raised.exception.code)
+        self.assertEqual(2, calls)
+        self.assertEqual(
+            ["Network retry 2/2; waiting 1s"],
+            activity,
+        )
+        message = str(raised.exception)
+        self.assertNotIn("10054", message)
+        self.assertNotIn("synthetic", message)
+        self.assertNotIn("remote", message.lower())
+
+    def test_wrapped_reset_exhaustion_is_safe_network_error(
+        self,
+    ) -> None:
+        def opener(request, timeout):
+            raise urllib.error.URLError(
+                ConnectionResetError(
+                    10054,
+                    "synthetic wrapped reset detail",
+                )
+            )
+
+        client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            _TokenProvider(),
+            max_retries=0,
+            sleep=lambda _: None,
+            opener=opener,
+        )
+        with self.assertRaises(AzureRequestError) as raised:
+            client.request_json(
+                "GET",
+                (
+                    "https://management.azure.com/subscriptions"
+                    "?api-version=1"
+                ),
+                "tenant",
+            )
+        self.assertEqual("NETWORK_ERROR", raised.exception.code)
+        message = str(raised.exception)
+        self.assertNotIn("10054", message)
+        self.assertNotIn("synthetic", message)
+        self.assertNotIn("remote", message.lower())
+
+    def test_incomplete_response_read_uses_network_retry(self) -> None:
+        calls = 0
+
+        def opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return _Response(
+                    http.client.IncompleteRead(
+                        b'{"value":',
+                        2,
+                    )
+                )
+            return _Response(b'{"value":[]}')
+
+        client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            _TokenProvider(),
+            max_retries=1,
+            sleep=lambda _: None,
+            opener=opener,
+        )
+        result = client.request_json(
+            "GET",
+            "https://management.azure.com/subscriptions?api-version=1",
+            "tenant",
+        )
+        self.assertEqual({"value": []}, result)
+        self.assertEqual(2, calls)
+
+    def test_http_403_unreadable_body_preserves_status(
+        self,
+    ) -> None:
+        calls = 0
+        activity = []
+
+        def opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            raise urllib.error.HTTPError(
+                request.full_url,
+                403,
+                "Forbidden",
+                {"Retry-After": "9"},
+                _Response(
+                    ConnectionResetError(
+                        10054,
+                        "synthetic error-body reset",
+                    )
+                ),
+            )
+
+        client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            _TokenProvider(),
+            max_retries=1,
+            sleep=lambda _: None,
+            opener=opener,
+            activity=activity.append,
+        )
+        with self.assertRaises(AzureRequestError) as raised:
+            client.request_json(
+                "GET",
+                (
+                    "https://management.azure.com/subscriptions"
+                    "?api-version=1"
+                ),
+                "tenant",
+            )
+        self.assertEqual(1, calls)
+        self.assertEqual([], activity)
+        self.assertEqual(403, raised.exception.status)
+        self.assertEqual(9.0, raised.exception.retry_after)
+        self.assertIsNone(raised.exception.code)
+        message = str(raised.exception)
+        self.assertIn("HTTP 403", message)
+        self.assertNotIn("10054", message)
+        self.assertNotIn("synthetic", message)
+        self.assertNotIn("remote", message.lower())
+
+    def test_http_401_unreadable_body_refreshes_token(self) -> None:
+        calls = 0
+        clears = []
+        activity = []
+
+        class Tokens(_TokenProvider):
+            def clear(self, resource, tenant_id):
+                clears.append((resource, tenant_id))
+
+        def opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise urllib.error.HTTPError(
+                    request.full_url,
+                    401,
+                    "Unauthorized",
+                    {},
+                    _Response(
+                        ConnectionResetError(
+                            10054,
+                            "synthetic error-body reset",
+                        )
+                    ),
+                )
+            return _Response(b'{"value":[]}')
+
+        client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            Tokens(),
+            max_retries=1,
+            sleep=lambda _: None,
+            opener=opener,
+            activity=activity.append,
+        )
+        result = client.request_json(
+            "GET",
+            "https://management.azure.com/subscriptions?api-version=1",
+            "tenant",
+        )
+        self.assertEqual({"value": []}, result)
+        self.assertEqual(2, calls)
+        self.assertEqual(1, len(clears))
+        self.assertEqual(
+            [
+                (
+                    "HTTP 401 cleared the cached token; "
+                    "retrying request 2/2"
+                )
+            ],
+            activity,
+        )
+
+    def test_retryable_http_unreadable_body_uses_status_policy(
+        self,
+    ) -> None:
+        for status, retry_after, expected_delay in (
+            (429, "3", 3.0),
+            (503, None, 1.0),
+        ):
+            with self.subTest(status=status):
+                calls = 0
+                sleeps = []
+                activity = []
+
+                def opener(request, timeout):
+                    nonlocal calls
+                    calls += 1
+                    if calls == 1:
+                        headers = (
+                            {"Retry-After": retry_after}
+                            if retry_after is not None
+                            else {}
+                        )
+                        raise urllib.error.HTTPError(
+                            request.full_url,
+                            status,
+                            "Synthetic HTTP failure",
+                            headers,
+                            _Response(
+                                ConnectionResetError(
+                                    10054,
+                                    "synthetic error-body reset",
+                                )
+                            ),
+                        )
+                    return _Response(b'{"value":[]}')
+
+                client = AzureHttpClient(
+                    CloudProfile(
+                        name="AzureCloud",
+                        resource_manager=(
+                            "https://management.azure.com"
+                        ),
+                        graph_endpoint=(
+                            "https://graph.microsoft.com"
+                        ),
+                        graph_resource=(
+                            "https://graph.microsoft.com"
+                        ),
+                    ),
+                    _TokenProvider(),
+                    max_retries=1,
+                    sleep=sleeps.append,
+                    opener=opener,
+                    activity=activity.append,
+                )
+                result = client.request_json(
+                    "GET",
+                    (
+                        "https://management.azure.com/"
+                        "subscriptions?api-version=1"
+                    ),
+                    "tenant",
+                )
+                self.assertEqual({"value": []}, result)
+                self.assertEqual(2, calls)
+                self.assertEqual(
+                    [expected_delay],
+                    sleeps,
+                )
+                self.assertEqual(
+                    [
+                        f"HTTP {status} retry 2/2; "
+                        f"waiting {expected_delay:g}s"
+                    ],
+                    activity,
+                )
+
+    def test_http_retry_side_effect_failures_remain_fatal(
+        self,
+    ) -> None:
+        def opener(request, timeout):
+            raise urllib.error.HTTPError(
+                request.full_url,
+                503,
+                "Service Unavailable",
+                {},
+                _Response(
+                    ConnectionResetError(
+                        10054,
+                        "synthetic error-body reset",
+                    )
+                ),
+            )
+
+        def fail(*_):
+            raise FileNotFoundError(
+                2,
+                "synthetic retry side-effect failure",
+            )
+
+        for failing_stage in ("activity", "sleep"):
+            with self.subTest(failing_stage=failing_stage):
+                client = AzureHttpClient(
+                    CloudProfile(
+                        name="AzureCloud",
+                        resource_manager=(
+                            "https://management.azure.com"
+                        ),
+                        graph_endpoint=(
+                            "https://graph.microsoft.com"
+                        ),
+                        graph_resource=(
+                            "https://graph.microsoft.com"
+                        ),
+                    ),
+                    _TokenProvider(),
+                    max_retries=1,
+                    sleep=(
+                        fail
+                        if failing_stage == "sleep"
+                        else lambda _: None
+                    ),
+                    opener=opener,
+                    activity=(
+                        fail
+                        if failing_stage == "activity"
+                        else None
+                    ),
+                )
+                with self.assertRaises(FileNotFoundError):
+                    client.request_json(
+                        "GET",
+                        (
+                            "https://management.azure.com/"
+                            "subscriptions?api-version=1"
+                        ),
+                        "tenant",
+                    )
+
+    def test_unrelated_response_read_os_error_remains_fatal(
+        self,
+    ) -> None:
+        def opener(request, timeout):
+            return _Response(
+                FileNotFoundError(
+                    2,
+                    "synthetic local file failure",
+                )
+            )
+
+        client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            _TokenProvider(),
+            max_retries=1,
+            sleep=lambda _: None,
+            opener=opener,
+        )
+        with self.assertRaises(FileNotFoundError):
+            client.request_json(
+                "GET",
+                (
+                    "https://management.azure.com/subscriptions"
+                    "?api-version=1"
+                ),
+                "tenant",
+            )
 
     def test_first_401_with_zero_retries_returns_azure_error(self) -> None:
         clears = []

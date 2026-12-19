@@ -4,6 +4,7 @@ import copy
 import io
 import json
 import os
+import tempfile
 import threading
 import time
 import unittest
@@ -39,7 +40,13 @@ from aixsec.collection.azure import (
     _summarize_export_metrics,
 )
 from aixsec.progress import ProgressReporter
-from aixsec.transport import AzureCliError, AzureRequestError
+from aixsec.reporting import write_bundle
+from aixsec.transport import (
+    AzureCliError,
+    AzureHttpClient,
+    AzureRequestError,
+    CloudProfile,
+)
 from aixsec.collection.transport import PagedResult, TokenProvider
 
 
@@ -1817,6 +1824,232 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertGreater(elapsed_16, 0)
         self.assertGreater(constrained_elapsed_8, 0)
         self.assertGreater(constrained_elapsed_16, 0)
+
+    def test_concurrent_pim_reset_keeps_evidence_and_writes_partial_report(
+        self,
+    ) -> None:
+        class Tokens:
+            def get_token(self, resource, tenant_id):
+                return "synthetic-token"
+
+            def clear(self, resource, tenant_id):
+                return None
+
+        attempts = {
+            "transient": 0,
+            "persistent": 0,
+        }
+        activity_lock = threading.Lock()
+        active_reads = 0
+        maximum_active_reads = 0
+
+        class Response:
+            def __init__(self, payload, failure):
+                self.payload = payload
+                self.failure = failure
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+            def read(self):
+                nonlocal active_reads, maximum_active_reads
+                with activity_lock:
+                    active_reads += 1
+                    maximum_active_reads = max(
+                        maximum_active_reads,
+                        active_reads,
+                    )
+                try:
+                    time.sleep(0.01)
+                    if self.failure:
+                        raise ConnectionResetError(
+                            10054,
+                            "synthetic response-read reset",
+                        )
+                    return self.payload
+                finally:
+                    with activity_lock:
+                        active_reads -= 1
+
+        subscription_id = (
+            "11111111-1111-1111-1111-111111111111"
+        )
+        subscription_scope = f"/subscriptions/{subscription_id}"
+        resource_group_scope = (
+            f"{subscription_scope}/resourceGroups/rg"
+        )
+
+        def opener(request, timeout):
+            url = request.full_url.lower()
+            transient = (
+                "rolemanagementpolicyassignments" in url
+                and "/resourcegroups/" not in url
+            )
+            persistent = (
+                "roleeligibilityscheduleinstances" in url
+                and "/resourcegroups/rg/" in url
+            )
+            if transient:
+                with activity_lock:
+                    attempts["transient"] += 1
+                    attempt = attempts["transient"]
+                if attempt == 1:
+                    return Response(None, True)
+                return Response(
+                    json.dumps(
+                        {
+                            "value": [
+                                {
+                                    "id": (
+                                        f"{subscription_scope}/"
+                                        "policy/recovered"
+                                    ),
+                                    "properties": {
+                                        "scope": (
+                                            subscription_scope
+                                        ),
+                                    },
+                                }
+                            ]
+                        }
+                    ).encode("utf-8"),
+                    False,
+                )
+            if persistent:
+                with activity_lock:
+                    attempts["persistent"] += 1
+                return Response(None, True)
+            return Response(b'{"value":[]}', False)
+
+        progress_stream = io.StringIO()
+        progress = ProgressReporter(stream=progress_stream)
+        collector = LiveAzureCollector(
+            progress=progress,
+            include_graph=False,
+            workers=4,
+        )
+        collector.tenant_id = "tenant"
+        collector.client = AzureHttpClient(
+            CloudProfile(
+                name="AzureCloud",
+                resource_manager="https://management.azure.com",
+                graph_endpoint="https://graph.microsoft.com",
+                graph_resource="https://graph.microsoft.com",
+            ),
+            Tokens(),
+            max_retries=1,
+            sleep=lambda _: None,
+            opener=opener,
+            activity=progress.activity,
+        )
+        collector.snapshot = collector._new_snapshot(
+            active_tenant="tenant",
+            cloud_name="AzureCloud",
+            generated_at="2026-12-19T00:00:00Z",
+            subscriptions=[
+                {
+                    "subscriptionId": subscription_id,
+                    "displayName": "Synthetic",
+                    "state": "Enabled",
+                    "tenantId": "tenant",
+                }
+            ],
+            selectors=[subscription_id],
+            cli_candidates=[],
+        )
+        collector.snapshot["resource_groups"] = [
+            {"id": resource_group_scope}
+        ]
+        collector.explicit_subscription_scope = True
+
+        collector._collect_pim()
+        progress.close()
+
+        self.assertEqual(2, attempts["transient"])
+        self.assertEqual(2, attempts["persistent"])
+        self.assertGreater(maximum_active_reads, 1)
+        self.assertEqual(
+            [
+                (
+                    f"{subscription_scope}/policy/recovered"
+                )
+            ],
+            [
+                item["id"]
+                for item in collector.snapshot["pim"][
+                    "policy_assignments"
+                ]
+            ],
+        )
+        gaps = [
+            item
+            for item in collector.snapshot["coverage_gaps"]
+            if item["component"]
+            == "PIM roleEligibilityScheduleInstances"
+            and item["scope"] == resource_group_scope
+        ]
+        self.assertEqual(1, len(gaps))
+        self.assertEqual("NETWORK_ERROR", gaps[0]["error_code"])
+        self.assertEqual("UNKNOWN", gaps[0]["status"])
+        self.assertNotIn("10054", gaps[0]["reason"])
+        self.assertNotIn("synthetic", gaps[0]["reason"])
+        self.assertNotIn("remote", gaps[0]["reason"].lower())
+        progress_text = progress_stream.getvalue()
+        self.assertEqual(
+            2,
+            progress_text.count(
+                "Network retry 2/2; waiting 1s"
+            ),
+        )
+        self.assertIn(
+            (
+                "PIM schedule and policy reads: finished at "
+                "6/6 (5 succeeded, 1 failed/partial"
+            ),
+            progress_text,
+        )
+        self.assertNotIn("aborted", progress_text)
+
+        report = evaluate_snapshot(collector.snapshot)
+        privilege_summary = next(
+            item
+            for item in report.findings
+            if item.finding_id == "rbac-privileged-summary"
+        )
+        self.assertEqual(
+            ControlStatus.UNKNOWN,
+            privilege_summary.status,
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = write_bundle(
+                report,
+                Path(temporary),
+                create_zip=False,
+            )
+            payload = json.loads(
+                paths["json"].read_text(encoding="utf-8")
+            )
+        output_gap = next(
+            item
+            for item in payload["coverage_gaps"]
+            if item["component"]
+            == "PIM roleEligibilityScheduleInstances"
+            and item["scope"] == resource_group_scope
+        )
+        self.assertEqual("UNKNOWN", output_gap["status"])
+        self.assertEqual(
+            "NETWORK_ERROR",
+            output_gap["error_code"],
+        )
+        output_summary = next(
+            item
+            for item in payload["findings"]
+            if item["finding_id"] == "rbac-privileged-summary"
+        )
+        self.assertEqual("UNKNOWN", output_summary["status"])
 
     def test_token_refresh_is_shared_across_worker_threads(self) -> None:
         cli = _TokenCli()

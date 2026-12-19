@@ -221,11 +221,10 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .frank{display:inline-block;font:500 .875rem/1.3 var(--num);color:var(--ink-3)}
 .sj .check{display:block;margin-top:.75rem;font-size:.875rem;font-weight:600}
 .sj .st{margin-top:.1875rem;font-size:.875rem}
-.sj .route-links{display:grid;justify-items:start;gap:.375rem;margin-top:.75rem}
-.route-links .lnk,.sj .lnk{font-size:.875rem;flex-wrap:wrap}
+.sj .lnk{font-size:.875rem;flex-wrap:wrap}
 .sj .nm{display:block;font-weight:600;overflow-wrap:anywhere}
 .sj .mt{display:block;font-size:.875rem;line-height:1.35;color:var(--ink-3);overflow-wrap:anywhere}
-.reg td,.reg th,.idx td,.blk,.pnote,.evt,.pqr > *{overflow-wrap:anywhere}
+.reg td,.reg th,.lpt td,.idx td,.blk,.pnote,.evt,.pqr > *{overflow-wrap:anywhere}
 .entries{font-size:.9375rem;line-height:1.42;min-width:0}
 .entries .entry + .entry{margin-top:.5rem}
 .entries .entry.cont{margin-top:.25rem}
@@ -269,8 +268,17 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .mini + .mini{margin-top:1rem}
 .mini{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:auto auto auto;margin-top:.25rem;container-type:inline-size}
 
-/* Supporting route diagram in Evidence. */
+/* Log paths: one route per subject, setting to records. */
+.lpt{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
+.lpt col.c-s{width:17rem}
+.lpt thead th{padding:0 .75rem .5rem 0;text-align:left;border-bottom:1px solid var(--ink);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.lpt tbody th{padding:1rem 1.25rem .375rem 0;text-align:left;vertical-align:top;font-weight:400}
+.lpt td.nd{position:relative;padding:1rem .75rem .375rem 0;vertical-align:top}
+.nd::before{content:"";position:absolute;left:.5625rem;right:0;top:1.5rem;border-top:2px solid var(--ink-2)}
+.nd.cut::before{border-top-style:dashed;border-top-color:var(--rule-2)}
+.nd.end::before{display:none}
 .mini .nd{display:grid;grid-row:1 / span 3;grid-template-rows:subgrid;padding:0 .75rem 0 0}
+.mini .nd::before{display:none}
 .mini .node::after{content:"";position:absolute;left:100%;top:50%;width:calc(25cqw - 1.125rem);border-top:2px solid var(--ink-2);transform:translateY(-1px)}
 .mini .nd.cut .node::after{border-top-style:dashed;border-top-color:var(--rule-2)}
 .mini .nd.end .node::after{display:none}
@@ -279,6 +287,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .nl{display:block;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere}
 .nl .lb{display:block;font-weight:600}
 .nl .l2{display:block;color:var(--ink-3)}
+.lpt tr.rdr td{padding:0 .75rem 1rem 0;border-bottom:1px solid var(--rule);font-size:.875rem;line-height:1.45;color:var(--ink-2)}
+.lpt tbody th[rowspan]{border-bottom:1px solid var(--rule)}
 
 /* Scope and coverage */
 .facts{display:grid;grid-template-columns:13rem minmax(0,1fr);gap:.625rem 1.5rem;margin:0;font-size:1rem}
@@ -301,8 +311,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .z{padding:.125rem .375rem;font:400 1rem/1.3 var(--num);color:var(--na)}
 
 .open,.pqr,.pdh,.reg tr,.reg .lnk{scroll-margin-top:calc(var(--top) + var(--fbh,0px) + 3rem)}
-.lpt th .st{display:flex;margin-top:.5rem;font-size:.875rem}
-.lpt .rowb{color:var(--act-2)}
+.lpt th .st{display:flex;margin-top:.375rem;font-size:.875rem}
 .pmeta .x{color:var(--ink-2)}
 
 /* Empty states teach the way back. */
@@ -345,17 +354,44 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .fo.dis{cursor:default;color:var(--ink-3)}
 .fo.dis:hover{background:none}
 
+/* Log path decision: one labelled line per outcome, log types inline with their role, then the next step. */
+.dg{display:grid;grid-template-columns:11.5rem minmax(0,1fr);margin:0;border-top:1px solid var(--rule)}
+.dr{display:contents}
+.dr dt{display:flex;align-items:baseline;gap:.5rem;padding:.5rem 1rem .5rem 0;border-bottom:1px solid var(--rule);font-size:.875rem;font-weight:600;line-height:1.4;color:var(--ink)}
+.dr dt .g{transform:translateY(.0625rem)}
+.dr dd{min-width:0;margin:0;padding:.5rem 0;border-bottom:1px solid var(--rule);font-size:.9375rem;line-height:1.45;color:var(--ink)}
+.dr dd p{margin:0}
+.dr dd .tl + p,.dr dd p + p,.dr dd .ds + p,.dr dd p + .ds{margin-top:.25rem}
+.dv{margin-right:.75rem;font-weight:600;color:var(--ink-2)}
+.tl{display:inline;margin:0;padding:0;list-style:none}
+.tl li{display:inline}
+.tl li + li::before{content:"\00b7";margin:0 .5rem;color:var(--ink-3)}
+.tl.each{display:block}
+.tl.each li{display:block}
+.tl.each li + li{margin-top:.25rem}
+.tl.each li + li::before{content:none}
+.tl.each .cd{margin-left:.5rem}
+.ds{margin:0;padding-left:1.25rem}
+.ds li + li{margin-top:.125rem}
+.dn{font-size:.875rem;color:var(--ink-2)}
+.dk{margin:.5rem 0 0;font-size:.875rem;color:var(--ink-3)}
+.dk .lnk{font-size:inherit}
+.cn{min-width:0;overflow-wrap:anywhere}
 .cf{font-weight:600}
-.cx{display:block;color:var(--ink-3);overflow-wrap:anywhere}
+.cx{margin-left:.25rem;color:var(--ink-3)}
 .cc{font:600 1rem/1.4 var(--num);font-variant-numeric:tabular-nums;text-align:right}
 .cs{font-weight:600;color:var(--ink-2)}
+.cd{color:var(--ink-3);overflow-wrap:anywhere}
+.ctag{display:inline-block;margin-left:.5rem;padding:0 .375rem;border:1px solid var(--rule-2);border-radius:4px;font:600 .6875rem/1.5 var(--num);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2);vertical-align:.0625rem}
 .cnote{margin:.375rem 0 0;font-size:.875rem;line-height:1.45;color:var(--ink-3)}
+.ch{flex:none;margin-right:.5rem;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
 /* Evidence: matching log records per log type for the measured period. */
 .rct{width:100%;margin:1rem 0 0;border-collapse:collapse;font-size:.875rem;line-height:1.4}
 .rct caption{margin-bottom:.375rem;text-align:left;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
 .rct th,.rct td{padding:.375rem .75rem .375rem 0;border-bottom:1px solid var(--rule);text-align:left;vertical-align:baseline;overflow-wrap:break-word}
 .rct thead th{border-bottom-color:var(--ink);font:600 .6875rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
 .rct tbody th{font-weight:400}
+.rct .cx{display:block;margin-left:0;overflow-wrap:anywhere}
 .rct .rl{display:block;margin-top:.125rem;font:600 .6875rem/1.4 var(--num);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3)}
 .rct .n{padding-right:0;text-align:right}
 .rct .n .cc{white-space:nowrap}
@@ -375,6 +411,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   .reg td::before{display:block;content:attr(data-label);font:600 .875rem/1.4 var(--ui);margin-bottom:.25rem}
   .evd,.facts{grid-template-columns:minmax(0,1fr)}.evbar{gap:1rem}.pn{flex-wrap:wrap}.mini{grid-template-columns:repeat(2,minmax(0,1fr))}.mini .nd{grid-row:auto;display:block}.mini .node::after{display:none}
   .rct{table-layout:fixed}.rct tbody th,.rct td{overflow-wrap:anywhere}
+  .lpw{overflow-x:auto}.lpw .lpt{min-width:56rem}
   .mapwrap{max-width:100%}.map{--lab:min(42vw,11rem)}.chip{max-width:80vw}
 }
 @media (max-height:800px){.srch{margin:.75rem 0 .5rem}.nav a{min-height:2.125rem;padding-top:.25rem;padding-bottom:.25rem}.nav .bands a{min-height:1.75rem}.keys{display:none}.rfoot{padding-top:.75rem}}
@@ -589,7 +626,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   // when the source has none. Settings that were not fully read never read as missing.
   const LOG_CONTROLS = new Set(['Security logging', 'Sentinel ingestion']);
   const NODE_HEAD = ['Setting', 'Logs', 'Destination', LOOKBACK ? 'Delivery, last ' + LOOKBACK + ' days' : 'Delivery'];
-  const NODE_BAND = { FIX_NOW: 'FIX_NOW', GET_EVIDENCE: 'GET_EVIDENCE', VERIFY_DECIDE: 'VERIFY_DECIDE', INFORMATION: 'INFORMATION', CONFIGURED: 'CONFIGURED' };
+  // Quiet routes keep the diagram's original amber ring ("Not confirmed or no matching records"); their finding band stays informational.
+  const NODE_BAND = { FIX_NOW: 'FIX_NOW', GET_EVIDENCE: 'GET_EVIDENCE', VERIFY_DECIDE: 'VERIFY_DECIDE', INFORMATION: 'VERIFY_DECIDE', CONFIGURED: 'CONFIGURED' };
   const settingsRead = (diag) => ['readable', 'categories_readable', 'settings_inventory_well_formed', 'category_inventory_well_formed', 'source_evidence_complete'].every((k) => field(diag, k) !== false) &&
     field(diag, 'settings_partial') !== true && field(diag, 'categories_partial') !== true;
   function notSentOf(diag) {
@@ -605,13 +643,14 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       const dests = (field(diag, 'enabled_log_destinations') || []).filter((d) => d && typeof d === 'object');
       const read = settingsRead(diag);
       const notSent = read ? notSentOf(diag) : [];
+      const reading = gd(diag).customer_missing_summary || gd(diag).concrete_result || '';
       dests.forEach((d) => {
-        const row = { s, fs: [diag], diag, settingId: d.setting_id, destId: d.destination, destType: d.destination_type, cats: uniq(d.categories || []), notSent };
+        const row = { s, fs: [diag], diag, settingId: d.setting_id, destId: d.destination, destType: d.destination_type, cats: uniq(d.categories || []), reading, notSent, step: gd(diag).customer_short_action || '' };
         rows.push(row);
         const k = armKey(d.setting_id) + '|' + armKey(d.destination);
         if (armKey(d.setting_id) && armKey(d.destination) && !byKey.has(k)) byKey.set(k, row);
       });
-      if (!dests.length) rows.push({ s, fs: [diag], diag, gap: !read ? 'unread' : field(diag, 'setting_count') === 0 ? 'none' : 'nodest', notSent });
+      if (!dests.length) rows.push({ s, fs: [diag], diag, gap: !read ? 'unread' : field(diag, 'setting_count') === 0 ? 'none' : 'nodest', notSent, reading, step: gd(diag).customer_short_action || '' });
     });
     lf.filter((f) => f.control === 'Sentinel ingestion').forEach((ing) => {
       const settingId = field(ing, 'diagnostic_setting_id') || field(ing, 'setting_id');
@@ -628,8 +667,10 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       row.settingName = field(ing, 'diagnostic_setting_name');
       const ingCats = uniq([].concat(field(ing, 'enabled_categories') || [], field(ing, 'enabled_category_groups') || []));
       if (!row.cats.length) row.cats = ingCats;
+      row.reading = gd(ing).customer_route_compact_result || gd(ing).customer_missing_summary || gd(ing).concrete_result || row.reading || '';
       const br = gd(ing).customer_route_categories;
       row.br = (Array.isArray(br) ? br : []).filter((c) => c && typeof c === 'object' && c.state);
+      row.step = gd(ing).customer_route_compact_action || gd(ing).customer_short_action || '';
     });
     return rows.map(routeNodes);
   }
@@ -665,6 +706,13 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (res === '0 records measured') return { st, l: '0 matching log records measured' };
     return { st, l: res };
   }
+  // The Logs stop summarizes a gap by role ("1 required, 1 recommended"); the decision's Missing row lists the exact types.
+  function gapText(ns) {
+    const roles = uniq(ns.map((c) => c.role || ''));
+    const noun = (n) => 'log\u00a0' + (n === 1 ? 'type' : 'types');
+    if (roles.length === 1) return ns.length + (roles[0] ? '\u00a0' + roles[0] : '') + ' ' + noun(ns.length);
+    return ns.length + '\u00a0' + noun(ns.length) + ': ' + roles.map((r) => ns.filter((c) => (c.role || '') === r).length + '\u00a0' + (r || 'unclassified')).join(', ');
+  }
   function routeNodes(row) {
     let nodes;
     const ns = row.notSent || [];
@@ -673,22 +721,22 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       nodes = [{ st: 'GET_EVIDENCE', l: 'Settings not read' }, { st: 'none', l: '\u2014' }, { st: 'none', l: '\u2014' }, { st: 'none', l: '\u2014' }];
     } else if (row.gap) {
       nodes = [row.gap === 'none' ? { st: NODE_BAND[bandOf(row.diag)] || 'none', l: 'No diagnostic setting' } : { st: 'none', l: 'No enabled destination' },
-        ns.length ? { st: nsSt, l: 'Not sent', v: ns.map((c) => c.category).join(', ') } : { st: 'none', l: '\u2014' },
-        { st: 'none', l: '\u2014' }, { st: 'none', l: '\u2014' }];
+        ns.length ? { st: nsSt, l: 'Missing', v: gapText(ns) } : { st: 'none', l: '\u2014' },
+        { st: 'none', l: 'No destination' }, { st: 'none', l: '\u2014' }];
     } else {
       const setting = row.settingName || lastSeg(row.settingId);
       const destName = displayName(row.destId) || lastSeg(row.destId);
       let dest = destName ? { st: 'CONFIGURED', v: destName + (row.destType ? ' (' + row.destType + ')' : '') } : { st: 'none', l: '\u2014' };
       if (row.ing && field(row.ing, 'destination_status') === 'UNREADABLE') dest = Object.assign({}, dest, { st: 'GET_EVIDENCE', l: 'Unreadable' });
       nodes = [setting ? { st: 'CONFIGURED', v: setting } : { st: 'none', l: 'Not reported' },
-        row.cats.length ? { st: ns.length ? nsSt : row.diag && row.diag.status === 'REVIEW' ? 'VERIFY_DECIDE' : 'CONFIGURED', v: row.cats.join(', '), l2: ns.length ? 'Not sent: ' + ns.map((c) => c.category).join(', ') : '' } : { st: 'none', l: '\u2014' },
+        row.cats.length ? { st: ns.length ? nsSt : row.diag && row.diag.status === 'REVIEW' ? 'VERIFY_DECIDE' : 'CONFIGURED', v: row.cats.join(', '), l2: ns.length ? 'Missing: ' + gapText(ns) : '' } : { st: 'none', l: '\u2014' },
         dest, recordsNode(row.ing, row.br)];
     }
     const results = (ns.some((c) => c.role === 'required') ? ['Required type not sent'] : []).concat(
       row.gap === 'unread' ? ['Settings not read'] : row.gap === 'none' ? ['No diagnostic setting'] : row.gap ? ['No enabled destination'] : [deliveryOf(row.ing, row.br)]);
     if (row.br && row.br.some((c) => c.state === 'NONE_SEEN')) results.push('No matching records');
-    return { s: row.s, nodes, ids: idsOf(row.fs), worst: worstBand(row.fs), label: nodes[0].v || nodes[0].l,
-      br: row.br || [], diag: row.diag || null, ing: row.ing || null, results: uniq(results),
+    return { s: row.s, nodes, reading: row.reading || '', ids: idsOf(row.fs), worst: worstBand(row.fs), label: nodes[0].v || nodes[0].l,
+      br: row.br || [], step: row.step || '', notSent: ns, diag: row.diag || null, ing: row.ing || null, results: uniq(results),
       destKey: row.gap ? '' : armKey(row.destId), destName: row.gap ? '' : displayName(row.destId) || lastSeg(row.destId) };
   }
   // Fixed result labels in decision order; a route can also carry 'Required type not sent' for its source.
@@ -1163,20 +1211,77 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   const catName = (c) => c.category
     ? (c.label ? '<span class="cf x">' + esc(cap(c.label)) + '</span> <span class="cx mono x">' + esc(c.category) + '</span>' : '<span class="cf mono x">' + esc(c.category) + '</span>')
     : '<span class="cf mono x">' + esc((c.tables || [])[0] || '') + '</span> <span class="cx">rows without a category field</span>';
+  const roleTag = (c) => c.role ? ' <span class="ctag">' + esc(cap(c.role)) + '</span>' : '';
+  const typeItems = (cs, more, cls) => '<ul class="tl' + (cls ? ' ' + cls : '') + '">' + cs.map((c) => '<li><span class="cn">' + catName(c) + roleTag(c) + '</span>' + (more ? more(c) : '') + '</li>').join('') + '</ul>';
   const routeScope = (r) => ({ b: 'ALL', q: '', f: { ids: r.ids, label: r.s.name + ' \u00b7 Log path ' + r.label }, x: null });
-  function routeRow(r, index) {
-    const sc = routeScope(r);
-    const id = 'path-' + index;
-    const links = [r.diag, r.ing].filter(Boolean).map((f) => {
-      const label = f === r.diag ? 'Configuration' : r.br.length ? 'Matching log records' : 'Delivery check';
-      return '<a class="lnk" id="' + id + '-finding-' + f._no + '" href="' + esc(evHref(f, sc)) + '">Finding ' + f._no + ' · ' + label + '</a>';
+  const dline = (st, label, body) => '<div class="dr"><dt>' + gl(st) + '<span>' + esc(label) + '</span></dt><dd>' + body + '</dd></div>';
+  const inPeriod = LOOKBACK ? ' in the last ' + LOOKBACK + ' days' : ' in this period';
+  // The scanner's state for one missing log type: not exported, destination missing or coverage unconfirmed.
+  function missingState(diag, c) {
+    const key = String(c.category).toLowerCase();
+    const line = ((diag.decision && diag.decision.missing) || []).find((m) => m && m.id && String(m.id).toLowerCase() === key);
+    return ' <span class="cd x">' + esc(line && line.label ? String(line.label).split(' \u00b7 ').pop() : 'not exported') + '</span>';
+  }
+  // The scanner's ordered next actions: consecutive steps as a short numbered list, labelled checks on their own line.
+  function stepsHtml(lines) {
+    let h = '';
+    let run = [];
+    const flush = () => {
+      if (run.length) h += run.length > 1 ? '<ol class="ds">' + run.map((t) => '<li>' + x(pluralize(t)) + '</li>').join('') + '</ol>' : '<p>' + x(pluralize(run[0])) + '</p>';
+      run = [];
+    };
+    lines.forEach((l) => {
+      if (!l || !l.text) return;
+      if (!l.label) { run.push(l.text); return; }
+      flush();
+      h += '<p class="dn"><span class="ch">' + esc(l.label) + '</span>' + x(pluralize(l.text)) + '</p>';
     });
-    return '<tr class="r"><th class="sj" scope="row"><button type="button" class="rowb" id="' + id + '"' + fAttr(r.ids, sc.f.label) +
-      '><span class="nm x">' + esc(r.s.name) + '</span><span class="mt x">' + esc(r.s.meta) + '</span></button>' +
-      identifier(r.s.ref) +
-      '<span class="st ' + r.worst + '">' + gl(r.worst) + esc(BAND[r.worst].label) + '</span>' +
-      '<span class="check">' + esc(r.nodes[3].l === '\u2014' ? r.nodes[0].l : r.nodes[3].l) + '</span>' +
-      '<span class="route-links">' + links.join('') + '</span></th>' + decisionCells((r.ing || r.diag).decision) + '</tr>';
+    flush();
+    return h;
+  }
+  // A route's decision, without record counts: log types missing from every setting (one per line, with the
+  // scanner's state), whether required logs arrived, which enabled log types were found or quiet, what was not
+  // checked, and the scanner's next action for the route.
+  function decisionHtml(r, id) {
+    const sc = routeScope(r);
+    const typed = typedOf(r.br);
+    const amb = ambiguous(typed);
+    const by = (st) => typed.filter((c) => c.state === st);
+    const seen = by('SEEN');
+    let h = '';
+    if (r.notSent.length && r.diag) {
+      h += dline(r.notSent.some((c) => c.role === 'required') ? 'FIX_NOW' : 'VERIFY_DECIDE', 'Missing', typeItems(r.notSent, (c) => missingState(r.diag, c), 'each') +
+        '<p class="dn">No diagnostic setting on this source sends ' + (r.notSent.length === 1 ? 'this log type' : 'these log types') + '. <a class="lnk" id="' + id + '-finding-' + r.diag._no + '" href="' +
+        esc(evHref(r.diag, sc)) + '">Finding ' + r.diag._no + '</a></p>');
+    }
+    const req = typed.filter((c) => c.role === 'required');
+    if (req.length && !amb) {
+      const open = req.filter((c) => c.state !== 'SEEN');
+      h += open.length ? dline('VERIFY_DECIDE', 'Required', '<span class="dv">Not confirmed</span>' + typeItems(open))
+        : dline('CONFIGURED', 'Required', '<span class="dv">Reached the workspace</span>' + typeItems(req));
+    }
+    if (seen.length) h += dline(amb ? 'VERIFY_DECIDE' : 'CONFIGURED', amb ? 'Found, not attributed' : 'Logs found', '<span class="dv">' + seen.length + ' of ' + typesText(typed.length) + '</span>' + typeItems(seen));
+    const quiet = by('NONE_SEEN');
+    if (quiet.length) h += dline('VERIFY_DECIDE', 'No matching records', typeItems(quiet) + '<p class="dn">Enabled and checked. ' +
+      (quiet.length === 1 ? 'The feature' : 'These features') + ' may not have been used, or no relevant activity occurred' + inPeriod + '. This is not a missing setting.</p>');
+    if (by('ZERO').length) h += dline('VERIFY_DECIDE', amb ? '0 records measured, not attributed' : '0 records measured', typeItems(by('ZERO')) +
+      (amb ? '<p class="dn">Overlapping settings prevent attributing this result to this setting.</p>' : ''));
+    const sharedRows = by('SHARED_TABLE').filter((c) => c.shared_result !== 'ZERO');
+    const sharedZero = by('SHARED_TABLE').filter((c) => c.shared_result === 'ZERO');
+    if (sharedRows.length) h += dline('VERIFY_DECIDE', 'Not attributed', typeItems(sharedRows) + '<p class="dn">Rows reached a shared table that does not identify the log type.</p>');
+    if (sharedZero.length) h += dline('VERIFY_DECIDE', 'Table-level 0', typeItems(sharedZero) + '<p class="dn">A table-level 0 was measured for <span class="mono x">' +
+      esc(uniq(sharedZero.flatMap((c) => c.tables || [])).join(', ') || 'the shared table') + '</span>; no 0 is inferred for each log type.</p>');
+    const unchecked = by('NOT_CHECKED').concat(by('NOT_RECORDED'));
+    if (unchecked.length) h += dline('GET_EVIDENCE', 'Not checked', typeItems(unchecked, (c) => ' <span class="cd x">' + esc(cap(c.reason || 'no per-category check was recorded')) + '</span>'));
+    const tr = r.br.filter((c) => c.state === 'TABLE_ROWS');
+    if (tr.length) h += dline('VERIFY_DECIDE', 'No log type', typeItems(tr));
+    if (!typed.length && !tr.length && r.reading && !(r.notSent.length && r.diag)) h += dline(r.worst, 'Result', '<p>' + x(pluralize(r.reading)) + '</p>');
+    const decided = ((r.ing || r.diag || {}).decision || {}).action;
+    const next = stepsHtml(Array.isArray(decided) && decided.length ? decided : [{ text: r.step }]);
+    if (next) h += dline('step', 'Next step', next);
+    const counts = r.ing && (seen.length || tr.length || by('ZERO').length) ? '<p class="dk"><a class="lnk" id="' + id + '-records" href="' + esc(evHref(r.ing, sc)) +
+      '">Matching log records</a> <span>by log type, in Evidence</span></p>' : '';
+    return '<dl class="dg">' + h + '</dl>' + counts;
   }
   // Evidence: the route's matching log records per log type for the period, with exact Azure names; never summed.
   const COUNT_STATE = { NONE_SEEN: 'No matching records', SHARED_TABLE: 'Not attributed', NOT_CHECKED: 'Not checked', NOT_RECORDED: 'Not checked' };
@@ -1197,7 +1302,16 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (!ROUTES.length) h = '<div class="empty" role="status"><p class="t">Log paths <b>0</b></p></div>';
     else if (!m.rows.length) h = barHtml(m, true) + noMatch('logs', 'Log paths', m);
     else {
-      h = barHtml(m, true) + registerHead('Log paths', 'lpt') + '<tbody>' + m.rows.map(routeRow).join('') + '</tbody></table>';
+      h = barHtml(m, true) + '<div class="lpw"><table class="lpt"><caption class="sr">Log paths</caption><colgroup><col class="c-s"><col><col><col><col></colgroup><thead><tr><th scope="col">Subject</th>' +
+        NODE_HEAD.map((t) => '<th scope="col">' + esc(t) + '</th>').join('') + '</tr></thead><tbody>';
+      m.rows.forEach((r, i) => {
+        const id = 'path-' + i;
+        h += '<tr><th scope="row" rowspan="2"><button type="button" class="rowb" id="' + id + '"' + fAttr(r.ids, r.s.name + ' \u00b7 Log path ' + r.label) + '><span class="nm x">' + esc(r.s.name) + '</span> <span class="mt x">' + esc(r.s.meta) +
+          '</span></button>' + identifier(r.s.ref) + '<span class="st ' + r.worst + '">' + gl(r.worst) + esc(BAND[r.worst].label) + '</span></th>' +
+          r.nodes.map((n, k) => '<td class="nd' + conn(r.nodes, k) + '">' + nodeHtml(n, k, false) + '</td>').join('') + '</tr><tr class="rdr"><td colspan="4">' + decisionHtml(r, id) + '</td></tr>';
+      });
+      const key = [['CONFIGURED', 'Observed'], ['FIX_NOW', 'Missing'], ['VERIFY_DECIDE', 'Not confirmed or no matching records'], ['GET_EVIDENCE', 'Could not check'], ['none', 'No check']];
+      h += '</tbody></table></div><ul class="legend" aria-label="Legend">' + key.map(([c, t]) => '<li>' + gl(c) + esc(t) + '</li>').join('') + '</ul>';
     }
     return h + identityLogsHtml();
   }

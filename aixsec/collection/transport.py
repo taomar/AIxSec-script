@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import errno
+import http.client
 import json
 import shutil
 import subprocess
@@ -97,6 +99,23 @@ SUPPORTED_LOG_ANALYTICS_CLOUDS = {
         "https://api.loganalytics.azure.cn",
     ),
 }
+
+_CONNECTION_INTERRUPTION_ERROR_CODES = frozenset(
+    code
+    for code in (
+        getattr(errno, "ECONNABORTED", None),
+        getattr(errno, "ECONNRESET", None),
+        getattr(errno, "ENETRESET", None),
+        getattr(errno, "EPIPE", None),
+        10053,
+        10054,
+    )
+    if code is not None
+)
+_CONNECTION_INTERRUPTION_MESSAGE = (
+    "Network request did not complete because "
+    "the connection was interrupted"
+)
 
 
 class AzCli:
@@ -327,86 +346,150 @@ class AzureHttpClient:
                 method=method.upper(),
                 headers=request_headers,
             )
+            http_retry_activity: str | None = None
+            http_retry_delay: float | None = None
             try:
-                with self._opener(request, timeout=self.request_timeout) as response:
-                    payload = response.read()
-                    if not payload:
-                        return {}
-                    return json.loads(payload.decode("utf-8"))
-            except urllib.error.HTTPError as exc:
-                payload = exc.read().decode("utf-8", errors="replace")
-                code, message = _extract_error(payload, exc.reason)
-                retry_after = _retry_after_seconds(exc.headers.get("Retry-After"))
-                if exc.code == 401 and attempt == 0:
-                    self.token_provider.clear(audience, tenant_id)
-                    if attempt < self.max_retries:
-                        self._report_activity(
-                            "HTTP 401 cleared the cached token; "
-                            f"retrying request {attempt + 2}/"
-                            f"{self.max_retries + 1}"
+                try:
+                    with self._opener(
+                        request,
+                        timeout=self.request_timeout,
+                    ) as response:
+                        payload = response.read()
+                        if not payload:
+                            return {}
+                        return json.loads(payload.decode("utf-8"))
+                except urllib.error.HTTPError as exc:
+                    code, message = _http_error_details(exc)
+                    retry_after = _retry_after_seconds(
+                        (
+                            exc.headers.get("Retry-After")
+                            if exc.headers is not None
+                            else None
                         )
-                        continue
-                    raise AzureRequestError(
-                        message,
-                        status=exc.code,
-                        code=code,
-                        retry_after=retry_after,
-                    ) from exc
-                if exc.code == 429 or 500 <= exc.code <= 599:
-                    if attempt < self.max_retries:
-                        delay = (
-                            retry_after
-                            if retry_after is not None
-                            else float(2**attempt)
+                    )
+                    if exc.code == 401 and attempt == 0:
+                        self.token_provider.clear(
+                            audience,
+                            tenant_id,
                         )
-                        self._report_activity(
-                            f"HTTP {exc.code} retry "
-                            f"{attempt + 2}/{self.max_retries + 1}; "
-                            f"waiting {delay:g}s"
-                        )
-                        self._sleep(delay)
-                        continue
-                raise AzureRequestError(
-                    message,
-                    status=exc.code,
-                    code=code,
-                    retry_after=retry_after,
-                ) from exc
+                        if attempt < self.max_retries:
+                            http_retry_activity = (
+                                "HTTP 401 cleared the cached token; "
+                                f"retrying request {attempt + 2}/"
+                                f"{self.max_retries + 1}"
+                            )
+                        else:
+                            raise AzureRequestError(
+                                message,
+                                status=exc.code,
+                                code=code,
+                                retry_after=retry_after,
+                            ) from exc
+                    elif (
+                        exc.code == 429
+                        or 500 <= exc.code <= 599
+                    ):
+                        if attempt < self.max_retries:
+                            http_retry_delay = (
+                                retry_after
+                                if retry_after is not None
+                                else float(2**attempt)
+                            )
+                            http_retry_activity = (
+                                f"HTTP {exc.code} retry "
+                                f"{attempt + 2}/"
+                                f"{self.max_retries + 1}; "
+                                f"waiting {http_retry_delay:g}s"
+                            )
+                        else:
+                            raise AzureRequestError(
+                                message,
+                                status=exc.code,
+                                code=code,
+                                retry_after=retry_after,
+                            ) from exc
+                    else:
+                        raise AzureRequestError(
+                            message,
+                            status=exc.code,
+                            code=code,
+                            retry_after=retry_after,
+                        ) from exc
             except urllib.error.URLError as exc:
-                if attempt < self.max_retries:
-                    delay = float(2**attempt)
-                    self._report_activity(
-                        "Network retry "
-                        f"{attempt + 2}/{self.max_retries + 1}; "
-                        f"waiting {delay:g}s"
-                    )
-                    self._sleep(delay)
-                    continue
-                raise AzureRequestError(
-                    f"Network request failed: {exc.reason}",
+                message = (
+                    _CONNECTION_INTERRUPTION_MESSAGE
+                    if _is_connection_interruption(exc.reason)
+                    else f"Network request failed: {exc.reason}"
+                )
+                self._retry_or_raise_transport(
+                    attempt,
+                    label="Network",
+                    message=message,
                     code="NETWORK_ERROR",
-                ) from exc
+                    error=exc,
+                )
+                continue
             except TimeoutError as exc:
-                if attempt < self.max_retries:
-                    delay = float(2**attempt)
-                    self._report_activity(
-                        "Timeout retry "
-                        f"{attempt + 2}/{self.max_retries + 1}; "
-                        f"waiting {delay:g}s"
-                    )
-                    self._sleep(delay)
-                    continue
-                raise AzureRequestError(
-                    f"Request timed out after {self.request_timeout} seconds",
+                self._retry_or_raise_transport(
+                    attempt,
+                    label="Timeout",
+                    message=(
+                        "Request timed out after "
+                        f"{self.request_timeout} seconds"
+                    ),
                     code="TIMEOUT",
-                ) from exc
+                    error=exc,
+                )
+                continue
+            except (http.client.IncompleteRead, OSError) as exc:
+                if not _is_connection_interruption(exc):
+                    raise
+                self._retry_or_raise_transport(
+                    attempt,
+                    label="Network",
+                    message=_CONNECTION_INTERRUPTION_MESSAGE,
+                    code="NETWORK_ERROR",
+                    error=exc,
+                )
+                continue
             except json.JSONDecodeError as exc:
                 raise AzureRequestError(
                     "Azure endpoint returned invalid JSON",
                     code="INVALID_JSON",
                 ) from exc
+            if http_retry_activity is None:
+                raise AssertionError(
+                    "HTTP retry state was not selected"
+                )
+            self._report_activity(http_retry_activity)
+            if http_retry_delay is not None:
+                self._sleep(http_retry_delay)
+            continue
 
         raise AssertionError("retry loop exited unexpectedly")
+
+    def _retry_or_raise_transport(
+        self,
+        attempt: int,
+        *,
+        label: str,
+        message: str,
+        code: str,
+        error: BaseException,
+    ) -> None:
+        if attempt < self.max_retries:
+            delay = float(2**attempt)
+            self._report_activity(
+                f"{label} retry "
+                f"{attempt + 2}/{self.max_retries + 1}; "
+                f"waiting {delay:g}s"
+            )
+            self._sleep(delay)
+            return
+        raise AzureRequestError(
+            message,
+            code=code,
+        ) from error
 
     def _report_activity(self, message: str) -> None:
         if self._activity is not None:
@@ -874,6 +957,61 @@ class AzureHttpClient:
             error_code=error_code or None,
             error_message=error_message or None,
         )
+
+
+def _is_connection_interruption(
+    exc: object,
+) -> bool:
+    if isinstance(
+        exc,
+        (
+            ConnectionError,
+            http.client.IncompleteRead,
+        ),
+    ):
+        return True
+    if not isinstance(exc, OSError):
+        return False
+    error_codes = {
+        getattr(exc, "errno", None),
+        getattr(exc, "winerror", None),
+    }
+    return bool(
+        error_codes.intersection(
+            _CONNECTION_INTERRUPTION_ERROR_CODES
+        )
+    )
+
+
+def _http_error_details(
+    exc: urllib.error.HTTPError,
+) -> tuple[str | None, str]:
+    try:
+        payload = exc.read()
+    except urllib.error.URLError:
+        return None, (
+            f"Azure endpoint returned HTTP {exc.code}, but its "
+            "error body could not be read because the response "
+            "stream was interrupted"
+        )
+    except TimeoutError:
+        return None, (
+            f"Azure endpoint returned HTTP {exc.code}, but its "
+            "error body could not be read before the response "
+            "stream timed out"
+        )
+    except (http.client.IncompleteRead, OSError) as read_error:
+        if not _is_connection_interruption(read_error):
+            raise
+        return None, (
+            f"Azure endpoint returned HTTP {exc.code}, but its "
+            "error body could not be read because the response "
+            "stream was interrupted"
+        )
+    return _extract_error(
+        payload.decode("utf-8", errors="replace"),
+        exc.reason,
+    )
 
 
 def _extract_error(payload: str, fallback: object) -> tuple[str | None, str]:
