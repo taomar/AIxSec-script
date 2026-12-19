@@ -245,11 +245,12 @@ class ReportingTests(unittest.TestCase):
                 ]
             )
             self.assertIn(
-                "9 AmlModelsEvent records",
+                "AmlModelsEvent",
                 customer_text,
             )
-            self.assertIn(
-                "ManagedNetworkEvent",
+            # Record volumes stay in the technical reading, not customer summaries.
+            self.assertNotIn(
+                "9 AmlModelsEvent records",
                 customer_text,
             )
             self.assertIn(
@@ -284,10 +285,20 @@ class ReportingTests(unittest.TestCase):
             ],
         )
         self.assertIn(
+            "Rows reached AmlModelsEvent",
+            security["guidance"][
+                "customer_security_route_result"
+            ],
+        )
+        self.assertNotIn(
             "9 AmlModelsEvent records",
             security["guidance"][
                 "customer_security_route_result"
             ],
+        )
+        self.assertIn(
+            "9 AmlModelsEvent records reached",
+            route["guidance"]["concrete_result"],
         )
         html = render_html(payload)
         self.assertIn(
@@ -319,15 +330,18 @@ class ReportingTests(unittest.TestCase):
             self.assertIn(
                 "9 AmlModelsEvent records",
                 rows["aml-shared-route"][
-                    "guidance_customer_missing_summary"
+                    "guidance_concrete_result"
                 ],
             )
-            self.assertIn(
-                "9 AmlModelsEvent records",
-                rows["aml-security-logging"][
-                    "guidance_customer_missing_summary"
-                ],
-            )
+            for row_id in ("aml-shared-route", "aml-security-logging"):
+                self.assertIn(
+                    "AmlModelsEvent",
+                    rows[row_id]["guidance_customer_missing_summary"],
+                )
+                self.assertNotIn(
+                    "9 AmlModelsEvent records",
+                    rows[row_id]["guidance_customer_missing_summary"],
+                )
 
     def test_aml_intentional_nonquery_and_blockers_use_authoritative_decision(
         self,
@@ -3692,7 +3706,7 @@ class ReportingTests(unittest.TestCase):
         )
         self.assertIn("aggregate query not run", application)
         self.assertIn(
-            "completed exact query · 0 events",
+            "completed exact query · 0 matching log records",
             application,
         )
         self.assertIn(
@@ -4186,7 +4200,7 @@ class ReportingTests(unittest.TestCase):
                 ],
             )
             self.assertIn(
-                "Audit: 120 event(s)",
+                "Matching log records during the last 30 days: Audit: 120;",
                 foundry_route_csv[
                     "guidance_concrete_result"
                 ],

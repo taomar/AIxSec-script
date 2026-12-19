@@ -13,7 +13,7 @@ Use the section that matches where you are now:
 
 Live setup requires Python 3.9+, Git, and Azure CLI. No `pip install` is required. Cloud Shell already provides these tools.
 
-This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.html` opens the desktop security review workspace, and `classic.html` keeps the classic report.
+This is the `taomar-aixsec-report-mockup` branch. Each run's `index.html` opens the desktop security review workspace, and `classic.html` keeps the classic report.
 
 ## Already inside the aixsec folder
 
@@ -73,7 +73,7 @@ If the current directory contains `__main__.py`, you are inside the package fold
 
    ```bash
    cd "$HOME"
-   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
    ```
 
    If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
@@ -81,7 +81,7 @@ If the current directory contains `__main__.py`, you are inside the package fold
    ```bash
    cd "$HOME/AIxSec-script"
    git fetch origin
-   git switch taomar-microsoft-aixsec-report-mockup
+   git switch taomar-aixsec-report-mockup
    git pull --ff-only
    ```
 
@@ -110,7 +110,7 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
 
    ```powershell
    Set-Location $HOME
-   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
    ```
 
    If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
@@ -118,7 +118,7 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
    ```powershell
    Set-Location "$HOME/AIxSec-script"
    git fetch origin
-   git switch taomar-microsoft-aixsec-report-mockup
+   git switch taomar-aixsec-report-mockup
    git pull --ff-only
    ```
 
@@ -169,7 +169,7 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
 
    ```powershell
    Set-Location $HOME
-   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
    ```
 
    If `$HOME\AIxSec-script` already exists, switch that clone to this branch instead:
@@ -177,7 +177,7 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
    ```powershell
    Set-Location "$HOME\AIxSec-script"
    git fetch origin
-   git switch taomar-microsoft-aixsec-report-mockup
+   git switch taomar-aixsec-report-mockup
    git pull --ff-only
    ```
 
@@ -228,7 +228,7 @@ Inside this `aixsec/` folder:
 python3 __main__.py --demo
 ```
 
-Open the path printed after `html:`, or use the [direct synthetic ZIP download](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-microsoft-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip).
+Open the path printed after `html:`, or use the [direct synthetic ZIP download](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip).
 
 ## Live scope and access
 
@@ -336,8 +336,21 @@ Counts and map cells open exactly the matching findings; search covers
 subjects, scopes, and checks; browser Back/Forward returns to the previous
 scope; and **Reset** returns to the default view. **Log paths** shows one row
 per logging route, each with its own setting, exported logs, destination,
-records seen in the lookback, and matching findings, and keeps a missing
-export, "No matching records seen", and "Not checked" distinct. Keep
+delivery decision for the lookback, and matching findings, and keeps a required
+log type that no setting sends, "No matching records", "Not checked", and
+"Settings not read" distinct. Per route it leads with any required log type the
+source does not send (linked to its Security logging finding and fix), then
+whether required logs reached the workspace, which enabled log types had logs
+found, and which had no matching records, a measured 0, or no check, with the
+scanner's reason, exact Azure category name, and any required, recommended,
+operational, or optional role from the matching Security logging evidence.
+Matching log record counts per log type are in **Evidence**; they support the
+delivery check and are not API requests or usage totals. Tenant **Identity
+logging** findings follow the routes with exact links. Findings, Priorities, Log paths,
+and each Scope and coverage list have a filter bar: filters narrow the current
+section, search, or selection, count each option against the other active
+filters, show matched of total, and stay in the address for Back, Forward,
+links, and Evidence previous/next; **Clear filters** restores the list. Keep
 `classic.html` in the same folder; the ZIP does.
 
 The classic report (`classic.html`) preserves scoped budget/anomaly assessment IDs through

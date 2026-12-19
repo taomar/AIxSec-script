@@ -216,14 +216,14 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .pli:hover{background:var(--paper-2)}
 .pli[aria-current="true"]{background:var(--act-bg);box-shadow:inset 0 0 0 1px var(--act)}
 .unr{margin:1.5rem 0 0;padding-top:1rem;border-top:1px solid var(--rule)}
-.pdet{position:sticky;top:calc(var(--top) + 1.5rem);max-height:calc(100vh - var(--top) - 3rem);overflow:auto;padding:0 .25rem 1rem 0}
+.pdet{position:sticky;top:calc(var(--top) + var(--fbh,0px) + 1.5rem);max-height:calc(100vh - var(--top) - var(--fbh,0px) - 3rem);overflow:auto;padding:0 .25rem 1rem 0}
 
 /* Findings register */
 .reg{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
 .reg col.c-no{width:4.25rem}
 .reg col.c-sj{width:15rem}
 .reg col.c-ck{width:13.5rem}
-.reg thead th{position:sticky;top:var(--top);z-index:3;padding:.75rem 1rem .5rem 0;background:var(--paper);text-align:left;border-bottom:1px solid var(--ink);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.reg thead th{position:sticky;top:calc(var(--top) + var(--fbh,0px));z-index:3;padding:.75rem 1rem .5rem 0;background:var(--paper);text-align:left;border-bottom:1px solid var(--ink);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
 .reg .bandrow th{padding:1.375rem 0 .5rem;text-align:left;font:400 1rem/1.3 var(--ui);color:var(--ink);border-bottom:1px solid var(--rule-2)}
 .bandrow .bh{display:flex;align-items:center;flex-wrap:wrap;gap:.375rem 1rem}
 .bandrow .bt{display:inline-flex;align-items:center;gap:.5rem;font-weight:600;font-size:1rem}
@@ -317,7 +317,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .nb:hover{background:var(--act-bg)}
 .z{padding:.125rem .375rem;font:400 1rem/1.3 var(--num);color:var(--na)}
 
-.open,.pli,.pqr{scroll-margin-top:calc(var(--top) + 3rem)}
+.open,.pli,.pqr{scroll-margin-top:calc(var(--top) + var(--fbh,0px) + 3rem)}
 .lpt th .st{display:flex;margin-top:.375rem;font-size:.875rem}
 .pmeta .x{color:var(--ink-2)}
 
@@ -327,12 +327,86 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .empty p{margin:.5rem 0 0;color:var(--ink-2)}
 .empty .acts{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.125rem}
 
+/* Filters: a compact bar under the title. Active facets carry the accent and their chosen values; nothing is clipped. */
+.fbar{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin:0 0 1.25rem;padding:.625rem 0;background:var(--paper);border-bottom:1px solid var(--rule)}
+.fbar.stk{position:sticky;top:var(--top);z-index:5}
+.sec .fbar{margin:-.25rem 0 .875rem;padding-top:0}
+.fl{margin-right:.375rem;font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.fb{display:inline-flex;align-items:center;gap:.5rem;max-width:100%;min-height:2.125rem;padding:.3125rem .625rem .3125rem .75rem;border:1px solid var(--rule-2);border-radius:6px;background:var(--paper);color:var(--ink);font:500 .875rem/1.3 var(--ui);text-align:left;cursor:pointer;transition:border-color .15s var(--ease),background-color .15s var(--ease)}
+.fb:hover{border-color:var(--act);background:var(--paper-2)}
+.fb .fk{flex:none;font-weight:600}
+.fb .fv{min-width:0;padding-left:.5rem;border-left:1px solid var(--act);color:var(--act-2);overflow-wrap:anywhere}
+.fb .chev{flex:none;width:.4375rem;height:.4375rem;margin:-.25rem .125rem 0;border-right:1.5px solid var(--ink-3);border-bottom:1.5px solid var(--ink-3);transform:rotate(45deg);transition:transform .15s var(--ease)}
+.fb[aria-expanded="true"] .chev{margin-top:.25rem;transform:rotate(-135deg)}
+.fb.on{border-color:var(--act);background:var(--act-bg)}
+.fb.on .fk{color:var(--act-2)}
+.fb.on .chev{border-color:var(--act-2)}
+.fb:disabled{cursor:default;color:var(--ink-3);background:var(--paper);border-color:var(--rule)}
+.fb:disabled .chev{border-color:var(--rule-2)}
+.fend{display:flex;align-items:center;flex-wrap:wrap;gap:.25rem 1rem;margin-left:auto}
+.fstat{font-size:.875rem;color:var(--ink-3)}
+.fstat b{font:600 1rem/1 var(--num);font-variant-numeric:tabular-nums;color:var(--ink)}
+.fclr{font-size:.875rem}
+.fpop{position:fixed;z-index:40;min-width:16rem;max-width:min(30rem,calc(100vw - 1rem));overflow:auto;padding:0 0 .375rem;border:1px solid var(--rule-2);border-radius:8px;background:var(--paper);box-shadow:0 10px 28px rgba(15,27,38,.18),0 2px 6px rgba(15,27,38,.08);outline:none}
+.fph{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:2.5rem;padding:.375rem .875rem;background:var(--paper);border-bottom:1px solid var(--rule)}
+.fpt{font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.fph .lnk{font-size:.875rem}
+.fol{padding-top:.25rem}
+.fog{margin:.625rem 0 .125rem;padding:0 .875rem;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
+.fo{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:.625rem;padding:.4375rem .875rem;font-size:.9375rem;line-height:1.35;cursor:pointer}
+.fo:hover,.fo:focus-within{background:var(--paper-2)}
+.fo input{width:1rem;height:1rem;margin:.125rem 0 0;accent-color:var(--act);cursor:inherit}
+.fo .ft{overflow-wrap:anywhere}
+.fo .fc{font:600 .875rem/1.5 var(--num);font-variant-numeric:tabular-nums;color:var(--ink-3)}
+.fo.dis{cursor:default;color:var(--ink-3)}
+.fo.dis:hover{background:none}
+
+/* Log path decision: one labelled line per outcome, log types inline with their role, then the next step. */
+.dg{display:grid;grid-template-columns:11.5rem minmax(0,1fr);margin:0;border-top:1px solid var(--rule)}
+.dr{display:contents}
+.dr dt{display:flex;align-items:baseline;gap:.5rem;padding:.5rem 1rem .5rem 0;border-bottom:1px solid var(--rule);font-size:.875rem;font-weight:600;line-height:1.4;color:var(--ink)}
+.dr dt .g{transform:translateY(.0625rem)}
+.dr dd{min-width:0;margin:0;padding:.5rem 0;border-bottom:1px solid var(--rule);font-size:.9375rem;line-height:1.45;color:var(--ink)}
+.dr dd p{margin:0}
+.dr dd .tl + p,.dr dd p + p{margin-top:.25rem}
+.dv{margin-right:.75rem;font-weight:600;color:var(--ink-2)}
+.tl{display:inline;margin:0;padding:0;list-style:none}
+.tl li{display:inline}
+.tl li + li::before{content:"\00b7";margin:0 .5rem;color:var(--ink-3)}
+.dn{font-size:.875rem;color:var(--ink-2)}
+.dk{margin:.5rem 0 0;font-size:.875rem;color:var(--ink-3)}
+.dk .lnk{font-size:inherit}
+.cn{min-width:0;overflow-wrap:anywhere}
+.cf{font-weight:600}
+.cx{margin-left:.25rem;color:var(--ink-3)}
+.cc{font:600 1rem/1.4 var(--num);font-variant-numeric:tabular-nums;text-align:right}
+.cs{font-weight:600;color:var(--ink-2)}
+.cd{color:var(--ink-3);overflow-wrap:anywhere}
+.ctag{display:inline-block;margin-left:.5rem;padding:0 .375rem;border:1px solid var(--rule-2);border-radius:4px;font:600 .6875rem/1.5 var(--num);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2);vertical-align:.0625rem}
+.cnote{margin:.375rem 0 0;font-size:.875rem;line-height:1.45;color:var(--ink-3)}
+.ch{flex:none;margin-right:.5rem;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
+/* Evidence: matching log records per log type for the measured period. */
+.rct{width:100%;margin:1rem 0 0;border-collapse:collapse;font-size:.875rem;line-height:1.4}
+.rct caption{margin-bottom:.375rem;text-align:left;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
+.rct th,.rct td{padding:.375rem .75rem .375rem 0;border-bottom:1px solid var(--rule);text-align:left;vertical-align:baseline;overflow-wrap:break-word}
+.rct thead th{border-bottom-color:var(--ink);font:600 .6875rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
+.rct tbody th{font-weight:400}
+.rct .rl{display:block;margin-top:.125rem;font:600 .6875rem/1.4 var(--num);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3)}
+.rct .n{padding-right:0;text-align:right}
+.rct .n .cc{white-space:nowrap}
+.rct td.mono{font-size:.8125rem;color:var(--ink-2)}
+.evr .lpb{margin-top:0}
+.ck .qt{display:block;margin-top:.1875rem;font-size:.875rem;line-height:1.35;color:var(--ink-2);overflow-wrap:anywhere}
+.evq{max-width:75ch;margin:.375rem 0 0;font-size:1rem;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
+.idl{margin-top:2.75rem}
+.sdesc{max-width:75ch;margin:-.375rem 0 .875rem;font-size:.875rem;color:var(--ink-3)}
+
 @media (max-width:1180px){:root{--rail:14.5rem;--pad:1.75rem}.split{grid-template-columns:minmax(16rem,20rem) minmax(0,1fr);gap:1.75rem}.evr{padding-left:1.75rem}}
 @media (max-width:900px){.app{display:block}.rail{position:static;height:auto}.evgrid,.split{grid-template-columns:minmax(0,1fr)}.evr{padding-left:0;border-left:0}.pdet{position:static;max-height:none}.pqr{grid-template-columns:2.5rem minmax(0,1fr)}.pqr > :nth-child(n+3){grid-column:2}}
 @media (max-width:1366px){.map{--lab:15rem;--colw:6rem}}
 @media (max-height:800px){.srch{margin:.75rem 0 .5rem}.nav a{min-height:2.125rem;padding-top:.25rem;padding-bottom:.25rem}.nav .bands a{min-height:1.75rem}.keys{display:none}.rfoot{padding-top:.75rem}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
-@media print{.rail,.top .tools,.skip{display:none}.app{display:block}.top{position:static}.reg thead th{position:static}}
+@media print{.rail,.top .tools,.skip,.fpop{display:none}.app{display:block}.top{position:static}.reg thead th,.fbar.stk{position:static}}
 </style>
 </head>
 <body>
@@ -485,8 +559,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   const idsOf = (fs) => fs.slice().sort(byOrder).map((f) => f.finding_id);
   const countBand = (fs, b) => fs.filter((f) => bandOf(f) === b).length;
   // Search covers names, types, scopes, checks, numbers and IDs, not the long prose.
-  const HAY = new Map(FINDINGS.map((f) => [f.finding_id, [f._s.name, f._s.meta, f.control, f.title, f.finding_id, '#' + f._no, (f.guidance || {}).customer_action_family,
-    SEV_LABEL[f.severity], BAND[bandOf(f)].label, f.subscription_name].filter(Boolean).join(' ').toLowerCase()]));
+  const HAY = new Map();
   const field = (f, key) => {
     if (!f) return undefined;
     for (const e of f.evidence || []) { const d = e && e.data; if (d && d[key] !== undefined) return d[key]; }
@@ -494,6 +567,46 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   };
   // A finding whose evidence lists converging signals is a roll-up of other findings, not a separate fix.
   const rollupSignals = (f) => { const s = field(f, 'signals'); return Array.isArray(s) ? s : []; };
+
+  // Scope of a finding or an Azure scope string: subscription, management group or tenant.
+  function scopeRef(scope, subId, subName) {
+    if (subId) { const sb = subsById.get(subId) || {}; return { k: 'sub:' + subId, n: subName || sb.displayName || subId }; }
+    const s = String(scope || '');
+    const sm = s.match(/^\/subscriptions\/([^/]+)/i);
+    if (sm) { const sb = subsById.get(sm[1]) || {}; return { k: 'sub:' + sm[1], n: sb.displayName || sm[1] }; }
+    const mg = s.match(/\/providers\/Microsoft\.Management\/managementGroups\/([^/]+)/i);
+    if (mg) return { k: 'mg:' + mg[1].toLowerCase(), n: 'Management group ' + mg[1] };
+    if (s === '/' || /^\/tenants\//i.test(s)) return { k: 'tenant', n: 'Tenant' };
+    return { k: 'none', n: 'No subscription' };
+  }
+  const scopeOfFinding = (f) => f._s.kind === 'tenant' && !f.subscription_id ? { k: 'tenant', n: 'Tenant' } : scopeRef(f.scope, f.subscription_id, f.subscription_name);
+  // A readable assignment scope: resource, resource group or subscription name, management group or tenant.
+  function scopeName(scope) {
+    const s = String(scope || '');
+    const rg = s.match(/^\/subscriptions\/[^/]+\/resourceGroups\/([^/]+)(\/providers\/.+)?$/i);
+    if (rg) return rg[2] ? lastSeg(s) : rg[1];
+    return scopeRef(s).n;
+  }
+  // Identity rows name the role and scope of each finding's own assignment, not every role the principal holds.
+  FINDINGS.forEach((f) => {
+    if (f._s.kind !== 'identity') { f._m = f._s.meta; return; }
+    const role = field(f, 'role_name');
+    const scope = field(f, 'assignment_scope');
+    f._m = role || scope ? uniq([f._s.type, role, scope ? scopeName(scope) : '']).join(' \u00b7 ') : f._s.meta;
+  });
+  subjects.forEach((s) => {
+    if (s.kind !== 'identity') return;
+    const roles = uniq(s.findings.map((f) => field(f, 'role_name')));
+    if (roles.length) s.meta = uniq([s.type].concat(roles)).join(' \u00b7 ');
+  });
+  // Findings whose visible cells repeat (same subject, check, gap and step) also show their own title.
+  const sig = (f) => [f._s.id, f._m, f.control, (f.guidance || {}).customer_missing_summary || f.title, (f.guidance || {}).customer_short_action || f.recommendation].join('\u0001');
+  const SIGS = new Map();
+  FINDINGS.forEach((f) => SIGS.set(sig(f), (SIGS.get(sig(f)) || 0) + 1));
+  FINDINGS.forEach((f) => { f._dup = SIGS.get(sig(f)) > 1 && f.title && f.title !== f.control; });
+  // Search text: the finding's own subject label (role and scope for identities), check, title and labels.
+  FINDINGS.forEach((f) => HAY.set(f.finding_id, [f._s.name, f._m, f.control, f.title, f.finding_id, '#' + f._no, (f.guidance || {}).customer_action_family,
+    SEV_LABEL[f.severity], BAND[bandOf(f)].label, f.subscription_name].filter(Boolean).join(' ').toLowerCase()));
 
   // Priorities come from the scanner's own ranked list; without one, action-band findings are grouped by check and identical action.
   const PRIO = (function () {
@@ -544,29 +657,39 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   const firstMapKind = (KINDS.find((k) => MAPS[k.key].rows.length) || KINDS[0]).key;
   const DEFAULT_TAB = P1 && P1.subjects.length && MAPS[P1.subjects[0].kind].rows.length ? P1.subjects[0].kind : firstMapKind;
 
-  // Log paths: one row per logging route (subject, diagnostic setting, destination), from the setting to the
-  // records seen. A configured destination (Security logging) and the route check for the same setting and
-  // destination (Sentinel ingestion) share a row; every row keeps its own status, counts and findings.
+  // Log paths: one row per logging route (subject, diagnostic setting, destination), leading with the delivery
+  // decision; record counts stay in Evidence. A configured destination (Security logging) and the route check for
+  // the same setting and destination (Sentinel ingestion) share a row; every row keeps its own status and findings.
+  // Log types confirmed as not sent by any setting are named on each route of their source, or on their own row
+  // when the source has none. Settings that were not fully read never read as missing.
   const LOG_CONTROLS = new Set(['Security logging', 'Sentinel ingestion']);
-  const NODE_HEAD = ['Setting', 'Logs', 'Destination', LOOKBACK ? 'Records, last ' + LOOKBACK + ' days' : 'Records'];
+  const NODE_HEAD = ['Setting', 'Logs', 'Destination', LOOKBACK ? 'Delivery, last ' + LOOKBACK + ' days' : 'Delivery'];
   const armKey = (id) => String(id || '').trim().replace(/\/+$/, '').toLowerCase();
   const gd = (f) => (f && f.guidance) || {};
   const NODE_BAND = { FIX_NOW: 'FIX_NOW', GET_EVIDENCE: 'GET_EVIDENCE', VERIFY_DECIDE: 'VERIFY_DECIDE', CONFIGURED: 'CONFIGURED' };
+  const settingsRead = (diag) => ['readable', 'categories_readable', 'settings_inventory_well_formed', 'category_inventory_well_formed', 'source_evidence_complete'].every((k) => field(diag, k) !== false) &&
+    field(diag, 'settings_partial') !== true && field(diag, 'categories_partial') !== true;
+  function notSentOf(diag) {
+    const named = gd(diag).customer_missing_categories;
+    if (Array.isArray(named)) return named.filter((c) => c && c.category);
+    return (field(diag, 'missing_security_categories') || []).map((c) => ({ category: c, role: 'required' }));
+  }
   function routeRows(s) {
     const lf = s.findings.filter((f) => LOG_CONTROLS.has(f.control)).sort(byOrder);
     const rows = [];
     const byKey = new Map();
     lf.filter((f) => f.control === 'Security logging').forEach((diag) => {
       const dests = (field(diag, 'enabled_log_destinations') || []).filter((d) => d && typeof d === 'object');
-      const missing = field(diag, 'missing_security_categories') || [];
+      const read = settingsRead(diag);
+      const notSent = read ? notSentOf(diag) : [];
       const reading = gd(diag).customer_missing_summary || gd(diag).concrete_result || '';
       dests.forEach((d) => {
-        const row = { s, fs: [diag], diag, settingId: d.setting_id, destId: d.destination, destType: d.destination_type, cats: uniq(d.categories || []), reading };
+        const row = { s, fs: [diag], diag, settingId: d.setting_id, destId: d.destination, destType: d.destination_type, cats: uniq(d.categories || []), reading, notSent, step: gd(diag).customer_short_action || '' };
         rows.push(row);
         const k = armKey(d.setting_id) + '|' + armKey(d.destination);
         if (armKey(d.setting_id) && armKey(d.destination) && !byKey.has(k)) byKey.set(k, row);
       });
-      if (!dests.length || missing.length) rows.push({ s, fs: [diag], diag, gap: true, noSetting: !dests.length && field(diag, 'setting_count') === 0, missing, reading });
+      if (!dests.length) rows.push({ s, fs: [diag], diag, gap: !read ? 'unread' : field(diag, 'setting_count') === 0 ? 'none' : 'nodest', notSent, reading, step: gd(diag).customer_short_action || '' });
     });
     lf.filter((f) => f.control === 'Sentinel ingestion').forEach((ing) => {
       const settingId = field(ing, 'diagnostic_setting_id') || field(ing, 'setting_id');
@@ -584,29 +707,53 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       const ingCats = uniq([].concat(field(ing, 'enabled_categories') || [], field(ing, 'enabled_category_groups') || []));
       if (!row.cats.length) row.cats = ingCats;
       row.reading = gd(ing).customer_route_compact_result || gd(ing).customer_missing_summary || gd(ing).concrete_result || row.reading || '';
+      const br = gd(ing).customer_route_categories;
+      row.br = (Array.isArray(br) ? br : []).filter((c) => c && typeof c === 'object' && c.state);
+      row.step = gd(ing).customer_route_compact_action || gd(ing).customer_short_action || '';
     });
     return rows.map(routeNodes);
   }
-  function recordsNode(ing) {
-    if (!ing) return { st: 'none', l: 'No delivery check' };
-    const ro = field(ing, 'route_outcome') || {};
-    const st = NODE_BAND[bandOf(ing)] || 'none';
-    const counted = Array.isArray(ro.category_counts) ? ro.category_counts : [];
-    const counts = counted.map((c) => c.event_count + ' ' + c.category).join(' \u00b7 ');
-    const unverified = Array.isArray(field(ing, 'unverified_enabled_categories')) ? field(ing, 'unverified_enabled_categories') : [];
-    switch (ro.decision) {
-      case 'POSITIVE_EXACT': return { st, v: counts };
-      case 'POSITIVE_PARTIAL': return { st, v: counts, l2: unverified.join(', ') };
-      case 'NO_EXACT_ROWS': return { st, l: 'No matching records seen' };
-      case 'DESTINATION_UNREADABLE': return { st, l: 'Not checked' };
-      default: return ro.decision ? { st, v: pluralize(ro.display_label || ro.decision) } : { st, l: 'Result not retained' };
+  // Roles come from the shared guidance: each route category carries the role its matched Security logging evidence assigns.
+  const typedOf = (br) => (br || []).filter((c) => c.category);
+  const ambiguous = (cats) => cats.some((c) => c.attribution === 'AMBIGUOUS');
+  const typesText = (n) => n + ' enabled log ' + (n === 1 ? 'type' : 'types');
+  const ROUTE_UNCHECKED = new Set(['DESTINATION_UNREADABLE', 'QUERY_INCOMPLETE', 'QUERY_NOT_ATTEMPTED']);
+  const ROUTE_PARTIAL = new Set(['POSITIVE_PARTIAL', 'POSITIVE_WITH_UNQUERIED_CATEGORIES']);
+  // The delivery decision for one route as a fixed label; every route state maps to exactly one.
+  function deliveryOf(ing, br) {
+    if (!ing) return 'No delivery check';
+    const cats = typedOf(br);
+    if (cats.length) {
+      const seen = cats.filter((c) => c.state === 'SEEN').length;
+      const only = (k) => cats.every((c) => c.state === k);
+      return ambiguous(cats) ? 'Not attributed' : seen === cats.length ? 'Logs found' : seen ? 'Logs found for some types' :
+        only('NONE_SEEN') ? 'No matching records' : only('ZERO') ? '0 records measured' : only('NOT_CHECKED') ? 'Not checked' : 'Not confirmed';
     }
+    const d = (field(ing, 'route_outcome') || {}).decision;
+    if (!d) return 'Result not retained';
+    return d === 'POSITIVE_EXACT' ? 'Logs found' : ROUTE_PARTIAL.has(d) ? 'Logs found for some types' : d === 'POSITIVE_AMBIGUOUS' ? 'Not attributed' :
+      d === 'NO_EXACT_ROWS' ? 'No matching records' : ROUTE_UNCHECKED.has(d) ? 'Not checked' : /^ZERO_/.test(d) ? '0 records measured' : 'Not confirmed';
+  }
+  function recordsNode(ing, br) {
+    const res = deliveryOf(ing, br);
+    if (!ing) return { st: 'none', l: res };
+    const st = NODE_BAND[bandOf(ing)] || 'none';
+    const cats = typedOf(br);
+    const seen = cats.filter((c) => c.state === 'SEEN').length;
+    if (seen && !ambiguous(cats)) return { st, l: 'Logs found for ' + seen + ' of ' + typesText(cats.length) };
+    if (res === 'Not attributed') return { st, l: seen ? 'Logs found, not attributed to this setting' : cats.some((c) => c.state === 'ZERO') ? '0 matching log records measured, not attributed to this setting' : 'Not attributed' };
+    if (res === '0 records measured') return { st, l: '0 matching log records measured' };
+    return { st, l: res };
   }
   function routeNodes(row) {
     let nodes;
-    if (row.gap) {
-      nodes = [row.noSetting ? { st: 'FIX_NOW', l: 'No diagnostic setting' } : { st: 'none', l: 'Not reported' },
-        row.missing.length ? { st: 'FIX_NOW', l: 'Not exported', v: row.missing.join(', ') } : { st: 'none', l: '\u2014' },
+    const ns = row.notSent || [];
+    const nsSt = ns.some((c) => c.role === 'required') ? 'FIX_NOW' : 'VERIFY_DECIDE';
+    if (row.gap === 'unread') {
+      nodes = [{ st: 'GET_EVIDENCE', l: 'Settings not read' }, { st: 'none', l: '\u2014' }, { st: 'none', l: '\u2014' }, { st: 'none', l: '\u2014' }];
+    } else if (row.gap) {
+      nodes = [row.gap === 'none' ? { st: NODE_BAND[bandOf(row.diag)] || 'none', l: 'No diagnostic setting' } : { st: 'none', l: 'No enabled destination' },
+        ns.length ? { st: nsSt, l: 'Not sent', v: ns.map((c) => c.category).join(', ') } : { st: 'none', l: '\u2014' },
         { st: 'none', l: '\u2014' }, { st: 'none', l: '\u2014' }];
     } else {
       const setting = row.settingName || lastSeg(row.settingId);
@@ -614,18 +761,119 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       let dest = destName ? { st: 'CONFIGURED', v: destName + (row.destType ? ' (' + row.destType + ')' : '') } : { st: 'none', l: '\u2014' };
       if (row.ing && field(row.ing, 'destination_status') === 'UNREADABLE') dest = Object.assign({}, dest, { st: 'GET_EVIDENCE', l: 'Unreadable' });
       nodes = [setting ? { st: 'CONFIGURED', v: setting } : { st: 'none', l: 'Not reported' },
-        row.cats.length ? { st: row.diag && row.diag.status === 'REVIEW' ? 'VERIFY_DECIDE' : 'CONFIGURED', v: row.cats.join(', ') } : { st: 'none', l: '\u2014' },
-        dest, recordsNode(row.ing)];
+        row.cats.length ? { st: ns.length ? nsSt : row.diag && row.diag.status === 'REVIEW' ? 'VERIFY_DECIDE' : 'CONFIGURED', v: row.cats.join(', '), l2: ns.length ? 'Not sent: ' + ns.map((c) => c.category).join(', ') : '' } : { st: 'none', l: '\u2014' },
+        dest, recordsNode(row.ing, row.br)];
     }
-    return { s: row.s, nodes, reading: row.reading, ids: idsOf(row.fs), worst: worstBand(row.fs), label: nodes[0].v || nodes[0].l };
+    const results = (ns.some((c) => c.role === 'required') ? ['Required type not sent'] : []).concat(
+      row.gap === 'unread' ? ['Settings not read'] : row.gap === 'none' ? ['No diagnostic setting'] : row.gap ? ['No enabled destination'] : [deliveryOf(row.ing, row.br)]);
+    return { s: row.s, nodes, reading: row.reading, ids: idsOf(row.fs), worst: worstBand(row.fs), label: nodes[0].v || nodes[0].l,
+      br: row.br || [], step: row.step || '', notSent: ns, diag: row.diag || null, ing: row.ing || null, results,
+      destKey: row.gap ? '' : armKey(row.destId), destName: row.gap ? '' : lastSeg(row.destId) };
   }
+  // Fixed result labels in decision order; a route can also carry 'Required type not sent' for its source.
+  const RESULTS = ['Required type not sent', 'No diagnostic setting', 'No enabled destination', 'Settings not read', 'Not checked', 'Result not retained', 'Not confirmed', 'Not attributed',
+    'No matching records', '0 records measured', 'Logs found for some types', 'Logs found', 'No delivery check'];
   const ROUTES = [];
   subjects.forEach((s) => ROUTES.push(...routeRows(s)));
   ROUTES.sort((a, b) => BAND[a.worst].idx - BAND[b.worst].idx || KIND[a.s.kind].idx - KIND[b.s.kind].idx || a.s.order - b.s.order || String(a.label).localeCompare(String(b.label)));
+  // Tenant identity logging (Microsoft Entra routing and delivery) has no resource route; Log paths lists it separately.
+  const IDLOG = ORDERED.filter((f) => f.control === 'Identity logging');
+
+  // Filters: each list view narrows its own items by facets built from report fields. Options are counted
+  // against the other active facets, so combinations never lead to a hidden dead end.
+  const ALLSUBJ = KINDS.flatMap((k) => byKind[k.key]);
+  const CHECKS = uniq(ORDERED.map((f) => f.control)).sort((a, b) => String(a).localeCompare(String(b))).map((c) => {
+    const fs = FINDINGS.filter((f) => f.control === c);
+    return { c, fs, family: (fs[0].guidance || {}).customer_action_family || '' };
+  });
+  const kindOpt = (sj) => ({ k: sj.type, n: sj.type, g: KIND[sj.kind].label, gi: KIND[sj.kind].idx });
+  const sevOpt = (sv) => ({ k: sv || '-', n: SEV_LABEL[sv] || sv || 'Not rated' });
+  const bySev = (a, b) => sevIdx(a.k) - sevIdx(b.k);
+  const FILTERS = {
+    findings: { noun: 'findings', all: () => FINDINGS, facets: [
+      { k: 'sv', label: 'Severity', of: (f) => [sevOpt(f.severity)], order: bySev },
+      { k: 'ck', label: 'Check', of: (f) => [{ k: f.control, n: f.control }] },
+      { k: 'ty', label: 'Type', of: (f) => [kindOpt(f._s)] },
+      { k: 'sj', label: 'Subject', of: (f) => [{ k: f._s.id, n: f._s.name, g: KIND[f._s.kind].label, gi: KIND[f._s.kind].idx }] },
+      { k: 'sc', label: 'Scope', of: (f) => [scopeOfFinding(f)] },
+    ] },
+    priorities: { noun: 'priorities', all: () => PRIO.items, facets: [
+      { k: 'sv', label: 'Severity', of: (p) => [sevOpt(p.severity)], order: bySev },
+      { k: 'ck', label: 'Check', of: (p) => [{ k: p.control, n: p.control }] },
+      { k: 'ty', label: 'Type', of: (p) => p.subjects.map(kindOpt) },
+      { k: 'sc', label: 'Scope', of: (p) => p.fs.map(scopeOfFinding) },
+    ] },
+    logs: { noun: 'log paths', all: () => ROUTES, facets: [
+      { k: 'rs', label: 'Result', of: (r) => r.results.map((v) => ({ k: v, n: v })), order: (a, b) => RESULTS.indexOf(a.k) - RESULTS.indexOf(b.k) },
+      { k: 'ds', label: 'Destination', of: (r) => [r.destKey ? { k: r.destKey, n: r.destName } : { k: '-', n: 'No destination' }] },
+      { k: 'ty', label: 'Type', of: (r) => [kindOpt(r.s)] },
+      { k: 'sc', label: 'Scope', of: (r) => r.ids.map((id) => scopeOfFinding(FBYID.get(id))) },
+    ] },
+    gaps: { noun: 'coverage gaps', all: () => R.coverage_gaps || [], facets: [
+      { k: 'gc', label: 'Component', of: (c) => [{ k: String(c.component || '-'), n: String(c.component || 'Not reported') }] },
+      { k: 'gs', label: 'Scope', of: (c) => [scopeRef(c.scope)] },
+      { k: 'gh', label: 'HTTP', of: (c) => [c.http_status != null && c.http_status !== '' ? { k: String(c.http_status), n: String(c.http_status) } : { k: '-', n: 'No HTTP status' }] },
+    ] },
+    subjects: { noun: 'subjects', all: () => ALLSUBJ, facets: [
+      { k: 'st', label: 'Type', of: (sj) => [kindOpt(sj)] },
+      { k: 'ss', label: 'Scope', of: (sj) => sj.findings.map(scopeOfFinding) },
+    ] },
+    checks: { noun: 'checks', all: () => CHECKS, facets: [
+      { k: 'cf', label: 'Family', of: (c) => [c.family ? { k: c.family, n: c.family } : { k: '-', n: 'Not reported' }] },
+    ] },
+  };
+  const BARS = { findings: ['findings'], evidence: ['findings'], priorities: ['priorities'], logs: ['logs'], scope: ['gaps', 'subjects', 'checks'] };
+  const optsOf = (d, it) => { const seen = new Set(); return d.of(it).filter((o) => o && o.k != null && o.k !== '' && !seen.has(o.k) && seen.add(o.k)); };
+  const VOCAB = {};
+  function vocab(bar, k) {
+    const key = bar + '|' + k;
+    if (!VOCAB[key]) {
+      const d = FILTERS[bar].facets.find((f) => f.k === k);
+      const m = new Map();
+      FILTERS[bar].all().forEach((it) => optsOf(d, it).forEach((o) => { if (!m.has(o.k)) m.set(o.k, o); }));
+      VOCAB[key] = m;
+    }
+    return VOCAB[key];
+  }
+  const X = (s) => s.x || {};
+  const hasX = (s, bar) => (bar ? FILTERS[bar].facets.map((d) => d.k) : Object.keys(X(s))).some((k) => (X(s)[k] || []).length);
+  function facetModel(bar, items, sel) {
+    sel = sel || {};
+    const defs = FILTERS[bar].facets;
+    const keys = items.map((it) => defs.map((d) => optsOf(d, it)));
+    const hasD = (i, di) => { const want = sel[defs[di].k]; return !want || !want.length || keys[i][di].some((o) => want.includes(o.k)); };
+    const pass = (i, skip) => defs.every((d, di) => di === skip || hasD(i, di));
+    const rows = items.filter((it, i) => pass(i, -1));
+    const facets = defs.map((d, di) => {
+      const opts = new Map();
+      items.forEach((it, i) => keys[i][di].forEach((o) => { if (!opts.has(o.k)) opts.set(o.k, Object.assign({ c: 0 }, o)); }));
+      items.forEach((it, i) => { if (pass(i, di)) keys[i][di].forEach((o) => { opts.get(o.k).c++; }); });
+      (sel[d.k] || []).forEach((k) => { if (!opts.has(k)) opts.set(k, Object.assign({ c: 0 }, vocab(bar, d.k).get(k) || { k, n: k })); });
+      const list = [...opts.values()].sort(d.order || ((a, b) => (a.gi || 0) - (b.gi || 0) || String(a.n).localeCompare(String(b.n))));
+      return { d, list, on: (sel[d.k] || []).slice() };
+    });
+    return { bar, rows, facets, total: items.length, active: facets.some((fc) => fc.on.length) };
+  }
+  let MODELS = {};
+  function barHtml(m, sticky) {
+    MODELS[m.bar] = m;
+    const noun = FILTERS[m.bar].noun;
+    const btns = m.facets.map((fc) => {
+      const names = fc.on.map((k) => (fc.list.find((o) => o.k === k) || { n: k }).n);
+      const usable = fc.list.length > 1 || fc.on.length;
+      return '<button type="button" class="fb' + (fc.on.length ? ' on' : '') + '" data-fbar="' + m.bar + '" data-fk="' + fc.d.k + '" aria-haspopup="dialog" aria-expanded="false"' + (usable ? '' : ' disabled') + '>' +
+        '<span class="fk">' + esc(fc.d.label) + '</span>' + (names.length ? '<span class="fv x">' + esc(names.join(', ')) + '</span>' : '') + '<span class="chev" aria-hidden="true"></span></button>';
+    }).join('');
+    const status = m.active ? '<span class="fstat">Showing <b>' + m.rows.length + '</b> of <b>' + m.total + '</b> ' + esc(noun) + '</span><button type="button" class="lnk fclr" data-fclear="' + m.bar + '">Clear filters</button>' : '';
+    return '<div class="fbar' + (sticky ? ' stk' : '') + '" data-bar="' + m.bar + '" role="group" aria-label="Filter ' + esc(noun) + '"><span class="fl" aria-hidden="true">Filter</span>' + btns +
+      '<span class="fend" role="status">' + status + '</span></div>';
+  }
+  const clearBtn = (bar) => '<button type="button" class="btn" data-fclear="' + bar + '">Clear filters</button>';
+  const noMatch = (bar, label, m) => '<div class="empty" role="status"><p class="t">' + esc(label) + ' <b>0</b> of <b>' + m.total + '</b></p><p>No ' + esc(FILTERS[bar].noun) + ' match these filters.</p><div class="acts">' + clearBtn(bar) + '</div></div>';
   // Routing: one view at a time, each a hash route, so Back, Forward and reload restore the exact scope.
   const VIEWS = ['overview', 'priorities', 'findings', 'evidence', 'logs', 'scope'];
   const VIEW_LABEL = { overview: 'Overview', priorities: 'Priorities', findings: 'Findings', evidence: 'Evidence', logs: 'Log paths', scope: 'Scope and coverage' };
-  const DEF = { v: 'overview', b: 'FIX_NOW', q: '', f: null, id: null, p: null, t: null };
+  const DEF = { v: 'overview', b: 'FIX_NOW', q: '', f: null, id: null, p: null, t: null, x: null };
   const fresh = (o) => Object.assign({}, DEF, o);
   let state = fresh({});
   let lastEvidence = null;
@@ -645,6 +893,12 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (PRIO.byRank.has(pr)) s.p = pr;
     const t = p.get('t');
     if (t && MAPS[t] && MAPS[t].rows.length) s.t = t;
+    const x = {};
+    (BARS[s.v] || []).forEach((bar) => FILTERS[bar].facets.forEach((d) => {
+      const vals = uniq(p.getAll(d.k)).filter((v) => vocab(bar, d.k).has(v));
+      if (vals.length) x[d.k] = vals;
+    }));
+    if (Object.keys(x).length) s.x = x;
     return s;
   }
   function toHash(s) {
@@ -654,10 +908,11 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       if (s.v === 'evidence') p.set('id', s.id);
     } else if (s.v === 'priorities' && s.p) p.set('p', String(s.p));
     else if (s.v === 'overview' && s.t && s.t !== DEFAULT_TAB) p.set('t', s.t);
+    (BARS[s.v] || []).forEach((bar) => FILTERS[bar].facets.forEach((d) => (X(s)[d.k] || []).forEach((v) => p.append(d.k, v))));
     const qs = p.toString();
     return '#/' + s.v + (qs ? '?' + qs : '');
   }
-  const isDefScope = (s) => !s.f && !s.q && s.b === DEF.b;
+  const isDefScope = (s) => !s.f && !s.q && s.b === DEF.b && !hasX(s);
   const scopeLabel = (s) => s.f ? s.f.label : s.q ? 'Search: ' + s.q : s.b === 'ALL' ? 'All findings' : BAND[s.b].label;
   function labelOf(s) {
     if (s.v === 'priorities') return s.p ? 'Priority ' + s.p : 'Priorities';
@@ -665,7 +920,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (s.v === 'evidence') { const f = FBYID.get(s.id); return f ? '#' + f._no + ' ' + f.control : 'Evidence'; }
     return VIEW_LABEL[s.v];
   }
-  function rowsFor(s) {
+  // The current section, search or selection, before filters.
+  function baseRows(s) {
     if (s.f) return s.f.ids.map((id) => FBYID.get(id)).filter(Boolean).sort(byOrder);
     let rows = ORDERED;
     if (s.q) {
@@ -674,7 +930,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     }
     return s.b === 'ALL' ? rows : rows.filter((f) => bandOf(f) === s.b);
   }
-  const scopeOf = (s) => ({ b: s.b, q: s.q, f: s.f });
+  const rowsFor = (s) => hasX(s, 'findings') ? facetModel('findings', baseRows(s), X(s)).rows : baseRows(s);
+  const scopeOf = (s) => ({ b: s.b, q: s.q, f: s.f, x: s.x });
   const evHref = (f, sc) => toHash(fresh(Object.assign({ v: 'evidence', id: f.finding_id }, sc)));
   const fAttr = (ids, label) => ' data-f="' + esc(JSON.stringify({ ids, label })) + '"';
   function setHistory(push, st, h) {
@@ -742,8 +999,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   function topHtml(s) {
     let ctx = '';
     if (s.v === 'findings' || s.v === 'evidence') ctx = chip(s) + ' ' + kv('Findings', rowsFor(s).length);
-    else if (s.v === 'priorities') ctx = kv('Items', PRIO.items.length) + ' ' + kv('Findings', PRIO.inPrio.size);
-    else if (s.v === 'logs') ctx = kv('Routes', ROUTES.length);
+    else if (s.v === 'priorities') { const ps = facetModel('priorities', PRIO.items, X(s)).rows; ctx = kv('Items', ps.length) + ' ' + kv('Findings', uniq(ps.flatMap((p) => p.ids)).length); }
+    else if (s.v === 'logs') ctx = kv('Routes', facetModel('logs', ROUTES, X(s)).rows.length);
     else if (s.v === 'overview') ctx = kv('Findings', FINDINGS.length) + ' ' + kv('Subjects', subjects.size);
     else if (s.v === 'scope') ctx = kv('Coverage gaps', (R.coverage_gaps || []).length);
     const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset') : '';
@@ -836,26 +1093,33 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   // Priorities: the scanner's list by decision band, beside the selected item.
   function prioritiesHtml(s) {
     if (!PRIO.items.length) return '<div class="empty" role="status"><p class="t">Priorities <b>0</b></p><div class="acts">' + allFindingsBtn() + '</div></div>';
-    const sel = PRIO.byRank.get(s.p) || PRIO.items[0];
+    const m = facetModel('priorities', PRIO.items, X(s));
+    const bar = barHtml(m, true);
+    if (!m.rows.length) return bar + noMatch('priorities', 'Priorities', m);
+    const sel = m.rows.find((p) => p.rank === s.p) || m.rows[0];
     const groups = BANDS.map((b) => {
-      const items = PRIO.items.filter((p) => p.band === b.key);
+      const items = m.rows.filter((p) => p.band === b.key);
       if (!items.length) return '';
       return '<section class="pgroup"><h2><span class="bl">' + gl(b.key) + esc(b.label) + '</span> ' + kv('Items', items.length) + ' ' + kv('Findings', uniq(items.flatMap((p) => p.ids)).length) + '</h2><ol>' +
-        items.map((p) => '<li><a class="pli" data-rove="pli" data-p="' + p.rank + '" href="#/priorities?p=' + p.rank + '" aria-current="' + (p === sel) + '"><span class="rank">' + p.rank + '</span> <span class="ck x">' +
+        items.map((p) => '<li><a class="pli" data-rove="pli" data-p="' + p.rank + '" href="' + esc(toHash(Object.assign({}, s, { p: p.rank }))) + '" aria-current="' + (p === sel) + '"><span class="rank">' + p.rank + '</span> <span class="ck x">' +
           esc(p.control) + '</span> <span class="sm">' + esc(SEV_LABEL[p.severity] || '') + ' \u00b7 ' + x(p.subjects.map((sj) => sj.name).join(', ')) + '</span></a></li>').join('') + '</ol></section>';
     }).join('');
     const un = ORDERED.filter((f) => !PRIO.inPrio.has(f.finding_id));
-    const unr = un.length ? '<p class="unr"><button type="button" class="lnk"' + fAttr(idsOf(un), 'Without a scanner priority') + '>Without a scanner priority <b>' + un.length + '</b></button></p>' : '';
-    return '<div class="split"><nav class="plist" aria-label="Priority list"><p class="ord">' + (PRIO.derived ? 'Order: action band, then severity' : 'Order: scanner priorities') + '</p>' + groups + unr +
+    const unr = un.length && !m.active ? '<p class="unr"><button type="button" class="lnk"' + fAttr(idsOf(un), 'Without a scanner priority') + '>Without a scanner priority <b>' + un.length + '</b></button></p>' : '';
+    return bar + '<div class="split"><nav class="plist" aria-label="Priority list"><p class="ord">' + (PRIO.derived ? 'Order: action band, then severity' : 'Order: scanner priorities') + '</p>' + groups + unr +
       '</nav><div class="pdet">' + prioDetail(sel) + '</div></div>';
   }
 
-  // Findings register: subject, check, what's missing and next step for the current scope.
+  // Findings register: subject, check, what's missing and next step for the current scope and filters.
   function findingsHtml(s) {
-    const rows = rowsFor(s);
-    if (!rows.length) {
+    const base = baseRows(s);
+    if (!base.length) {
       return '<div class="empty" role="status"><p class="t">Findings <b>0</b></p><p>' + chip(s) + '</p><div class="acts">' + backBtn() + resetBtn() + '</div></div>';
     }
+    const m = facetModel('findings', base, X(s));
+    const bar = barHtml(m, true);
+    const rows = m.rows;
+    if (!rows.length) return bar + noMatch('findings', 'Findings', m);
     const sc = scopeOf(s);
     let h = '<table class="reg"><caption class="sr">Findings, ' + esc(scopeLabel(s)) + '</caption><colgroup><col class="c-no"><col class="c-sj"><col class="c-ck"><col><col></colgroup>' +
       '<thead><tr><th scope="col">No.</th><th scope="col">Subject</th><th scope="col">Check</th><th scope="col">What\u2019s missing</th><th scope="col">Next step</th></tr></thead>';
@@ -866,7 +1130,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       h += '<tbody><tr class="bandrow"><th colspan="5" scope="rowgroup"><span class="bh"><span class="bt">' + gl(b.key) + esc(b.label) + '</span> ' + kv('Findings', br.length) + ' ' +
         (rolls ? kv('Roll-ups', rolls) : '') + '</span><span class="bd">' + esc(b.description) + '</span></th></tr>' + br.map((f) => regRow(f, sc)).join('') + '</tbody>';
     });
-    return h + '</table>';
+    return bar + h + '</table>';
   }
   function regRow(f, sc) {
     const g = f.guidance || {};
@@ -874,8 +1138,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const ml = g.customer_missing_label && g.customer_missing_label !== 'Gap' ? '<span class="ml x">' + esc(g.customer_missing_label) + '</span>' : '';
     const sig = rollupSignals(f);
     return '<tr class="r" data-id="' + esc(f.finding_id) + '"><td class="no"><a class="open" data-rove="reg" href="' + esc(evHref(f, sc)) + '" aria-label="Evidence for finding ' + f._no + '">#' + f._no + '</a></td>' +
-      '<td class="sj"><span class="nm x">' + esc(f._s.name) + '</span> <span class="mt x">' + esc(f._s.meta) + '</span></td>' +
-      '<td class="ck"><span class="cn x">' + esc(f.control) + '</span> <span class="st ' + b + '">' + gl(b) + '<span class="sr">' + esc(BAND[b].label) + ', </span><span class="sv">' + esc(SEV_LABEL[f.severity] || f.severity || '') +
+      '<td class="sj"><span class="nm x">' + esc(f._s.name) + '</span> <span class="mt x">' + esc(f._m) + '</span></td>' +
+      '<td class="ck"><span class="cn x">' + esc(f.control) + '</span>' + (f._dup ? ' <span class="qt x">' + esc(f.title) + '</span>' : '') + ' <span class="st ' + b + '">' + gl(b) + '<span class="sr">' + esc(BAND[b].label) + ', </span><span class="sv">' + esc(SEV_LABEL[f.severity] || f.severity || '') +
       '</span></span>' + (sig.length ? '<span class="roll">Roll-up \u00b7 Signals ' + sig.length + '</span>' : '') + '</td>' +
       '<td class="ms">' + ml + x(pluralize(g.customer_missing_summary || f.title || '')) + '</td><td class="nx">' + stepHtml(g.customer_short_action || f.recommendation) + '</td></tr>';
   }
@@ -888,7 +1152,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   }
   const conn = (nodes, k) => k === nodes.length - 1 ? ' end' : ['CONFIGURED', 'VERIFY_DECIDE'].includes(nodes[k].st) && nodes[k + 1].st !== 'none' ? '' : ' cut';
   const nodeHtml = (n, k, capt) => (capt ? '<span class="cap">' + esc(NODE_HEAD[k]) + '</span>' : '') + '<span class="node">' + gl(n.st, 'lg') + '</span><span class="nl">' +
-    (capt ? '' : '<span class="sr">' + esc(NODE_HEAD[k]) + ': </span>') + (n.l ? '<span class="lb">' + esc(n.l) + '</span>' : '') + (n.v ? x(n.v) : '') + (n.l2 ? '<span class="l2">Unverified: ' + x(n.l2) + '</span>' : '') + '</span>';
+    (capt ? '' : '<span class="sr">' + esc(NODE_HEAD[k]) + ': </span>') + (n.l ? '<span class="lb">' + esc(n.l) + '</span>' + (n.v ? ' ' : '') : '') + (n.v ? x(n.v) : '') + (n.l2 ? ' <span class="l2">' + x(n.l2) + '</span>' : '') + '</span>';
   function evidenceHtml(s) {
     const f = FBYID.get(s.id);
     const g = f.guidance || {};
@@ -897,7 +1161,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const i = rows.indexOf(f);
     const prev = i > 0 ? rows[i - 1] : null;
     const next = i >= 0 && i < rows.length - 1 ? rows[i + 1] : null;
-    const pos = '<span class="pos">' + (i >= 0 ? 'Finding <b>' + (i + 1) + '</b> of <b>' + rows.length + '</b> in ' : 'Outside ') + chip(s) + '</span>';
+    const nfx = FILTERS.findings.facets.filter((d) => (X(s)[d.k] || []).length).length;
+    const pos = '<span class="pos">' + (i >= 0 ? 'Finding <b>' + (i + 1) + '</b> of <b>' + rows.length + '</b> in ' : 'Outside ') + chip(s) + (nfx ? ' <span class="chip sel"><span class="cl">Filters</span> <b>' + nfx + '</b></span>' : '') + '</span>';
     const nav = '<span class="pn"><button type="button" class="btn ghost" id="evprev"' + (prev ? ' data-go="' + esc(prev.finding_id) + '"' : ' disabled') + '><span aria-hidden="true">\u2191</span>Previous finding</button>' +
       '<button type="button" class="btn ghost" id="evnext"' + (next ? ' data-go="' + esc(next.finding_id) + '"' : ' disabled') + '>Next finding<span aria-hidden="true">\u2193</span></button></span>';
     const rank = PRIO.rankOf.get(f.finding_id);
@@ -909,10 +1174,12 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const ev0 = (f.evidence || [])[0] || {};
     const refs = (f.references || []).filter((u) => /^https:\/\//.test(String(u)));
     const left = blk(g.customer_missing_label && g.customer_missing_label !== 'Gap' ? g.customer_missing_label : 'What\u2019s missing', '<p>' + x(pluralize(g.customer_missing_summary || f.title || '')) + '</p>', 'lead') +
-      blk('Next step', '<p>' + stepHtml(g.customer_short_action || f.recommendation) + '</p>') +
+      blk('Next step', '<p>' + x(pluralize(g.customer_short_action || f.recommendation || '')) + '</p>') +
       (steps.length ? blk('Procedure', '<ol>' + steps.map((v) => '<li>' + x(pluralize(v)) + '</li>').join('') + '</ol>') : '') +
       dl([['Owner', g.suggested_owner || g.responsible_role], ['Where', g.where_to_go || g.inspect_destination], ['Closed when', g.closure_evidence || g.expected_outcome], ['If unmet', g.if_unmet]]);
-    const right = '<h3 class="rh">Evidence</h3>' + dl([
+    const logBlk = lps.length ? blk(lps.length > 1 ? 'Log paths' : 'Log path', lps.map((lp) => '<div class="mini">' + lp.nodes.map((n, k) => '<div class="nd' + conn(lp.nodes, k) + '">' + nodeHtml(n, k, true) + '</div>').join('') + '</div>' +
+      countsHtml(lp)).join(''), 'lpb') : '';
+    const right = '<h3 class="rh">Evidence</h3>' + logBlk + dl([
       ['Reading', g.concrete_result], ['Observed', g.what_was_observed],
       ['Summaries', sums.length ? '<ul>' + sums.map((v) => '<li>' + x(v) + '</li>').join('') + '</ul>' : '', true],
       ['Checked', [g.what_was_checked || ev0.source, ev0.collected_at ? 'Collected ' + when(ev0.collected_at) : ''].filter(Boolean).join(' \u00b7 ')],
@@ -920,29 +1187,109 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       ['Read blocked', g.customer_exact_blocker_operation ? g.customer_exact_blocker_operation + (g.customer_exact_blocker_scope ? ' \u00b7 ' + g.customer_exact_blocker_scope : '') : ''],
       ['Severity note', g.severity_note], ['Why it matters', g.why_it_matters],
     ]) + (sig.length ? blk('Signals', '<ul>' + sig.map((v) => '<li>' + x(v) + '</li>').join('') + '</ul>') : '') +
-      (lps.length ? blk(lps.length > 1 ? 'Log paths' : 'Log path', lps.map((lp) => '<div class="mini">' + lp.nodes.map((n, k) => '<div class="nd' + conn(lp.nodes, k) + '">' + nodeHtml(n, k, true) + '</div>').join('') + '</div>').join('')) : '') +
       '<details class="raw"><summary>Raw evidence (JSON)</summary><pre class="x">' + esc(JSON.stringify(f.evidence || [], null, 2)) + '</pre></details>' +
       '<p class="fid">Finding ID <span class="mono x">' + esc(f.finding_id) + '</span>' + (refs.length ? '<br>Sources ' + refs.map((u) => '<a class="x" href="' + esc(u) +
         '" target="_blank" rel="noopener noreferrer">' + esc(String(u).replace(/^https:\/\//, '')) + '</a>').join(' \u00b7 ') : '') + '</p>';
     return '<div class="evbar">' + pos + nav + '</div><h2 class="evt"><span class="no">#' + f._no + '</span> <span class="x">' + esc(f.control) + '</span></h2>' +
+      (f._dup ? '<p class="evq x">' + esc(f.title) + '</p>' : '') +
       '<p class="pmeta">' + ['<span class="st ' + b + '">' + gl(b) + esc(BAND[b].label) + '</span>', '<span>' + esc(SEV_LABEL[f.severity] || f.severity || '') + '</span>']
         .concat(status.map((v) => x(v)), rank ? ['<a class="lnk" href="#/priorities?p=' + rank + '">Priority <b>' + rank + '</b></a>'] : []).join(' ') + '</p>' +
-      '<p class="evs"><button type="button" class="sjb"' + fAttr(idsOf(f._s.findings), f._s.name + ' \u00b7 All findings') + '><span class="x">' + esc(f._s.name) + '</span></button><span class="mt x">' + esc(f._s.meta) + '</span></p>' +
+      '<p class="evs"><button type="button" class="sjb"' + fAttr(idsOf(f._s.findings), f._s.name + ' \u00b7 All findings') + '><span class="x">' + esc(f._s.name) + '</span></button><span class="mt x">' + esc(f._m) + '</span></p>' +
       '<div class="evgrid"><section class="evl" aria-label="Gap and next step">' + left + '</section><section class="evr" aria-label="Evidence">' + right + '</section></div>';
   }
 
   // Log paths
-  function logsHtml() {
-    if (!ROUTES.length) return '<div class="empty" role="status"><p class="t">Log paths <b>0</b></p></div>';
-    let h = '<table class="lpt"><caption class="sr">Log paths</caption><colgroup><col class="c-s"><col><col><col><col></colgroup><thead><tr><th scope="col">Subject</th>' +
-      NODE_HEAD.map((t) => '<th scope="col">' + esc(t) + '</th>').join('') + '</tr></thead><tbody>';
-    ROUTES.forEach((r) => {
-      h += '<tr><th scope="row" rowspan="2"><button type="button" class="rowb"' + fAttr(r.ids, r.s.name + ' \u00b7 Log path ' + r.label) + '><span class="nm x">' + esc(r.s.name) + '</span> <span class="mt x">' + esc(r.s.meta) +
-        '</span></button><span class="st ' + r.worst + '">' + gl(r.worst) + esc(BAND[r.worst].label) + '</span></th>' +
-        r.nodes.map((n, k) => '<td class="nd' + conn(r.nodes, k) + '">' + nodeHtml(n, k, false) + '</td>').join('') + '</tr><tr class="rdr"><td colspan="4">' + (r.reading ? x(pluralize(r.reading)) : '') + '</td></tr>';
-    });
-    const key = [['CONFIGURED', 'Observed'], ['FIX_NOW', 'Missing'], ['VERIFY_DECIDE', 'Not confirmed or no matching records seen'], ['GET_EVIDENCE', 'Could not check'], ['none', 'No check']];
-    return h + '</tbody></table><ul class="legend" aria-label="Legend">' + key.map(([c, t]) => '<li>' + gl(c) + esc(t) + '</li>').join('') + '</ul>';
+  const fmt = (n) => typeof n === 'number' ? n.toLocaleString('en-US') : esc(n);
+  const catName = (c) => c.category
+    ? (c.label ? '<span class="cf x">' + esc(cap(c.label)) + '</span> <span class="cx mono x">' + esc(c.category) + '</span>' : '<span class="cf mono x">' + esc(c.category) + '</span>')
+    : '<span class="cf mono x">' + esc((c.tables || [])[0] || '') + '</span> <span class="cx">rows without a category field</span>';
+  const roleTag = (c) => c.role ? ' <span class="ctag">' + esc(cap(c.role)) + '</span>' : '';
+  const typeItems = (cs, more) => '<ul class="tl">' + cs.map((c) => '<li><span class="cn">' + catName(c) + roleTag(c) + '</span>' + (more ? more(c) : '') + '</li>').join('') + '</ul>';
+  const routeScope = (r) => ({ b: 'ALL', q: '', f: { ids: r.ids, label: r.s.name + ' \u00b7 Log path ' + r.label }, x: null });
+  const dline = (st, label, body) => '<div class="dr"><dt>' + gl(st) + '<span>' + esc(label) + '</span></dt><dd>' + body + '</dd></div>';
+  // A route's decision, without record counts: log types no setting sends, whether required logs arrived, which
+  // enabled log types were found or had no matching records, what was not checked, and the next step.
+  function decisionHtml(r) {
+    const sc = routeScope(r);
+    const typed = typedOf(r.br);
+    const amb = ambiguous(typed);
+    const by = (st) => typed.filter((c) => c.state === st);
+    const seen = by('SEEN');
+    const fix = r.notSent.length && r.diag ? gd(r.diag).customer_short_action || '' : '';
+    let h = '';
+    if (r.notSent.length && r.diag) {
+      h += dline(r.notSent.some((c) => c.role === 'required') ? 'FIX_NOW' : 'VERIFY_DECIDE', 'Not sent', typeItems(r.notSent) +
+        '<p class="dn">No diagnostic setting on this source sends ' + (r.notSent.length === 1 ? 'this log type' : 'these log types') + '. <a class="lnk" href="' +
+        esc(evHref(r.diag, sc)) + '">Finding <b>#' + r.diag._no + '</b></a></p>' + (fix ? '<p class="dn"><span class="ch">Fix</span> ' + x(pluralize(fix)) + '</p>' : ''));
+    }
+    const req = typed.filter((c) => c.role === 'required');
+    if (req.length && !amb) {
+      const open = req.filter((c) => c.state !== 'SEEN');
+      h += open.length ? dline('VERIFY_DECIDE', 'Required', '<span class="dv">Not confirmed</span>' + typeItems(open))
+        : dline('CONFIGURED', 'Required', '<span class="dv">Reached the workspace</span>' + typeItems(req));
+    }
+    if (seen.length) h += dline(amb ? 'VERIFY_DECIDE' : 'CONFIGURED', amb ? 'Found, not attributed' : 'Logs found', '<span class="dv">' + seen.length + ' of ' + typesText(typed.length) + '</span>' + typeItems(seen));
+    if (by('NONE_SEEN').length) h += dline('VERIFY_DECIDE', 'No matching records', typeItems(by('NONE_SEEN')));
+    if (by('ZERO').length) h += dline('VERIFY_DECIDE', amb ? '0 records measured, not attributed' : '0 records measured', typeItems(by('ZERO')) +
+      (amb ? '<p class="dn">Overlapping settings prevent attributing this result to this setting.</p>' : ''));
+    const sharedRows = by('SHARED_TABLE').filter((c) => c.shared_result !== 'ZERO');
+    const sharedZero = by('SHARED_TABLE').filter((c) => c.shared_result === 'ZERO');
+    if (sharedRows.length) h += dline('VERIFY_DECIDE', 'Not attributed', typeItems(sharedRows) + '<p class="dn">Rows reached a shared table that does not identify the log type.</p>');
+    if (sharedZero.length) h += dline('VERIFY_DECIDE', 'Table-level 0', typeItems(sharedZero) + '<p class="dn">A table-level 0 was measured for <span class="mono x">' +
+      esc(uniq(sharedZero.flatMap((c) => c.tables || [])).join(', ') || 'the shared table') + '</span>; no 0 is inferred for each log type.</p>');
+    const unchecked = by('NOT_CHECKED').concat(by('NOT_RECORDED'));
+    if (unchecked.length) h += dline('GET_EVIDENCE', 'Not checked', typeItems(unchecked, (c) => ' <span class="cd x">' + esc(cap(c.reason || 'no per-category check was recorded')) + '</span>'));
+    const tr = r.br.filter((c) => c.state === 'TABLE_ROWS');
+    if (tr.length) h += dline('VERIFY_DECIDE', 'No log type', typeItems(tr));
+    if (!typed.length && !tr.length && r.reading) h += dline(r.worst, r.notSent.length ? 'Configuration' : 'Result', '<p>' + x(pluralize(r.reading)) + '</p>');
+    if (r.step && r.step !== fix) h += dline('step', 'Next step', '<p>' + x(pluralize(r.step)) + '</p>');
+    const counts = r.ing && (seen.length || tr.length || by('ZERO').length) ? '<p class="dk"><a class="lnk" href="' + esc(evHref(r.ing, sc)) +
+      '">Matching log records</a> <span>by log type, in Evidence</span></p>' : '';
+    return '<dl class="dg">' + h + '</dl>' + counts;
+  }
+  // Evidence: the route's matching log records per log type for the period, with exact Azure names; never summed.
+  const COUNT_STATE = { NONE_SEEN: 'No matching records', SHARED_TABLE: 'Not attributed', NOT_CHECKED: 'Not checked', NOT_RECORDED: 'Not checked' };
+  function countsHtml(r) {
+    const rows = r.br.filter((c) => c.category || c.state === 'TABLE_ROWS');
+    if (!rows.length) return '';
+    const val = (c) => typeof c.event_count === 'number' && ['SEEN', 'ZERO', 'TABLE_ROWS'].includes(c.state) ? '<span class="cc">' + fmt(c.event_count) + '</span>' :
+      '<span class="cs">' + esc(c.state === 'SHARED_TABLE' && c.shared_result === 'ZERO' ? 'Table-level 0' : COUNT_STATE[c.state] || c.state) + '</span>';
+    return '<table class="rct"><caption>Matching log records' + (LOOKBACK ? ', last ' + LOOKBACK + ' days' : '') + '</caption><thead><tr><th scope="col">Log type</th>' +
+      '<th scope="col">Table</th><th scope="col" class="n">Records</th></tr></thead><tbody>' +
+      rows.map((c) => '<tr><th scope="row">' + catName(c) + (c.role ? '<span class="rl">' + esc(cap(c.role)) + '</span>' : '') + '</th><td class="mono x">' +
+        esc((c.tables || []).join(', ') || '\u2014') + '</td><td class="n">' + val(c) + '</td></tr>').join('') +
+      '</tbody></table><p class="cnote">Log records for this source and log type that reached the workspace in the period. They support the delivery check; they are not API requests or usage totals.</p>';
+  }
+  function logsHtml(s) {
+    const m = facetModel('logs', ROUTES, X(s));
+    let h = '';
+    if (!ROUTES.length) h = '<div class="empty" role="status"><p class="t">Log paths <b>0</b></p></div>';
+    else if (!m.rows.length) h = barHtml(m, true) + noMatch('logs', 'Log paths', m);
+    else {
+      h = barHtml(m, true) + '<table class="lpt"><caption class="sr">Log paths</caption><colgroup><col class="c-s"><col><col><col><col></colgroup><thead><tr><th scope="col">Subject</th>' +
+        NODE_HEAD.map((t) => '<th scope="col">' + esc(t) + '</th>').join('') + '</tr></thead><tbody>';
+      m.rows.forEach((r) => {
+        h += '<tr><th scope="row" rowspan="2"><button type="button" class="rowb"' + fAttr(r.ids, r.s.name + ' \u00b7 Log path ' + r.label) + '><span class="nm x">' + esc(r.s.name) + '</span> <span class="mt x">' + esc(r.s.meta) +
+          '</span></button><span class="st ' + r.worst + '">' + gl(r.worst) + esc(BAND[r.worst].label) + '</span></th>' +
+          r.nodes.map((n, k) => '<td class="nd' + conn(r.nodes, k) + '">' + nodeHtml(n, k, false) + '</td>').join('') + '</tr><tr class="rdr"><td colspan="4">' + decisionHtml(r) + '</td></tr>';
+      });
+      const key = [['CONFIGURED', 'Observed'], ['FIX_NOW', 'Missing'], ['VERIFY_DECIDE', 'Not confirmed or no matching records'], ['GET_EVIDENCE', 'Could not check'], ['none', 'No check']];
+      h += '</tbody></table><ul class="legend" aria-label="Legend">' + key.map(([c, t]) => '<li>' + gl(c) + esc(t) + '</li>').join('') + '</ul>';
+    }
+    return h + identityLogsHtml();
+  }
+  // Tenant identity logging: the scanner's own routing and delivery findings, linked exactly; no resource route is implied.
+  function identityLogsHtml() {
+    if (!IDLOG.length) return '';
+    const ids = idsOf(IDLOG);
+    const label = IDLOG[0].control;
+    const sc = { b: 'ALL', q: '', f: { ids, label }, x: null };
+    return '<section class="sec idl" aria-labelledby="idl-h"><div class="sech"><h2 id="idl-h"><span class="x">' + esc(label) + '</span></h2>' + kv('Findings', IDLOG.length) +
+      '<button type="button" class="lnk end"' + fAttr(ids, label) + '>Open findings <b>' + IDLOG.length + '</b></button></div>' +
+      '<p class="sdesc">Tenant sign-in and audit log routing and delivery, checked at the tenant rather than on a resource log path.</p>' +
+      '<table class="reg"><caption class="sr">' + esc(label) + '</caption><colgroup><col class="c-no"><col class="c-sj"><col class="c-ck"><col><col></colgroup>' +
+      '<thead><tr><th scope="col">No.</th><th scope="col">Subject</th><th scope="col">Check</th><th scope="col">What\u2019s missing</th><th scope="col">Next step</th></tr></thead><tbody>' +
+      IDLOG.map((f) => regRow(f, sc)).join('') + '</tbody></table></section>';
   }
 
   // Scope and coverage: report facts, coverage gaps, and every finding indexed by subject and by check.
@@ -951,7 +1298,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (m) { const sb = subsById.get(m[1]) || {}; return (sb.displayName ? sb.displayName + ' ' : '') + m[1]; }
     return lastSeg(scope) || String(scope || '');
   }
-  function scopeHtml() {
+  function scopeHtml(s) {
     const sc = META.scope || {};
     const subs = R.subscriptions || [];
     const gaps = R.coverage_gaps || [];
@@ -978,21 +1325,22 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       return '<td class="n">' + (l.length ? '<button type="button" class="nb"' + fAttr(idsOf(l), label + ' \u00b7 ' + b.label) + '>' + l.length + '</button>' : '<span class="z">0</span>') + '</td>';
     }).join('') + '<td class="n"><button type="button" class="nb"' + fAttr(idsOf(fs), label + ' \u00b7 All findings') + '>' + fs.length + '</button></td>';
     const cg = '<colgroup><col class="c-nm"><col class="c-ty">' + present.map(() => '<col class="n">').join('') + '<col class="n"></colgroup>';
-    const bySubj = KINDS.flatMap((k) => byKind[k.key]).map((sj) => '<tr><td class="nm x">' + esc(sj.name) + '</td><td class="ty x">' + esc(sj.type) + '</td>' + nCells(sj.findings, sj.name) + '</tr>').join('');
-    const checks = uniq(ORDERED.map((f) => f.control)).sort((a, b) => String(a).localeCompare(String(b)));
-    const byCheck = checks.map((c) => {
-      const fs = FINDINGS.filter((f) => f.control === c);
-      return '<tr><td class="nm x">' + esc(c) + '</td><td class="ty x">' + esc((fs[0].guidance || {}).customer_action_family || '') + '</td>' + nCells(fs, c) + '</tr>';
-    }).join('');
-    const gapT = gaps.length ? '<div class="ixw"><table class="idx"><colgroup><col class="c-nm"><col class="c-sc"><col><col class="c-h"></colgroup><thead><tr><th scope="col">Component</th><th scope="col">Scope</th><th scope="col">Reason</th><th scope="col">HTTP</th></tr></thead><tbody>' +
-      gaps.map((c) => '<tr><td class="nm x">' + esc(c.component) + '</td><td class="ty x">' + esc(scopeText(c.scope)) + '</td><td class="x">' + esc(c.reason) + '</td><td class="x">' + esc(c.http_status || '') + '</td></tr>').join('') + '</tbody></table></div>' : '';
+    const sm = facetModel('subjects', ALLSUBJ, X(s));
+    const bySubj = sm.rows.map((sj) => '<tr><td class="nm x">' + esc(sj.name) + '</td><td class="ty x">' + esc(sj.type) + '</td>' + nCells(sj.findings, sj.name) + '</tr>').join('');
+    const cm = facetModel('checks', CHECKS, X(s));
+    const byCheck = cm.rows.map((ch) => '<tr><td class="nm x">' + esc(ch.c) + '</td><td class="ty x">' + esc(ch.family) + '</td>' + nCells(ch.fs, ch.c) + '</tr>').join('');
+    const gm = facetModel('gaps', gaps, X(s));
+    const gapT = !gaps.length ? '' : !gm.rows.length ? noMatch('gaps', 'Coverage gaps', gm) :
+      '<div class="ixw"><table class="idx"><colgroup><col class="c-nm"><col class="c-sc"><col><col class="c-h"></colgroup><thead><tr><th scope="col">Component</th><th scope="col">Scope</th><th scope="col">Reason</th><th scope="col">HTTP</th></tr></thead><tbody>' +
+      gm.rows.map((c) => '<tr><td class="nm x">' + esc(c.component) + '</td><td class="ty x">' + esc(scopeText(c.scope)) + '</td><td class="x">' + esc(c.reason) + '</td><td class="x">' + esc(c.http_status || '') + '</td></tr>').join('') + '</tbody></table></div>';
+    const idxT = (m, head, body, label) => !m.rows.length ? noMatch(m.bar, label, m) : '<div class="ixw"><table class="idx">' + cg + '<thead><tr>' + head + nHead + '</tr></thead><tbody>' + body + '</tbody></table></div>';
     return '<section class="sec" aria-labelledby="sc-f"><div class="sech"><h2 id="sc-f">Report facts</h2></div><dl class="facts">' +
       facts.map(([k, v, html]) => '<dt>' + esc(k) + '</dt><dd>' + (html ? v : x(v)) + '</dd>').join('') + '</dl></section>' +
-      '<section class="sec" aria-labelledby="sc-g"><div class="sech"><h2 id="sc-g">Coverage gaps</h2>' + kv('Reads', gaps.length) + '</div>' + gapT + '</section>' +
-      (FINDINGS.length ? '<section class="sec" aria-labelledby="sc-s"><div class="sech"><h2 id="sc-s">Findings by subject</h2>' + kv('Subjects', subjects.size) + '</div><div class="ixw"><table class="idx">' + cg +
-        '<thead><tr><th scope="col">Subject</th><th scope="col">Type</th>' + nHead + '</tr></thead><tbody>' + bySubj + '</tbody></table></div></section>' +
-        '<section class="sec" aria-labelledby="sc-c"><div class="sech"><h2 id="sc-c">Findings by check</h2>' + kv('Checks', checks.length) + '</div><div class="ixw"><table class="idx">' + cg +
-        '<thead><tr><th scope="col">Check</th><th scope="col">Family</th>' + nHead + '</tr></thead><tbody>' + byCheck + '</tbody></table></div></section>' : '');
+      '<section class="sec" aria-labelledby="sc-g"><div class="sech"><h2 id="sc-g">Coverage gaps</h2>' + kv('Reads', gaps.length) + '</div>' + (gaps.length ? barHtml(gm, false) : '') + gapT + '</section>' +
+      (FINDINGS.length ? '<section class="sec" aria-labelledby="sc-s"><div class="sech"><h2 id="sc-s">Findings by subject</h2>' + kv('Subjects', subjects.size) + '</div>' + barHtml(sm, false) +
+        idxT(sm, '<th scope="col">Subject</th><th scope="col">Type</th>', bySubj, 'Subjects') + '</section>' +
+        '<section class="sec" aria-labelledby="sc-c"><div class="sech"><h2 id="sc-c">Findings by check</h2>' + kv('Checks', CHECKS.length) + '</div>' + barHtml(cm, false) +
+        idxT(cm, '<th scope="col">Check</th><th scope="col">Family</th>', byCheck, 'Checks') + '</section>' : '');
   }
 
   // Rendering
@@ -1007,11 +1355,15 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   }
   function render(o) {
     o = o || {};
+    if (!o.keepPop) closePop(false);
+    MODELS = {};
     if (state.v === 'evidence') lastEvidence = fresh(Object.assign({ v: 'evidence', id: state.id }, scopeOf(state)));
     document.body.dataset.view = state.v;
     document.title = (state.v === 'overview' ? '' : labelOf(state) + ' \u00b7 ') + 'AIxSec security review' + (META.synthetic === true ? ' \u00b7 Synthetic sample' : '');
     $('top').innerHTML = topHtml(state);
     $('main').innerHTML = VIEW[state.v](state);
+    const sticky = document.querySelector('#main .fbar.stk');
+    $('main').style.setProperty('--fbh', sticky ? sticky.offsetHeight + 'px' : '0px');
     syncRail(o);
     rove();
     if (state.v === 'overview') highlight(P1 ? P1.ids : []);
@@ -1020,15 +1372,132 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     else if (o.focus && o.focus !== 'keep') { const el = document.querySelector(o.focus); (el && !el.disabled ? el : $('vh')).focus({ preventScroll: true }); }
   }
 
+  // Filter panel: one floating list of options for the facet being edited; changes apply at once.
+  const POP = document.createElement('div');
+  POP.id = 'fpop';
+  POP.className = 'fpop';
+  POP.hidden = true;
+  POP.tabIndex = -1;
+  POP.setAttribute('role', 'dialog');
+  document.body.appendChild(POP);
+  let popAt = null;
+  let popBusy = false;
+  const facetBtn = (bar, k) => document.querySelector('.fb[data-fbar="' + bar + '"][data-fk="' + k + '"]');
+  function placePop() {
+    const btn = popAt && facetBtn(popAt.bar, popAt.k);
+    if (!btn) return;
+    const r = btn.getBoundingClientRect();
+    const room = innerHeight - r.bottom - 16;
+    POP.style.maxHeight = Math.max(160, room) + 'px';
+    POP.style.top = Math.min(r.bottom + 6, innerHeight - Math.min(POP.offsetHeight, Math.max(160, room)) - 8) + 'px';
+    POP.style.left = Math.max(8, Math.min(r.left, innerWidth - POP.offsetWidth - 8)) + 'px';
+  }
+  function openPop(bar, k, focusV) {
+    const m = MODELS[bar];
+    const fc = m && m.facets.find((y) => y.d.k === k);
+    const btn = facetBtn(bar, k);
+    if (!fc || !btn) { closePop(false); return; }
+    popBusy = true;
+    popAt = { bar, k };
+    let g = null;
+    POP.innerHTML = '<div class="fph"><span class="fpt">' + esc(fc.d.label) + '</span>' + (fc.on.length ? '<button type="button" class="lnk" data-fclear="' + bar + '" data-fk="' + k + '">Clear</button>' : '') + '</div><div class="fol">' +
+      fc.list.map((o) => {
+        let head = '';
+        if (o.g && o.g !== g) { g = o.g; head = '<p class="fog">' + esc(g) + '</p>'; }
+        const on = fc.on.includes(o.k);
+        const off = !on && !o.c;
+        return head + '<label class="fo' + (off ? ' dis' : '') + '"><input type="checkbox" data-fv="' + esc(o.k) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '><span class="ft x">' + esc(o.n) + '</span><span class="fc">' + o.c + '</span></label>';
+      }).join('') + '</div>';
+    POP.setAttribute('aria-label', fc.d.label);
+    POP.hidden = false;
+    document.querySelectorAll('.fb[aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    btn.setAttribute('aria-expanded', 'true');
+    placePop();
+    const boxes = [...POP.querySelectorAll('input:not([disabled])')];
+    const target = (focusV != null && boxes.find((b) => b.dataset.fv === focusV)) || boxes.find((b) => b.checked) || boxes[0];
+    (target || POP).focus({ preventScroll: true });
+    popBusy = false;
+  }
+  function closePop(returnFocus) {
+    if (POP.hidden) return;
+    const at = popAt;
+    POP.hidden = true;
+    popAt = null;
+    const btn = at && facetBtn(at.bar, at.k);
+    if (btn) { btn.setAttribute('aria-expanded', 'false'); if (returnFocus) btn.focus(); }
+  }
+  // Filters replace the current history entry, so Back still returns to the previous view or scope.
+  function applyX(x, reopen) {
+    const next = Object.assign({}, state, { x: Object.keys(x).length ? x : null });
+    if (next.v === 'priorities' && next.p) {
+      const m = facetModel('priorities', PRIO.items, next.x || {});
+      if (m.rows.length && !m.rows.some((p) => p.rank === next.p)) next.p = m.rows[0].rank;
+    }
+    navigate(next, { replace: true, keepScroll: true, focus: 'keep', keepPop: !!reopen });
+    if (reopen) openPop(reopen.bar, reopen.k, reopen.v);
+  }
+  function clearFacets(bar, k, keepOpen) {
+    const x = Object.assign({}, X(state));
+    (k ? [k] : FILTERS[bar].facets.map((d) => d.k)).forEach((key) => { delete x[key]; });
+    applyX(x, keepOpen && k ? { bar, k } : null);
+    if (!(keepOpen && k)) { const first = document.querySelector('.fb[data-fbar="' + bar + '"]:not([disabled])'); if (first) first.focus({ preventScroll: true }); }
+  }
+  POP.addEventListener('change', (e) => {
+    const box = e.target.closest('input[data-fv]');
+    if (!box || !popAt) return;
+    const { bar, k } = popAt;
+    const v = box.dataset.fv;
+    const cur = X(state)[k] || [];
+    const x = Object.assign({}, X(state), { [k]: box.checked ? uniq(cur.concat(v)) : cur.filter((y) => y !== v) });
+    if (!x[k].length) delete x[k];
+    applyX(x, { bar, k, v });
+  });
+  POP.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePop(true); return; }
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      const boxes = [...POP.querySelectorAll('input:not([disabled])')];
+      const i = boxes.indexOf(document.activeElement);
+      const j = e.key === 'Home' ? 0 : e.key === 'End' ? boxes.length - 1 : i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1);
+      if (j >= 0 && j < boxes.length) boxes[j].focus();
+    }
+  });
+  POP.addEventListener('focusout', (e) => {
+    if (popBusy) return;
+    const to = e.relatedTarget;
+    if (to && (POP.contains(to) || (to.closest && to.closest('.fb')))) return;
+    setTimeout(() => { if (!popBusy && !POP.contains(document.activeElement) && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('.fb'))) closePop(false); }, 0);
+  });
+  window.addEventListener('scroll', () => { if (popAt) placePop(); }, { passive: true });
+  window.addEventListener('resize', () => { if (popAt) placePop(); });
+
   // Interaction
   function onSearch(e) {
     const q = e.target.value.trim();
-    if (q) navigate(fresh({ v: 'findings', b: 'ALL', q }), { replace: state.v === 'findings' && !!state.q, focus: 'keep' });
-    else if (state.v === 'findings' && state.q) navigate(fresh({ v: 'findings' }), { replace: true, focus: 'keep' });
+    // Typing a search keeps the filters already applied to the list; a new section or selection starts without them.
+    const keep = state.v === 'findings' || state.v === 'evidence' ? state.x : null;
+    if (q) navigate(fresh({ v: 'findings', b: 'ALL', q, x: keep }), { replace: state.v === 'findings' && !!state.q, focus: 'keep' });
+    else if (state.v === 'findings' && state.q) navigate(fresh({ v: 'findings', x: keep }), { replace: true, focus: 'keep' });
   }
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const t = e.target;
+    if (t.closest('#fpop')) {
+      const clr = t.closest('[data-fclear]');
+      if (clr) { e.preventDefault(); clearFacets(clr.dataset.fclear, clr.dataset.fk, true); }
+      return;
+    }
+    const fbtn = t.closest('.fb');
+    if (fbtn) {
+      e.preventDefault();
+      if (popAt && popAt.bar === fbtn.dataset.fbar && popAt.k === fbtn.dataset.fk) closePop(true);
+      else openPop(fbtn.dataset.fbar, fbtn.dataset.fk);
+      return;
+    }
+    if (popAt) closePop(false);
+    const fclr = t.closest('[data-fclear]');
+    if (fclr) { e.preventDefault(); clearFacets(fclr.dataset.fclear, fclr.dataset.fk, false); return; }
     if (t.closest('.skip')) { e.preventDefault(); $('main').focus(); return; }
     const act = t.closest('[data-act]');
     if (act) {
@@ -1061,11 +1530,16 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       return;
     }
     const tr = t.closest('tr.r');
-    if (tr && FBYID.has(tr.dataset.id)) navigate(fresh(Object.assign({ v: 'evidence', id: tr.dataset.id }, scopeOf(state))), { focus: 'heading' });
+    if (tr && FBYID.has(tr.dataset.id)) {
+      const open = tr.querySelector('a.open');
+      const next = open ? parseHash(open.getAttribute('href')) : null;
+      navigate(next || fresh(Object.assign({ v: 'evidence', id: tr.dataset.id }, scopeOf(state))), { focus: 'heading' });
+    }
   });
   document.addEventListener('keydown', (e) => {
     const t = e.target;
     const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    if (e.key === 'ArrowDown' && t && t.classList && t.classList.contains('fb') && !t.disabled) { e.preventDefault(); openPop(t.dataset.fbar, t.dataset.fk); return; }
     if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); const q = $('q'); q.focus(); q.select(); return; }
     if (e.key === 'Escape') {
       const q = $('q');

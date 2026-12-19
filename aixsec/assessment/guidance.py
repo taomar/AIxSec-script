@@ -752,6 +752,12 @@ _LOG_CATEGORY_LABELS = {
         "Azure OpenAI request usage "
         "(AzureOpenAIRequestUsage)"
     ),
+    # AIxSec descriptive labels, not official Azure display names; the exact
+    # Azure category name stays in parentheses for lookup.
+    "ManagedNetworkEvent": (
+        "Managed network events (ManagedNetworkEvent)"
+    ),
+    "Trace": "Diagnostic traces (Trace)",
 }
 
 
@@ -764,6 +770,151 @@ def _category_list(values: list) -> str:
     return _human_list(
         [_category_label(value) for value in values]
     )
+
+
+def _category_friendly(value: object) -> str | None:
+    """Customer-facing name of an Azure log category, when one is defined."""
+    text = str(value or "")
+    label = _LOG_CATEGORY_LABELS.get(text)
+    suffix = f" ({text})"
+    if label and label.endswith(suffix):
+        return label[: -len(suffix)]
+    return None
+
+
+def _event_count_text(value: object) -> str:
+    return f"{value:,}" if type(value) is int else str(value)
+
+
+def _plain_category(value: object) -> str:
+    """Category name for running text: the readable label alone, in sentence case
+    when it is an ordinary phrase, or the Azure name when no label exists."""
+    text = _category_friendly(value) or str(value or "")
+    words = text.split(" ")
+    if (
+        len(words) > 1
+        and words[0][:1].isupper()
+        and words[0][1:].islower()
+        and words[1][:1].islower()
+    ):
+        return text[0].lower() + text[1:]
+    return text
+
+
+def _plain_alternatives(values: list) -> str:
+    names = list(dict.fromkeys(_plain_category(value) for value in values))
+    if len(names) < 3:
+        return " or ".join(names)
+    return ", ".join(names[:-1]) + f", or {names[-1]}"
+
+
+# Category roles exactly as the source's Security logging evidence classifies them.
+_CATEGORY_ROLE_FIELDS = (
+    ("required_security_categories", "required"),
+    ("recommended_security_categories", "recommended"),
+    ("operational_categories", "operational"),
+    ("optional_categories", "optional"),
+)
+
+
+def _route_key(
+    source: object,
+    setting: object,
+    destination: object,
+) -> tuple[str, str, str]:
+    """Join key for a route: its source (as the existing route-by-source join
+    uses), diagnostic setting and destination; short setting ids stay per source."""
+    def norm(value: object) -> str:
+        return str(value or "").strip().rstrip("/").casefold()
+
+    return _scope_key(source), norm(setting), norm(destination)
+
+
+def _finding_source(finding: dict) -> object:
+    return finding.get("resource_id") or finding.get("scope")
+
+
+def _route_category_roles(
+    findings: list[dict],
+) -> dict[tuple[str, str, str], dict[str, str]]:
+    """Category roles per (source, diagnostic setting, destination), taken only
+    from the Security logging finding of that source that reports that destination."""
+    roles_by_route: dict[tuple[str, str, str], dict[str, str]] = {}
+    for finding in findings:
+        if finding.get("control") != "Security logging":
+            continue
+        data = _first_observed_data(finding)
+        roles: dict[str, str] = {}
+        for key, role in _CATEGORY_ROLE_FIELDS:
+            values = data.get(key)
+            for value in values if isinstance(values, list) else []:
+                name = str(value or "").strip()
+                if name and _category_key(name) not in roles:
+                    roles[_category_key(name)] = role
+        if not roles:
+            continue
+        for destination in data.get("enabled_log_destinations", []) or []:
+            if not isinstance(destination, dict):
+                continue
+            key = _route_key(
+                _finding_source(finding),
+                destination.get("setting_id"),
+                destination.get("destination"),
+            )
+            if all(key):
+                roles_by_route.setdefault(key, roles)
+    return roles_by_route
+
+
+def _route_source_missing(
+    findings: list[dict],
+) -> dict[tuple[str, str, str], list[str]]:
+    """Required log types that no setting on the route's source sends, per
+    (source, diagnostic setting, destination). The scanner confirms these only
+    from complete settings evidence."""
+    missing_by_route: dict[tuple[str, str, str], list[str]] = {}
+    for finding in findings:
+        if finding.get("control") != "Security logging":
+            continue
+        data = _first_observed_data(finding)
+        values = data.get("missing_security_categories")
+        missing = [
+            str(value).strip()
+            for value in (values if isinstance(values, list) else [])
+            if str(value or "").strip()
+        ]
+        if not missing:
+            continue
+        for destination in data.get("enabled_log_destinations", []) or []:
+            if not isinstance(destination, dict):
+                continue
+            key = _route_key(
+                _finding_source(finding),
+                destination.get("setting_id"),
+                destination.get("destination"),
+            )
+            if all(key):
+                missing_by_route.setdefault(key, missing)
+    return missing_by_route
+
+
+def _role_label(entry: dict) -> str:
+    """Category name for running text with its classified role, e.g.
+    'diagnostic traces (Trace; optional)'; the exact Azure name stays in parentheses."""
+    category = str(entry.get("category") or "")
+    role = entry.get("role")
+    if _category_friendly(category):
+        return f"{_plain_category(category)} ({category}{'; ' + role if role else ''})"
+    return f"{category} ({role})" if role else category
+
+
+def _role_list(entries: list[dict]) -> str:
+    return _human_list([_role_label(entry) for entry in entries])
+
+
+def _log_records_text(value: object) -> str:
+    noun = "matching log record" if value == 1 else "matching log records"
+    return f"{_event_count_text(value)} {noun}"
 
 
 def _destination_summary(destination: dict) -> str:
@@ -1147,13 +1298,443 @@ def _route_plan_reason(
     )
 
 
+# Route outcomes without a per-category result: the destination, the settings
+# read or the aggregate query failed as a whole, so the route result is the answer.
+_ROUTE_LEVEL_OUTCOMES = {
+    "DESTINATION_UNREADABLE",
+    "DIAGNOSTIC_SETTINGS_PARTIAL",
+    "QUERY_INCOMPLETE",
+    "INVALID_TABLE_PROVENANCE",
+    "MALFORMED_COUNTS",
+    "ROWS_UNAVAILABLE",
+}
+
+
+def _category_key(value: object) -> str:
+    """The scanner's category equivalence (whitespace removed, then casefolded)."""
+    return re.sub(r"\s+", "", str(value or "")).casefold()
+
+
+def _route_category_breakdown(
+    data: dict,
+    roles: dict | None = None,
+) -> list[dict]:
+    """One entry per configured log category with what this route check established.
+
+    States use only the scanner's recorded per-category facts: positive counts
+    (SEEN), valid zero rows (ZERO), shared-table results without a category field
+    (SHARED_TABLE, with shared_result ROWS or a table-level ZERO), unqueried
+    category plans or unrecorded queries (NOT_CHECKED), and categories that a
+    completed query covered without a matching row (NONE_SEEN). Route-level
+    failures have no per-category result. Categories match by the scanner's
+    equivalence and keep their saved spelling. A role is attached only when the
+    matched Security logging evidence classifies the category.
+    """
+    roles = {
+        _category_key(name): role
+        for name, role in (roles if isinstance(roles, dict) else {}).items()
+    }
+    outcome = data.get("route_outcome")
+    outcome = outcome if isinstance(outcome, dict) else {}
+    decision = str(outcome.get("decision") or "")
+    plans = {
+        _category_key(item.get("category")): item
+        for item in data.get("unqueried_category_plans", []) or []
+        if isinstance(item, dict)
+        and str(item.get("category") or "").strip()
+    }
+    if (
+        not decision
+        or decision in _ROUTE_LEVEL_OUTCOMES
+        or (decision == "QUERY_NOT_ATTEMPTED" and not plans)
+    ):
+        return []
+
+    def names(key: str) -> list[str]:
+        return [
+            str(value).strip()
+            for value in data.get(key, []) or []
+            if str(value).strip()
+        ]
+
+    # Saved spelling per equivalent category, in configured order.
+    configured: dict[str, str] = {}
+    for name in names("effective_attribution_categories") or [
+        *names("enabled_categories"),
+        *names("resolved_group_categories"),
+    ]:
+        configured.setdefault(_category_key(name), name)
+    query_plans = data.get("category_query_plans")
+    query_plans = {
+        _category_key(name): plan
+        for name, plan in (query_plans if isinstance(query_plans, dict) else {}).items()
+    }
+    candidate_map = data.get("category_table_candidates")
+    candidate_map = {
+        _category_key(name): tables
+        for name, tables in (candidate_map if isinstance(candidate_map, dict) else {}).items()
+    }
+    table_owners: dict[str, set[str]] = {}
+    for owner, plan in query_plans.items():
+        if not isinstance(plan, dict):
+            continue
+        for table in [
+            *(plan.get("queried_tables", []) or []),
+            *(plan.get("candidates", []) or []),
+        ]:
+            key = str(table).strip().casefold()
+            if key:
+                table_owners.setdefault(key, set()).add(owner)
+    for owner, tables in candidate_map.items():
+        for table in tables if isinstance(tables, list) else []:
+            key = str(table).strip().casefold()
+            if key:
+                table_owners.setdefault(key, set()).add(owner)
+    counts: dict[str, int] = {}
+    count_tables: dict[str, list[str]] = {}
+    spelled: dict[str, str] = {}
+    table_rows: dict[str, int] = {}
+    for row in outcome.get("category_counts", []) or []:
+        if not isinstance(row, dict):
+            continue
+        category = str(row.get("category") or "").strip()
+        count = row.get("event_count")
+        if not category or type(count) is not int or count < 0:
+            continue
+        key = _category_key(category)
+        table = str(row.get("source_table") or "").strip()
+        if (
+            table
+            and key == _category_key(table)
+            and key not in configured
+        ):
+            # A row without a category field is labelled by its table; credit it
+            # only when that table maps to exactly one configured category.
+            owners = table_owners.get(table.casefold(), set()) & set(configured)
+            if len(owners) != 1:
+                table_rows[table] = table_rows.get(table, 0) + count
+                continue
+            key = next(iter(owners))
+        spelled.setdefault(key, category)
+        counts[key] = counts.get(key, 0) + count
+        tables = count_tables.setdefault(key, [])
+        if table and table not in tables:
+            tables.append(table)
+    for key, name in [
+        *spelled.items(),
+        *((key, str(item.get("category")).strip()) for key, item in plans.items()),
+        *((_category_key(name), name) for name in names("unverified_enabled_categories")),
+    ]:
+        configured.setdefault(key, name)
+    zero = {_category_key(name) for name in names("zero_enabled_categories")}
+    shared = {_category_key(name) for name in names("shared_table_unverified_categories")}
+    shared_positive = {
+        str(row.get("source_table") or "").strip().casefold()
+        for row in outcome.get("shared_table_counts", []) or []
+        if isinstance(row, dict)
+        and type(row.get("event_count")) is int
+        and row["event_count"] > 0
+    }
+    shared_zero = {
+        str(row.get("SourceTable") or "").strip().casefold()
+        for row in data.get("shared_table_zero_rows", []) or []
+        if isinstance(row, dict) and str(row.get("SourceTable") or "").strip()
+    }
+    completed = (
+        data.get("query_completed") is True
+        and str(data.get("query_state") or "").upper() == "COMPLETED"
+        and data.get("query_partial") is not True
+    )
+    queried_route_tables = {
+        str(value).strip().casefold()
+        for value in data.get("queried_route_tables", []) or []
+        if str(value).strip()
+    }
+    ambiguous = data.get("route_attribution_ambiguous") is True
+    entries: list[dict] = []
+    for key, category in configured.items():
+        plan = query_plans.get(key)
+        plan = plan if isinstance(plan, dict) else {}
+        candidates = candidate_map.get(key)
+        candidates = candidates if isinstance(candidates, list) else []
+        queried = [
+            str(value)
+            for value in plan.get("queried_tables", []) or []
+            if str(value).strip()
+        ] or [
+            # Without a per-category plan, a category counts as checked only when
+            # one of its own candidate tables is among the tables actually queried.
+            str(value)
+            for value in candidates
+            if str(value).strip().casefold() in queried_route_tables
+        ]
+        entry: dict = {
+            "category": category,
+            "label": _category_friendly(category),
+        }
+        role = roles.get(key)
+        if role:
+            entry["role"] = role
+        if counts.get(key, 0) > 0:
+            entry.update(
+                state="SEEN",
+                event_count=counts[key],
+                tables=count_tables.get(key) or queried,
+            )
+            if ambiguous:
+                entry["attribution"] = "AMBIGUOUS"
+        elif key in plans or not (
+            key in shared or key in zero or completed
+        ):
+            plan_item = plans.get(key) or {
+                "category": category,
+                "candidates": plan.get("candidates") or [],
+            }
+            fact, step = _route_plan_reason(plan_item)
+            prefix = f"{_category_label(plan_item.get('category'))}: "
+            entry.update(
+                state="NOT_CHECKED",
+                reason=fact[len(prefix):] if fact.startswith(prefix) else fact,
+                step=step,
+            )
+        elif key in shared:
+            tables = {
+                str(value).strip().casefold()
+                for value in [*queried, *candidates]
+                if str(value).strip()
+            }
+            # A table-level 0 is never a 0 for each category sharing that table.
+            zero_only = (
+                not tables & shared_positive
+                and bool(tables & shared_zero or (shared_zero and not shared_positive))
+            )
+            entry.update(
+                state="SHARED_TABLE",
+                shared_result="ZERO" if zero_only else "ROWS",
+                tables=queried
+                or sorted(
+                    {
+                        *(str(row.get("source_table")) for row in outcome.get("shared_table_counts", []) or [] if isinstance(row, dict) and row.get("source_table")),
+                        *(str(row.get("SourceTable")) for row in data.get("shared_table_zero_rows", []) or [] if isinstance(row, dict) and row.get("SourceTable")),
+                    },
+                    key=str.casefold,
+                ),
+            )
+        elif key in zero:
+            entry.update(state="ZERO", event_count=0, tables=queried)
+            if ambiguous:
+                entry["attribution"] = "AMBIGUOUS"
+        elif queried:
+            entry.update(state="NONE_SEEN", tables=queried)
+        else:
+            entry.update(state="NOT_RECORDED", tables=[])
+        entries.append(entry)
+    for table, count in table_rows.items():
+        entries.append(
+            {
+                "category": None,
+                "label": None,
+                "state": "TABLE_ROWS",
+                "event_count": count,
+                "tables": [table],
+            }
+        )
+    return entries
+
+
+def _route_found_text(breakdown: list[dict], period: str) -> str:
+    """What reached the workspace, decision first and without record counts.
+
+    Required status is stated only from classified categories; ambiguous
+    attribution never becomes a delivery claim for this setting.
+    """
+    typed = [entry for entry in breakdown if entry.get("category")]
+    found = [entry for entry in typed if entry["state"] == "SEEN"]
+    sentences: list[str] = []
+    if any(entry.get("attribution") == "AMBIGUOUS" for entry in typed):
+        if found:
+            sentences.append(
+                f"Records for {_role_list(found)} reached the workspace during "
+                f"{period}, but were not attributed to this setting."
+            )
+    else:
+        required = [entry for entry in typed if entry.get("role") == "required"]
+        unconfirmed = [entry for entry in required if entry["state"] != "SEEN"]
+        if required:
+            sentences.append(
+                "Required logs were not confirmed for "
+                f"{_role_list([{'category': entry['category']} for entry in unconfirmed])}."
+                if unconfirmed
+                else "Required logs reached the workspace: "
+                f"{_role_list([{'category': entry['category']} for entry in required])}."
+            )
+        if found:
+            noun = "type" if len(typed) == 1 else "types"
+            sentences.append(
+                f"Logs were found for {len(found)} of {len(typed)} enabled log "
+                f"{noun} during {period}: {_role_list(found)}."
+            )
+    tables = [
+        entry["tables"][0]
+        for entry in breakdown
+        if entry["state"] == "TABLE_ROWS" and entry.get("tables")
+    ]
+    if tables:
+        sentences.append(
+            f"{_human_list(tables)} also received rows without a category "
+            f"field during {period}; they were not attributed to a log type."
+        )
+    return " ".join(sentences)
+
+
+def _route_counts_text(breakdown: list[dict], counts: list) -> str:
+    """Matching log records per Azure category, for the technical reading only."""
+    items = [
+        f"{entry['category']}: {_event_count_text(entry['event_count'])}"
+        for entry in breakdown
+        if entry["state"] == "SEEN"
+    ] + [
+        f"{entry['tables'][0]} rows without a category field: "
+        f"{_event_count_text(entry['event_count'])}"
+        for entry in breakdown
+        if entry["state"] == "TABLE_ROWS" and entry.get("tables")
+    ]
+    if not items:
+        items = [
+            f"{row.get('category')}: {_event_count_text(row.get('event_count'))}"
+            for row in counts
+            if isinstance(row, dict)
+        ]
+    return "; ".join(items)
+
+
+def _route_unconfirmed_text(
+    breakdown: list[dict],
+) -> tuple[list[str], list[str]]:
+    """Sentences and next steps for the categories a route check did not confirm."""
+    groups: dict[str, list[dict]] = {}
+    for entry in breakdown:
+        if entry.get("category"):
+            groups.setdefault(entry["state"], []).append(entry)
+    facts: list[str] = []
+    steps: list[str] = []
+
+    def names(state: str) -> list[str]:
+        return [entry["category"] for entry in groups[state]]
+
+    if groups.get("NONE_SEEN"):
+        facts.append(
+            f"No matching records were found for {_role_list(groups['NONE_SEEN'])}."
+        )
+        steps.append(
+            "No setting change is indicated by these missing records alone; "
+            f"if activity that generates {_plain_alternatives(names('NONE_SEEN'))} "
+            "was expected, have the AIxSec operator recheck delivery after that "
+            "activity"
+            + (
+                "; repair the existing route only if expected required records "
+                "remain absent"
+                if any(entry.get("role") == "required" for entry in groups["NONE_SEEN"])
+                else ""
+            )
+            + "."
+        )
+    if groups.get("ZERO"):
+        unattributed = any(
+            entry.get("attribution") == "AMBIGUOUS" for entry in groups["ZERO"]
+        )
+        facts.append(
+            "0 matching log records were measured for "
+            f"{_role_list(groups['ZERO'])}"
+            + (
+                "; overlapping settings prevent attributing this result to "
+                "this setting."
+                if unattributed
+                else "."
+            )
+        )
+        steps.append(
+            "Confirm that normal approved activity generates "
+            f"{_plain_alternatives(names('ZERO'))}, then repeat the measured "
+            "check; do not change logging from a 0 count alone."
+        )
+    if groups.get("NOT_RECORDED"):
+        facts.append(
+            "No per-category check was recorded for "
+            f"{_role_list(groups['NOT_RECORDED'])}."
+        )
+        steps.append(
+            "Have the AIxSec operator rerun the route check for "
+            f"{_plain_alternatives(names('NOT_RECORDED'))}; no logging change "
+            "is indicated."
+        )
+    shared_rows = [
+        entry
+        for entry in groups.get("SHARED_TABLE", [])
+        if entry.get("shared_result") != "ZERO"
+    ]
+    shared_zero = [
+        entry
+        for entry in groups.get("SHARED_TABLE", [])
+        if entry.get("shared_result") == "ZERO"
+    ]
+    if shared_rows:
+        facts.append(
+            f"Rows for {_role_list(shared_rows)} reached a shared "
+            "table that does not identify the log type, so they were not "
+            "counted per log type."
+        )
+        steps.append(
+            "Retain the shared-table evidence; do not change healthy logging "
+            "because the shared table has no category field."
+        )
+    if shared_zero:
+        tables = _human_list(
+            list(
+                dict.fromkeys(
+                    table for entry in shared_zero for table in entry.get("tables") or []
+                )
+            )
+        ) or "the shared table"
+        facts.append(
+            f"A table-level 0 was measured for {tables}, which does not "
+            f"identify the log type; no 0 is inferred for {_role_list(shared_zero)}."
+        )
+        steps.append(
+            "Confirm expected activity before treating the table-level zero as "
+            "a delivery issue; do not infer a zero for each mapped log type or "
+            "change logging from this zero alone."
+        )
+    for entry in breakdown:
+        if entry["state"] != "NOT_CHECKED":
+            continue
+        facts.append(
+            f"AIxSec did not check {_role_label(entry)}: {entry['reason']}."
+        )
+        if entry.get("step") and entry["step"] not in steps:
+            steps.append(entry["step"])
+    return facts, steps
+
+
+def _route_steps_clause(steps: list[str]) -> str:
+    """Join route next steps into one clause list, so the lead sentence carries every step."""
+    clauses = []
+    for step in steps:
+        text = str(step).strip().rstrip(".")
+        if re.match(r"[A-Z][a-z]", text):
+            text = text[0].lower() + text[1:]
+        if text and text not in clauses:
+            clauses.append(text)
+    return "; ".join(clauses)
+
+
 def _shared_route_customer_decision(
     data: dict,
     *,
     setting: str,
     workspace: str,
     period: str,
-) -> tuple[str, str, str, str] | None:
+) -> tuple[str, str, str, str, str] | None:
     outcome = data.get(
         "route_outcome",
         {},
@@ -1333,61 +1914,78 @@ def _shared_route_customer_decision(
     ):
         return None
 
-    observations = []
-    if exact_counts:
+    # The customer text names types, tables and states only; the evidence text
+    # carries the same facts with their record counts.
+    observations: list[str] = []
+    evidence_notes: list[str] = []
+    breakdown = _route_category_breakdown(data)
+    if breakdown:
+        found = [
+            (entry["category"], entry.get("tables") or [], entry.get("event_count"))
+            for entry in breakdown
+            if entry["state"] == "SEEN"
+        ]
+        loose = [
+            (entry["tables"][0], entry.get("event_count"))
+            for entry in breakdown
+            if entry["state"] == "TABLE_ROWS" and entry.get("tables")
+        ]
+    else:
+        found, loose = [], []
+        for row in exact_counts:
+            table = str(row.get("source_table") or "").strip()
+            category = str(row.get("category") or "").strip()
+            if table and category.casefold() == table.casefold():
+                loose.append((table, row.get("event_count")))
+            elif category:
+                found.append((category, [table] if table else [], row.get("event_count")))
+    if found:
         observations.append(
-            "Exact category evidence: "
+            "Exact category evidence: records were found for "
             + _human_list(
                 [
-                    _record_count(
-                        row.get(
-                            "event_count"
-                        ),
-                        (
-                            row.get(
-                                "source_table"
-                            )
-                            or _category_label(
-                                row.get(
-                                    "category"
-                                )
-                            )
-                        ),
-                    )
-                    + (
-                        f" for {_category_label(row.get('category'))}"
-                        if row.get(
-                            "source_table"
-                        )
-                        and str(
-                            row.get(
-                                "source_table"
-                            )
-                        ).casefold()
-                        != str(
-                            row.get(
-                                "category"
-                            )
-                        ).casefold()
-                        else ""
-                    )
-                    for row in exact_counts
+                    _role_label({"category": category})
+                    + (f" in {_human_list(tables)}" if tables else "")
+                    for category, tables, _ in found
                 ]
             )
             + "."
         )
-    if shared_counts:
+        evidence_notes.append(
+            "Exact category evidence: "
+            + _human_list(
+                [
+                    _record_count(count, _human_list(tables) or "matching")
+                    + f" for {_category_label(category)}"
+                    for category, tables, count in found
+                ]
+            )
+            + "."
+        )
+    if loose:
         observations.append(
+            f"{_human_list([table for table, _ in loose])} also received rows "
+            "without a category field; they were not attributed to a log type."
+        )
+        evidence_notes.append(
+            "Rows without a category field: "
+            + _human_list([_record_count(count, table) for table, count in loose])
+            + "."
+        )
+    if shared_counts:
+        tables = _human_list(
+            [
+                str(row.get("source_table") or "unreported table")
+                for row in shared_counts
+            ]
+        )
+        observations.append(f"Rows reached {tables} at {workspace}.")
+        evidence_notes.append(
             _human_list(
                 [
                     _record_count(
-                        row.get(
-                            "event_count"
-                        ),
-                        row.get(
-                            "source_table"
-                        )
-                        or "unreported table",
+                        row.get("event_count"),
+                        row.get("source_table") or "unreported table",
                     )
                     for row in shared_counts
                 ]
@@ -1395,18 +1993,13 @@ def _shared_route_customer_decision(
             + f" reached {workspace}."
         )
     if shared_zero_tables:
-        observations.append(
-            _human_list(
-                [
-                    _record_count(
-                        0,
-                        table,
-                    )
-                    for table in shared_zero_tables
-                ]
-            )
+        zero_text = (
+            _human_list([_record_count(0, table) for table in shared_zero_tables])
             + f" were measured at {workspace}."
         )
+        observations.append(zero_text)
+        evidence_notes.append(zero_text)
+    common: list[str] = []
     shared_categories = (
         [
             _category_label(value)
@@ -1445,7 +2038,7 @@ def _shared_route_customer_decision(
             ]
             or shared_zero_tables
         )
-        observations.append(
+        common.append(
             f"{shared_tables or 'The shared table'} does not separate "
             f"{_human_list(shared_categories)}."
         )
@@ -1471,7 +2064,7 @@ def _shared_route_customer_decision(
             timestamps.append(
                 f"latest arrival {latest_arrival}"
             )
-        observations.append(
+        common.append(
             "Table-level timestamps: "
             + ", ".join(timestamps)
             + "."
@@ -1500,23 +2093,27 @@ def _shared_route_customer_decision(
             )
         )
     if plan_facts:
-        observations.append(
+        common.append(
             "Unresolved category checks: "
             + "; ".join(plan_facts)
             + "."
         )
 
-    result = (
-        f"Configured: setting {setting} sends logs to workspace {workspace}. "
-        f"Observed during {period}: "
-        + " ".join(observations)
-        + (
-            " The unresolved table-plan/source-attribution state is not "
-            "evidence that logging is missing or access was denied."
-            if plan_facts
-            else ""
+    def observed(notes: list[str]) -> str:
+        return (
+            f"Configured: setting {setting} sends logs to workspace {workspace}. "
+            f"Observed during {period}: "
+            + " ".join(notes + common)
+            + (
+                " The unresolved table-plan/source-attribution state is not "
+                "evidence that logging is missing or access was denied."
+                if plan_facts
+                else ""
+            )
         )
-    )
+
+    result = observed(observations)
+    evidence_result = observed(evidence_notes)
     actions = []
     if shared_counts:
         actions.append(
@@ -1635,10 +2232,35 @@ def _shared_route_customer_decision(
         label = "Route mapping mismatch"
     else:
         label = "Category table unavailable"
-    return label, result, action, limit
+    return label, result, action, limit, evidence_result
 
 
 def _sentinel_route_compact_decision(
+    finding: dict,
+) -> tuple[str, str]:
+    """Compact route decision; when the route's source has required log types that
+    no setting sends, that export gap leads and the delivery advice covers only
+    the log types this route sends."""
+    result, action = _sentinel_route_compact_core(finding)
+    texts = _source_missing_texts(finding.get("guidance", {}) or {})
+    if texts is None:
+        return result, action
+    gap, fix, listed = texts
+    # Blocked outcomes fall back to the already scoped full text; never repeat the gap or fix.
+    summary = result if result.startswith(gap) else f"{gap} {result}"
+    if action.startswith(fix):
+        return summary, action
+    decision = str(
+        (_first_observed_data(finding).get("route_outcome") or {}).get("decision")
+        or ""
+    )
+    scoped = _source_missing_action(fix, listed)
+    if decision == "POSITIVE_EXACT":
+        return summary, scoped
+    return summary, f"{scoped} For the log types this route sends: {_lead_lower(action)}"
+
+
+def _sentinel_route_compact_core(
     finding: dict,
 ) -> tuple[str, str]:
     data = _first_observed_data(finding)
@@ -1672,13 +2294,22 @@ def _sentinel_route_compact_decision(
         else "the saved report window"
     )
     counts = outcome.get("category_counts") or []
-    count_text = _human_list(
-        [
-            f"{row.get('event_count')} "
-            f"{_category_label(row.get('category'))}"
-            for row in counts
-        ]
+    breakdown = _route_category_breakdown(
+        data,
+        guidance.get("customer_route_category_roles"),
     )
+    unconfirmed_facts, unconfirmed_steps = _route_unconfirmed_text(
+        breakdown
+    )
+    counted = [
+        row.get("category") for row in counts if isinstance(row, dict)
+    ]
+    found_text = _route_found_text(breakdown, period) or (
+        f"Logs were found during {period} for {_category_list(counted)}."
+    )
+    seen_list = _role_list(
+        [entry for entry in breakdown if entry["state"] == "SEEN"]
+    ) or _category_list(counted)
     unverified = [
         str(value)
         for value in data.get(
@@ -1739,7 +2370,7 @@ def _sentinel_route_compact_decision(
         )
     )
     if shared_decision is not None:
-        _, result, action, _ = (
+        _, result, action, _, _ = (
             shared_decision
         )
         return result, action
@@ -1757,9 +2388,9 @@ def _sentinel_route_compact_decision(
     if decision == "POSITIVE_EXACT":
         return (
             f"Setting {setting} sends logs to workspace {workspace}. "
-            f"{count_text} were visible during {period}.",
-            "Keep the existing setting; measured arrival was visible for the "
-            "listed categories, so no logging change is indicated. Repeat the "
+            f"{found_text}",
+            "Keep the existing setting; logs were found for the listed log "
+            "types, so no change to these exports is indicated. Repeat the "
             "source/category check after a material setting or destination "
             "change.",
         )
@@ -1767,26 +2398,37 @@ def _sentinel_route_compact_decision(
         "POSITIVE_PARTIAL",
         "POSITIVE_WITH_UNQUERIED_CATEGORIES",
     }:
+        if unconfirmed_facts:
+            return (
+                f"Setting {setting} sends logs to workspace {workspace}. "
+                f"{found_text} "
+                + " ".join(unconfirmed_facts),
+                "Keep the existing route; "
+                + _route_steps_clause(unconfirmed_steps)
+                + ".",
+            )
         missing_text = _category_list(
             unverified_all
         )
         return (
             f"Setting {setting} sends logs to workspace {workspace}. "
-            f"{count_text} were visible during {period}. "
+            f"{found_text} "
             f"{missing_text} were not verified.",
             f"Keep the existing route; have the AIxSec operator recheck "
             f"{missing_text} now at workspace {workspace}.",
         )
     if decision == "POSITIVE_AMBIGUOUS":
         extra = (
-            f" {_category_list(unverified_all)} were not verified."
+            " " + " ".join(unconfirmed_facts)
+            if unconfirmed_facts
+            else f" {_category_list(unverified_all)} were not verified."
             if unverified_all
             else ""
         )
         return (
-            f"At workspace {workspace}, {count_text} were visible during "
-            f"{period}.{extra} Overlapping settings or category groups "
-            "prevent identifying which setting delivered those events.",
+            f"At workspace {workspace}, records for {seen_list} were found "
+            f"during {period}.{extra} Overlapping settings or category groups "
+            "prevent identifying which setting delivered those records.",
             "Keep the existing routes; have the AIxSec operator run separate "
             "source/category checks and resolve the overlapping setting/group "
             "attribution.",
@@ -1820,8 +2462,9 @@ def _sentinel_route_compact_decision(
             )
         )
         return (
-            f"Setting {setting} sends logs to workspace {workspace}. Zero "
-            f"events were measured for {measured_text} during {period}."
+            f"Setting {setting} sends logs to workspace {workspace}. 0 "
+            f"matching log records were measured for {measured_text} during "
+            f"{period}."
             f"{extra}{ambiguity}",
             action,
         )
@@ -2905,6 +3548,7 @@ def _security_route_outcome_decision(
     setting_name: str,
     destination_label: str,
     category_text: str,
+    source_missing: list[str] | None = None,
 ) -> tuple[str, str, str]:
     data = _first_observed_data(route_finding)
     guidance = route_finding.get("guidance", {}) or {}
@@ -2924,13 +3568,22 @@ def _security_route_outcome_decision(
         f"{destination_label}."
     )
     counts = outcome.get("category_counts") or []
-    count_text = _human_list(
-        [
-            f"{row.get('event_count')} "
-            f"{_category_label(row.get('category'))}"
-            for row in counts
-        ]
+    breakdown = _route_category_breakdown(
+        data,
+        guidance.get("customer_route_category_roles"),
     )
+    unconfirmed_facts, unconfirmed_steps = _route_unconfirmed_text(
+        breakdown
+    )
+    counted = [
+        row.get("category") for row in counts if isinstance(row, dict)
+    ]
+    found_text = _route_found_text(breakdown, period) or (
+        f"Logs were found during {period} for {_category_list(counted)}."
+    )
+    seen_list = _role_list(
+        [entry for entry in breakdown if entry["state"] == "SEEN"]
+    ) or _category_list(counted)
     unverified = list(
         dict.fromkeys(
             [
@@ -2963,17 +3616,16 @@ def _security_route_outcome_decision(
         )
     )
     if shared_decision is not None:
-        _, fact, action, limit = (
+        _, fact, action, limit, _ = (
             shared_decision
         )
         return fact, action, limit
     if decision == "POSITIVE_EXACT":
-        fact = (
-            f"{configuration} {count_text} were visible during {period}."
-        )
+        fact = f"{configuration} {found_text}"
         followup = (
-            "No logging change is indicated; repeat the exact source/category "
-            "check after a material setting or destination change."
+            "No change to these exports is indicated; repeat the exact "
+            "source/category check after a material setting or destination "
+            "change."
         )
     elif decision in {
         "POSITIVE_PARTIAL",
@@ -2983,23 +3635,35 @@ def _security_route_outcome_decision(
             unverified
         )
         fact = (
-            f"{configuration} {count_text} were visible during {period}. "
-            f"{missing_text} were not verified."
+            f"{configuration} {found_text} "
+            + (
+                " ".join(unconfirmed_facts)
+                if unconfirmed_facts
+                else f"{missing_text} were not verified."
+            )
         )
         followup = (
-            f"Have the AIxSec operator recheck {missing_text} now at "
-            f"{destination_label}."
+            _route_steps_clause(unconfirmed_steps)[:1].upper()
+            + _route_steps_clause(unconfirmed_steps)[1:]
+            + "."
+            if unconfirmed_steps
+            else (
+                f"Have the AIxSec operator recheck {missing_text} now at "
+                f"{destination_label}."
+            )
         )
     elif decision == "POSITIVE_AMBIGUOUS":
         extra = (
-            f" {_category_list(unverified)} were not verified."
+            " " + " ".join(unconfirmed_facts)
+            if unconfirmed_facts
+            else f" {_category_list(unverified)} were not verified."
             if unverified
             else ""
         )
         fact = (
-            f"{configuration} {count_text} were visible during {period}."
-            f"{extra} Overlapping settings or category groups prevent "
-            "attributing those events to this setting."
+            f"{configuration} Records for {seen_list} were found during "
+            f"{period}.{extra} Overlapping settings or category groups prevent "
+            "attributing those records to this setting."
         )
         followup = (
             "Have the AIxSec operator run separate source/category checks now "
@@ -3033,8 +3697,8 @@ def _security_route_outcome_decision(
             else ""
         )
         fact = (
-            f"{configuration} Zero events were measured for {measured} during "
-            f"{period}.{unmeasured}{attribution}"
+            f"{configuration} 0 matching log records were measured for "
+            f"{measured} during {period}.{unmeasured}{attribution}"
         )
         followup = (
             "Confirm expected activity and repeat the exact measured-category "
@@ -3172,6 +3836,13 @@ def _security_route_outcome_decision(
             "Open the linked route evidence and repeat one exact "
             "source/category check before changing logging."
         )
+    if source_missing and decision == "POSITIVE_EXACT":
+        # The source misses a required log type: keeping these exports is not the whole answer.
+        listed = _role_list([{"category": name} for name in source_missing])
+        followup = (
+            f"After adding required {listed}, verify delivery of {listed} at "
+            "the intended destination."
+        )
     return (
         fact,
         f"Keep setting {setting_name}; "
@@ -3290,6 +3961,11 @@ def _security_logging_route_decision(
                 setting_name=setting_name,
                 destination_label=destination_label,
                 category_text=category_text,
+                source_missing=[
+                    str(value)
+                    for value in finding_data.get("missing_security_categories") or []
+                    if str(value or "").strip()
+                ],
             )
             results.append(route_result)
             actions.append(route_action)
@@ -4000,7 +4676,103 @@ def _enrich_identity_logging_action(
         )
 
 
+def _source_missing_texts(guidance: dict) -> tuple[str, str, str] | None:
+    """Gap sentence, lead action and named types for a route whose source has
+    required log types that no setting sends. The fix belongs to the source's
+    single Security logging finding, so a route points to it rather than repeating it."""
+    names = [
+        str(value).strip()
+        for value in guidance.get("customer_route_source_missing") or []
+        if str(value or "").strip()
+    ]
+    if not names:
+        return None
+    listed = _role_list([{"category": name} for name in names])
+    return (
+        f"No diagnostic setting on this source sends required {listed}; this "
+        "route's result covers only the log types it sends.",
+        f"Add required {listed} as the source's Security logging finding directs",
+        listed,
+    )
+
+
+def _source_missing_action(fix: str, listed: str) -> str:
+    return (
+        f"{fix}; keep the existing exports for the log types this route sends, "
+        f"and after the change verify delivery of {listed} at the intended "
+        "destination."
+    )
+
+
+def _lead_lower(text: str) -> str:
+    return text[:1].lower() + text[1:] if re.match(r"[A-Z][a-z]", text) else text
+
+
 def _enrich_sentinel_route_action(
+    finding: dict,
+    context: dict,
+) -> None:
+    _enrich_sentinel_route_core(finding, context)
+    if finding.get("control") != "Sentinel ingestion":
+        return
+    guidance = finding.get("guidance") or {}
+    texts = _source_missing_texts(guidance)
+    action = str(guidance.get("first_action") or "")
+    if texts is None or not action:
+        return
+    gap, fix, listed = texts
+    if action.startswith(fix):
+        return
+    # Every stored route field leads with the source's export gap; the route's
+    # own result and advice stay scoped to the log types it sends, and nothing
+    # in it can close or negate the missing export.
+    data = _first_observed_data(finding)
+    exact = (
+        str((data.get("route_outcome") or {}).get("decision") or "")
+        == "POSITIVE_EXACT"
+    )
+    scoped = _source_missing_action(fix, listed)
+    if not exact:
+        scoped = f"{scoped} For the log types this route sends: {_lead_lower(action)}"
+    result = str(guidance.get("concrete_result") or "")
+    guidance["concrete_result"] = result if result.startswith(gap) else f"{gap} {result}".strip()
+    guidance["first_action"] = scoped
+    finding["recommendation"] = scoped
+    guidance["next_steps"] = [scoped]
+    route_closure = str(guidance.get("closure_evidence") or "").strip()
+    closure = (
+        f"The source's diagnostic settings send required {listed} to an "
+        f"approved destination and delivery of {listed} is verified there"
+        + (
+            "; the log types this route sends keep their confirmed delivery."
+            if exact or not route_closure
+            else f"; for the log types this route sends, {_lead_lower(route_closure)}"
+        )
+    )
+    guidance["closure_evidence"] = closure
+    guidance["expected_outcome"] = closure
+    guidance["if_unmet"] = (
+        "Keep the source's export gap open in its Security logging finding until "
+        f"delivery of {listed} is verified at the intended destination."
+    )
+    guidance["disposition"] = "Action required on this source"
+    if not data.get("log_analytics_destination_mode") and not isinstance(
+        data.get("category_query_plans"), dict
+    ):
+        limit = str(guidance.get("what_was_not_checked") or "").strip()
+        note = "The saved route evidence did not record the route's table mode."
+        if note not in limit:
+            guidance["what_was_not_checked"] = f"{limit} {note}".strip()
+    reason = (
+        "This route's setting already exists; its remaining decision is "
+        "delivery of the log types it sends. Required log types that no setting "
+        "sends are tracked once, in the source's Security logging finding."
+    )
+    guidance["consequence"] = reason
+    guidance["why_it_matters"] = reason
+
+
+def _enrich_sentinel_route_core(
     finding: dict,
     context: dict,
 ) -> None:
@@ -4321,11 +5093,14 @@ def _enrich_sentinel_route_action(
         )
     )
     if shared_decision is not None:
+        # The route's technical reading keeps the record counts; customer
+        # summaries use the count-free text from the same decision.
         (
             missing_label,
-            result,
+            _,
             action,
             limit,
+            result,
         ) = shared_decision
         route_guidance[
             "customer_route_missing_label"
@@ -4693,8 +5468,8 @@ def _enrich_sentinel_route_action(
                     "produced that activity."
                     if legacy_apim_match
                     else (
-                        " This older report did not capture the Log Analytics "
-                        "destination table mode or complete the corresponding "
+                        " The saved route evidence did not record the Log "
+                        "Analytics destination table mode or complete the corresponding "
                         f"{event_description} query during {lookback_text}."
                     )
                 )
@@ -4722,18 +5497,23 @@ def _enrich_sentinel_route_action(
         )
         return
     counts = outcome.get("category_counts") or []
-    counts_text = _human_list(
-        [
-            f"{row.get('category')}: {row.get('event_count')} event(s)"
-            for row in counts
-        ]
+    breakdown = _route_category_breakdown(
+        data,
+        (finding.get("guidance") or {}).get("customer_route_category_roles"),
     )
+    unconfirmed_facts, unconfirmed_steps = _route_unconfirmed_text(
+        breakdown
+    )
+    # Exact Azure names with their counts: matching log records per source,
+    # table and category from the route query, not requests or usage totals.
+    counts_text = _route_counts_text(breakdown, counts)
     if decision == "POSITIVE_EXACT":
         action = (
             "Keep the existing route and retain the observed source/category "
             "counts. Have the AIxSec operator run a fresh scoped route check "
-            "after material logging changes; this older report did not retain "
-            "the route's table mode, and no table or logging change is indicated."
+            "after material logging changes; the saved route evidence did not "
+            "record the route's table mode, and no table change or change to "
+            "these exports is indicated."
             if legacy_route_mapping
             else (
                 f"Keep the existing route. After material logging or "
@@ -4745,7 +5525,7 @@ def _enrich_sentinel_route_action(
         )
         result = (
             prefix
-            + f" During {lookback_text}, matching records were observed: "
+            + f" Matching log records during {lookback_text}: "
             f"{counts_text}."
         )
     elif decision in {
@@ -4762,6 +5542,11 @@ def _enrich_sentinel_route_action(
                 "source/category counts. Have the AIxSec operator run a fresh "
                 "scoped route check to capture the table mode and per-category "
                 "result; no table selection or duplicate logging is needed."
+            )
+        elif decision != "POSITIVE_AMBIGUOUS" and unconfirmed_steps:
+            action = (
+                "Keep the existing settings and retain the observed "
+                "source/category counts. " + " ".join(unconfirmed_steps)
             )
         elif unqueried_plan_details:
             action = (
@@ -4781,9 +5566,11 @@ def _enrich_sentinel_route_action(
             )
         result = (
             prefix
-            + f" During {lookback_text}, rows were observed: {counts_text}. "
+            + f" Matching log records during {lookback_text}: {counts_text}. "
             + (
-                f"Unverified category: {_category_list(unverified)}. "
+                " ".join(unconfirmed_facts) + " "
+                if unconfirmed_facts
+                else f"Unverified category: {_category_list(unverified)}. "
                 if unverified
                 else ""
             )
@@ -4791,6 +5578,7 @@ def _enrich_sentinel_route_action(
                 "Some configured category table candidates were not queried. "
                 if decision
                 == "POSITIVE_WITH_UNQUERIED_CATEGORIES"
+                and not unconfirmed_facts
                 else ""
             )
             + (
@@ -4799,9 +5587,13 @@ def _enrich_sentinel_route_action(
                 if decision == "POSITIVE_AMBIGUOUS"
                 else ""
             )
-            + "Unique setting/category attribution or full category coverage "
-            "was not established."
-        )
+            + (
+                "Unique setting/category attribution or full category coverage "
+                "was not established."
+                if decision == "POSITIVE_AMBIGUOUS" or not unconfirmed_facts
+                else ""
+            )
+        ).rstrip()
     elif decision in {
         "ZERO_EXACT",
         "ZERO_PARTIAL",
@@ -7893,6 +8685,27 @@ def enrich_customer_action_findings(
     context: dict | None = None,
 ) -> list[dict]:
     context = context or {}
+    route_roles = _route_category_roles(findings)
+    route_missing = _route_source_missing(findings)
+    for finding in findings:
+        if finding.get("control") != "Sentinel ingestion":
+            continue
+        data = _first_observed_data(finding)
+        key = _route_key(
+            _finding_source(finding),
+            data.get("diagnostic_setting_id") or data.get("setting_id"),
+            data.get("workspace_id"),
+        )
+        if not all(key):
+            continue
+        if key in route_roles:
+            finding.setdefault("guidance", {})[
+                "customer_route_category_roles"
+            ] = dict(route_roles[key])
+        if key in route_missing:
+            finding.setdefault("guidance", {})[
+                "customer_route_source_missing"
+            ] = list(route_missing[key])
     for finding in findings:
         _enrich_sentinel_route_action(
             finding,
@@ -7914,6 +8727,13 @@ def enrich_customer_action_findings(
             route_guidance[
                 "customer_route_compact_action"
             ] = compact_action
+            route_guidance["customer_route_categories"] = [
+                {key: value for key, value in entry.items() if key != "step"}
+                for entry in _route_category_breakdown(
+                    _first_observed_data(finding),
+                    route_guidance.get("customer_route_category_roles"),
+                )
+            ]
     for finding in findings:
         _enrich_security_logging_action(
             finding,
@@ -8053,6 +8873,32 @@ def enrich_customer_action_findings(
         guidance[
             "customer_short_action"
         ] = compact_action
+    for finding in findings:
+        if finding.get("control") != "Security logging":
+            continue
+        # Log types confirmed as not sent by any setting, named for renderers; the
+        # scanner fills these lists only from complete settings evidence.
+        data = _first_observed_data(finding)
+        missing: list[dict] = []
+        for key, role in (
+            ("missing_security_categories", "required"),
+            ("missing_recommended_categories", "recommended"),
+        ):
+            values = data.get(key)
+            for value in values if isinstance(values, list) else []:
+                name = str(value or "").strip()
+                if name and all(entry["category"] != name for entry in missing):
+                    missing.append(
+                        {
+                            "category": name,
+                            "label": _category_friendly(name),
+                            "role": role,
+                        }
+                    )
+        if missing:
+            finding.setdefault("guidance", {})[
+                "customer_missing_categories"
+            ] = missing
     return findings
 
 

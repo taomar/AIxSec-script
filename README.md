@@ -2,7 +2,7 @@
 
 AIxSec is a read-only Azure AI security posture scanner that creates a standalone local HTML report plus JSON, CSV, and ZIP outputs.
 
-This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.html` opens the desktop security review workspace, and the classic report stays available as `classic.html`. Use the branch-specific clone and switch commands below.
+This is the `taomar-aixsec-report-mockup` branch. Each run's `index.html` opens the desktop security review workspace, and the classic report stays available as `classic.html`. Use the branch-specific clone and switch commands below.
 
 - [Azure Cloud Shell Bash](#azure-cloud-shell-bash)
 - [Azure Cloud Shell PowerShell](#azure-cloud-shell-powershell)
@@ -38,7 +38,7 @@ This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.ht
 
    ```bash
    cd "$HOME"
-   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
    ```
 
    If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
@@ -46,7 +46,7 @@ This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.ht
    ```bash
    cd "$HOME/AIxSec-script"
    git fetch origin
-   git switch taomar-microsoft-aixsec-report-mockup
+   git switch taomar-aixsec-report-mockup
    git pull --ff-only
    ```
 
@@ -92,7 +92,7 @@ This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.ht
 
    ```powershell
    Set-Location $HOME
-   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
    ```
 
    If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
@@ -100,7 +100,7 @@ This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.ht
    ```powershell
    Set-Location "$HOME/AIxSec-script"
    git fetch origin
-   git switch taomar-microsoft-aixsec-report-mockup
+   git switch taomar-aixsec-report-mockup
    git pull --ff-only
    ```
 
@@ -151,7 +151,7 @@ This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.ht
 
    ```powershell
    Set-Location $HOME
-   git clone --branch taomar-microsoft-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
    ```
 
    If `$HOME\AIxSec-script` already exists, switch that clone to this branch instead:
@@ -159,7 +159,7 @@ This is the `taomar-microsoft-aixsec-report-mockup` branch. Each run's `index.ht
    ```powershell
    Set-Location "$HOME\AIxSec-script"
    git fetch origin
-   git switch taomar-microsoft-aixsec-report-mockup
+   git switch taomar-aixsec-report-mockup
    git pull --ff-only
    ```
 
@@ -206,7 +206,7 @@ Windows PowerShell:
 .\run.ps1 --demo
 ```
 
-Open the path printed after `html:`, or [download the committed synthetic ZIP directly](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-microsoft-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip).
+Open the path printed after `html:`, or [download the committed synthetic ZIP directly](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip).
 
 ## Roles and permissions
 
@@ -328,9 +328,35 @@ affected subject, **What's missing**, and **Next step**. **Priorities**,
 routes. Counts and map cells open exactly the matching findings, search covers
 subjects, scopes, and checks, browser Back/Forward returns to the previous
 scope, and **Reset** returns to the default view. **Log paths** shows one row
-per logging route (diagnostic setting, exported logs, destination, and records
-seen in the lookback) and keeps a missing export, "No matching records seen",
-and "Not checked" distinct. Raw evidence stays one click away in **Evidence**.
+per logging route (diagnostic setting, exported logs, destination, and the
+delivery decision for the lookback) and keeps a required log type that no
+setting sends, "No matching records", and "Not checked" distinct. Settings that
+could not be read fully show "Settings not read", never a missing setting.
+Raw evidence stays one click away in **Evidence**.
+
+**Findings**, **Priorities**, **Log paths**, and each **Scope and coverage**
+list have a filter bar under the title. Findings narrow by severity, check,
+type, subject, and scope (subscription, management group, or tenant); log
+paths by result, destination, type, and scope. Filters narrow the current
+section, search, or selection rather than replacing it; each option shows how
+many items match with the other active filters, the bar shows matched of
+total, and **Clear filters** restores the list. Filters are part of the
+address, so Back, Forward, links, and Evidence previous/next keep them, while a
+new section or drill-down starts without them.
+
+For each route, **Log paths** leads with the decision: required log types that
+no diagnostic setting on the source sends (named, with the Security logging
+finding and its fix), whether the route's required logs reached the workspace,
+how many of its enabled log types had logs found and which, and the types with
+no matching records, a measured 0, a shared table that does not identify the
+log type, or no check, each with the scanner's reason and the route's next
+step. Exact Azure category names stay beside readable names, and required,
+recommended, operational, and optional roles appear only when the matching
+Security logging evidence classifies them. Record counts are not shown there:
+each route links to **Evidence**, which lists the matching log records per log
+type for the lookback. These counts support the delivery check; they are not
+API requests or usage totals. Tenant **Identity logging** findings are listed
+below the routes with exact links.
 
 `classic.html` keeps the classic report. Its top is a customer action plan:
 **Fix now**, **Gain access or evidence**, **Verify or decide**, and **Already

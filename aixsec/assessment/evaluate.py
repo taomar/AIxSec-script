@@ -817,7 +817,7 @@ def _finding_logging_context(
             ]
             summary = " / ".join(summary_parts) or "Matched row"
             if event_count is not None:
-                summary += f": {event_count} event(s)"
+                summary += f": {_log_records(event_count)}"
             if workspace_id:
                 summary += f"; destination {workspace_id}"
             if last_event:
@@ -1524,7 +1524,7 @@ def _finding_specific_result(
         if event_count is not None:
             table = context.get("Source tables") or "queried table"
             result = (
-                f"The completed exact source/category query matched {event_count} event(s) "
+                f"The completed exact source/category query matched {_log_records(event_count)} "
                 f"in {table} at {workspace}"
             )
             if matched:
@@ -8608,6 +8608,8 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
                 subscription_categories,
             )
         )
+        # Confirmed missing required routing comes only from complete, well-formed
+        # settings without unresolved groups; it fails even when other categories export.
         status = (
             ControlStatus.UNKNOWN
             if subscription_settings is None
@@ -8617,9 +8619,10 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
             ]
             else ControlStatus.PASS
             if administrative_exports
-            else ControlStatus.REVIEW
-            if enabled
             else ControlStatus.FAIL
+            if not enabled
+            or subscription_comparison["missing_security_categories"]
+            else ControlStatus.REVIEW
         )
         findings.append(
             Finding(
@@ -11358,7 +11361,7 @@ def _sentinel_route_outcome(
         )
     ]
     counts_text = "; ".join(
-        f"{item['category']}: {item['event_count']} event(s)"
+        f"{item['category']}: {_log_records(item['event_count'])}"
         for item in count_rows
     )
     shared_table_counts: dict[str, int] = {}
@@ -11409,7 +11412,7 @@ def _sentinel_route_outcome(
         )
     ]
     shared_counts_text = "; ".join(
-        f"{item['source_table']}: {item['event_count']} event(s)"
+        f"{item['source_table']}: {_log_records(item['event_count'])}"
         for item in shared_count_rows
     )
     shared_unverified_categories = [
@@ -16666,6 +16669,12 @@ def _row_mentions_route_category(
 def _positive_event_count(row: dict[str, Any]) -> bool:
     value = _validated_event_count(row.get("EventCount"))
     return value is not None and value > 0
+
+
+def _log_records(count: Any) -> str:
+    """A KQL count() of log rows, labelled as matching log records rather than events or requests."""
+    noun = "matching log record" if count == 1 else "matching log records"
+    return f"{count:,} {noun}" if type(count) is int else f"{count} {noun}"
 
 
 def _validated_event_count(value: Any) -> int | None:

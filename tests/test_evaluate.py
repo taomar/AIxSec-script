@@ -13,6 +13,13 @@ from aixsec.assessment.evaluate import (
     _route_table_requirements,
 )
 from aixsec.assessment.guidance import (
+    _route_category_breakdown,
+    _route_category_roles,
+    _route_counts_text,
+    _route_found_text,
+    _route_key,
+    _route_source_missing,
+    _route_unconfirmed_text,
     _security_route_outcome_decision,
     enrich_customer_action_findings,
 )
@@ -1021,6 +1028,545 @@ class EvaluateTests(unittest.TestCase):
             ),
         )
 
+    def test_route_category_breakdown_keeps_each_category_result(self) -> None:
+        def plan(tables: list[str]) -> dict:
+            return {
+                "candidates": tables,
+                "queried_tables": tables,
+                "skipped_tables": [],
+                "missing_tables": [],
+                "unattributable_tables": [],
+                "unavailable_reason": None,
+                "state": "QUERY_PLANNED",
+            }
+
+        data = {
+            "effective_attribution_categories": [
+                "Audit",
+                "AzureOpenAIRequestUsage",
+                "ManagedNetworkEvent",
+                "RequestResponse",
+                "Trace",
+            ],
+            "category_query_plans": {
+                "Audit": plan(["AzureDiagnostics"]),
+                "AzureOpenAIRequestUsage": plan(["AzureDiagnostics"]),
+                "RequestResponse": plan(["AzureDiagnostics"]),
+            },
+            "unqueried_category_plans": [
+                {
+                    "category": "ManagedNetworkEvent",
+                    "state": "TABLE_PLAN_UNSUPPORTED",
+                    "candidates": ["AmlManagedNetworkEvent"],
+                    "skipped_tables": [
+                        {"name": "AmlManagedNetworkEvent", "plan": "Basic"}
+                    ],
+                }
+            ],
+            "category_table_candidates": {"Trace": ["AppTraces"]},
+            "queried_route_tables": ["azurediagnostics"],
+            "query_state": "COMPLETED",
+            "query_completed": True,
+            "query_partial": False,
+            "route_outcome": {
+                "decision": "POSITIVE_PARTIAL",
+                "category_counts": [
+                    {"category": "Audit", "source_table": "AzureDiagnostics", "event_count": 4},
+                    {"category": "RequestResponse", "source_table": "AzureDiagnostics", "event_count": 4104},
+                    {
+                        "category": "ApiManagementGatewayLlmLog",
+                        "source_table": "ApiManagementGatewayLlmLog",
+                        "event_count": 7,
+                    },
+                ],
+            },
+        }
+        roles = {
+            "audit": "required",
+            "requestresponse": "recommended",
+            "azureopenairequestusage": "operational",
+            "managednetworkevent": "operational",
+            "trace": "optional",
+        }
+        breakdown = _route_category_breakdown(data, roles)
+        self.assertEqual(
+            [
+                ("Audit", "SEEN", 4, "required"),
+                ("AzureOpenAIRequestUsage", "NONE_SEEN", None, "operational"),
+                ("ManagedNetworkEvent", "NOT_CHECKED", None, "operational"),
+                ("RequestResponse", "SEEN", 4104, "recommended"),
+                ("Trace", "NOT_RECORDED", None, "optional"),
+                (None, "TABLE_ROWS", 7, None),
+            ],
+            [
+                (entry["category"], entry["state"], entry.get("event_count"), entry.get("role"))
+                for entry in breakdown
+            ],
+        )
+        found = _route_found_text(breakdown, "the last 30 days")
+        self.assertEqual(
+            "Required logs reached the workspace: audit logs (Audit). Logs "
+            "were found for 2 of 5 enabled log types during the last 30 days: "
+            "audit logs (Audit; required) and request/response metadata "
+            "(RequestResponse; recommended). ApiManagementGatewayLlmLog also "
+            "received rows without a category field during the last 30 days; "
+            "they were not attributed to a log type.",
+            found,
+        )
+        self.assertEqual(
+            "Audit: 4; RequestResponse: 4,104; ApiManagementGatewayLlmLog rows "
+            "without a category field: 7",
+            _route_counts_text(breakdown, []),
+        )
+        facts, steps = _route_unconfirmed_text(breakdown)
+        self.assertEqual(
+            [
+                "No matching records were found for Azure OpenAI request usage "
+                "(AzureOpenAIRequestUsage; operational).",
+                "No per-category check was recorded for diagnostic traces "
+                "(Trace; optional).",
+                "AIxSec did not check managed network events "
+                "(ManagedNetworkEvent; operational): mapped table "
+                "AmlManagedNetworkEvent (Basic plan) was not queried because "
+                "of its plan.",
+            ],
+            facts,
+        )
+        self.assertEqual(3, len(steps))
+        self.assertEqual(
+            "No setting change is indicated by these missing records alone; if "
+            "activity that generates Azure OpenAI request usage was expected, "
+            "have the AIxSec operator recheck delivery after that activity.",
+            steps[0],
+        )
+        self.assertTrue(
+            _route_unconfirmed_text(
+                [{"category": "Audit", "state": "NONE_SEEN", "role": "required"}]
+            )[1][0].endswith(
+                "repair the existing route only if expected required records "
+                "remain absent."
+            )
+        )
+        self.assertEqual(
+            "Records for audit logs (Audit) reached the workspace during the "
+            "last 30 days, but were not attributed to this setting.",
+            _route_found_text(
+                [{"category": "Audit", "state": "SEEN", "event_count": 4, "attribution": "AMBIGUOUS"}],
+                "the last 30 days",
+            ),
+        )
+
+        attributed = _route_category_breakdown(
+            {
+                "effective_attribution_categories": ["GatewayLlmLogs"],
+                "category_query_plans": {
+                    "GatewayLlmLogs": plan(["ApiManagementGatewayLlmLog"])
+                },
+                "query_state": "COMPLETED",
+                "query_completed": True,
+                "route_outcome": {
+                    "decision": "POSITIVE_EXACT",
+                    "category_counts": [
+                        {
+                            "category": "ApiManagementGatewayLlmLog",
+                            "source_table": "ApiManagementGatewayLlmLog",
+                            "event_count": 12,
+                        }
+                    ],
+                },
+            }
+        )
+        self.assertEqual(
+            [("GatewayLlmLogs", "SEEN", 12)],
+            [
+                (entry["category"], entry["state"], entry.get("event_count"))
+                for entry in attributed
+            ],
+        )
+        self.assertEqual(
+            [],
+            _route_category_breakdown(
+                {"route_outcome": {"decision": "DESTINATION_UNREADABLE"}}
+            ),
+        )
+
+    def test_confirmed_missing_required_export_fails_and_leads_route_advice(self) -> None:
+        subscription = "/subscriptions/11111111-1111-1111-1111-111111111111"
+        account = (
+            subscription
+            + "/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private"
+        )
+
+        def key(mapping: dict, resource_id: str) -> str:
+            return next(k for k in mapping if k.lower() == resource_id.lower())
+
+        def route(snapshot: dict, source: str) -> dict:
+            return next(
+                item
+                for item in snapshot["sentinel"]["routes"]
+                if item["setting_id"].lower().startswith(source.lower() + "/providers/")
+            )
+
+        def findings(mutate) -> list[dict]:
+            snapshot = load_fixture(FIXTURE)
+            mutate(snapshot)
+            return evaluate_snapshot(snapshot).to_dict()["findings"]
+
+        def export_of(items: list[dict]) -> dict:
+            return next(
+                item
+                for item in items
+                if item["title"] == "Activity Log export: SYNTHETIC-AI-Production"
+            )
+
+        def policy_only(snapshot: dict) -> None:
+            # Policy is exported and has records; Administrative is not enabled on any setting.
+            settings = snapshot["monitor"]["diagnostic_settings"]
+            for setting in settings[key(settings, subscription)]:
+                setting["properties"]["logs"] = [{"category": "Policy", "enabled": True}]
+            route(snapshot, subscription).update(
+                enabled_categories=["Policy"], enabled_category_groups=[]
+            )
+            for rows in snapshot["sentinel"]["ingestion"].values():
+                for row in rows:
+                    if row.get("SourceTable") == "AzureActivity":
+                        row["EventCategory"] = "Policy"
+            for setting in settings[key(settings, account)]:
+                for log in setting["properties"].get("logs", []):
+                    if log.get("category") == "Audit":
+                        log["enabled"] = False
+            route(snapshot, account).update(
+                enabled_categories=["AzureOpenAIRequestUsage", "RequestResponse"],
+                # A planned route (per-category plans) beside the legacy subscription route.
+                category_query_plans={
+                    category: {
+                        "candidates": ["AzureDiagnostics"],
+                        "queried_tables": ["AzureDiagnostics"],
+                        "skipped_tables": [],
+                        "missing_tables": [],
+                        "state": "QUERY_PLANNED",
+                    }
+                    for category in ["AzureOpenAIRequestUsage", "RequestResponse"]
+                },
+            )
+
+        items = findings(policy_only)
+        export = export_of(items)
+        self.assertEqual("FAIL", export["status"])
+        self.assertEqual(
+            ["Administrative"],
+            export["evidence"][0]["data"]["missing_security_categories"],
+        )
+        self.assertTrue(
+            export["guidance"]["customer_short_action"].startswith(
+                "Add Administrative Activity Log events (Administrative)"
+            )
+        )
+        self.assertEqual(
+            [{"category": "Administrative", "label": "Administrative Activity Log events", "role": "required"}],
+            export["guidance"]["customer_missing_categories"],
+        )
+        recording = next(
+            item
+            for item in items
+            if "automatic-recording" in (item.get("tags") or [])
+            and item.get("subscription_id") == subscription.rsplit("/", 1)[-1]
+        )
+        self.assertEqual("PASS", recording["status"])
+        for source_route, gap in (
+            (
+                next(
+                    item
+                    for item in items
+                    if item["control"] == "Sentinel ingestion"
+                    and item["title"].endswith(subscription.rsplit("/", 1)[-1])
+                ),
+                "Administrative Activity Log events (Administrative)",
+            ),
+            (
+                next(
+                    item
+                    for item in items
+                    if item["control"] == "Sentinel ingestion"
+                    and item["title"].endswith("foundry-private")
+                ),
+                "audit logs (Audit)",
+            ),
+        ):
+            guidance = source_route["guidance"]
+            self.assertEqual("PASS", source_route["status"])
+            # Every customer field of the route leads with the source's export gap and
+            # points to the single Security logging finding instead of repeating its fix.
+            for field_name in ("customer_missing_summary", "concrete_result"):
+                self.assertTrue(
+                    guidance[field_name].startswith(
+                        f"No diagnostic setting on this source sends required {gap}; "
+                        "this route's result covers only the log types it sends."
+                    ),
+                    field_name,
+                )
+            fix = f"Add required {gap} as the source's Security logging finding directs"
+            for text in (
+                guidance["customer_short_action"],
+                guidance["first_action"],
+                guidance["next_steps"][0],
+                source_route["recommendation"],
+            ):
+                self.assertTrue(text.startswith(fix), text)
+                self.assertNotIn("no logging change is indicated", text)
+                self.assertNotIn("no table or logging change", text)
+            self.assertIn(
+                "keep the existing exports for the log types this route sends",
+                guidance["customer_short_action"],
+            )
+            self.assertIn(
+                "tracked once, in the source's Security logging finding",
+                guidance["why_it_matters"],
+            )
+            # Nothing in the route can close or negate the export gap.
+            closing = " ".join(
+                [
+                    guidance["first_action"],
+                    *guidance["next_steps"],
+                    guidance["closure_evidence"],
+                    guidance["if_unmet"],
+                    guidance["customer_short_action"],
+                ]
+            )
+            for phrase in ("no table change", "no logging change", "table mode", "quiet-workload", "No immediate change"):
+                self.assertNotIn(phrase, closing)
+            self.assertIn(
+                f"verify delivery of {gap} at the intended destination",
+                guidance["first_action"],
+            )
+            self.assertTrue(
+                guidance["closure_evidence"].startswith(
+                    f"The source's diagnostic settings send required {gap}"
+                )
+            )
+            self.assertEqual("Action required on this source", guidance["disposition"])
+        legacy_route, planned_route = (
+            next(
+                item
+                for item in items
+                if item["control"] == "Sentinel ingestion" and item["title"].endswith(suffix)
+            )
+            for suffix in (subscription.rsplit("/", 1)[-1], "foundry-private")
+        )
+        # The absent saved table mode stays a recorded limitation, not an action.
+        self.assertIn(
+            "did not record the route's table mode",
+            legacy_route["guidance"]["what_was_not_checked"],
+        )
+        self.assertNotIn(
+            "table mode",
+            planned_route["guidance"].get("what_was_not_checked") or "",
+        )
+        account_logging = next(
+            item
+            for item in items
+            if item["title"] == "Foundry account diagnostic logging: foundry-private"
+        )
+        self.assertEqual("FAIL", account_logging["status"])
+        # The source-side route fields of each FAIL keep their exports without negating the fix.
+        for source_logging, gap in ((export, "Administrative Activity Log events (Administrative)"), (account_logging, "audit logs (Audit)")):
+            for field_name in ("customer_security_route_action", "customer_security_route_followup"):
+                text = source_logging["guidance"][field_name]
+                self.assertNotIn("no change to these exports", text.lower(), field_name)
+                self.assertIn(f"verify delivery of {gap} at the intended destination", text, field_name)
+
+        # Blocked route results fall back to the scoped full text: the gap and fix
+        # appear exactly once and the route's own blocker advice stays after them.
+        for blocker in ("unreadable", "incomplete"):
+            def blocked(snapshot: dict, blocker: str = blocker) -> None:
+                policy_only(snapshot)
+                account_route = route(snapshot, account)
+                if blocker == "unreadable":
+                    account_route.update(
+                        destination_status="UNREADABLE",
+                        destination_reason="Synthetic destination unreadable.",
+                    )
+                else:
+                    snapshot["coverage_gaps"].append(
+                        {
+                            "component": "Log Analytics Aggregate Ingestion",
+                            "scope": account_route["workspace_id"],
+                            "reason": "Synthetic partial query.",
+                            "http_status": 500,
+                        }
+                    )
+
+            blocked_route = next(
+                item
+                for item in findings(blocked)
+                if item["control"] == "Sentinel ingestion"
+                and item["title"].endswith("foundry-private")
+            )
+            self.assertIn(
+                blocked_route["evidence"][0]["data"]["route_outcome"]["decision"],
+                {"DESTINATION_UNREADABLE", "QUERY_INCOMPLETE"},
+                blocker,
+            )
+            guidance = blocked_route["guidance"]
+            for field_name in ("customer_missing_summary", "concrete_result"):
+                self.assertEqual(
+                    1,
+                    guidance[field_name].count("No diagnostic setting on this source sends required"),
+                    (blocker, field_name),
+                )
+            for field_name in ("customer_short_action", "first_action"):
+                self.assertEqual(
+                    1,
+                    guidance[field_name].count("Add required audit logs (Audit)"),
+                    (blocker, field_name),
+                )
+                self.assertIn("For the log types this route sends:", guidance[field_name])
+
+        # Unresolved group membership, unreadable and partial settings never become confirmed missing.
+        unresolved = next(
+            item
+            for item in self.report.to_dict()["findings"]
+            if item["title"] == "Activity Log export: SYNTHETIC-AI-Research"
+        )
+        self.assertEqual("REVIEW", unresolved["status"])
+        self.assertNotIn("customer_missing_categories", unresolved["guidance"])
+
+        def unreadable(snapshot: dict) -> None:
+            settings = snapshot["monitor"]["diagnostic_settings"]
+            settings.pop(key(settings, subscription))
+
+        def partial(snapshot: dict) -> None:
+            policy_only(snapshot)
+            snapshot["coverage_gaps"].append(
+                {
+                    "component": "Subscription Activity Log Diagnostic Settings",
+                    "scope": subscription,
+                    "reason": "Synthetic partial read.",
+                }
+            )
+
+        for mutate in (unreadable, partial):
+            export = export_of(findings(mutate))
+            self.assertEqual("UNKNOWN", export["status"], mutate.__name__)
+            self.assertEqual(
+                [],
+                export["evidence"][0]["data"]["missing_security_categories"],
+                mutate.__name__,
+            )
+
+    def test_route_breakdown_matches_scanner_equivalence_and_keeps_zero_and_source_distinct(self) -> None:
+        def plan(tables: list[str]) -> dict:
+            return {"candidates": tables, "queried_tables": tables, "state": "QUERY_PLANNED"}
+
+        completed = {"query_state": "COMPLETED", "query_completed": True, "query_partial": False}
+        # Saved spellings differ only in case; the scanner treats them as one log type.
+        mixed_case = _route_category_breakdown(
+            dict(
+                completed,
+                enabled_categories=["aUdIt"],
+                category_query_plans={"Audit": plan(["AzureDiagnostics"])},
+                route_outcome={
+                    "decision": "POSITIVE_EXACT",
+                    "category_counts": [
+                        {"category": "AUDIT", "source_table": "AzureDiagnostics", "event_count": 3}
+                    ],
+                },
+            ),
+            {"Audit": "required"},
+        )
+        self.assertEqual(
+            [("aUdIt", "SEEN", 3, "required")],
+            [(e["category"], e["state"], e.get("event_count"), e.get("role")) for e in mixed_case],
+        )
+        found = _route_found_text(mixed_case, "the last 30 days")
+        self.assertIn("Logs were found for 1 of 1 enabled log type", found)
+        self.assertIn("Required logs reached the workspace", found)
+        self.assertNotIn("not confirmed", found)
+
+        # A table-level 0 is not a 0 for each log type sharing that table.
+        shared_zero = _route_category_breakdown(
+            dict(
+                completed,
+                enabled_categories=["ModelsActionEvent", "ModelsReadEvent"],
+                shared_table_unverified_categories=["ModelsActionEvent", "ModelsReadEvent"],
+                shared_table_zero_rows=[{"SourceTable": "AmlModelsEvent", "EventCount": 0}],
+                category_table_candidates={
+                    "ModelsActionEvent": ["AmlModelsEvent"],
+                    "ModelsReadEvent": ["AmlModelsEvent"],
+                },
+                route_outcome={"decision": "SHARED_TABLE_ZERO", "category_counts": [], "shared_table_counts": []},
+            )
+        )
+        self.assertEqual(
+            [("SHARED_TABLE", "ZERO")] * 2,
+            [(e["state"], e.get("shared_result")) for e in shared_zero],
+        )
+        facts, _ = _route_unconfirmed_text(shared_zero)
+        self.assertEqual(1, len(facts))
+        self.assertTrue(facts[0].startswith("A table-level 0 was measured for AmlModelsEvent"))
+        self.assertIn("no 0 is inferred for", facts[0])
+        shared_rows = _route_category_breakdown(
+            dict(
+                completed,
+                enabled_categories=["ModelsActionEvent"],
+                shared_table_unverified_categories=["ModelsActionEvent"],
+                category_table_candidates={"ModelsActionEvent": ["AmlModelsEvent"]},
+                route_outcome={
+                    "decision": "SHARED_TABLE_ONLY",
+                    "category_counts": [],
+                    "shared_table_counts": [{"source_table": "AmlModelsEvent", "event_count": 9}],
+                },
+            )
+        )
+        self.assertEqual("ROWS", shared_rows[0]["shared_result"])
+
+        # An ambiguous zero is not attributed to this setting.
+        ambiguous_zero = _route_category_breakdown(
+            dict(
+                completed,
+                enabled_categories=["Audit"],
+                zero_enabled_categories=["Audit"],
+                route_attribution_ambiguous=True,
+                category_query_plans={"Audit": plan(["AzureDiagnostics"])},
+                route_outcome={"decision": "ZERO_AMBIGUOUS", "category_counts": []},
+            ),
+            {"audit": "required"},
+        )
+        self.assertEqual("AMBIGUOUS", ambiguous_zero[0].get("attribution"))
+        self.assertEqual("", _route_found_text(ambiguous_zero, "the last 30 days"))
+        self.assertIn(
+            "overlapping settings prevent attributing this result to this setting",
+            _route_unconfirmed_text(ambiguous_zero)[0][0],
+        )
+
+        # Two sources with the same short setting id at one workspace keep their own gaps and roles.
+        def logging(source: str, missing: list[str]) -> dict:
+            return {
+                "control": "Security logging",
+                "resource_id": source,
+                "evidence": [
+                    {
+                        "kind": "OBSERVED",
+                        "data": {
+                            "enabled_log_destinations": [
+                                {"setting_id": "security", "destination": "/workspaces/shared"}
+                            ],
+                            "required_security_categories": ["Audit"],
+                            "missing_security_categories": missing,
+                        }
+                    }
+                ],
+            }
+
+        findings = [logging("/sources/a", ["Audit"]), logging("/sources/b", [])]
+        missing = _route_source_missing(findings)
+        self.assertEqual(
+            {_route_key("/sources/a", "security", "/workspaces/shared"): ["Audit"]},
+            missing,
+        )
+        self.assertNotIn(_route_key("/sources/b", "security", "/workspaces/shared"), missing)
+        self.assertEqual(2, len(_route_category_roles(findings)))
+
     def test_sample_presentation_uses_actual_subcheck_outcomes(self) -> None:
         payload = self.report.to_dict()
 
@@ -1033,14 +1579,14 @@ class EvaluateTests(unittest.TestCase):
         foundry_result = foundry_route["guidance"][
             "concrete_result"
         ]
-        self.assertIn("Audit: 120 event(s)", foundry_result)
         self.assertIn(
-            "AzureOpenAIRequestUsage: 92 event(s)",
+            "Matching log records during the last 30 days: Audit: 120; "
+            "AzureOpenAIRequestUsage: 92; RequestResponse: 92.",
             foundry_result,
         )
-        self.assertIn(
-            "RequestResponse: 92 event(s)",
-            foundry_result,
+        self.assertNotIn(
+            "120",
+            foundry_route["guidance"]["customer_missing_summary"],
         )
         self.assertNotIn("no exact", foundry_result.lower())
         self.assertEqual(
@@ -1050,9 +1596,10 @@ class EvaluateTests(unittest.TestCase):
             ]["decision"],
         )
         self.assertIn(
-            "no table or logging change is indicated",
+            "no table change or change to these exports is indicated",
             foundry_route["recommendation"],
         )
+        self.assertNotIn("older report", foundry_route["recommendation"])
         self.assertNotIn(
             "amlonlineendpoint",
             foundry_route["recommendation"].lower(),
@@ -1065,7 +1612,7 @@ class EvaluateTests(unittest.TestCase):
             and item["title"].endswith("assistant-project")
         )
         self.assertIn(
-            "no table or logging change is indicated",
+            "no table change or change to these exports is indicated",
             project_route["recommendation"],
         )
         self.assertIn(
@@ -1086,29 +1633,54 @@ class EvaluateTests(unittest.TestCase):
             )
         )
         self.assertIn(
-            "Administrative: 85 event(s)",
+            "Matching log records during the last 30 days: Administrative: 85.",
             activity_route["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "Unverified category: Policy Activity Log events (Policy)",
+            "No matching records were found for Policy Activity Log events "
+            "(Policy).",
             activity_route["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "85 Administrative Activity Log events (Administrative) were visible",
+            "Required logs reached the workspace: Administrative Activity Log "
+            "events (Administrative). Logs were found for 1 of 2 enabled log "
+            "types during the last 30 days",
+            activity_route["guidance"][
+                "customer_missing_summary"
+            ],
+        )
+        self.assertNotIn(
+            "85",
             activity_route["guidance"][
                 "customer_missing_summary"
             ],
         )
         self.assertIn(
-            "Policy Activity Log events (Policy) were not verified",
+            "No matching records were found for Policy Activity Log events "
+            "(Policy).",
             activity_route["guidance"][
                 "customer_missing_summary"
             ],
         )
         self.assertIn(
-            "recheck Policy Activity Log events (Policy) now",
+            "Keep the existing route; no setting change is indicated by these "
+            "missing records alone; if activity that generates Policy Activity "
+            "Log events was expected, have the AIxSec operator recheck "
+            "delivery after that activity.",
             activity_route["guidance"][
                 "customer_short_action"
+            ],
+        )
+        self.assertEqual(
+            [
+                ("Administrative", "SEEN", 85),
+                ("Policy", "NONE_SEEN", None),
+            ],
+            [
+                (item["category"], item["state"], item.get("event_count"))
+                for item in activity_route["guidance"][
+                    "customer_route_categories"
+                ]
             ],
         )
 
@@ -1323,12 +1895,12 @@ class EvaluateTests(unittest.TestCase):
             r"keep (the existing )?setting",
         )
         self.assertIn(
-            "were visible during the last 30 days",
+            "Logs were found for 3 of 3 enabled log types during the last 30 days",
             logging_pass["guidance"][
                 "concrete_result"
             ],
         )
-        self.assertIn("no logging change is indicated", logging_actions)
+        self.assertIn("no change to these exports is indicated", logging_actions)
         self.assertNotIn("configure each foundry", logging_actions)
         self.assertNotIn("route audit", logging_actions)
 
@@ -1804,9 +2376,10 @@ class EvaluateTests(unittest.TestCase):
             "customer_missing_summary"
         ]
         self.assertIn(
-            "were visible",
+            "were found during the last 30 days",
             ambiguous_compact,
         )
+        self.assertNotIn("Logs were found for", ambiguous_compact)
         self.assertIn(
             "Overlapping settings or category groups prevent identifying which setting",
             ambiguous_compact,
@@ -2562,7 +3135,7 @@ class EvaluateTests(unittest.TestCase):
             "customer_missing_summary"
         ]
         self.assertIn(
-            "Zero events were measured for Audit logs (Audit)",
+            "0 matching log records were measured for Audit logs (Audit)",
             zero_partial_compact,
         )
         self.assertIn(
@@ -2570,7 +3143,7 @@ class EvaluateTests(unittest.TestCase):
             zero_partial_compact,
         )
         self.assertNotIn(
-            "Zero events were measured for Azure OpenAI request usage",
+            "0 matching log records were measured for Azure OpenAI request usage",
             zero_partial_compact,
         )
 
@@ -2856,11 +3429,18 @@ class EvaluateTests(unittest.TestCase):
                 ),
             )
         )
+        # The configuration finding repeats the route's count-free decision; the
+        # route's technical reading keeps the table-level record count.
         self.assertEqual(
             shared_guidance[
-                "concrete_result"
+                "customer_route_compact_result"
             ],
             linked_result,
+        )
+        self.assertNotIn("9 AmlModelsEvent records", linked_result)
+        self.assertIn(
+            "9 AmlModelsEvent records reached logs.",
+            shared_guidance["concrete_result"],
         )
         self.assertEqual(
             shared_guidance["first_action"],
@@ -3842,11 +4422,12 @@ class EvaluateTests(unittest.TestCase):
             activity_export["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "were visible during the last 30 days",
+            "Logs were found for 1 of 2 enabled log types during the last 30 days",
             activity_export["guidance"]["concrete_result"],
         )
         self.assertIn(
-            "Policy Activity Log events (Policy) were not verified",
+            "No matching records were found for Policy Activity Log events "
+            "(Policy).",
             activity_export["guidance"]["concrete_result"],
         )
         self.assertNotIn(

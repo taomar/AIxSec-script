@@ -2956,7 +2956,19 @@
         "customer_status_reason": "Complete read: this Foundry account has zero diagnostic settings. Missing required logs: Audit logs (Audit).",
         "customer_missing_label": "Gap",
         "customer_missing_summary": "Audit logs (Audit) are not exported. No diagnostic setting exists.",
-        "customer_short_action": "Add a diagnostic setting for Audit logs (Audit) and select the approved destination."
+        "customer_short_action": "Add a diagnostic setting for Audit logs (Audit) and select the approved destination.",
+        "customer_missing_categories": [
+          {
+            "category": "Audit",
+            "label": "Audit logs",
+            "role": "required"
+          },
+          {
+            "category": "RequestResponse",
+            "label": "request/response metadata",
+            "role": "recommended"
+          }
+        ]
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
@@ -4379,11 +4391,15 @@
         },
         "customer_action_band": "GET_EVIDENCE",
         "customer_action_family": "Logging and telemetry",
+        "customer_route_category_roles": {
+          "administrative": "required"
+        },
         "customer_route_lookback_days": 30,
         "customer_route_workspace": "inaccessible-central",
         "customer_route_tenant_mismatch": false,
         "customer_route_compact_result": "Configured setting central-siem: audit category group to Log Analytics workspace inaccessible-central. AIxSec could not check subscription Azure Activity Log events during the last 30 days because the destination was not readable in this scan: The synthetic destination subscription is intentionally unreadable.",
         "customer_route_compact_action": "Keep the existing Activity Log export. Have the authorized workspace owner for inaccessible-central resolve the recorded destination read blocker (The synthetic destination subscription is intentionally unreadable.) and rerun this subscription's audit source/category check in AzureActivity for the last 30 days. Do not change logging, grant a role, or create a new route from this unreadable-destination result alone.",
+        "customer_route_categories": [],
         "customer_status_label": "Destination not checked",
         "customer_status_reason": "The synthetic destination subscription is intentionally unreadable.",
         "customer_missing_label": "Could not check",
@@ -5181,10 +5197,24 @@
         },
         "customer_action_band": "VERIFY_DECIDE",
         "customer_action_family": "Logging and telemetry",
+        "customer_route_category_roles": {
+          "operationlogs": "required"
+        },
         "customer_route_lookback_days": 30,
         "customer_route_workspace": "security",
         "customer_route_compact_result": "Setting security routes Operation logs (OperationLogs) to workspace security; no matching source/category records were visible during the last 30 days. Other workspace traffic was not counted.",
         "customer_route_compact_action": "Keep the existing route; after normal approved activity, have the AIxSec operator repeat the exact source/category check.",
+        "customer_route_categories": [
+          {
+            "category": "OperationLogs",
+            "label": "Operation logs",
+            "role": "required",
+            "state": "NONE_SEEN",
+            "tables": [
+              "AzureDiagnostics"
+            ]
+          }
+        ],
         "customer_status_label": "Verify or decide",
         "customer_status_reason": "Configured setting security: Operation logs (OperationLogs) to Log Analytics workspace security. No source/category match was confirmed during the last 30 days. The existing diagnostic setting remains configured; this does not establish missing logging.",
         "customer_missing_label": "Needs verification",
@@ -5757,10 +5787,10 @@
             "telemetry_payload_collected": false,
             "route_outcome": {
               "decision": "POSITIVE_PARTIAL",
-              "summary": "The completed exact query observed Administrative: 85 event(s) at /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; Policy remains unverified.",
+              "summary": "The completed exact query observed Administrative: 85 matching log records at /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; Policy remains unverified.",
               "evidence_limit": "Positive rows for one category do not establish delivery for the other configured categories.",
               "first_action": "Verify the unconfirmed configured categories at the same destination and retain exact source/category evidence.",
-              "display_label": "partial exact match · Administrative: 85 event(s); unverified Policy",
+              "display_label": "partial exact match · Administrative: 85 matching log records; unverified Policy",
               "category_counts": [
                 {
                   "category": "Administrative",
@@ -5799,7 +5829,7 @@
         "severity_note": "MEDIUM describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "This is a decision/checklist item, not proof of an incident or effective failure.",
         "what_was_checked": "Aggregate-only Log Analytics query",
-        "concrete_result": "Configured setting activity-export: Administrative Activity Log events (Administrative) and Policy Activity Log events (Policy) to Log Analytics workspace security. During the last 30 days, rows were observed: Administrative: 85 event(s). Unverified category: Policy Activity Log events (Policy). Unique setting/category attribution or full category coverage was not established.",
+        "concrete_result": "Configured setting activity-export: Administrative Activity Log events (Administrative) and Policy Activity Log events (Policy) to Log Analytics workspace security. Matching log records during the last 30 days: Administrative: 85. No matching records were found for Policy Activity Log events (Policy).",
         "what_was_not_checked": "Aggregate counts do not prove payload quality, alert delivery, or a unique setting when routes overlap.",
         "consequence": "The setting already exists; the remaining decision is delivery of the configured source/category records and attribution, not adding another diagnostic setting.",
         "suggested_owner": "Service owner and SOC logging owner",
@@ -5822,7 +5852,7 @@
             "Administrative",
             "Policy"
           ],
-          "Matched events": "AzureActivity / Administrative / 11111111-1111-1111-1111-111111111111: 85 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:39:00Z; last arrival 2026-12-16T18:40:00Z",
+          "Matched events": "AzureActivity / Administrative / 11111111-1111-1111-1111-111111111111: 85 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:39:00Z; last arrival 2026-12-16T18:40:00Z",
           "Matching row count": 1,
           "Matching event count": 85,
           "Source tables": "AzureActivity",
@@ -5831,15 +5861,39 @@
         },
         "customer_action_band": "VERIFY_DECIDE",
         "customer_action_family": "Logging and telemetry",
+        "customer_route_category_roles": {
+          "administrative": "required"
+        },
         "customer_route_lookback_days": 30,
         "customer_route_workspace": "security",
-        "customer_route_compact_result": "Setting activity-export sends logs to workspace security. 85 Administrative Activity Log events (Administrative) were visible during the last 30 days. Policy Activity Log events (Policy) were not verified.",
-        "customer_route_compact_action": "Keep the existing route; have the AIxSec operator recheck Policy Activity Log events (Policy) now at workspace security.",
+        "customer_route_compact_result": "Setting activity-export sends logs to workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy).",
+        "customer_route_compact_action": "Keep the existing route; no setting change is indicated by these missing records alone; if activity that generates Policy Activity Log events was expected, have the AIxSec operator recheck delivery after that activity.",
+        "customer_route_categories": [
+          {
+            "category": "Administrative",
+            "label": "Administrative Activity Log events",
+            "role": "required",
+            "state": "SEEN",
+            "event_count": 85,
+            "tables": [
+              "AzureActivity"
+            ]
+          },
+          {
+            "category": "Policy",
+            "label": "Policy Activity Log events",
+            "state": "NONE_SEEN",
+            "tables": [
+              "AzureDiagnostics",
+              "AzureActivity"
+            ]
+          }
+        ],
         "customer_status_label": "Verify or decide",
-        "customer_status_reason": "Configured setting activity-export: Administrative Activity Log events (Administrative) and Policy Activity Log events (Policy) to Log Analytics workspace security. During the last 30 days, rows were observed: Administrative: 85 event(s). Unverified category: Policy Activity Log events (Policy). Unique setting/category attribution or full category coverage was not established.",
+        "customer_status_reason": "Configured setting activity-export: Administrative Activity Log events (Administrative) and Policy Activity Log events (Policy) to Log Analytics workspace security. Matching log records during the last 30 days: Administrative: 85. No matching records were found for Policy Activity Log events (Policy).",
         "customer_missing_label": "Needs verification",
-        "customer_missing_summary": "Setting activity-export sends logs to workspace security. 85 Administrative Activity Log events (Administrative) were visible during the last 30 days. Policy Activity Log events (Policy) were not verified.",
-        "customer_short_action": "Keep the existing route; have the AIxSec operator recheck Policy Activity Log events (Policy) now at workspace security."
+        "customer_missing_summary": "Setting activity-export sends logs to workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy).",
+        "customer_short_action": "Keep the existing route; no setting change is indicated by these missing records alone; if activity that generates Policy Activity Log events was expected, have the AIxSec operator recheck delivery after that activity."
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
@@ -10570,7 +10624,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": null,
-      "recommendation": "Keep setting activity-export; have the AIxSec operator recheck Policy Activity Log events (Policy) now at Log Analytics workspace security.",
+      "recommendation": "Keep setting activity-export; no setting change is indicated by these missing records alone; if activity that generates Policy Activity Log events was expected, have the AIxSec operator recheck delivery after that activity.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -10651,7 +10705,7 @@
         "responsible_role": "Service owner and SOC logging owner",
         "where_to_go": "Subscription > Activity log > Export Activity Logs",
         "next_steps": [
-          "Keep setting activity-export; have the AIxSec operator recheck Policy Activity Log events (Policy) now at Log Analytics workspace security."
+          "Keep setting activity-export; no setting change is indicated by these missing records alone; if activity that generates Policy Activity Log events was expected, have the AIxSec operator recheck delivery after that activity."
         ],
         "expected_outcome": "The current setting remains owned and source-specific delivery is verified after normal activity.",
         "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
@@ -10660,12 +10714,12 @@
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective.",
         "what_was_checked": "Microsoft.Insights/diagnosticSettings",
-        "concrete_result": "Setting activity-export exports allLogs category group to Log Analytics workspace security. 85 Administrative Activity Log events (Administrative) were visible during the last 30 days. Policy Activity Log events (Policy) were not verified.",
+        "concrete_result": "Setting activity-export exports allLogs category group to Log Analytics workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy).",
         "what_was_not_checked": "Configuration does not prove recent delivery, retention, or alert effectiveness.",
         "consequence": "The required configuration exists; the remaining task is to verify delivery without duplicating logs.",
         "suggested_owner": "Service owner and SOC logging owner",
         "inspect_destination": "Subscription > Activity log > Export Activity Logs",
-        "first_action": "Keep setting activity-export; have the AIxSec operator recheck Policy Activity Log events (Policy) now at Log Analytics workspace security.",
+        "first_action": "Keep setting activity-export; no setting change is indicated by these missing records alone; if activity that generates Policy Activity Log events was expected, have the AIxSec operator recheck delivery after that activity.",
         "closure_evidence": "The current setting remains owned and source-specific delivery is verified after normal activity.",
         "evidence_state": "NARROW_CONDITION_OBSERVED",
         "evidence_context": {
@@ -10675,14 +10729,14 @@
         "customer_action_band": "CONFIGURED",
         "customer_action_family": "Logging and telemetry",
         "customer_has_linked_route_outcome": true,
-        "customer_security_route_result": "Setting activity-export exports allLogs category group to Log Analytics workspace security. 85 Administrative Activity Log events (Administrative) were visible during the last 30 days. Policy Activity Log events (Policy) were not verified.",
-        "customer_security_route_action": "Keep setting activity-export; have the AIxSec operator recheck Policy Activity Log events (Policy) now at Log Analytics workspace security.",
-        "customer_security_route_followup": "Have the AIxSec operator recheck Policy Activity Log events (Policy) now at Log Analytics workspace security.",
+        "customer_security_route_result": "Setting activity-export exports allLogs category group to Log Analytics workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy).",
+        "customer_security_route_action": "Keep setting activity-export; no setting change is indicated by these missing records alone; if activity that generates Policy Activity Log events was expected, have the AIxSec operator recheck delivery after that activity.",
+        "customer_security_route_followup": "No setting change is indicated by these missing records alone; if activity that generates Policy Activity Log events was expected, have the AIxSec operator recheck delivery after that activity.",
         "customer_status_label": "Configured",
-        "customer_status_reason": "Setting activity-export exports allLogs category group to Log Analytics workspace security. 85 Administrative Activity Log events (Administrative) were visible during the last 30 days. Policy Activity Log events (Policy) were not verified.",
+        "customer_status_reason": "Setting activity-export exports allLogs category group to Log Analytics workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy).",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting activity-export exports allLogs category group to Log Analytics workspace security. 85 Administrative Activity Log events (Administrative) were visible during the last 30 days. Policy Activity Log events (Policy) were not verified.",
-        "customer_short_action": "Keep setting activity-export; have the AIxSec operator recheck Policy Activity Log events (Policy) now at Log Analytics workspace security."
+        "customer_missing_summary": "Setting activity-export exports allLogs category group to Log Analytics workspace security. Required logs reached the workspace: Administrative Activity Log events (Administrative). Logs were found for 1 of 2 enabled log types during the last 30 days: Administrative Activity Log events (Administrative; required). No matching records were found for Policy Activity Log events (Policy).",
+        "customer_short_action": "Keep setting activity-export; no setting change is indicated by these missing records alone; if activity that generates Policy Activity Log events was expected, have the AIxSec operator recheck delivery after that activity."
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
@@ -11499,7 +11553,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
-      "recommendation": "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; this older report did not retain the route's table mode, and no table or logging change is indicated.",
+      "recommendation": "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; the saved route evidence did not record the route's table mode, and no table change or change to these exports is indicated.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -11619,10 +11673,10 @@
             "telemetry_payload_collected": false,
             "route_outcome": {
               "decision": "POSITIVE_EXACT",
-              "summary": "The completed exact source/category query observed Audit: 48 event(s) at /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security.",
+              "summary": "The completed exact source/category query observed Audit: 48 matching log records at /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security.",
               "evidence_limit": "Matched aggregate events establish recent source/category delivery only; they do not prove payload quality, alert delivery, detection effectiveness, or incident response.",
               "first_action": "Retain this exact source/category/destination evidence and recheck it after material route changes.",
-              "display_label": "exact match · Audit: 48 event(s)",
+              "display_label": "exact match · Audit: 48 matching log records",
               "category_counts": [
                 {
                   "category": "Audit",
@@ -11652,7 +11706,7 @@
         "responsible_role": "Service owner and SOC logging owner",
         "where_to_go": "Foundry project > Monitoring > Diagnostic settings",
         "next_steps": [
-          "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; this older report did not retain the route's table mode, and no table or logging change is indicated."
+          "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; the saved route evidence did not record the route's table mode, and no table change or change to these exports is indicated."
         ],
         "expected_outcome": "The existing route has source/category delivery evidence or an approved quiet-workload explanation.",
         "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
@@ -11661,12 +11715,12 @@
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective.",
         "what_was_checked": "Aggregate-only Log Analytics query",
-        "concrete_result": "Configured setting security: Audit logs (Audit) to Log Analytics workspace security. During the last 30 days, matching records were observed: Audit: 48 event(s).",
+        "concrete_result": "Configured setting security: Audit logs (Audit) to Log Analytics workspace security. Matching log records during the last 30 days: Audit: 48.",
         "what_was_not_checked": "Aggregate counts do not prove payload quality, alert delivery, or a unique setting when routes overlap.",
         "consequence": "The setting already exists; the remaining decision is delivery of the configured source/category records and attribution, not adding another diagnostic setting.",
         "suggested_owner": "Service owner and SOC logging owner",
         "inspect_destination": "Foundry project > Monitoring > Diagnostic settings",
-        "first_action": "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; this older report did not retain the route's table mode, and no table or logging change is indicated.",
+        "first_action": "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; the saved route evidence did not record the route's table mode, and no table change or change to these exports is indicated.",
         "closure_evidence": "The existing route has source/category delivery evidence or an approved quiet-workload explanation.",
         "evidence_state": "NARROW_CONDITION_OBSERVED",
         "evidence_context": {
@@ -11683,7 +11737,7 @@
           "Configured categories": [
             "Audit"
           ],
-          "Matched events": "AzureDiagnostics / Audit / /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project: 48 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:33:00Z; last arrival 2026-12-16T18:35:00Z",
+          "Matched events": "AzureDiagnostics / Audit / /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project: 48 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:33:00Z; last arrival 2026-12-16T18:35:00Z",
           "Matching row count": 1,
           "Matching event count": 48,
           "Source tables": "AzureDiagnostics",
@@ -11692,15 +11746,31 @@
         },
         "customer_action_band": "CONFIGURED",
         "customer_action_family": "Logging and telemetry",
+        "customer_route_category_roles": {
+          "audit": "required",
+          "trace": "optional"
+        },
         "customer_route_lookback_days": 30,
         "customer_route_workspace": "security",
-        "customer_route_compact_result": "Setting security sends logs to workspace security. 48 Audit logs (Audit) were visible during the last 30 days.",
-        "customer_route_compact_action": "Keep the existing setting; measured arrival was visible for the listed categories, so no logging change is indicated. Repeat the source/category check after a material setting or destination change.",
+        "customer_route_compact_result": "Setting security sends logs to workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "customer_route_compact_action": "Keep the existing setting; logs were found for the listed log types, so no change to these exports is indicated. Repeat the source/category check after a material setting or destination change.",
+        "customer_route_categories": [
+          {
+            "category": "Audit",
+            "label": "Audit logs",
+            "role": "required",
+            "state": "SEEN",
+            "event_count": 48,
+            "tables": [
+              "AzureDiagnostics"
+            ]
+          }
+        ],
         "customer_status_label": "Configured",
-        "customer_status_reason": "Configured setting security: Audit logs (Audit) to Log Analytics workspace security. During the last 30 days, matching records were observed: Audit: 48 event(s).",
+        "customer_status_reason": "Configured setting security: Audit logs (Audit) to Log Analytics workspace security. Matching log records during the last 30 days: Audit: 48.",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting security sends logs to workspace security. 48 Audit logs (Audit) were visible during the last 30 days.",
-        "customer_short_action": "Keep the existing setting; measured arrival was visible for the listed categories, so no logging change is indicated. Repeat the source/category check after a material setting or destination change."
+        "customer_missing_summary": "Setting security sends logs to workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "customer_short_action": "Keep the existing setting; logs were found for the listed log types, so no change to these exports is indicated. Repeat the source/category check after a material setting or destination change."
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
@@ -11718,7 +11788,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
-      "recommendation": "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; this older report did not retain the route's table mode, and no table or logging change is indicated.",
+      "recommendation": "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; the saved route evidence did not record the route's table mode, and no table change or change to these exports is indicated.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -11870,10 +11940,10 @@
             "telemetry_payload_collected": false,
             "route_outcome": {
               "decision": "POSITIVE_EXACT",
-              "summary": "The completed exact source/category query observed Audit: 120 event(s); AzureOpenAIRequestUsage: 92 event(s); RequestResponse: 92 event(s) at /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security.",
+              "summary": "The completed exact source/category query observed Audit: 120 matching log records; AzureOpenAIRequestUsage: 92 matching log records; RequestResponse: 92 matching log records at /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security.",
               "evidence_limit": "Matched aggregate events establish recent source/category delivery only; they do not prove payload quality, alert delivery, detection effectiveness, or incident response.",
               "first_action": "Retain this exact source/category/destination evidence and recheck it after material route changes.",
-              "display_label": "exact match · Audit: 120 event(s); AzureOpenAIRequestUsage: 92 event(s); RequestResponse: 92 event(s)",
+              "display_label": "exact match · Audit: 120 matching log records; AzureOpenAIRequestUsage: 92 matching log records; RequestResponse: 92 matching log records",
               "category_counts": [
                 {
                   "category": "Audit",
@@ -11913,7 +11983,7 @@
         "responsible_role": "Service owner and SOC logging owner",
         "where_to_go": "Foundry account > Monitoring > Diagnostic settings",
         "next_steps": [
-          "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; this older report did not retain the route's table mode, and no table or logging change is indicated."
+          "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; the saved route evidence did not record the route's table mode, and no table change or change to these exports is indicated."
         ],
         "expected_outcome": "The existing route has source/category delivery evidence or an approved quiet-workload explanation.",
         "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
@@ -11922,12 +11992,12 @@
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective.",
         "what_was_checked": "Aggregate-only Log Analytics query",
-        "concrete_result": "Configured setting security: Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. During the last 30 days, matching records were observed: Audit: 120 event(s), AzureOpenAIRequestUsage: 92 event(s), and RequestResponse: 92 event(s).",
+        "concrete_result": "Configured setting security: Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Matching log records during the last 30 days: Audit: 120; AzureOpenAIRequestUsage: 92; RequestResponse: 92.",
         "what_was_not_checked": "Aggregate counts do not prove payload quality, alert delivery, or a unique setting when routes overlap.",
         "consequence": "The setting already exists; the remaining decision is delivery of the configured source/category records and attribution, not adding another diagnostic setting.",
         "suggested_owner": "Service owner and SOC logging owner",
         "inspect_destination": "Foundry account > Monitoring > Diagnostic settings",
-        "first_action": "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; this older report did not retain the route's table mode, and no table or logging change is indicated.",
+        "first_action": "Keep the existing route and retain the observed source/category counts. Have the AIxSec operator run a fresh scoped route check after material logging changes; the saved route evidence did not record the route's table mode, and no table change or change to these exports is indicated.",
         "closure_evidence": "The existing route has source/category delivery evidence or an approved quiet-workload explanation.",
         "evidence_state": "NARROW_CONDITION_OBSERVED",
         "evidence_context": {
@@ -11947,9 +12017,9 @@
             "RequestResponse"
           ],
           "Matched events": [
-            "AzureDiagnostics / Audit / /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private: 120 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:35:00Z; last arrival 2026-12-16T18:37:00Z",
-            "AzureDiagnostics / RequestResponse / /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private: 92 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:34:00Z; last arrival 2026-12-16T18:36:00Z",
-            "AzureDiagnostics / AzureOpenAIRequestUsage / /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private: 92 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:34:00Z; last arrival 2026-12-16T18:36:00Z"
+            "AzureDiagnostics / Audit / /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private: 120 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:35:00Z; last arrival 2026-12-16T18:37:00Z",
+            "AzureDiagnostics / RequestResponse / /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private: 92 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:34:00Z; last arrival 2026-12-16T18:36:00Z",
+            "AzureDiagnostics / AzureOpenAIRequestUsage / /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private: 92 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:34:00Z; last arrival 2026-12-16T18:36:00Z"
           ],
           "Matching row count": 3,
           "Matched event counts": [
@@ -11967,15 +12037,54 @@
         },
         "customer_action_band": "CONFIGURED",
         "customer_action_family": "Logging and telemetry",
+        "customer_route_category_roles": {
+          "audit": "required",
+          "requestresponse": "recommended",
+          "azureopenairequestusage": "operational",
+          "managednetworkevent": "operational",
+          "trace": "optional"
+        },
         "customer_route_lookback_days": 30,
         "customer_route_workspace": "security",
-        "customer_route_compact_result": "Setting security sends logs to workspace security. 120 Audit logs (Audit), 92 Azure OpenAI request usage (AzureOpenAIRequestUsage), and 92 request/response metadata (RequestResponse) were visible during the last 30 days.",
-        "customer_route_compact_action": "Keep the existing setting; measured arrival was visible for the listed categories, so no logging change is indicated. Repeat the source/category check after a material setting or destination change.",
+        "customer_route_compact_result": "Setting security sends logs to workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "customer_route_compact_action": "Keep the existing setting; logs were found for the listed log types, so no change to these exports is indicated. Repeat the source/category check after a material setting or destination change.",
+        "customer_route_categories": [
+          {
+            "category": "Audit",
+            "label": "Audit logs",
+            "role": "required",
+            "state": "SEEN",
+            "event_count": 120,
+            "tables": [
+              "AzureDiagnostics"
+            ]
+          },
+          {
+            "category": "AzureOpenAIRequestUsage",
+            "label": "Azure OpenAI request usage",
+            "role": "operational",
+            "state": "SEEN",
+            "event_count": 92,
+            "tables": [
+              "AzureDiagnostics"
+            ]
+          },
+          {
+            "category": "RequestResponse",
+            "label": "request/response metadata",
+            "role": "recommended",
+            "state": "SEEN",
+            "event_count": 92,
+            "tables": [
+              "AzureDiagnostics"
+            ]
+          }
+        ],
         "customer_status_label": "Configured",
-        "customer_status_reason": "Configured setting security: Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. During the last 30 days, matching records were observed: Audit: 120 event(s), AzureOpenAIRequestUsage: 92 event(s), and RequestResponse: 92 event(s).",
+        "customer_status_reason": "Configured setting security: Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Matching log records during the last 30 days: Audit: 120; AzureOpenAIRequestUsage: 92; RequestResponse: 92.",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting security sends logs to workspace security. 120 Audit logs (Audit), 92 Azure OpenAI request usage (AzureOpenAIRequestUsage), and 92 request/response metadata (RequestResponse) were visible during the last 30 days.",
-        "customer_short_action": "Keep the existing setting; measured arrival was visible for the listed categories, so no logging change is indicated. Repeat the source/category check after a material setting or destination change."
+        "customer_missing_summary": "Setting security sends logs to workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "customer_short_action": "Keep the existing setting; logs were found for the listed log types, so no change to these exports is indicated. Repeat the source/category check after a material setting or destination change."
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
@@ -12233,7 +12342,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
-      "recommendation": "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change.",
+      "recommendation": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -12339,7 +12448,7 @@
         "responsible_role": "Service owner and SOC logging owner",
         "where_to_go": "Foundry account > Monitoring > Diagnostic settings",
         "next_steps": [
-          "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change."
+          "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change."
         ],
         "expected_outcome": "The current setting remains owned and source-specific delivery is verified after normal activity.",
         "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
@@ -12348,12 +12457,12 @@
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective.",
         "what_was_checked": "Microsoft.Insights/diagnosticSettings",
-        "concrete_result": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. 120 Audit logs (Audit), 92 Azure OpenAI request usage (AzureOpenAIRequestUsage), and 92 request/response metadata (RequestResponse) were visible during the last 30 days.",
+        "concrete_result": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
         "what_was_not_checked": "Configuration does not prove recent delivery, retention, or alert effectiveness.",
         "consequence": "The required configuration exists; the remaining task is to verify delivery without duplicating logs.",
         "suggested_owner": "Service owner and SOC logging owner",
         "inspect_destination": "Foundry account > Monitoring > Diagnostic settings",
-        "first_action": "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change.",
+        "first_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "closure_evidence": "The current setting remains owned and source-specific delivery is verified after normal activity.",
         "evidence_state": "NARROW_CONDITION_OBSERVED",
         "evidence_context": {
@@ -12373,14 +12482,14 @@
         "customer_action_band": "CONFIGURED",
         "customer_action_family": "Logging and telemetry",
         "customer_has_linked_route_outcome": true,
-        "customer_security_route_result": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. 120 Audit logs (Audit), 92 Azure OpenAI request usage (AzureOpenAIRequestUsage), and 92 request/response metadata (RequestResponse) were visible during the last 30 days.",
-        "customer_security_route_action": "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change.",
-        "customer_security_route_followup": "No logging change is indicated; repeat the exact source/category check after a material setting or destination change.",
+        "customer_security_route_result": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "customer_security_route_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
+        "customer_security_route_followup": "No change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "customer_status_label": "Configured",
-        "customer_status_reason": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. 120 Audit logs (Audit), 92 Azure OpenAI request usage (AzureOpenAIRequestUsage), and 92 request/response metadata (RequestResponse) were visible during the last 30 days.",
+        "customer_status_reason": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. 120 Audit logs (Audit), 92 Azure OpenAI request usage (AzureOpenAIRequestUsage), and 92 request/response metadata (RequestResponse) were visible during the last 30 days.",
-        "customer_short_action": "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change."
+        "customer_missing_summary": "Setting security exports Audit logs (Audit), Azure OpenAI request usage (AzureOpenAIRequestUsage), and request/response metadata (RequestResponse) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 3 of 3 enabled log types during the last 30 days: audit logs (Audit; required), Azure OpenAI request usage (AzureOpenAIRequestUsage; operational), and request/response metadata (RequestResponse; recommended).",
+        "customer_short_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change."
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
@@ -12646,7 +12755,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
-      "recommendation": "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change.",
+      "recommendation": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -12734,7 +12843,7 @@
         "responsible_role": "Service owner and SOC logging owner",
         "where_to_go": "Foundry project > Monitoring > Diagnostic settings",
         "next_steps": [
-          "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change."
+          "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change."
         ],
         "expected_outcome": "The current setting remains owned and source-specific delivery is verified after normal activity.",
         "if_unmet": "If later verification differs, treat it as new evidence and reopen the relevant control.",
@@ -12743,12 +12852,12 @@
         "severity_note": "INFO describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "The narrow expected condition was observed. Retain the evidence; this does not prove every dependent control is effective.",
         "what_was_checked": "Microsoft.Insights/diagnosticSettings",
-        "concrete_result": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. 48 Audit logs (Audit) were visible during the last 30 days.",
+        "concrete_result": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
         "what_was_not_checked": "Configuration does not prove recent delivery, retention, or alert effectiveness.",
         "consequence": "The required configuration exists; the remaining task is to verify delivery without duplicating logs.",
         "suggested_owner": "Service owner and SOC logging owner",
         "inspect_destination": "Foundry project > Monitoring > Diagnostic settings",
-        "first_action": "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change.",
+        "first_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "closure_evidence": "The current setting remains owned and source-specific delivery is verified after normal activity.",
         "evidence_state": "NARROW_CONDITION_OBSERVED",
         "evidence_context": {
@@ -12764,14 +12873,14 @@
         "customer_action_band": "CONFIGURED",
         "customer_action_family": "Logging and telemetry",
         "customer_has_linked_route_outcome": true,
-        "customer_security_route_result": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. 48 Audit logs (Audit) were visible during the last 30 days.",
-        "customer_security_route_action": "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change.",
-        "customer_security_route_followup": "No logging change is indicated; repeat the exact source/category check after a material setting or destination change.",
+        "customer_security_route_result": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "customer_security_route_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
+        "customer_security_route_followup": "No change to these exports is indicated; repeat the exact source/category check after a material setting or destination change.",
         "customer_status_label": "Configured",
-        "customer_status_reason": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. 48 Audit logs (Audit) were visible during the last 30 days.",
+        "customer_status_reason": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
         "customer_missing_label": "Found",
-        "customer_missing_summary": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. 48 Audit logs (Audit) were visible during the last 30 days.",
-        "customer_short_action": "Keep setting security; no logging change is indicated; repeat the exact source/category check after a material setting or destination change."
+        "customer_missing_summary": "Setting security exports Audit logs (Audit) to Log Analytics workspace security. Required logs reached the workspace: audit logs (Audit). Logs were found for 1 of 1 enabled log type during the last 30 days: audit logs (Audit; required).",
+        "customer_short_action": "Keep setting security; no change to these exports is indicated; repeat the exact source/category check after a material setting or destination change."
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
@@ -13436,11 +13545,11 @@
           "Destination workspace": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
           "Aggregate query state": "COMPLETED",
           "Matched events": [
-            "AuditLogs: 32 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:31:00Z; last arrival 2026-12-16T18:32:00Z",
-            "SigninLogs: 40 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:38:00Z; last arrival 2026-12-16T18:39:00Z",
-            "AADNonInteractiveUserSignInLogs: 28 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:36:00Z; last arrival 2026-12-16T18:37:00Z",
-            "AADServicePrincipalSignInLogs: 24 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:35:00Z; last arrival 2026-12-16T18:36:00Z",
-            "AADManagedIdentitySignInLogs: 18 event(s); destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:34:00Z; last arrival 2026-12-16T18:35:00Z"
+            "AuditLogs: 32 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:31:00Z; last arrival 2026-12-16T18:32:00Z",
+            "SigninLogs: 40 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:38:00Z; last arrival 2026-12-16T18:39:00Z",
+            "AADNonInteractiveUserSignInLogs: 28 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:36:00Z; last arrival 2026-12-16T18:37:00Z",
+            "AADServicePrincipalSignInLogs: 24 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:35:00Z; last arrival 2026-12-16T18:36:00Z",
+            "AADManagedIdentitySignInLogs: 18 matching log records; destination /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security; last event 2026-12-16T18:34:00Z; last arrival 2026-12-16T18:35:00Z"
           ],
           "Matching row count": 5,
           "Matched event counts": [

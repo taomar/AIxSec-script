@@ -2625,12 +2625,17 @@
       });
   }
 
+  // Display names for evidence keys whose saved names say "events"; the raw keys stay unchanged in the data.
+  const contextLabels = {
+    "Matched events": "Matching log records",
+    "Matching event count": "Matching log record count",
+  };
   function guidanceContextHtml(context = {}) {
     const rows = Object.entries(context)
       .filter(([, value]) => value !== null && value !== undefined && value !== "")
       .map(
         ([label, value]) =>
-          `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(
+          `<div><dt>${escapeHtml(contextLabels[label] || label)}</dt><dd>${escapeHtml(
             Array.isArray(value)
               ? value
                   .map((item) =>
@@ -4246,9 +4251,9 @@
                       : rowsUnavailable
                         ? "completed query · route rows unavailable"
                         : uniqueRows.length && eventCount > 0
-                          ? `${uniqueRows.length} matched row(s) · ${eventCount} event(s)`
+                          ? `${uniqueRows.length} matched row(s) · ${eventCount} matching log record${eventCount === 1 ? "" : "s"}`
                           : uniqueRows.length
-                            ? "completed exact query · 0 events"
+                            ? "completed exact query · 0 matching log records"
                             : "completed query · no exact route row";
           const matchLabel =
             routeOutcome.display_label || fallbackMatchLabel;
