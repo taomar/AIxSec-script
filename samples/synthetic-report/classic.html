@@ -7475,8 +7475,26 @@ body[data-active-view="overview"] .scope { display: none; }
       );
     });
     renderNavigation();
+    renderCollectorVersion();
     bindViewButtons(document.querySelector(".topbar"));
     setView("overview", { focusHeading: false, scroll: false });
+  }
+
+  // The AIxSec version that collected this report's evidence, as saved at collection time; never this page's own version.
+  function renderCollectorVersion() {
+    const note = document.querySelector(".rail-note");
+    if (!note) return;
+    const value = report.metadata?.scanner_version;
+    const text =
+      typeof value === "string" || typeof value === "number"
+        ? String(value).trim()
+        : "";
+    const line = document.createElement("span");
+    line.className = "collector-version";
+    line.textContent = text
+      ? `Collected by AIxSec ${/^\d/.test(text) ? `v${text}` : text}`
+      : "Collector version not recorded";
+    note.append(document.createElement("br"), line);
   }
 
   init();

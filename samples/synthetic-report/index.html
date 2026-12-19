@@ -84,6 +84,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 .rfoot dd{margin:0;text-align:right;color:var(--nav-ink);font-variant-numeric:tabular-nums}
 .keys{display:flex;flex-wrap:wrap;gap:.375rem .75rem;margin:.875rem 0 0;font-size:.75rem;color:var(--nav-dim)}
 .keys kbd{margin-right:.25rem;padding:.125rem .3125rem;border:1px solid #2e4b66;border-radius:3px;font:600 .75rem/1 var(--num);color:var(--nav-mute)}
+.rfoot .ver{margin:.625rem 0 0;font-size:.75rem;line-height:1.35;color:var(--nav-dim);overflow-wrap:anywhere}
 
 /* Location bar */
 .loc{display:flex;align-items:center;flex-wrap:wrap;gap:.375rem 1rem;min-width:0}
@@ -480,8 +481,8 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   .cvt td[data-label]::before,.cvi td[data-label]::before{display:block;content:attr(data-label);font:600 .8125rem/1.4 var(--ui);color:var(--ink-3)}
   .mapwrap{max-width:100%}.map{--lab:min(42vw,11rem)}.chip{max-width:80vw}
 }
-@media (max-height:940px){.nav .areas a{min-height:1.5rem;padding-top:.0625rem;padding-bottom:.0625rem}.nav .areas a > .x{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.nav .grp{margin-top:.375rem;padding-top:.375rem}.nav .areas{margin-bottom:.25rem}}
-@media (max-height:800px){.srch{margin:.75rem 0 .5rem}.nav a{min-height:2.125rem;padding-top:.25rem;padding-bottom:.25rem}.nav .bands a{min-height:1.75rem}.nav a{min-height:2rem}.keys{display:none}.rfoot{padding-top:.5rem}.rfoot .scan{margin-bottom:.25rem}}
+@media (max-height:940px){.nav .areas a{min-height:1.5rem;padding-top:.0625rem;padding-bottom:.0625rem}.nav .areas a > .x{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.nav .grp{margin-top:.375rem;padding-top:.375rem}.nav .areas{margin-bottom:.25rem}.keys{display:none}}
+@media (max-height:800px){.srch{margin:.75rem 0 .5rem}.nav a{min-height:2.125rem;padding-top:.25rem;padding-bottom:.25rem}.nav .bands a{min-height:1.75rem}.nav a{min-height:2rem}.keys{display:none}.rfoot{padding-top:.25rem}.rfoot .pin{margin-bottom:.25rem}.rfoot .scan{margin-bottom:0}.rfoot .ver{margin-top:0;line-height:1.25}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{.rail,.top .tools,.skip,.fpop{display:none}.app{display:block}.top{position:static}.reg thead th,.fbar.stk{position:static}}
 </style>
@@ -503,6 +504,12 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   const SOURCE = { path: 'report.json', sha256: '098e632de65dc74fb611fe80a2675b9d66d4505eba04d92139d614e43f2e2945' };
   const R = JSON.parse(document.getElementById('report-data').textContent);
   const META = R.metadata || {};
+  // The AIxSec version that collected this report's evidence, as saved at collection time; never this page's own version.
+  const COLLECTOR = (() => {
+    const v = META.scanner_version;
+    const s = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
+    return s ? 'Collected by AIxSec ' + (/^\d/.test(s) ? 'v' + s : s) : 'Collector version not recorded';
+  })();
   const FINDINGS = (Array.isArray(R.findings) ? R.findings : []).filter((f) => f && f.finding_id);
   const INVENTORY = Array.isArray(R.inventory) ? R.inventory : [];
   const LOOKBACK = META.lookback_days;
@@ -1201,7 +1208,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       '<li><a id="nav-ev" class="off" aria-disabled="true" data-view="evidence"><span>Evidence</span> <span class="n" id="nav-ev-n"></span></a></li>' +
       (areas ? '<li class="grp"><span class="nh" id="nav-areas">Review areas</span><ul class="areas" aria-labelledby="nav-areas">' + areas + '</ul></li>' : '') +
       '<li>' + link('scope', 'Scope and coverage') + '</li><li class="ext"><a href="classic.html">Classic report</a></li></ul>' +
-      '<div class="rfoot"><ul class="nav pin"><li>' + link('access', 'Missing permissions', OA.missing_permission_count) + '</li></ul>' + (META.generated_at ? '<p class="scan">Scanned <span class="x">' + esc(when(META.generated_at)) + '</span></p>' : '') + '<dl>' + facts + '</dl><p class="keys"><span><kbd>/</kbd>Search</span><span><kbd>Esc</kbd>Back</span><span><kbd>\u2191</kbd><kbd>\u2193</kbd>Move</span></p></div>';
+      '<div class="rfoot"><ul class="nav pin"><li>' + link('access', 'Missing permissions', OA.missing_permission_count) + '</li></ul>' + (META.generated_at ? '<p class="scan">Scanned <span class="x">' + esc(when(META.generated_at)) + '</span></p>' : '') + '<dl>' + facts + '</dl><p class="keys"><span><kbd>/</kbd>Search</span><span><kbd>Esc</kbd>Back</span><span><kbd>\u2191</kbd><kbd>\u2193</kbd>Move</span></p><p class="ver">' + esc(COLLECTOR) + '</p></div>';
   }
   function syncRail(o) {
     const v = state.v;

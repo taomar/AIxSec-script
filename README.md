@@ -2,7 +2,7 @@
 
 AIxSec is a read-only Azure AI security posture scanner that creates a standalone local HTML report plus JSON, CSV, and ZIP outputs.
 
-This is the `taomar-aixsec-report-mockup` branch. Each run's `index.html` opens the desktop security review workspace, and the classic report stays available as `classic.html`. Use the branch-specific clone and switch commands below.
+Each run's `index.html` opens the desktop security review workspace, and the classic report stays available as `classic.html`. The clone, switch, and download commands below use the `main` branch.
 
 - [Azure Cloud Shell Bash](#azure-cloud-shell-bash)
 - [Azure Cloud Shell PowerShell](#azure-cloud-shell-powershell)
@@ -37,19 +37,19 @@ Run AIxSec from a Git clone or an extracted scanner ZIP: both contain `run.sh` a
 
    This confirms the current context; it does not limit the normal scan to the displayed default subscription.
 
-3. Clone this branch once:
+3. Clone the `main` branch once:
 
    ```bash
    cd "$HOME"
-   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch main https://github.com/taomar/AIxSec-script.git
    ```
 
-   If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
+   If `$HOME/AIxSec-script` already exists, switch that clone to `main` and update it instead:
 
    ```bash
    cd "$HOME/AIxSec-script"
    git fetch origin
-   git switch taomar-aixsec-report-mockup
+   git switch main
    git pull --ff-only
    ```
 
@@ -91,19 +91,19 @@ Run AIxSec from a Git clone or an extracted scanner ZIP: both contain `run.sh` a
 
    This confirms the current context; it does not limit the normal scan to the displayed default subscription.
 
-3. Clone this branch once:
+3. Clone the `main` branch once:
 
    ```powershell
    Set-Location $HOME
-   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch main https://github.com/taomar/AIxSec-script.git
    ```
 
-   If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
+   If `$HOME/AIxSec-script` already exists, switch that clone to `main` and update it instead:
 
    ```powershell
    Set-Location "$HOME/AIxSec-script"
    git fetch origin
-   git switch taomar-aixsec-report-mockup
+   git switch main
    git pull --ff-only
    ```
 
@@ -150,19 +150,19 @@ Run AIxSec from a Git clone or an extracted scanner ZIP: both contain `run.sh` a
 
    This confirms the current context; it does not limit the normal scan to that default subscription.
 
-4. Clone this branch once:
+4. Clone the `main` branch once:
 
    ```powershell
    Set-Location $HOME
-   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch main https://github.com/taomar/AIxSec-script.git
    ```
 
-   If `$HOME\AIxSec-script` already exists, switch that clone to this branch instead:
+   If `$HOME\AIxSec-script` already exists, switch that clone to `main` and update it instead:
 
    ```powershell
    Set-Location "$HOME\AIxSec-script"
    git fetch origin
-   git switch taomar-aixsec-report-mockup
+   git switch main
    git pull --ff-only
    ```
 
@@ -195,15 +195,15 @@ The Python path prints the same `html:` and `zip:` locations but does not auto-o
 
 ## Run from a downloaded scanner ZIP
 
-Use this instead of `git clone` when Git isn't available; Git is only for cloning and updating. The scanner ZIP is the GitHub branch download (**Code** > **Download ZIP**), and it contains a folder named `AIxSec-script-taomar-aixsec-report-mockup`. Run every command from that folder, the one that contains `run.sh` and `run.ps1`. Extract into a folder that doesn't exist yet. A ZIP does not update with `git pull`: for a newer version, download again and extract into a new folder name instead of over the old copy. Live scans still need Python, Azure CLI, and the account check shown above.
+Use this instead of `git clone` when Git isn't available; Git is only for cloning and updating. The scanner ZIP is the `main` branch download (**Code** > **Download ZIP**), and it contains a folder named `AIxSec-script-main`. Run every command from that folder, the one that contains `run.sh` and `run.ps1`. Extract into a folder that doesn't exist yet. A ZIP does not update with `git pull`: for a newer version, download again and extract into a new folder name instead of over the old copy. Live scans still need Python, Azure CLI, and the account check shown above.
 
 Cloud Shell Bash:
 
 ```bash
 cd "$HOME"
-curl -fsSL -o aixsec-scanner.zip https://github.com/taomar/AIxSec-script/archive/refs/heads/taomar-aixsec-report-mockup.zip
+curl -fsSL -o aixsec-scanner.zip https://github.com/taomar/AIxSec-script/archive/refs/heads/main.zip
 unzip -q aixsec-scanner.zip -d "$HOME/aixsec-scanner"
-cd "$HOME/aixsec-scanner/AIxSec-script-taomar-aixsec-report-mockup"
+cd "$HOME/aixsec-scanner/AIxSec-script-main"
 ./run.sh
 ```
 
@@ -211,9 +211,9 @@ Cloud Shell PowerShell:
 
 ```powershell
 Set-Location $HOME
-Invoke-WebRequest -UseBasicParsing -Uri https://github.com/taomar/AIxSec-script/archive/refs/heads/taomar-aixsec-report-mockup.zip -OutFile aixsec-scanner.zip
+Invoke-WebRequest -UseBasicParsing -Uri https://github.com/taomar/AIxSec-script/archive/refs/heads/main.zip -OutFile aixsec-scanner.zip
 Expand-Archive -Path aixsec-scanner.zip -DestinationPath "$HOME/aixsec-scanner"
-Set-Location "$HOME/aixsec-scanner/AIxSec-script-taomar-aixsec-report-mockup"
+Set-Location "$HOME/aixsec-scanner/AIxSec-script-main"
 ./run.ps1
 ```
 
@@ -221,9 +221,9 @@ Windows PowerShell:
 
 ```powershell
 Set-Location $HOME
-Invoke-WebRequest -UseBasicParsing -Uri https://github.com/taomar/AIxSec-script/archive/refs/heads/taomar-aixsec-report-mockup.zip -OutFile aixsec-scanner.zip
+Invoke-WebRequest -UseBasicParsing -Uri https://github.com/taomar/AIxSec-script/archive/refs/heads/main.zip -OutFile aixsec-scanner.zip
 Expand-Archive -Path aixsec-scanner.zip -DestinationPath "$HOME\aixsec-scanner"
-Set-Location "$HOME\aixsec-scanner\AIxSec-script-taomar-aixsec-report-mockup"
+Set-Location "$HOME\aixsec-scanner\AIxSec-script-main"
 .\run.ps1
 ```
 
@@ -256,7 +256,7 @@ Set-Location "$HOME\AIxSec-script"
 
 Open or download the path printed after `html:`, exactly as for a live scan.
 
-To look at a report without running anything, [download the synthetic report ZIP](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip). It is report-only: the demo's `index.html`, `classic.html`, `report.json`, and CSV files, without the scanner. Extract it and open `index.html`, keeping `classic.html` in the same folder.
+To look at a report without running anything, [download the synthetic report ZIP](https://github.com/taomar/AIxSec-script/raw/refs/heads/main/samples/synthetic-report/aixsec-report-bundle.zip). It is report-only: the demo's `index.html`, `classic.html`, `report.json`, and CSV files, without the scanner. Extract it and open `index.html`, keeping `classic.html` in the same folder.
 
 ## Roles and permissions
 
@@ -389,7 +389,10 @@ areas** list, **Scope and coverage**, and **Classic report**, with exact counts
 from `report.json`. **Missing permissions** is pinned last, above the scan time
 and scan facts (scan state, coverage gaps, subscriptions). **Evidence** is
 unavailable until you open a finding, then returns to the last finding you
-viewed.
+viewed. The very bottom of the navigation shows the AIxSec version that
+collected the data, such as **Collected by AIxSec v0.4.4**, or **Collector
+version not recorded** when the saved report has none; `classic.html` shows the
+same line at the end of its left rail.
 **Overview** maps affected resources, subscriptions, identities, and tenant
 subjects against checks. Expand or collapse any **Priority N** in Overview or
 **Priorities**; leave several open to compare them. A priority groups work.

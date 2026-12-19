@@ -11,9 +11,9 @@ Use the section that matches where you are now:
 
 **If any command fails, stop and fix that step before continuing.**
 
-Live scans require Python 3.9+ and Azure CLI. Git is only for cloning and updating. No `pip install` is required. Cloud Shell already provides these tools. Without Git, use the [downloaded scanner ZIP](../README.md#run-from-a-downloaded-scanner-zip) and run the same commands from its extracted `AIxSec-script-taomar-aixsec-report-mockup` folder. The synthetic sample ZIP is a finished report, not the scanner.
+Live scans require Python 3.9+ and Azure CLI. Git is only for cloning and updating. No `pip install` is required. Cloud Shell already provides these tools. Without Git, use the [downloaded scanner ZIP](../README.md#run-from-a-downloaded-scanner-zip) and run the same commands from its extracted `AIxSec-script-main` folder. The synthetic sample ZIP is a finished report, not the scanner.
 
-This is the `taomar-aixsec-report-mockup` branch. Each run's `index.html` opens the desktop security review workspace, and `classic.html` keeps the classic report.
+These commands use the `main` branch. Each run's `index.html` opens the desktop security review workspace, and `classic.html` keeps the classic report.
 
 ## Already inside the aixsec folder
 
@@ -69,19 +69,19 @@ If the current directory contains `__main__.py`, you are inside the package fold
 
    Pause and confirm the tenant before continuing. This check does not limit the normal scan to the displayed default subscription.
 
-2. Clone this branch once:
+2. Clone the `main` branch once:
 
    ```bash
    cd "$HOME"
-   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch main https://github.com/taomar/AIxSec-script.git
    ```
 
-   If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
+   If `$HOME/AIxSec-script` already exists, switch that clone to `main` and update it instead:
 
    ```bash
    cd "$HOME/AIxSec-script"
    git fetch origin
-   git switch taomar-aixsec-report-mockup
+   git switch main
    git pull --ff-only
    ```
 
@@ -106,19 +106,19 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
 
    Pause and confirm the tenant before continuing. This check does not limit the normal scan to the displayed default subscription.
 
-2. Clone this branch once:
+2. Clone the `main` branch once:
 
    ```powershell
    Set-Location $HOME
-   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch main https://github.com/taomar/AIxSec-script.git
    ```
 
-   If `$HOME/AIxSec-script` already exists, switch that clone to this branch instead:
+   If `$HOME/AIxSec-script` already exists, switch that clone to `main` and update it instead:
 
    ```powershell
    Set-Location "$HOME/AIxSec-script"
    git fetch origin
-   git switch taomar-aixsec-report-mockup
+   git switch main
    git pull --ff-only
    ```
 
@@ -165,19 +165,19 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
 
    This check does not limit the normal scan to that default subscription.
 
-5. Clone this branch once:
+5. Clone the `main` branch once:
 
    ```powershell
    Set-Location $HOME
-   git clone --branch taomar-aixsec-report-mockup https://github.com/taomar/AIxSec-script.git
+   git clone --branch main https://github.com/taomar/AIxSec-script.git
    ```
 
-   If `$HOME\AIxSec-script` already exists, switch that clone to this branch instead:
+   If `$HOME\AIxSec-script` already exists, switch that clone to `main` and update it instead:
 
    ```powershell
    Set-Location "$HOME\AIxSec-script"
    git fetch origin
-   git switch taomar-aixsec-report-mockup
+   git switch main
    git pull --ff-only
    ```
 
@@ -235,7 +235,7 @@ Set-Location "$HOME\AIxSec-script"
 
 Inside this `aixsec/` folder, use `python3 __main__.py --demo` (Bash), `python3 ./__main__.py --demo` (Cloud Shell PowerShell), or `python .\__main__.py --demo` (Windows PowerShell).
 
-Open or download the path printed after `html:`. The [synthetic report ZIP](https://github.com/taomar/AIxSec-script/raw/refs/heads/taomar-aixsec-report-mockup/samples/synthetic-report/aixsec-report-bundle.zip) is report-only: extract it and open `index.html`, keeping `classic.html` beside it. It contains no scanner.
+Open or download the path printed after `html:`. The [synthetic report ZIP](https://github.com/taomar/AIxSec-script/raw/refs/heads/main/samples/synthetic-report/aixsec-report-bundle.zip) is report-only: extract it and open `index.html`, keeping `classic.html` beside it. It contains no scanner.
 
 ## Live scope and access
 
@@ -351,7 +351,8 @@ only**, **Already configured**, **Not applicable**) and, when present, **Scan
 coverage summary** (an `UNKNOWN` roll-up of read and access records, not
 another failure), **Log paths**, **Cost**,
 **Evidence**, **Review areas**, **Scope and coverage**, and **Classic report**,
-with **Missing permissions** pinned last. **Evidence** is unavailable until you
+with **Missing permissions** pinned last and, below it, the AIxSec version that
+collected the data (or **Collector version not recorded**). **Evidence** is unavailable until you
 open a finding, then returns to the last finding you viewed. Counts and map
 cells open exactly the matching items. Filters stay in the address for Back
 and Forward. **Clear filters** removes only that list's filters, and **Reset

@@ -28,6 +28,35 @@ FIXTURE = ROOT / "samples" / "synthetic-input.json"
 
 
 class ReportingTests(unittest.TestCase):
+    def test_offline_rebuild_keeps_the_collector_version_it_was_given(
+        self,
+    ) -> None:
+        from aixsec import __version__
+
+        base = evaluate_snapshot(load_fixture(FIXTURE)).to_dict()
+        older = "0.3.9" if __version__ != "0.3.9" else "0.3.8"
+        embedded = re.compile(
+            r'<script id="report-data" type="application/json">(.*?)</script>',
+            re.DOTALL,
+        )
+        for saved_version in (older, None):
+            payload = copy.deepcopy(base)
+            if saved_version is None:
+                payload["metadata"].pop("scanner_version", None)
+            else:
+                payload["metadata"]["scanner_version"] = saved_version
+            with self.subTest(saved_version=saved_version), tempfile.TemporaryDirectory() as temporary:
+                paths = write_payload_bundle(payload, Path(temporary), create_zip=False)
+                reports = [json.loads(paths["json"].read_text(encoding="utf-8"))]
+                pages = [paths["html"].read_text(encoding="utf-8"), paths["classic_html"].read_text(encoding="utf-8")]
+                reports += [json.loads(embedded.search(page).group(1)) for page in pages]
+                for report in reports:
+                    self.assertEqual(saved_version, report["metadata"].get("scanner_version"))
+                self.assertIn('<p class="ver">', pages[0])
+                self.assertIn("Collector version not recorded", pages[0])
+                self.assertIn("renderCollectorVersion()", pages[1])
+                self.assertIn("Collector version not recorded", pages[1])
+
     def test_aml_shared_table_guidance_is_consistent_across_report_rows(
         self,
     ) -> None:
