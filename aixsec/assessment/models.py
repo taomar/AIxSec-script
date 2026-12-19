@@ -27,6 +27,7 @@ class ControlStatus(str, Enum):
     PASS = "PASS"
     FAIL = "FAIL"
     REVIEW = "REVIEW"
+    INFO = "INFO"
     UNKNOWN = "UNKNOWN"
     NOT_APPLICABLE = "NOT_APPLICABLE"
 
@@ -387,6 +388,7 @@ def _report_summary(
         "decision_counts": {
             "confirmed_failures": status_counts[ControlStatus.FAIL.value],
             "needs_review": status_counts[ControlStatus.REVIEW.value],
+            "informational": status_counts[ControlStatus.INFO.value],
             "unknown_due_to_coverage": status_counts[ControlStatus.UNKNOWN.value],
             "passing_observations": status_counts[ControlStatus.PASS.value],
             "not_applicable": status_counts[ControlStatus.NOT_APPLICABLE.value],

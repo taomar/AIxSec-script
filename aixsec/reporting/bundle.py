@@ -360,6 +360,14 @@ def write_payload_bundle(
     return paths
 
 
+def _decision_text(items: list[dict[str, Any]]) -> str:
+    return "\n".join(
+        (f"{item['label']}: " if item.get("label") else "") + item["text"]
+        + (f" ({item.get('id_label') or 'ID'}: {item['id']})" if item.get("id") else "")
+        for item in items
+    )
+
+
 def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
     columns = [
         "finding_id",
@@ -372,6 +380,15 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
         "scope",
         "resource_id",
         "recommendation",
+        "finding_number",
+        "priority_number",
+        "subject_name",
+        "subject_type",
+        "subject_id",
+        "subject_id_label",
+        "existing",
+        "missing",
+        "next_action",
         "related_finding_ids",
         "guidance_disposition",
         "guidance_customer_action_band",
@@ -408,9 +425,20 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
     ]
     rows = []
     for finding in findings:
+        subject = finding.get("subject") or {}
+        decision = finding.get("decision") or {}
         rows.append(
             {
                 **{column: finding.get(column) for column in columns[:10]},
+                "finding_number": finding.get("finding_number"),
+                "priority_number": finding.get("priority_number"),
+                "subject_name": subject.get("name"),
+                "subject_type": subject.get("type"),
+                "subject_id": subject.get("id"),
+                "subject_id_label": subject.get("id_label"),
+                "existing": _decision_text(decision.get("existing") or []),
+                "missing": _decision_text(decision.get("missing") or []),
+                "next_action": _decision_text(decision.get("action") or []),
                 "related_finding_ids": finding.get(
                     "related_finding_ids"
                 ),
@@ -583,6 +611,12 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
         "identity_source",
         "identity_lookup_state",
         "identity_lookup_note",
+        "identity_http_status",
+        "owner_lookups",
+        "application_client_id",
+        "application_home_tenant_id",
+        "managed_identities",
+        "managed_identity_lookup_state",
         "status",
         "severity",
         "subscription_ids",
@@ -595,6 +629,9 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
         "role_definition_id",
         "role_definition_state",
         "scope",
+        "scope_type",
+        "scope_name",
+        "authorization_events",
         "observed_at_scopes",
         "pim_state",
         "active_assignment_observed",
@@ -644,6 +681,12 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
                     "identity_lookup_note": review.get(
                         "identity_lookup_note"
                     ),
+                    "identity_http_status": review.get("identity_http_status"),
+                    "owner_lookups": review.get("owner_lookups"),
+                    "application_client_id": review.get("application_client_id"),
+                    "application_home_tenant_id": review.get("application_home_tenant_id"),
+                    "managed_identities": review.get("managed_identities"),
+                    "managed_identity_lookup_state": review.get("managed_identity_lookup_state"),
                     "status": review.get("status"),
                     "severity": review.get("severity"),
                     "subscription_ids": review.get("subscription_ids"),
@@ -666,6 +709,9 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
                         "role_definition_state"
                     ),
                     "scope": assignment.get("scope"),
+                    "scope_type": (assignment.get("assignment_scope_display") or {}).get("type"),
+                    "scope_name": (assignment.get("assignment_scope_display") or {}).get("name"),
+                    "authorization_events": assignment.get("authorization_events"),
                     "observed_at_scopes": assignment.get(
                         "observed_at_scopes"
                     ),

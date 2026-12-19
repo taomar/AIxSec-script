@@ -129,6 +129,15 @@ service-principal subtype, but cannot replace that ID/type or change the
 assignment finding. Case-insensitive IDs coalesce deterministically; conflicting
 types remain explicit rather than selecting whichever row arrived first.
 
+Directory ownership and Azure role assignments are separate. Paged owner
+records join on tenant, object kind and ID. Only a verified local application
+uses the client ID for its registration lookup. Managed identity attachments
+join on exact ARM paths within readable subscriptions. Activity Log evidence
+requires a matching grant, principal and in-window successful operation;
+neither the owner list nor an operation proves business need. The scope
+index uses typed paths so a tenant and its root management group can share
+an ID without sharing a display name.
+
 ### Offline investigation workspace
 
 The report serializes canonical subscription labels, per-budget and per-principal decision records, control/subscription summaries, a coverage matrix, and CAF Landing Zone evidence alignment. Operators can act without treating passing observations as a score or expanding raw evidence by default.
@@ -142,6 +151,11 @@ review updates cannot accumulate handlers.
 Every finding owns one serialized presentation contract in `guidance`: checked
 sources, concrete result, evidence limit, consequence, owner, inspection
 destination, first action, closure evidence, and optional logging context.
+Each `subject` carries the typed display label and ID. `decision` contains
+ordered `existing`, `missing` and `action` rows derived from that evidence.
+Stable `finding_id` values remain the navigation keys; `finding_number` and
+`priority_number` label records and groups independently of browser filters.
+The CSV export also carries the decision rows and identifiers.
 The same contract also owns a stable customer action band and work family.
 Saved report payloads are enriched through this single Python mapping before
 HTML rendering, so the browser does not maintain a second control-family map.
@@ -159,10 +173,18 @@ Sentinel route findings additionally serialize one evaluator-owned
 `route_outcome` with validated per-category counts, decision, result, limit,
 first action, and compact table label. The browser does not independently
 reinterpret raw route rows when that contract is present.
+`INFO` records a completed, attributable query with no matching activity for
+one or more enabled types. It is counted separately from actionable work.
+Explicit zeros, partial reads and independent configuration gaps retain
+their own decisions.
 
-The Overview starts with a flat customer action plan rather than a scorecard
+The review workspace allows multiple independent priority disclosures on
+Overview and in filtered Priorities. Back restores the selection, open
+groups, focus and position. Both lists render the same finding rows.
+
+The classic Overview starts with a flat customer action plan rather than a scorecard
 or a four-item priority preview. It groups exact finding IDs into **Fix now**,
-**Gain access or evidence**, **Verify or decide**, **Already configured**, and
+**Gain access or evidence**, **Verify or decide**, **Information only**, **Already configured**, and
 **Not applicable**, then groups repeated work only when action, owner,
 destination, reason, verification, limitation, and follow-up sequence all
 match. A compact confirmed-gap index keeps every work family discoverable

@@ -81,7 +81,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 
 /* Location bar */
 .loc{display:flex;align-items:center;flex-wrap:wrap;gap:.375rem 1rem;min-width:0}
-.loc h1{margin:0;font:600 1.5rem/1.2 var(--display);letter-spacing:-.01em;outline:none}
+.loc h1{margin:0;font:650 1.875rem/1.15 var(--display);letter-spacing:-.02em;outline:none}
+.loc .tenant{font-size:.9375rem;overflow-wrap:anywhere;color:var(--ink-2)}
 .chip{display:inline-flex;align-items:center;gap:.5rem;max-width:min(40rem,52vw);min-height:1.875rem;padding:.1875rem .75rem;border:1px solid var(--rule-2);border-radius:999px;font:500 .875rem/1.3 var(--ui);color:var(--ink)}
 .chip .cl{flex:none;color:var(--ink-3)}
 .chip .x{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -114,6 +115,9 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .g.FIX_NOW{border-radius:50%;background-color:var(--fix)}
 .g.GET_EVIDENCE{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='.75' y='.75' width='10.5' height='10.5' rx='1.5' fill='none' stroke='%235b4b8a' stroke-width='1.5'/%3E%3Cpath d='M1.5 6.5 6.5 1.5M1.5 10.5 10.5 1.5M5.5 10.5 10.5 5.5' stroke='%235b4b8a' stroke-width='1.4'/%3E%3C/svg%3E")}
 .g.VERIFY_DECIDE{border-radius:50%;border:2.5px solid var(--ver-g)}
+.g.INFORMATION{border:1.5px solid currentColor;border-radius:50%;color:var(--ink-3);text-align:center;font:700 .625rem/1 var(--ui)}
+.g.INFORMATION::before{content:"i"}
+.rail .g.INFORMATION{color:var(--nav-mute)}
 .g.CONFIGURED{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.75 6.5 4.75 9.25 10.25 2.75' fill='none' stroke='%232e7d4f' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
 .g.NOT_APPLICABLE{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6h8' stroke='%236b7785' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E")}
 .g.COVERAGE_SUMMARY{border-radius:2px;border:1.5px dashed var(--na)}
@@ -132,7 +136,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .st.GET_EVIDENCE{color:var(--ev)}
 .st.VERIFY_DECIDE{color:var(--ver)}
 .st.CONFIGURED{color:var(--ok)}
-.st.NOT_APPLICABLE,.st.COVERAGE_SUMMARY{color:var(--na)}
+.st.NOT_APPLICABLE,.st.COVERAGE_SUMMARY,.st.INFORMATION{color:var(--ink-3)}
 
 /* Action map: named subjects by check, one cell per pair, exact drill-down. */
 .tabs{display:inline-flex;gap:.25rem;padding:.1875rem;border:1px solid var(--rule);border-radius:8px;background:var(--paper-2)}
@@ -169,80 +173,70 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .legend{display:flex;flex-wrap:wrap;gap:.375rem 1.25rem;margin:.75rem 0 0;padding:0;list-style:none;font-size:.875rem;color:var(--ink-2)}
 .legend li{display:inline-flex;align-items:center;gap:.4375rem}
 
-/* Priority detail: subject, what's missing and next step side by side. */
-.pd{padding-top:1rem;border-top:2px solid var(--act)}
-.pdh{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
-.pt{display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .625rem;margin:0;font:600 1.5rem/1.2 var(--display);letter-spacing:-.012em;text-wrap:balance}
-.pt .pl{font:500 1rem/1 var(--ui);letter-spacing:0;color:var(--ink-3)}
-.rank{font:600 1.5rem/1 var(--num);font-variant-numeric:tabular-nums;color:var(--act-2)}
+/* Priority group headings and their independently disclosed finding rows. */
+.pd{padding:.375rem 0 .75rem}
+.pdh{display:flex;align-items:stretch;border-bottom:1px solid var(--rule)}
+.pdh:has([aria-expanded="true"]){background:var(--act-bg);border-bottom-color:var(--act)}
+.pdh .lnk{align-items:center;justify-content:center;align-self:center;flex:none;min-width:8rem;padding:.5rem .75rem;font-size:.875rem}
+.rank{display:inline-flex;align-items:center;gap:.75rem;font:600 1rem/1.3 var(--num);font-variant-numeric:tabular-nums;color:var(--act-2);white-space:nowrap}
+.rank::before{content:"";display:inline-block;width:.5rem;height:.5rem;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s var(--ease)}
+[aria-expanded="true"] .rank::before{transform:rotate(45deg)}
 .pmeta{display:flex;flex-wrap:wrap;align-items:center;gap:.375rem 1.125rem;margin:.625rem 0 1rem;font-size:.875rem;color:var(--ink-2)}
-.ptab{width:100%;border-collapse:collapse;table-layout:fixed}
-.ptab col.c-s{width:28%}
-.ptab col.c-n{width:34%}
-.ptab thead th{padding:0 1rem .5rem 0;text-align:left;border-bottom:1px solid var(--rule-2);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
-.ptab tbody th,.ptab td{padding:.75rem 1rem .75rem 0;text-align:left;vertical-align:top;font-weight:400;border-bottom:1px solid var(--rule)}
-.ptab td.nx{padding-left:1rem;border-left:1px solid var(--rule)}
-.ptab thead th:last-child{padding-left:1rem}
-.sjl{display:flex;flex-direction:column;align-items:flex-start;gap:.0625rem;width:calc(100% + .5rem);margin:-.25rem 0 0 -.5rem;padding:.25rem .5rem;border:0;border-radius:6px;background:none;text-align:left;cursor:pointer}
-.sjl:hover{background:var(--paper-2)}
-.sjl .nm{font-weight:600;color:var(--act-2);overflow-wrap:anywhere}
-.sjl .mt{font-size:.875rem;line-height:1.35;color:var(--ink-3);overflow-wrap:anywhere}
-.gapl{display:flex;gap:.625rem}
-.gapl + .gapl{margin-top:.625rem}
-.fno{flex:none;min-width:2.5rem;padding:.0625rem .25rem;border-radius:4px;font:600 1rem/1.45 var(--num);font-variant-numeric:tabular-nums;color:var(--act);text-decoration:none}
-.fno:hover{background:var(--act-bg)}
 .caut{display:block;margin-top:.375rem;font-weight:600}
 .pnote{max-width:75ch;margin:.75rem 0 0;font-size:.875rem;color:var(--ink-3)}
-.pq{list-style:none;margin:1.5rem 0 0;padding:0;border-top:1px solid var(--rule-2)}
-.pqr{display:grid;grid-template-columns:2.75rem minmax(11rem,1.1fr) 12.5rem 5rem minmax(12rem,2fr) 6.5rem;align-items:center;gap:1rem;min-height:2.875rem;padding:.375rem .5rem;border-bottom:1px solid var(--rule);color:var(--ink);text-decoration:none;transition:background-color .15s var(--ease)}
+.pq{list-style:none;margin:0;padding:0;border-top:1px solid var(--rule-2)}
+.pqr{flex:1;min-width:0;display:grid;grid-template-columns:7rem minmax(0,1.1fr) minmax(0,1.3fr) minmax(0,.9fr) 4.25rem;align-items:center;gap:.875rem;min-height:3.125rem;padding:.625rem .75rem;border:0;background:none;color:var(--ink);text-align:left;cursor:pointer;transition:background-color .15s var(--ease)}
 .pqr:hover,.pqr.on{background:var(--act-bg)}
-.pqr .rank{font-size:1rem}
+.pqr[aria-expanded="true"] .ck{color:var(--act-2)}
 .pqr .ck{font-weight:600}
+.pqr .st{font-size:.875rem}
 .pqr .sv{font-size:.875rem;color:var(--ink-2)}
 .pqr .sj{font-size:.875rem;color:var(--ink-2);overflow-wrap:anywhere}
-.pqr .kv{justify-self:end}
-
-/* Priorities: list beside the selected item. */
-.split{display:grid;grid-template-columns:minmax(18rem,22rem) minmax(0,1fr);gap:2.5rem;align-items:start}
+.pqr .grant{display:block;font-weight:600;color:var(--ink)}
 .ord{margin:0 0 1rem;font-size:.875rem;color:var(--ink-3)}
 .pgroup + .pgroup{margin-top:1.75rem}
 .pgroup h2{display:flex;align-items:center;flex-wrap:wrap;gap:.375rem .875rem;margin:0 0 .5rem;font:600 1rem/1.3 var(--ui)}
 .pgroup h2 .bl{display:inline-flex;align-items:center;gap:.4375rem}
-.pgroup ol{list-style:none;margin:0;padding:0;border-top:1px solid var(--rule-2)}
-.pli{display:grid;grid-template-columns:2.25rem minmax(0,1fr);gap:.125rem .625rem;padding:.625rem .5rem;border-bottom:1px solid var(--rule);color:var(--ink);text-decoration:none;transition:background-color .15s var(--ease)}
-.pli .rank{grid-row:span 2;align-self:start;padding-top:.125rem;font-size:1rem}
-.pli .ck{font-weight:600;line-height:1.3}
-.pli .sm{font-size:.875rem;line-height:1.4;color:var(--ink-3);overflow-wrap:anywhere}
-.pli:hover{background:var(--paper-2)}
-.pli[aria-current="true"]{background:var(--act-bg);box-shadow:inset 0 0 0 1px var(--act)}
 .unr{margin:1.5rem 0 0;padding-top:1rem;border-top:1px solid var(--rule)}
-.pdet{position:sticky;top:calc(var(--top) + var(--fbh,0px) + 1.5rem);max-height:calc(100vh - var(--top) - var(--fbh,0px) - 3rem);overflow:auto;padding:0 .25rem 1rem 0}
 
 /* Findings register */
 .reg{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
-.reg col.c-no{width:4.25rem}
-.reg col.c-sj{width:15rem}
-.reg col.c-ck{width:13.5rem}
+.reg col.c-sj{width:22%}
+.reg col.c-now,.reg col.c-gap{width:26%}
 .reg thead th{position:sticky;top:calc(var(--top) + var(--fbh,0px));z-index:3;padding:.75rem 1rem .5rem 0;background:var(--paper);text-align:left;border-bottom:1px solid var(--ink);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.pd .reg thead th{position:static;border-color:var(--rule-2)}
 .reg .bandrow th{padding:1.375rem 0 .5rem;text-align:left;font:400 1rem/1.3 var(--ui);color:var(--ink);border-bottom:1px solid var(--rule-2)}
 .bandrow .bh{display:flex;align-items:center;flex-wrap:wrap;gap:.375rem 1rem}
 .bandrow .bt{display:inline-flex;align-items:center;gap:.5rem;font-weight:600;font-size:1rem}
 .bandrow .bd{display:block;margin-top:.125rem;font-size:.875rem;color:var(--ink-3)}
-.reg tr.r{cursor:pointer;transition:background-color .15s var(--ease)}
+.reg tr.r[data-id]{cursor:pointer;transition:background-color .15s var(--ease)}
 .reg tr.r:hover{background:var(--paper-2)}
 .reg tr.r:focus-within{background:var(--act-bg)}
-.reg td{padding:.875rem 1rem .875rem 0;vertical-align:top;border-bottom:1px solid var(--rule)}
-.reg td.no{padding-left:.25rem}
-.open{display:inline-block;padding:.0625rem .3125rem;border-radius:4px;font:600 1rem/1.4 var(--num);font-variant-numeric:tabular-nums;color:var(--act);text-decoration:none}
+.reg td,.reg tbody th.sj{padding:1rem 1.25rem 1rem 0;vertical-align:top;border-bottom:1px solid var(--rule);text-align:left;font-weight:400}
+.reg td:last-child{padding-right:.25rem}
+.reg td.nx,.reg .ms{padding-left:.875rem;border-left:1px solid var(--rule)}
+.reg td.ms{padding-right:.5rem}
+.reg thead th:nth-child(n+3){padding-left:.875rem}
+.open{display:inline-block;margin-bottom:.375rem;font:600 .9375rem/1.35 var(--num);font-variant-numeric:tabular-nums;color:var(--act);text-underline-offset:.1875rem}
+.frank{display:inline-block;font:500 .875rem/1.3 var(--num);color:var(--ink-3)}
+.sj .check{display:block;margin-top:.75rem;font-size:.875rem;font-weight:600}
+.sj .st{margin-top:.1875rem;font-size:.875rem}
+.sj .route-links{display:grid;justify-items:start;gap:.375rem;margin-top:.75rem}
+.route-links .lnk,.sj .lnk{font-size:.875rem;flex-wrap:wrap}
 .sj .nm{display:block;font-weight:600;overflow-wrap:anywhere}
 .sj .mt{display:block;font-size:.875rem;line-height:1.35;color:var(--ink-3);overflow-wrap:anywhere}
-.ck .cn{display:block;font-weight:600;overflow-wrap:anywhere}
-.ck .st{margin-top:.1875rem;font-size:.875rem}
-.ck .sv{font-weight:400;color:var(--ink-2)}
-.ck .roll{display:block;margin-top:.1875rem;font-size:.875rem;color:var(--ink-3)}
-.reg td.ms,.reg td.nx{font-size:1rem;line-height:1.45}
-.reg td,.ptab td,.lpt td,.idx td,.blk,.pnote,.evt,.pqr > *{overflow-wrap:anywhere}
-.ml{display:block;margin-bottom:.125rem;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
+.reg td,.reg th,.idx td,.blk,.pnote,.evt,.pqr > *{overflow-wrap:anywhere}
+.entries{font-size:.9375rem;line-height:1.42;min-width:0}
+.entries .entry + .entry{margin-top:.5rem}
+.entries .entry.cont{margin-top:.25rem}
+.entry .lead{display:block;color:var(--ink-3);font:600 .8125rem/1.4 var(--ui)}
+.entry .value{display:block;overflow-wrap:anywhere}
+.entry .cid,.identifier code{display:block;font-family:var(--mono);font-size:.8125rem;line-height:1.45;overflow-wrap:anywhere;color:var(--ink-2);user-select:all;cursor:text}
+.identifier{max-width:100%;margin-top:.1875rem;font-size:.8125rem;color:var(--ink-3)}
+.identifier summary{width:fit-content;cursor:pointer;color:var(--act)}
+.nx .entry + .entry{margin-top:.625rem}
+.evl .entries{font-size:1rem}
+.entries .entry:first-child .lead{margin-top:0}
 
 /* Evidence */
 .evbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem 1rem;margin:0 0 1.5rem;padding-bottom:1rem;border-bottom:1px solid var(--rule)}
@@ -260,7 +254,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .blk + .blk,.blk + .evd,.evd + .blk{margin-top:1.5rem}
 .blk h3,.rh{margin:0 0 .4375rem;font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
 .blk p{max-width:70ch;margin:0}
-.blk.lead p{max-width:62ch;font-size:1.25rem;line-height:1.45}
+.blk.lead{padding-top:.875rem;border-top:1px solid var(--rule-2)}
 .blk ol,.blk ul{margin:.125rem 0 0;padding-left:1.25rem}
 .blk li + li{margin-top:.3125rem}
 .evd{display:grid;grid-template-columns:8.5rem minmax(0,1fr);gap:.625rem 1rem;margin:0;font-size:1rem}
@@ -275,17 +269,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .mini + .mini{margin-top:1rem}
 .mini{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:auto auto auto;margin-top:.25rem;container-type:inline-size}
 
-/* Log paths: one route per subject, setting to records. */
-.lpt{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
-.lpt col.c-s{width:17rem}
-.lpt thead th{padding:0 .75rem .5rem 0;text-align:left;border-bottom:1px solid var(--ink);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
-.lpt tbody th{padding:1rem 1.25rem .375rem 0;text-align:left;vertical-align:top;font-weight:400}
-.lpt td.nd{position:relative;padding:1rem .75rem .375rem 0;vertical-align:top}
-.nd::before{content:"";position:absolute;left:.5625rem;right:0;top:1.5rem;border-top:2px solid var(--ink-2)}
-.nd.cut::before{border-top-style:dashed;border-top-color:var(--rule-2)}
-.nd.end::before{display:none}
+/* Supporting route diagram in Evidence. */
 .mini .nd{display:grid;grid-row:1 / span 3;grid-template-rows:subgrid;padding:0 .75rem 0 0}
-.mini .nd::before{display:none}
 .mini .node::after{content:"";position:absolute;left:100%;top:50%;width:calc(25cqw - 1.125rem);border-top:2px solid var(--ink-2);transform:translateY(-1px)}
 .mini .nd.cut .node::after{border-top-style:dashed;border-top-color:var(--rule-2)}
 .mini .nd.end .node::after{display:none}
@@ -294,8 +279,6 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .nl{display:block;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere}
 .nl .lb{display:block;font-weight:600}
 .nl .l2{display:block;color:var(--ink-3)}
-.lpt tr.rdr td{padding:0 .75rem 1rem 0;border-bottom:1px solid var(--rule);font-size:.875rem;line-height:1.45;color:var(--ink-2)}
-.lpt tbody th[rowspan]{border-bottom:1px solid var(--rule)}
 
 /* Scope and coverage */
 .facts{display:grid;grid-template-columns:13rem minmax(0,1fr);gap:.625rem 1.5rem;margin:0;font-size:1rem}
@@ -317,8 +300,9 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .nb:hover{background:var(--act-bg)}
 .z{padding:.125rem .375rem;font:400 1rem/1.3 var(--num);color:var(--na)}
 
-.open,.pli,.pqr{scroll-margin-top:calc(var(--top) + var(--fbh,0px) + 3rem)}
-.lpt th .st{display:flex;margin-top:.375rem;font-size:.875rem}
+.open,.pqr,.pdh,.reg tr,.reg .lnk{scroll-margin-top:calc(var(--top) + var(--fbh,0px) + 3rem)}
+.lpt th .st{display:flex;margin-top:.5rem;font-size:.875rem}
+.lpt .rowb{color:var(--act-2)}
 .pmeta .x{color:var(--ink-2)}
 
 /* Empty states teach the way back. */
@@ -361,30 +345,11 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .fo.dis{cursor:default;color:var(--ink-3)}
 .fo.dis:hover{background:none}
 
-/* Log path decision: one labelled line per outcome, log types inline with their role, then the next step. */
-.dg{display:grid;grid-template-columns:11.5rem minmax(0,1fr);margin:0;border-top:1px solid var(--rule)}
-.dr{display:contents}
-.dr dt{display:flex;align-items:baseline;gap:.5rem;padding:.5rem 1rem .5rem 0;border-bottom:1px solid var(--rule);font-size:.875rem;font-weight:600;line-height:1.4;color:var(--ink)}
-.dr dt .g{transform:translateY(.0625rem)}
-.dr dd{min-width:0;margin:0;padding:.5rem 0;border-bottom:1px solid var(--rule);font-size:.9375rem;line-height:1.45;color:var(--ink)}
-.dr dd p{margin:0}
-.dr dd .tl + p,.dr dd p + p{margin-top:.25rem}
-.dv{margin-right:.75rem;font-weight:600;color:var(--ink-2)}
-.tl{display:inline;margin:0;padding:0;list-style:none}
-.tl li{display:inline}
-.tl li + li::before{content:"\00b7";margin:0 .5rem;color:var(--ink-3)}
-.dn{font-size:.875rem;color:var(--ink-2)}
-.dk{margin:.5rem 0 0;font-size:.875rem;color:var(--ink-3)}
-.dk .lnk{font-size:inherit}
-.cn{min-width:0;overflow-wrap:anywhere}
 .cf{font-weight:600}
-.cx{margin-left:.25rem;color:var(--ink-3)}
+.cx{display:block;color:var(--ink-3);overflow-wrap:anywhere}
 .cc{font:600 1rem/1.4 var(--num);font-variant-numeric:tabular-nums;text-align:right}
 .cs{font-weight:600;color:var(--ink-2)}
-.cd{color:var(--ink-3);overflow-wrap:anywhere}
-.ctag{display:inline-block;margin-left:.5rem;padding:0 .375rem;border:1px solid var(--rule-2);border-radius:4px;font:600 .6875rem/1.5 var(--num);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2);vertical-align:.0625rem}
 .cnote{margin:.375rem 0 0;font-size:.875rem;line-height:1.45;color:var(--ink-3)}
-.ch{flex:none;margin-right:.5rem;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
 /* Evidence: matching log records per log type for the measured period. */
 .rct{width:100%;margin:1rem 0 0;border-collapse:collapse;font-size:.875rem;line-height:1.4}
 .rct caption{margin-bottom:.375rem;text-align:left;font:600 .75rem/1.3 var(--num);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
@@ -396,14 +361,22 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .rct .n .cc{white-space:nowrap}
 .rct td.mono{font-size:.8125rem;color:var(--ink-2)}
 .evr .lpb{margin-top:0}
-.ck .qt{display:block;margin-top:.1875rem;font-size:.875rem;line-height:1.35;color:var(--ink-2);overflow-wrap:anywhere}
-.evq{max-width:75ch;margin:.375rem 0 0;font-size:1rem;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
 .idl{margin-top:2.75rem}
 .sdesc{max-width:75ch;margin:-.375rem 0 .875rem;font-size:.875rem;color:var(--ink-3)}
 
-@media (max-width:1180px){:root{--rail:14.5rem;--pad:1.75rem}.split{grid-template-columns:minmax(16rem,20rem) minmax(0,1fr);gap:1.75rem}.evr{padding-left:1.75rem}}
-@media (max-width:900px){.app{display:block}.rail{position:static;height:auto}.evgrid,.split{grid-template-columns:minmax(0,1fr)}.evr{padding-left:0;border-left:0}.pdet{position:static;max-height:none}.pqr{grid-template-columns:2.5rem minmax(0,1fr)}.pqr > :nth-child(n+3){grid-column:2}}
+@media (max-width:1180px){:root{--rail:14.5rem;--pad:1.75rem}.evr{padding-left:1.75rem}.pqr{grid-template-columns:6.75rem 1fr 1fr}.pqr .st{grid-column:2}}
+@media (max-width:900px){.app{display:block}.rail{position:static;height:auto}.evgrid{grid-template-columns:minmax(0,1fr)}.evr{padding-left:0;border-left:0}}
 @media (max-width:1366px){.map{--lab:15rem;--colw:6rem}}
+@media (max-width:720px){
+  :root{--pad:1rem}.top{position:static;flex-wrap:wrap}.fbar.stk{top:0}.tools{flex-wrap:wrap;max-width:100%}.btn .lbl{max-width:12rem}
+  .pdh{display:block}.pqr{width:100%;grid-template-columns:6.75rem minmax(0,1fr);gap:.5rem}.pqr > :nth-child(n+3){grid-column:2}
+  .reg,.reg tbody,.reg tr,.reg td,.reg th{display:block;width:100%}.reg thead{display:none}
+  .reg tbody th.sj,.reg td,.reg td.nx,.reg td.ms{padding:.625rem 0;border:0}.reg td:last-child{padding-bottom:1rem;border-bottom:1px solid var(--rule-2)}
+  .reg td::before{display:block;content:attr(data-label);font:600 .875rem/1.4 var(--ui);margin-bottom:.25rem}
+  .evd,.facts{grid-template-columns:minmax(0,1fr)}.evbar{gap:1rem}.pn{flex-wrap:wrap}.mini{grid-template-columns:repeat(2,minmax(0,1fr))}.mini .nd{grid-row:auto;display:block}.mini .node::after{display:none}
+  .rct{table-layout:fixed}.rct tbody th,.rct td{overflow-wrap:anywhere}
+  .mapwrap{max-width:100%}.map{--lab:min(42vw,11rem)}.chip{max-width:80vw}
+}
 @media (max-height:800px){.srch{margin:.75rem 0 .5rem}.nav a{min-height:2.125rem;padding-top:.25rem;padding-bottom:.25rem}.nav .bands a{min-height:1.75rem}.keys{display:none}.rfoot{padding-top:.75rem}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{.rail,.top .tools,.skip,.fpop{display:none}.app{display:block}.top{position:static}.reg thead th,.fbar.stk{position:static}}
@@ -418,7 +391,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     <main id="main" tabindex="-1"></main>
   </div>
 </div>
-<noscript><p class="empty">This prototype renders every value from the embedded report data and needs JavaScript.</p></noscript>
+<noscript><p class="empty">This offline report needs JavaScript to display the embedded data.</p></noscript>
 <script id="report-data" type="application/json">__REPORT_DATA__</script>
 <script>
 (function () {
@@ -432,7 +405,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 
   // Text helpers. Report-provided text is wrapped in .x so authored labels can be audited separately.
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const x = (v) => '<span class="x">' + esc(v) + '</span>';
+  const pathText = (v) => esc(v).replace(/\/(?=\w)/g, '/<wbr>');
+  const x = (v) => '<span class="x">' + pathText(v) + '</span>';
   const $ = (id) => document.getElementById(id);
   const lastSeg = (id) => String(id || '').replace(/\/+$/, '').split('/').pop();
   const uniq = (xs) => [...new Set(xs.filter((v) => v != null && v !== ''))];
@@ -446,20 +420,24 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (suf !== 's') return n + mid + w + suf;
     return n + mid + (/[^aeiou]y$/i.test(w) ? w.slice(0, -1) + 'ies' : /(s|x|z|ch|sh)$/i.test(w) ? w + 'es' : w + 's');
   });
-  // The lead sentence of an action is the step; a "do not" clause stays visible as a caution.
-  const splitStep = (s) => { const m = String(s).match(/^([\s\S]+?[.!?])\s+(?=[A-Z])([\s\S]+)$/); return m ? [m[1], m[2]] : [String(s), '']; };
-  const cautionOf = (s) => { const m = String(s || '').match(/(?:^|[.;:]\s+)((?:do not|don't|never)\b[^.;]*)/i); return m ? cap(m[1].trim()) + '.' : ''; };
-  // A leading all-caps label scopes the whole action, so it becomes a note in sentence case rather than shouting.
-  function stepHtml(action) {
-    let s = pluralize(String(action || '').trim());
-    if (!s) return '\u2014';
-    const notes = [];
-    const label = s.match(/^([A-Z][A-Z\- ]{2,}[A-Z]):\s+(?=\S)/);
-    if (label) { notes.push(cap(label[1].toLowerCase()) + '.'); s = cap(s.slice(label[0].length)); }
-    const step = splitStep(s)[0];
-    const caution = cautionOf(s);
-    if (caution && !step.toLowerCase().includes(caution.toLowerCase().replace(/\.$/, ''))) notes.push(caution);
-    return x(step) + notes.map((n) => '<span class="caut x">' + esc(n) + '</span>').join('');
+  const armKey = (id) => String(id || '').trim().replace(/\/+$/, '').toLowerCase();
+  const displayName = (path) => (META.scope_names || {})[armKey(path)] || '';
+  const tenantName = displayName('/tenants/' + META.tenant_id) || META.tenant_name || '';
+  const gd = (f) => (f && f.guidance) || {};
+  function identifier(item) {
+    if (!item || !item.id) return '';
+    if (!item.id_label) return '<span class="cid x">' + esc(item.id) + '</span>';
+    const visible = !item.name && !item.text || /unavailable/i.test(item.name || item.text);
+    return '<details class="identifier"' + (visible ? ' open' : '') + '><summary>' + esc(item.id_label) +
+      '</summary><code class="x">' + esc(item.id) + '</code></details>';
+  }
+  function entries(items) {
+    return '<div class="entries">' + (items || []).map((line, i) => {
+      const same = line.label && i && items[i - 1].label === line.label;
+      return '<div class="entry' + (same ? ' cont' : '') + '">' +
+        (line.label && !same ? '<span class="lead x">' + esc(cap(line.label)) + '</span>' : '') +
+        '<span class="value x">' + pathText(pluralize(line.text)) + '</span>' + identifier(line) + '</div>';
+    }).join('') + '</div>';
   }
 
   // Customer decisions use the production report's action bands (labels and descriptions as in aixsec/reporting/app.js).
@@ -467,13 +445,14 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     { key: 'FIX_NOW', label: 'Fix now', description: 'Confirmed gaps that need an owned correction.' },
     { key: 'GET_EVIDENCE', label: 'Gain access or evidence', description: 'Reads or evidence needed before anyone changes configuration.' },
     { key: 'VERIFY_DECIDE', label: 'Verify or decide', description: 'Owner decisions, applicability checks, and effectiveness reviews.' },
+    { key: 'INFORMATION', label: 'Information only', description: 'Completed checks with no matching activity. This alone does not indicate a delivery failure.' },
     { key: 'CONFIGURED', label: 'Already configured', description: 'Narrow passing observations to retain and recheck after change.' },
     { key: 'NOT_APPLICABLE', label: 'Not applicable', description: 'Readable reasons why a specific check does not apply.' },
     { key: 'COVERAGE_SUMMARY', label: 'Scan coverage summary', description: 'A roll-up of underlying read/access records, not another missing control.' },
   ];
   const BAND = {};
   BANDS.forEach((b, i) => { BAND[b.key] = Object.assign({ idx: i }, b); });
-  const STATUS_BAND = { FAIL: 'FIX_NOW', UNKNOWN: 'GET_EVIDENCE', REVIEW: 'VERIFY_DECIDE', PASS: 'CONFIGURED', NOT_APPLICABLE: 'NOT_APPLICABLE' };
+  const STATUS_BAND = { FAIL: 'FIX_NOW', UNKNOWN: 'GET_EVIDENCE', REVIEW: 'VERIFY_DECIDE', INFO: 'INFORMATION', PASS: 'CONFIGURED', NOT_APPLICABLE: 'NOT_APPLICABLE' };
   const bandOf = (f) => { const k = (f.guidance || {}).customer_action_band; return BAND[k] ? k : (STATUS_BAND[f.status] || 'VERIFY_DECIDE'); };
   const ACTION = ['FIX_NOW', 'GET_EVIDENCE'];
   const SEV = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
@@ -481,7 +460,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   const sevIdx = (s) => { const i = SEV.indexOf(s); return i < 0 ? SEV.length : i; };
   const gl = (b, cls) => '<span class="g ' + b + (cls ? ' ' + cls : '') + '" aria-hidden="true"></span>';
   const worstBand = (fs) => fs.map(bandOf).sort((a, b) => BAND[a].idx - BAND[b].idx)[0];
-  const worstSev = (fs) => fs.map((f) => f.severity).filter(Boolean).sort((a, b) => sevIdx(a) - sevIdx(b))[0];
+  const severityOf = (f) => gd(f).customer_derived_severity || f.severity;
+  const worstSev = (fs) => fs.map(severityOf).filter(Boolean).sort((a, b) => sevIdx(a) - sevIdx(b))[0];
   const KINDS = [
     { key: 'resource', label: 'Resources', aff: 'Affected resources' },
     { key: 'subscription', label: 'Subscriptions', aff: 'Affected subscriptions' },
@@ -492,52 +472,17 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   KINDS.forEach((k, i) => { KIND[k.key] = Object.assign({ idx: i }, k); });
 
   // Subjects: each finding belongs to exactly one named subject.
-  const subsById = new Map((R.subscriptions || []).map((s) => [s.subscriptionId, s]));
-  const invByFinding = new Map();
-  INVENTORY.forEach((i) => (i.related_finding_ids || []).forEach((fid) => invByFinding.set(fid, i)));
-  function inventoryFor(f) {
-    if (invByFinding.has(f.finding_id)) return invByFinding.get(f.finding_id);
-    const rid = String(f.resource_id || '').toLowerCase();
-    let best = null;
-    INVENTORY.forEach((i) => {
-      const id = String(i.id || '').toLowerCase();
-      if (id && rid && (rid === id || rid.startsWith(id + '/')) && (!best || id.length > String(best.id).length)) best = i;
-    });
-    return best;
-  }
-  const principals = new Map((R.access_reviews || []).filter((a) => a && a.principal_id).map((a) => [a.principal_id, a]));
-  function principalFor(f) {
-    for (const e of f.evidence || []) {
-      const pid = e && e.data && e.data.principal_id;
-      if (pid && principals.has(pid)) return principals.get(pid);
-    }
-    const g = f.guidance || {};
-    if (g.customer_subject_type && g.customer_subject_label) {
-      for (const a of principals.values()) if ([a.principal_id, a.principal_name, a.principal_label].includes(g.customer_subject_label)) return a;
-    }
-    return null;
-  }
+  const subsById = new Map((R.subscriptions || []).map((s) => [armKey(s.subscriptionId), s]));
   const subjects = new Map();
   function subject(id, props) {
     if (!subjects.has(id)) subjects.set(id, Object.assign({ id, findings: [], nb: {} }, props));
     return subjects.get(id);
   }
   FINDINGS.forEach((f) => {
-    const inv = inventoryFor(f);
-    const who = inv ? null : principalFor(f);
-    let s;
-    if (inv) {
-      const ty = inv.resource_family || inv.classification || lastSeg(inv.type);
-      s = subject('res:' + inv.id, { kind: 'resource', name: inv.name || lastSeg(inv.id), type: ty, meta: [ty, inv.resource_group, inv.subscription_name].filter(Boolean).join(' \u00b7 '), short: [ty, inv.subscription_name].filter(Boolean).join(' \u00b7 ') });
-    } else if (who) {
-      const roles = uniq((who.assignments || []).map((a) => a && a.role_name));
-      s = subject('idn:' + who.principal_id, { kind: 'identity', name: who.principal_label || who.principal_name || who.principal_id, type: who.principal_type_label || 'Identity', meta: [who.principal_type_label].concat(roles).filter(Boolean).join(' \u00b7 ') });
-    } else if (f.subscription_id) {
-      const sb = subsById.get(f.subscription_id) || {};
-      s = subject('sub:' + f.subscription_id, { kind: 'subscription', name: f.subscription_name || sb.displayName || f.subscription_id, type: 'Subscription', meta: f.subscription_id });
-    } else {
-      s = subject('ten', { kind: 'tenant', name: 'Tenant', type: 'Tenant', meta: META.tenant_id || '' });
-    }
+    const item = f.subject;
+    const id = ({ resource: 'res:', identity: 'idn:', subscription: 'sub:', tenant: 'ten:' })[item.kind] + armKey(item.id || f.finding_id);
+    const parts = [item.type, item.resource_group, item.kind === 'resource' ? f.subscription_name : ''];
+    const s = subject(id, { kind: item.kind, name: item.name, type: item.type, meta: uniq(parts).join(' \u00b7 '), ref: item });
     s.findings.push(f);
     const b = bandOf(f);
     s.nb[b] = (s.nb[b] || 0) + 1;
@@ -549,11 +494,9 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       BANDS.reduce((d, band) => d || (b.nb[band.key] || 0) - (a.nb[band.key] || 0), 0) || a.name.localeCompare(b.name));
     byKind[k.key].forEach((s, i) => { s.order = i; });
   });
-  // Stable finding numbers: decision band, then severity, subject kind and order, then check.
-  const ORDERED = FINDINGS.slice().sort((a, b) => BAND[bandOf(a)].idx - BAND[bandOf(b)].idx || sevIdx(a.severity) - sevIdx(b.severity) ||
-    KIND[a._s.kind].idx - KIND[b._s.kind].idx || a._s.order - b._s.order || String(a.control).localeCompare(String(b.control)) ||
-    String(a.title).localeCompare(String(b.title)) || String(a.finding_id).localeCompare(String(b.finding_id)));
-  ORDERED.forEach((f, i) => { f._no = i + 1; });
+  // Number once in the report, never within a filtered selection.
+  const ORDERED = FINDINGS.slice().sort((a, b) => a.finding_number - b.finding_number);
+  ORDERED.forEach((f) => { f._no = f.finding_number; });
   const FBYID = new Map(FINDINGS.map((f) => [f.finding_id, f]));
   const byOrder = (a, b) => a._no - b._no;
   const idsOf = (fs) => fs.slice().sort(byOrder).map((f) => f.finding_id);
@@ -570,76 +513,58 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 
   // Scope of a finding or an Azure scope string: subscription, management group or tenant.
   function scopeRef(scope, subId, subName) {
-    if (subId) { const sb = subsById.get(subId) || {}; return { k: 'sub:' + subId, n: subName || sb.displayName || subId }; }
     const s = String(scope || '');
-    const sm = s.match(/^\/subscriptions\/([^/]+)/i);
-    if (sm) { const sb = subsById.get(sm[1]) || {}; return { k: 'sub:' + sm[1], n: sb.displayName || sm[1] }; }
     const mg = s.match(/\/providers\/Microsoft\.Management\/managementGroups\/([^/]+)/i);
-    if (mg) return { k: 'mg:' + mg[1].toLowerCase(), n: 'Management group ' + mg[1] };
-    if (s === '/' || /^\/tenants\//i.test(s)) return { k: 'tenant', n: 'Tenant' };
+    if (mg) return { k: 'mg:' + armKey(mg[1]), n: 'Management group ' + (displayName(mg[0]) || mg[1]) };
+    if (s === '/') return { k: 'root', n: 'Azure root scope' };
+    if (/^\/tenants\//i.test(s) || (META.tenant_id && ['tenant', armKey(META.tenant_id)].includes(armKey(s)))) {
+      const tid = /^\/tenants\//i.test(s) ? s.split('/')[2] : META.tenant_id;
+      return { k: 'tenant:' + armKey(tid), n: 'Tenant ' + (displayName('/tenants/' + tid) || tid) };
+    }
+    const sid = (s.match(/^\/subscriptions\/([^/]+)/i) || [])[1] || subId;
+    if (sid) return { k: 'sub:' + armKey(sid), n: displayName('/subscriptions/' + sid) || subName || (subsById.get(armKey(sid)) || {}).displayName || sid };
     return { k: 'none', n: 'No subscription' };
   }
-  const scopeOfFinding = (f) => f._s.kind === 'tenant' && !f.subscription_id ? { k: 'tenant', n: 'Tenant' } : scopeRef(f.scope, f.subscription_id, f.subscription_name);
-  // A readable assignment scope: resource, resource group or subscription name, management group or tenant.
-  function scopeName(scope) {
-    const s = String(scope || '');
-    const rg = s.match(/^\/subscriptions\/[^/]+\/resourceGroups\/([^/]+)(\/providers\/.+)?$/i);
-    if (rg) return rg[2] ? lastSeg(s) : rg[1];
-    return scopeRef(s).n;
-  }
+  const scopeOfFinding = (f) => scopeRef(f.subject.kind === 'tenant' ? '/tenants/' + f.subject.id : field(f, 'assignment_scope') || f.scope, f.subscription_id, f.subscription_name);
   // Identity rows name the role and scope of each finding's own assignment, not every role the principal holds.
   FINDINGS.forEach((f) => {
     if (f._s.kind !== 'identity') { f._m = f._s.meta; return; }
-    const role = field(f, 'role_name');
-    const scope = field(f, 'assignment_scope');
-    f._m = role || scope ? uniq([f._s.type, role, scope ? scopeName(scope) : '']).join(' \u00b7 ') : f._s.meta;
+    const role = gd(f).customer_subject_role;
+    f._m = role ? uniq([f._s.type, role + ' at ' + gd(f).customer_subject_scope]).join(' \u00b7 ') : f._s.type;
   });
   subjects.forEach((s) => {
     if (s.kind !== 'identity') return;
-    const roles = uniq(s.findings.map((f) => field(f, 'role_name')));
+    const roles = uniq(s.findings.map((f) => gd(f).customer_subject_role));
     if (roles.length) s.meta = uniq([s.type].concat(roles)).join(' \u00b7 ');
   });
-  // Findings whose visible cells repeat (same subject, check, gap and step) also show their own title.
-  const sig = (f) => [f._s.id, f._m, f.control, (f.guidance || {}).customer_missing_summary || f.title, (f.guidance || {}).customer_short_action || f.recommendation].join('\u0001');
-  const SIGS = new Map();
-  FINDINGS.forEach((f) => SIGS.set(sig(f), (SIGS.get(sig(f)) || 0) + 1));
-  FINDINGS.forEach((f) => { f._dup = SIGS.get(sig(f)) > 1 && f.title && f.title !== f.control; });
-  // Search text: the finding's own subject label (role and scope for identities), check, title and labels.
-  FINDINGS.forEach((f) => HAY.set(f.finding_id, [f._s.name, f._m, f.control, f.title, f.finding_id, '#' + f._no, (f.guidance || {}).customer_action_family,
-    SEV_LABEL[f.severity], BAND[bandOf(f)].label, f.subscription_name].filter(Boolean).join(' ').toLowerCase()));
+  const nameCounts = new Map();
+  subjects.forEach((s) => nameCounts.set(s.name, (nameCounts.get(s.name) || 0) + 1));
+  const subjectLabel = (s) => nameCounts.get(s.name) > 1 || s.name === 'Name unavailable'
+    ? s.name + ' \u00b7 ' + s.type + ' \u00b7 ' + s.ref.id : s.name;
+  FINDINGS.forEach((f) => HAY.set(f.finding_id, [f._s.name, f._m, f.control, f.title, f.finding_id, '#' + f._no, 'Finding ' + f._no,
+    gd(f).customer_action_family, f.subject.id, f.scope, f.resource_id, ...f.decision.existing.flatMap((line) => [line.text, line.id]),
+    ...f.decision.missing.flatMap((line) => [line.text, line.id]), SEV_LABEL[severityOf(f)], BAND[bandOf(f)].label, f.subscription_name, scopeOfFinding(f).n,
+    f.priority_number ? 'Priority ' + f.priority_number : ''].filter(Boolean).join(' ').toLowerCase()));
 
-  // Priorities come from the scanner's own ranked list; without one, action-band findings are grouped by check and identical action.
+  // An empty ranked list is intentional. Never assign a priority in the browser.
   const PRIO = (function () {
     const src = Array.isArray(R.priorities) ? R.priorities : [];
-    let items = [];
+    const items = [];
     src.forEach((p, i) => {
       const fs = uniq((p && p.finding_ids) || []).map((id) => FBYID.get(id)).filter(Boolean).sort(byOrder);
       if (fs.length) items.push({ rank: i + 1, control: p.control || fs[0].control, severity: SEV_LABEL[p.severity] ? p.severity : worstSev(fs), action: p.action || '', fs });
     });
-    const derived = !items.length;
-    if (derived) {
-      const groups = new Map();
-      ORDERED.filter((f) => ACTION.includes(bandOf(f))).forEach((f) => {
-        const k = bandOf(f) + '|' + f.control + '|' + ((f.guidance || {}).customer_short_action || f.recommendation || f.finding_id);
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k).push(f);
-      });
-      items = [...groups.values()].map((fs, i) => ({ rank: i + 1, control: fs[0].control, severity: worstSev(fs), action: '', fs }));
-    }
     const rankOf = new Map();
     items.forEach((p) => {
       p.band = worstBand(p.fs);
       p.ids = idsOf(p.fs);
       p.subjects = uniq(p.fs.map((f) => f._s));
       p.kinds = uniq(p.subjects.map((s) => s.kind));
-      const acts = uniq(p.fs.map((f) => (f.guidance || {}).customer_short_action || f.recommendation));
-      p.step = acts.length === 1 ? acts[0] : (p.action || acts[0] || '');
       p.ids.forEach((id) => { if (!rankOf.has(id)) rankOf.set(id, p.rank); });
     });
-    return { items, derived, rankOf, inPrio: new Set(rankOf.keys()), byRank: new Map(items.map((p) => [p.rank, p])) };
+    return { items, rankOf, inPrio: new Set(rankOf.keys()), byRank: new Map(items.map((p) => [p.rank, p])) };
   })();
-  const affLabel = (p) => p.kinds.length === 1 ? KIND[p.kinds[0]].aff : 'Affected subjects';
-  const P1 = PRIO.items.find((p) => ACTION.includes(p.band)) || null;
+  const P1 = PRIO.items[0] || null;
 
   // Action map: per subject type, subjects with Fix now or Gain access or evidence findings, by the checks those findings name.
   const rankFirst = (fs) => fs.reduce((m, f) => Math.min(m, PRIO.rankOf.has(f.finding_id) ? PRIO.rankOf.get(f.finding_id) : Infinity), Infinity);
@@ -664,9 +589,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   // when the source has none. Settings that were not fully read never read as missing.
   const LOG_CONTROLS = new Set(['Security logging', 'Sentinel ingestion']);
   const NODE_HEAD = ['Setting', 'Logs', 'Destination', LOOKBACK ? 'Delivery, last ' + LOOKBACK + ' days' : 'Delivery'];
-  const armKey = (id) => String(id || '').trim().replace(/\/+$/, '').toLowerCase();
-  const gd = (f) => (f && f.guidance) || {};
-  const NODE_BAND = { FIX_NOW: 'FIX_NOW', GET_EVIDENCE: 'GET_EVIDENCE', VERIFY_DECIDE: 'VERIFY_DECIDE', CONFIGURED: 'CONFIGURED' };
+  const NODE_BAND = { FIX_NOW: 'FIX_NOW', GET_EVIDENCE: 'GET_EVIDENCE', VERIFY_DECIDE: 'VERIFY_DECIDE', INFORMATION: 'INFORMATION', CONFIGURED: 'CONFIGURED' };
   const settingsRead = (diag) => ['readable', 'categories_readable', 'settings_inventory_well_formed', 'category_inventory_well_formed', 'source_evidence_complete'].every((k) => field(diag, k) !== false) &&
     field(diag, 'settings_partial') !== true && field(diag, 'categories_partial') !== true;
   function notSentOf(diag) {
@@ -682,14 +605,13 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       const dests = (field(diag, 'enabled_log_destinations') || []).filter((d) => d && typeof d === 'object');
       const read = settingsRead(diag);
       const notSent = read ? notSentOf(diag) : [];
-      const reading = gd(diag).customer_missing_summary || gd(diag).concrete_result || '';
       dests.forEach((d) => {
-        const row = { s, fs: [diag], diag, settingId: d.setting_id, destId: d.destination, destType: d.destination_type, cats: uniq(d.categories || []), reading, notSent, step: gd(diag).customer_short_action || '' };
+        const row = { s, fs: [diag], diag, settingId: d.setting_id, destId: d.destination, destType: d.destination_type, cats: uniq(d.categories || []), notSent };
         rows.push(row);
         const k = armKey(d.setting_id) + '|' + armKey(d.destination);
         if (armKey(d.setting_id) && armKey(d.destination) && !byKey.has(k)) byKey.set(k, row);
       });
-      if (!dests.length) rows.push({ s, fs: [diag], diag, gap: !read ? 'unread' : field(diag, 'setting_count') === 0 ? 'none' : 'nodest', notSent, reading, step: gd(diag).customer_short_action || '' });
+      if (!dests.length) rows.push({ s, fs: [diag], diag, gap: !read ? 'unread' : field(diag, 'setting_count') === 0 ? 'none' : 'nodest', notSent });
     });
     lf.filter((f) => f.control === 'Sentinel ingestion').forEach((ing) => {
       const settingId = field(ing, 'diagnostic_setting_id') || field(ing, 'setting_id');
@@ -706,10 +628,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       row.settingName = field(ing, 'diagnostic_setting_name');
       const ingCats = uniq([].concat(field(ing, 'enabled_categories') || [], field(ing, 'enabled_category_groups') || []));
       if (!row.cats.length) row.cats = ingCats;
-      row.reading = gd(ing).customer_route_compact_result || gd(ing).customer_missing_summary || gd(ing).concrete_result || row.reading || '';
       const br = gd(ing).customer_route_categories;
       row.br = (Array.isArray(br) ? br : []).filter((c) => c && typeof c === 'object' && c.state);
-      row.step = gd(ing).customer_route_compact_action || gd(ing).customer_short_action || '';
     });
     return rows.map(routeNodes);
   }
@@ -732,7 +652,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const d = (field(ing, 'route_outcome') || {}).decision;
     if (!d) return 'Result not retained';
     return d === 'POSITIVE_EXACT' ? 'Logs found' : ROUTE_PARTIAL.has(d) ? 'Logs found for some types' : d === 'POSITIVE_AMBIGUOUS' ? 'Not attributed' :
-      d === 'NO_EXACT_ROWS' ? 'No matching records' : ROUTE_UNCHECKED.has(d) ? 'Not checked' : /^ZERO_/.test(d) ? '0 records measured' : 'Not confirmed';
+      ['NO_EXACT_ROWS', 'QUIET_COMPLETE'].includes(d) ? 'No matching records' : ROUTE_UNCHECKED.has(d) ? 'Not checked' : /^ZERO_/.test(d) ? '0 records measured' : 'Not confirmed';
   }
   function recordsNode(ing, br) {
     const res = deliveryOf(ing, br);
@@ -757,7 +677,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
         { st: 'none', l: '\u2014' }, { st: 'none', l: '\u2014' }];
     } else {
       const setting = row.settingName || lastSeg(row.settingId);
-      const destName = lastSeg(row.destId);
+      const destName = displayName(row.destId) || lastSeg(row.destId);
       let dest = destName ? { st: 'CONFIGURED', v: destName + (row.destType ? ' (' + row.destType + ')' : '') } : { st: 'none', l: '\u2014' };
       if (row.ing && field(row.ing, 'destination_status') === 'UNREADABLE') dest = Object.assign({}, dest, { st: 'GET_EVIDENCE', l: 'Unreadable' });
       nodes = [setting ? { st: 'CONFIGURED', v: setting } : { st: 'none', l: 'Not reported' },
@@ -766,9 +686,10 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     }
     const results = (ns.some((c) => c.role === 'required') ? ['Required type not sent'] : []).concat(
       row.gap === 'unread' ? ['Settings not read'] : row.gap === 'none' ? ['No diagnostic setting'] : row.gap ? ['No enabled destination'] : [deliveryOf(row.ing, row.br)]);
-    return { s: row.s, nodes, reading: row.reading, ids: idsOf(row.fs), worst: worstBand(row.fs), label: nodes[0].v || nodes[0].l,
-      br: row.br || [], step: row.step || '', notSent: ns, diag: row.diag || null, ing: row.ing || null, results,
-      destKey: row.gap ? '' : armKey(row.destId), destName: row.gap ? '' : lastSeg(row.destId) };
+    if (row.br && row.br.some((c) => c.state === 'NONE_SEEN')) results.push('No matching records');
+    return { s: row.s, nodes, ids: idsOf(row.fs), worst: worstBand(row.fs), label: nodes[0].v || nodes[0].l,
+      br: row.br || [], diag: row.diag || null, ing: row.ing || null, results: uniq(results),
+      destKey: row.gap ? '' : armKey(row.destId), destName: row.gap ? '' : displayName(row.destId) || lastSeg(row.destId) };
   }
   // Fixed result labels in decision order; a route can also carry 'Required type not sent' for its source.
   const RESULTS = ['Required type not sent', 'No diagnostic setting', 'No enabled destination', 'Settings not read', 'Not checked', 'Result not retained', 'Not confirmed', 'Not attributed',
@@ -791,10 +712,10 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   const bySev = (a, b) => sevIdx(a.k) - sevIdx(b.k);
   const FILTERS = {
     findings: { noun: 'findings', all: () => FINDINGS, facets: [
-      { k: 'sv', label: 'Severity', of: (f) => [sevOpt(f.severity)], order: bySev },
+      { k: 'sv', label: 'Severity', of: (f) => [sevOpt(severityOf(f))], order: bySev },
       { k: 'ck', label: 'Check', of: (f) => [{ k: f.control, n: f.control }] },
       { k: 'ty', label: 'Type', of: (f) => [kindOpt(f._s)] },
-      { k: 'sj', label: 'Subject', of: (f) => [{ k: f._s.id, n: f._s.name, g: KIND[f._s.kind].label, gi: KIND[f._s.kind].idx }] },
+      { k: 'sj', label: 'Subject', of: (f) => [{ k: f._s.id, n: subjectLabel(f._s), g: KIND[f._s.kind].label, gi: KIND[f._s.kind].idx }] },
       { k: 'sc', label: 'Scope', of: (f) => [scopeOfFinding(f)] },
     ] },
     priorities: { noun: 'priorities', all: () => PRIO.items, facets: [
@@ -840,10 +761,19 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   function facetModel(bar, items, sel) {
     sel = sel || {};
     const defs = FILTERS[bar].facets;
-    const keys = items.map((it) => defs.map((d) => optsOf(d, it)));
+    const matchesGrant = (f, except) =>
+      (except === 'sc' || !sel.sc?.length || sel.sc.includes(scopeOfFinding(f).k)) &&
+      (except === 'ty' || !sel.ty?.length || sel.ty.includes(f._s.type));
+    const narrow = (p, except) => {
+      const fs = p.fs.filter((f) => matchesGrant(f, except));
+      return { ...p, fs, ids: idsOf(fs), subjects: uniq(fs.map((f) => f._s)) };
+    };
+    const scoped = bar === 'priorities' && (sel.sc?.length || sel.ty?.length);
+    const keys = items.map((it) => defs.map((d) => optsOf(d, scoped && ['sc', 'ty'].includes(d.k) ? narrow(it, d.k) : it)));
     const hasD = (i, di) => { const want = sel[defs[di].k]; return !want || !want.length || keys[i][di].some((o) => want.includes(o.k)); };
     const pass = (i, skip) => defs.every((d, di) => di === skip || hasD(i, di));
-    const rows = items.filter((it, i) => pass(i, -1));
+    let rows = items.filter((it, i) => pass(i, -1));
+    if (scoped) rows = rows.map((p) => narrow(p)).filter((p) => p.fs.length);
     const facets = defs.map((d, di) => {
       const opts = new Map();
       items.forEach((it, i) => keys[i][di].forEach((o) => { if (!opts.has(o.k)) opts.set(o.k, Object.assign({ c: 0 }, o)); }));
@@ -917,7 +847,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   function labelOf(s) {
     if (s.v === 'priorities') return s.p ? 'Priority ' + s.p : 'Priorities';
     if (s.v === 'findings') return scopeLabel(s);
-    if (s.v === 'evidence') { const f = FBYID.get(s.id); return f ? '#' + f._no + ' ' + f.control : 'Evidence'; }
+    if (s.v === 'evidence') { const f = FBYID.get(s.id); return f ? 'Finding ' + f._no + ' ' + f.control : 'Evidence'; }
     return VIEW_LABEL[s.v];
   }
   // The current section, search or selection, before filters.
@@ -930,7 +860,10 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     }
     return s.b === 'ALL' ? rows : rows.filter((f) => bandOf(f) === s.b);
   }
-  const rowsFor = (s) => hasX(s, 'findings') ? facetModel('findings', baseRows(s), X(s)).rows : baseRows(s);
+  const rowsFor = (s) => {
+    const rows = hasX(s, 'findings') ? facetModel('findings', baseRows(s), X(s)).rows : baseRows(s);
+    return rows.slice().sort((a, b) => BAND[bandOf(a)].idx - BAND[bandOf(b)].idx || byOrder(a, b));
+  };
   const scopeOf = (s) => ({ b: s.b, q: s.q, f: s.f, x: s.x });
   const evHref = (f, sc) => toHash(fresh(Object.assign({ v: 'evidence', id: f.finding_id }, sc)));
   const fAttr = (ids, label) => ' data-f="' + esc(JSON.stringify({ ids, label })) + '"';
@@ -943,7 +876,13 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const h = toHash(next);
     const cur = history.state && typeof history.state.n === 'number' ? history.state : { n: 0, prev: null };
     if (o.replace || h === location.hash) setHistory(false, cur, h);
-    else setHistory(true, { n: cur.n + 1, prev: labelOf(state) }, h);
+    else {
+      const from = o.from || document.activeElement;
+      const priority = from && from.closest('[data-priority]');
+      const prev = priority ? 'Priority ' + priority.dataset.priority + ' in ' + VIEW_LABEL[state.v] : labelOf(state);
+      setHistory(false, { ...cur, y: scrollY, focusId: from && from.id }, location.hash);
+      setHistory(true, { n: cur.n + 1, prev }, h);
+    }
     state = next;
     render(o);
   }
@@ -977,7 +916,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       ev.setAttribute('href', toHash(lastEvidence));
       ev.classList.remove('off');
       ev.removeAttribute('aria-disabled');
-      $('nav-ev-n').textContent = '#' + FBYID.get(lastEvidence.id)._no;
+      $('nav-ev-n').textContent = 'Finding ' + FBYID.get(lastEvidence.id)._no;
     }
     const q = $('q');
     if (!(o && o.focus === 'keep' && document.activeElement === q)) {
@@ -1001,13 +940,14 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (s.v === 'findings' || s.v === 'evidence') ctx = chip(s) + ' ' + kv('Findings', rowsFor(s).length);
     else if (s.v === 'priorities') { const ps = facetModel('priorities', PRIO.items, X(s)).rows; ctx = kv('Items', ps.length) + ' ' + kv('Findings', uniq(ps.flatMap((p) => p.ids)).length); }
     else if (s.v === 'logs') ctx = kv('Routes', facetModel('logs', ROUTES, X(s)).rows.length);
-    else if (s.v === 'overview') ctx = kv('Findings', FINDINGS.length) + ' ' + kv('Subjects', subjects.size);
+    else if (s.v === 'overview') ctx = (tenantName ? '<span class="tenant">Tenant: ' + esc(tenantName) + '</span>' : '') +
+      kv('Findings', FINDINGS.length) + ' ' + kv('Subjects', subjects.size);
     else if (s.v === 'scope') ctx = kv('Coverage gaps', (R.coverage_gaps || []).length);
     const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset') : '';
     return '<div class="loc"><h1 id="vh" tabindex="-1">' + esc(VIEW_LABEL[s.v]) + '</h1> ' + ctx + '</div><div class="tools">' + backBtn('prev') + reset + '</div>';
   }
 
-  // Overview: action map, then the first action priority with subject, gap and next step side by side.
+  // Overview and the filtered list share the same inline priority disclosures.
   function overviewHtml(s) {
     const tab = s.t && MAPS[s.t] && MAPS[s.t].rows.length ? s.t : DEFAULT_TAB;
     return mapSection(tab) + overviewPriorities();
@@ -1015,7 +955,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   const legend = () => '<ul class="legend" aria-label="Legend">' + BANDS.filter((b) => FINDINGS.some((f) => bandOf(f) === b.key)).map((b) => '<li>' + gl(b.key) + esc(b.label) + '</li>').join('') +
     '<li>' + gl('none') + 'No finding</li></ul>';
   const allFindingsBtn = () => '<a class="btn ghost" href="#/findings?b=ALL">All findings <b>' + FINDINGS.length + '</b></a>';
-  const noneAction = () => '<div class="empty" role="status"><p class="t">' + esc(BAND.FIX_NOW.label) + ' <b>0</b> \u00b7 ' + esc(BAND.GET_EVIDENCE.label) + ' <b>0</b></p><div class="acts">' + allFindingsBtn() + '</div></div>';
+  const noneAction = () => '<div class="empty" role="status"><p class="t">No high or critical priority groups.</p><div class="acts">' + allFindingsBtn() + '</div></div>';
   function mapSection(tab) {
     const tabs = KINDS.map((k) => {
       const n = MAPS[k.key].rows.length;
@@ -1028,8 +968,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       const fs = m.rows.flatMap((sj) => sj.findings.filter((f) => f.control === c));
       return '<th scope="col"><button type="button" class="colb"' + fAttr(idsOf(fs), c + ' \u00b7 ' + KIND[tab].label) + '><span class="x">' + esc(c) + '</span></button></th>';
     }).join('');
-    const rows = m.rows.map((sj) => '<tr><th scope="row"><button type="button" class="rowb"' + fAttr(idsOf(sj.findings), sj.name + ' \u00b7 All findings') + '><span class="nm x">' + esc(sj.name) +
-      '</span> <span class="mt x">' + esc(sj.short || sj.meta) + '</span></button></th>' + m.cols.map((c) => mapCell(sj, c)).join('') + '</tr>').join('');
+    const rows = m.rows.map((sj) => '<tr><th scope="row"><button type="button" class="rowb"' + fAttr(idsOf(sj.findings), subjectLabel(sj) + ' \u00b7 All findings') + '><span class="nm x">' + esc(sj.name) +
+      '</span> <span class="mt x">' + esc(sj.meta) + '</span></button>' + (subjectLabel(sj) !== sj.name ? identifier(sj.ref) : '') + '</th>' + m.cols.map((c) => mapCell(sj, c)).join('') + '</tr>').join('');
     return '<section class="sec" aria-labelledby="map-h">' + head + '<div class="mapwrap"><table class="map" style="--cols:' + m.cols.length + '"><caption class="sr">Action map, ' +
       esc(KIND[tab].label) + ' by check</caption><colgroup><col class="c-s">' + m.cols.map(() => '<col>').join('') + '</colgroup><thead><tr><th scope="col" class="corner">' + esc(KIND[tab].label) +
       '</th>' + cols + '</tr></thead><tbody>' + rows + '</tbody></table></div>' + legend() + '</section>';
@@ -1040,45 +980,53 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (!fs.length) return '<td><span class="cell none">' + gl('none', 'lg') + '<span class="sr">No finding</span></span></td>';
     const parts = BANDS.map((b) => [b.key, fs.filter((f) => bandOf(f) === b.key).length]).filter(([, n]) => n);
     const ids = idsOf(fs);
-    const label = sj.name + ' \u00b7 ' + c;
+    const label = subjectLabel(sj) + ' \u00b7 ' + c;
     const said = parts.map(([b, n]) => BAND[b].label + ' ' + n).join(', ');
     const shown = parts.map(([b, n], i) => i === 0 ? gl(b, 'lg') + (n > 1 || parts.length > 1 ? '<span class="c">' + n + '</span>' : '') : '<span class="alt">' + gl(b) + '<span class="c">' + n + '</span></span>').join('');
     return '<td><button type="button" class="cell" data-ids="' + esc(ids.join(' ')) + '"' + fAttr(ids, label) + ' aria-label="' + esc(label + ': ' + said) + '" title="' + esc(said) + '">' +
       '<span aria-hidden="true" style="display:contents">' + shown + '</span></button></td>';
   }
   function overviewPriorities() {
-    const act = PRIO.items.filter((p) => ACTION.includes(p.band));
-    const counts = ACTION.filter((b) => act.some((p) => p.band === b)).map((b) => '<span class="kv">' + gl(b) + esc(BAND[b].label) + ' <b>' + act.filter((p) => p.band === b).length + '</b></span>').join(' ');
-    const head = '<div class="sech"><h2 id="pri-h">Priorities</h2>' + (counts ? '<p class="sm"><span class="kv">Items</span> ' + counts + '</p>' : '') +
-      '<a class="lnk end" href="#/priorities">All priorities <b>' + PRIO.items.length + '</b></a></div>';
-    if (!P1) return '<section class="sec" aria-labelledby="pri-h">' + head + noneAction() + '</section>';
-    const rest = act.filter((p) => p !== P1).slice(0, 6);
-    return '<section class="sec" aria-labelledby="pri-h">' + head + prioDetail(P1) + (rest.length ? '<ol class="pq" aria-label="Next priorities">' + rest.map(pqRow).join('') + '</ol>' : '') + '</section>';
+    const head = '<div class="sech"><h2 id="pri-h">Priorities</h2>' + kv('Groups', PRIO.items.length) +
+      '<a class="lnk end" href="#/priorities">Filter priorities</a></div>';
+    return '<section class="sec" aria-labelledby="pri-h">' + head +
+      (P1 ? '<ol class="pq">' + PRIO.items.map((p) => pqRow(p, P1)).join('') + '</ol>' : noneAction()) + '</section>';
   }
   function prioDetail(p) {
-    const statuses = uniq(p.fs.map((f) => (f.guidance || {}).customer_status_label));
     const notes = uniq(p.fs.map((f) => (f.guidance || {}).severity_note));
-    const ml = uniq(p.fs.map((f) => (f.guidance || {}).customer_missing_label));
-    const missH = ml.length === 1 && ml[0] !== 'Gap' ? ml[0] : 'What\u2019s missing';
     const sc = { b: 'ALL', q: '', f: { ids: p.ids, label: 'Priority ' + p.rank + ' \u00b7 ' + p.control } };
-    const rows = p.subjects.map((sj, i) => {
-      const fs = p.fs.filter((f) => f._s === sj);
-      return '<tr><th scope="row"><button type="button" class="sjl"' + fAttr(idsOf(sj.findings), sj.name + ' \u00b7 All findings') + '><span class="nm x">' + esc(sj.name) + '</span> <span class="mt x">' + esc(sj.meta) + '</span></button></th><td>' +
-        fs.map((f) => '<div class="gapl"><a class="fno" href="' + esc(evHref(f, sc)) + '" aria-label="Evidence for finding ' + f._no + '">#' + f._no + '</a><span>' +
-          x(pluralize((f.guidance || {}).customer_missing_summary || f.title || '')) + '</span></div>').join('') + '</td>' +
-        (i === 0 ? '<td class="nx" rowspan="' + p.subjects.length + '">' + stepHtml(p.step) + '</td>' : '') + '</tr>';
-    }).join('');
-    return '<article class="pd" data-hl="' + esc(p.ids.join(' ')) + '" aria-labelledby="pd-h"><div class="pdh"><h3 class="pt" id="pd-h"><span class="pl">Priority</span> <span class="rank">' + p.rank +
-      '</span> <span class="x">' + esc(p.control) + '</span></h3><button type="button" class="btn"' + fAttr(p.ids, sc.f.label) + '>Open findings <span class="bn">' + p.ids.length + '</span></button></div>' +
-      '<p class="pmeta">' + ['<span class="st ' + p.band + '">' + gl(p.band) + esc(BAND[p.band].label) + '</span>', '<span>' + esc(SEV_LABEL[p.severity] || p.severity || '') + '</span>']
-        .concat(statuses.map((v) => x(v)), [kv('Findings', p.ids.length), kv(affLabel(p), p.subjects.length)]).join(' ') + '</p>' +
-      '<table class="ptab"><colgroup><col class="c-s"><col><col class="c-n"></colgroup><thead><tr><th scope="col">Subject</th><th scope="col">' + esc(missH) + '</th><th scope="col">Next step</th></tr></thead><tbody>' +
-      rows + '</tbody></table>' + notes.map((n) => '<p class="pnote">' + x(n) + '</p>').join('') + '</article>';
+    return registerHead(sc.f.label) + '<tbody>' + p.fs.map((f) => regRow(f, sc, p.rank)).join('') +
+      '</tbody></table>' + notes.map((n) => '<p class="pnote">' + x(n) + '</p>').join('');
   }
-  function pqRow(p) {
-    return '<li><a class="pqr" data-rove="pq" href="#/priorities?p=' + p.rank + '" data-hl="' + esc(p.ids.join(' ')) + '"><span class="rank">' + p.rank + '</span> <span class="ck x">' + esc(p.control) +
-      '</span> <span class="st ' + p.band + '">' + gl(p.band) + esc(BAND[p.band].label) + '</span> <span class="sv">' + esc(SEV_LABEL[p.severity] || '') + '</span> <span class="sj x">' +
-      esc(p.subjects.map((sj) => sj.name).join(', ')) + '</span> ' + kv('Findings', p.ids.length) + '</a></li>';
+  function pqRow(p, first) {
+    const expanded = (history.state || {}).expanded;
+    const open = expanded ? expanded.includes(p.rank) : p === first;
+    const label = 'Priority ' + p.rank;
+    const count = p.ids.length + (p.ids.length === 1 ? ' finding' : ' findings');
+    const id = 'priority-' + p.rank;
+    const grants = uniq(p.fs.filter((f) => gd(f).customer_subject_role).map((f) =>
+      gd(f).customer_subject_role + ' at ' + gd(f).customer_subject_scope));
+    return '<li data-priority="' + p.rank + '"><div class="pdh"><button type="button" class="pqr" data-rove="pq" id="' + id + '" data-p="' + p.rank +
+      '" aria-expanded="' + open + '" aria-controls="' + id + '-body" data-hl="' + esc(p.ids.join(' ')) + '"><span class="rank">' + label +
+      '</span><span class="ck x">' + esc(p.control) + '</span><span class="sj x">' + esc(p.subjects.map((sj) => sj.name).join(', ')) +
+      grants.map((grant) => '<span class="grant">' + esc(grant) + '</span>').join('') +
+      '</span><span class="st ' + p.band + '">' + gl(p.band) + esc(BAND[p.band].label) + '</span><span class="sv">' + esc(SEV_LABEL[p.severity] || '') +
+      '</span></button><button type="button" id="' + id + '-list" class="lnk" aria-label="Open ' + count + ' for ' + label + '"' +
+      fAttr(p.ids, label + ' \u00b7 ' + p.control) + '>Open ' + count + '</button></div>' +
+      '<div class="pd" id="' + id + '-body" aria-labelledby="' + id + '"' + (open ? '>' + prioDetail(p) : ' hidden>') + '</div></li>';
+  }
+  function togglePriority(button) {
+    const rank = Number(button.dataset.p);
+    const p = MODELS.priorities ? MODELS.priorities.rows.find((item) => item.rank === rank) : PRIO.byRank.get(rank);
+    const body = $(button.getAttribute('aria-controls'));
+    const open = body.hidden;
+    if (open && !body.childElementCount) body.innerHTML = prioDetail(p);
+    body.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    const prior = (history.state || {}).expanded || [...document.querySelectorAll('.pqr[aria-expanded="true"]')].map((el) => Number(el.dataset.p));
+    const expanded = new Set(prior);
+    if (open) expanded.add(p.rank); else expanded.delete(p.rank);
+    setHistory(false, { ...history.state, expanded: [...expanded] }, toHash(state));
   }
   function highlight(ids) {
     const set = new Set(ids);
@@ -1090,7 +1038,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     document.querySelectorAll('.pqr[data-hl]').forEach((el) => el.classList.toggle('on', hit(el.dataset.hl)));
   }
 
-  // Priorities: the scanner's list by decision band, beside the selected item.
+  // Preserve scanner ranks even if filters hide earlier groups.
   function prioritiesHtml(s) {
     if (!PRIO.items.length) return '<div class="empty" role="status"><p class="t">Priorities <b>0</b></p><div class="acts">' + allFindingsBtn() + '</div></div>';
     const m = facetModel('priorities', PRIO.items, X(s));
@@ -1100,17 +1048,22 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const groups = BANDS.map((b) => {
       const items = m.rows.filter((p) => p.band === b.key);
       if (!items.length) return '';
-      return '<section class="pgroup"><h2><span class="bl">' + gl(b.key) + esc(b.label) + '</span> ' + kv('Items', items.length) + ' ' + kv('Findings', uniq(items.flatMap((p) => p.ids)).length) + '</h2><ol>' +
-        items.map((p) => '<li><a class="pli" data-rove="pli" data-p="' + p.rank + '" href="' + esc(toHash(Object.assign({}, s, { p: p.rank }))) + '" aria-current="' + (p === sel) + '"><span class="rank">' + p.rank + '</span> <span class="ck x">' +
-          esc(p.control) + '</span> <span class="sm">' + esc(SEV_LABEL[p.severity] || '') + ' \u00b7 ' + x(p.subjects.map((sj) => sj.name).join(', ')) + '</span></a></li>').join('') + '</ol></section>';
+      return '<section class="pgroup"><h2><span class="bl">' + gl(b.key) + esc(b.label) + '</span> ' + kv('Items', items.length) + ' ' + kv('Findings', uniq(items.flatMap((p) => p.ids)).length) + '</h2><ol class="pq">' +
+        items.map((p) => pqRow(p, sel)).join('') + '</ol></section>';
     }).join('');
     const un = ORDERED.filter((f) => !PRIO.inPrio.has(f.finding_id));
     const unr = un.length && !m.active ? '<p class="unr"><button type="button" class="lnk"' + fAttr(idsOf(un), 'Without a scanner priority') + '>Without a scanner priority <b>' + un.length + '</b></button></p>' : '';
-    return bar + '<div class="split"><nav class="plist" aria-label="Priority list"><p class="ord">' + (PRIO.derived ? 'Order: action band, then severity' : 'Order: scanner priorities') + '</p>' + groups + unr +
-      '</nav><div class="pdet">' + prioDetail(sel) + '</div></div>';
+    return bar + '<div class="plist"><p class="ord">Grouped by decision. Expand multiple priorities to compare findings.</p>' + groups + unr + '</div>';
   }
 
-  // Findings register: subject, check, what's missing and next step for the current scope and filters.
+  function registerHead(label, cls) {
+    return '<table class="reg ' + (cls || '') + '"><caption class="sr">' + esc(label) + '</caption><colgroup><col class="c-sj"><col class="c-now"><col class="c-gap"><col></colgroup>' +
+      '<thead><tr><th scope="col">Subject and check</th><th scope="col">Existing</th><th scope="col">Missing</th><th scope="col">Next action</th></tr></thead>';
+  }
+  function decisionCells(d) {
+    return '<td class="now" data-label="Existing">' + entries(d.existing) + '</td><td class="ms" data-label="Missing">' +
+      entries(d.missing) + '</td><td class="nx" data-label="Next action">' + entries(d.action) + '</td>';
+  }
   function findingsHtml(s) {
     const base = baseRows(s);
     if (!base.length) {
@@ -1121,27 +1074,33 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const rows = m.rows;
     if (!rows.length) return bar + noMatch('findings', 'Findings', m);
     const sc = scopeOf(s);
-    let h = '<table class="reg"><caption class="sr">Findings, ' + esc(scopeLabel(s)) + '</caption><colgroup><col class="c-no"><col class="c-sj"><col class="c-ck"><col><col></colgroup>' +
-      '<thead><tr><th scope="col">No.</th><th scope="col">Subject</th><th scope="col">Check</th><th scope="col">What\u2019s missing</th><th scope="col">Next step</th></tr></thead>';
+    let h = registerHead('Findings, ' + scopeLabel(s));
     BANDS.forEach((b) => {
       const br = rows.filter((f) => bandOf(f) === b.key);
       if (!br.length) return;
       const rolls = br.filter((f) => rollupSignals(f).length).length;
-      h += '<tbody><tr class="bandrow"><th colspan="5" scope="rowgroup"><span class="bh"><span class="bt">' + gl(b.key) + esc(b.label) + '</span> ' + kv('Findings', br.length) + ' ' +
+      h += '<tbody><tr class="bandrow"><th colspan="4" scope="rowgroup"><span class="bh"><span class="bt">' + gl(b.key) + esc(b.label) + '</span> ' + kv('Findings', br.length) + ' ' +
         (rolls ? kv('Roll-ups', rolls) : '') + '</span><span class="bd">' + esc(b.description) + '</span></th></tr>' + br.map((f) => regRow(f, sc)).join('') + '</tbody>';
     });
     return bar + h + '</table>';
   }
-  function regRow(f, sc) {
-    const g = f.guidance || {};
+  function checkName(f) {
+    return f.control === 'Identity logging' ? f.control + (field(f, 'category_ingestion') ? ' \u00b7 Delivery' : ' \u00b7 Routing') : f.control;
+  }
+  function regRow(f, sc, priority) {
     const b = bandOf(f);
-    const ml = g.customer_missing_label && g.customer_missing_label !== 'Gap' ? '<span class="ml x">' + esc(g.customer_missing_label) + '</span>' : '';
     const sig = rollupSignals(f);
-    return '<tr class="r" data-id="' + esc(f.finding_id) + '"><td class="no"><a class="open" data-rove="reg" href="' + esc(evHref(f, sc)) + '" aria-label="Evidence for finding ' + f._no + '">#' + f._no + '</a></td>' +
-      '<td class="sj"><span class="nm x">' + esc(f._s.name) + '</span> <span class="mt x">' + esc(f._m) + '</span></td>' +
-      '<td class="ck"><span class="cn x">' + esc(f.control) + '</span>' + (f._dup ? ' <span class="qt x">' + esc(f.title) + '</span>' : '') + ' <span class="st ' + b + '">' + gl(b) + '<span class="sr">' + esc(BAND[b].label) + ', </span><span class="sv">' + esc(SEV_LABEL[f.severity] || f.severity || '') +
-      '</span></span>' + (sig.length ? '<span class="roll">Roll-up \u00b7 Signals ' + sig.length + '</span>' : '') + '</td>' +
-      '<td class="ms">' + ml + x(pluralize(g.customer_missing_summary || f.title || '')) + '</td><td class="nx">' + stepHtml(g.customer_short_action || f.recommendation) + '</td></tr>';
+    const rank = PRIO.rankOf.get(f.finding_id);
+    const part = priority ? 'p' + priority + '-' : '';
+    const level = severityOf(f) === 'INFO' ? '' : ' \u00b7 ' + esc(SEV_LABEL[severityOf(f)] || severityOf(f) || '');
+    return '<tr class="r" data-id="' + esc(f.finding_id) + '"><th scope="row" class="sj"><a class="open" id="' + part + 'finding-' + f._no + '"' +
+      (priority ? '' : ' data-rove="reg"') + ' href="' + esc(evHref(f, sc)) + '" aria-label="Finding ' + f._no + ': ' + esc(f._s.name + ', ' + f._m + ', ' + checkName(f)) + '">Finding ' + f._no + '</a>' +
+      (rank && !priority ? ' <a class="frank" id="group-for-' + f._no + '" href="#/priorities?p=' + rank + '">Priority ' + rank + '</a>' : '') +
+      '<span class="nm x">' + esc(f._s.name) + '</span><span class="mt x">' + esc(f.subject.kind === 'identity' ? f.subject.type : f._m) +
+      '</span>' + identifier(f.subject) + '<span class="check x">' + esc(checkName(f)) + '</span>' +
+      '<span class="st ' + b + '">' + gl(b) + esc(BAND[b].label) + level + '</span>' +
+      (sig.length ? '<span class="mt">Roll-up \u00b7 Signals ' + sig.length + '</span>' : '') +
+      '</th>' + decisionCells(f.decision) + '</tr>';
   }
 
   // Evidence: one finding, its gap and next step beside the evidence that supports them.
@@ -1162,25 +1121,27 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const prev = i > 0 ? rows[i - 1] : null;
     const next = i >= 0 && i < rows.length - 1 ? rows[i + 1] : null;
     const nfx = FILTERS.findings.facets.filter((d) => (X(s)[d.k] || []).length).length;
-    const pos = '<span class="pos">' + (i >= 0 ? 'Finding <b>' + (i + 1) + '</b> of <b>' + rows.length + '</b> in ' : 'Outside ') + chip(s) + (nfx ? ' <span class="chip sel"><span class="cl">Filters</span> <b>' + nfx + '</b></span>' : '') + '</span>';
+    const pos = '<span class="pos">' + (i >= 0 ? 'Position <b>' + (i + 1) + '</b> of <b>' + rows.length + '</b> in ' : 'Outside ') + chip(s) + (nfx ? ' <span class="chip sel"><span class="cl">Filters</span> <b>' + nfx + '</b></span>' : '') + '</span>';
     const nav = '<span class="pn"><button type="button" class="btn ghost" id="evprev"' + (prev ? ' data-go="' + esc(prev.finding_id) + '"' : ' disabled') + '><span aria-hidden="true">\u2191</span>Previous finding</button>' +
       '<button type="button" class="btn ghost" id="evnext"' + (next ? ' data-go="' + esc(next.finding_id) + '"' : ' disabled') + '>Next finding<span aria-hidden="true">\u2193</span></button></span>';
     const rank = PRIO.rankOf.get(f.finding_id);
-    const status = uniq([g.customer_status_label, g.disposition]);
-    const steps = (g.next_steps || []).filter(Boolean);
+    const status = uniq([g.customer_status_label, g.disposition]).filter((v) => v !== BAND[b].label);
+    const d = f.decision;
+    const steps = (g.next_steps || []).filter((step) => step && !(g.diagnostic_steps && step === g.first_action) &&
+      !d.action.some((line) => line.text === step));
     const sig = rollupSignals(f);
     const lps = LOG_CONTROLS.has(f.control) ? ROUTES.filter((r) => r.ids.includes(f.finding_id)) : [];
     const sums = uniq((f.evidence || []).map((e) => e && e.summary));
     const ev0 = (f.evidence || [])[0] || {};
     const refs = (f.references || []).filter((u) => /^https:\/\//.test(String(u)));
-    const left = blk(g.customer_missing_label && g.customer_missing_label !== 'Gap' ? g.customer_missing_label : 'What\u2019s missing', '<p>' + x(pluralize(g.customer_missing_summary || f.title || '')) + '</p>', 'lead') +
-      blk('Next step', '<p>' + x(pluralize(g.customer_short_action || f.recommendation || '')) + '</p>') +
-      (steps.length ? blk('Procedure', '<ol>' + steps.map((v) => '<li>' + x(pluralize(v)) + '</li>').join('') + '</ol>') : '') +
-      dl([['Owner', g.suggested_owner || g.responsible_role], ['Where', g.where_to_go || g.inspect_destination], ['Closed when', g.closure_evidence || g.expected_outcome], ['If unmet', g.if_unmet]]);
+    const left = blk('Existing', entries(d.existing)) + blk('Missing', entries(d.missing), 'lead') +
+      blk('Next action', entries(d.action), 'lead') +
+      (steps.length && !g.customer_route_source_missing ? blk('Procedure', '<ol>' + steps.map((v) => '<li>' + x(pluralize(v)) + '</li>').join('') + '</ol>') : '') +
+      dl([['Suggested team', g.suggested_owner || g.responsible_role], ['Where', g.where_to_go || g.inspect_destination], ['Closed when', g.closure_evidence || g.expected_outcome], ['If unmet', g.if_unmet]]);
     const logBlk = lps.length ? blk(lps.length > 1 ? 'Log paths' : 'Log path', lps.map((lp) => '<div class="mini">' + lp.nodes.map((n, k) => '<div class="nd' + conn(lp.nodes, k) + '">' + nodeHtml(n, k, true) + '</div>').join('') + '</div>' +
       countsHtml(lp)).join(''), 'lpb') : '';
     const right = '<h3 class="rh">Evidence</h3>' + logBlk + dl([
-      ['Reading', g.concrete_result], ['Observed', g.what_was_observed],
+      ['Name source', f.subject.source], ['Reading', g.concrete_result], ['Observed', g.what_was_observed !== g.concrete_result ? g.what_was_observed : ''],
       ['Summaries', sums.length ? '<ul>' + sums.map((v) => '<li>' + x(v) + '</li>').join('') + '</ul>' : '', true],
       ['Checked', [g.what_was_checked || ev0.source, ev0.collected_at ? 'Collected ' + when(ev0.collected_at) : ''].filter(Boolean).join(' \u00b7 ')],
       ['Not checked', g.what_was_not_checked],
@@ -1190,12 +1151,11 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       '<details class="raw"><summary>Raw evidence (JSON)</summary><pre class="x">' + esc(JSON.stringify(f.evidence || [], null, 2)) + '</pre></details>' +
       '<p class="fid">Finding ID <span class="mono x">' + esc(f.finding_id) + '</span>' + (refs.length ? '<br>Sources ' + refs.map((u) => '<a class="x" href="' + esc(u) +
         '" target="_blank" rel="noopener noreferrer">' + esc(String(u).replace(/^https:\/\//, '')) + '</a>').join(' \u00b7 ') : '') + '</p>';
-    return '<div class="evbar">' + pos + nav + '</div><h2 class="evt"><span class="no">#' + f._no + '</span> <span class="x">' + esc(f.control) + '</span></h2>' +
-      (f._dup ? '<p class="evq x">' + esc(f.title) + '</p>' : '') +
-      '<p class="pmeta">' + ['<span class="st ' + b + '">' + gl(b) + esc(BAND[b].label) + '</span>', '<span>' + esc(SEV_LABEL[f.severity] || f.severity || '') + '</span>']
+    return '<div class="evbar">' + pos + nav + '</div><h2 class="evt"><span class="no">Finding ' + f._no + '</span> <span class="x">' + esc(checkName(f)) + '</span></h2>' +
+      '<p class="pmeta">' + ['<span class="st ' + b + '">' + gl(b) + esc(BAND[b].label) + '</span>', severityOf(f) !== 'INFO' ? '<span>' + esc(SEV_LABEL[severityOf(f)] || severityOf(f) || '') + '</span>' : '']
         .concat(status.map((v) => x(v)), rank ? ['<a class="lnk" href="#/priorities?p=' + rank + '">Priority <b>' + rank + '</b></a>'] : []).join(' ') + '</p>' +
-      '<p class="evs"><button type="button" class="sjb"' + fAttr(idsOf(f._s.findings), f._s.name + ' \u00b7 All findings') + '><span class="x">' + esc(f._s.name) + '</span></button><span class="mt x">' + esc(f._m) + '</span></p>' +
-      '<div class="evgrid"><section class="evl" aria-label="Gap and next step">' + left + '</section><section class="evr" aria-label="Evidence">' + right + '</section></div>';
+      '<div class="evs"><button type="button" class="sjb"' + fAttr(idsOf(f._s.findings), subjectLabel(f._s) + ' \u00b7 All findings') + '><span class="x">' + esc(f._s.name) + '</span></button><span class="mt x">' + esc(f._m) + '</span>' + identifier(f.subject) + '</div>' +
+      '<div class="evgrid"><section class="evl" aria-label="Decision and next action">' + left + '</section><section class="evr" aria-label="Evidence">' + right + '</section></div>';
   }
 
   // Log paths
@@ -1203,49 +1163,20 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   const catName = (c) => c.category
     ? (c.label ? '<span class="cf x">' + esc(cap(c.label)) + '</span> <span class="cx mono x">' + esc(c.category) + '</span>' : '<span class="cf mono x">' + esc(c.category) + '</span>')
     : '<span class="cf mono x">' + esc((c.tables || [])[0] || '') + '</span> <span class="cx">rows without a category field</span>';
-  const roleTag = (c) => c.role ? ' <span class="ctag">' + esc(cap(c.role)) + '</span>' : '';
-  const typeItems = (cs, more) => '<ul class="tl">' + cs.map((c) => '<li><span class="cn">' + catName(c) + roleTag(c) + '</span>' + (more ? more(c) : '') + '</li>').join('') + '</ul>';
   const routeScope = (r) => ({ b: 'ALL', q: '', f: { ids: r.ids, label: r.s.name + ' \u00b7 Log path ' + r.label }, x: null });
-  const dline = (st, label, body) => '<div class="dr"><dt>' + gl(st) + '<span>' + esc(label) + '</span></dt><dd>' + body + '</dd></div>';
-  // A route's decision, without record counts: log types no setting sends, whether required logs arrived, which
-  // enabled log types were found or had no matching records, what was not checked, and the next step.
-  function decisionHtml(r) {
+  function routeRow(r, index) {
     const sc = routeScope(r);
-    const typed = typedOf(r.br);
-    const amb = ambiguous(typed);
-    const by = (st) => typed.filter((c) => c.state === st);
-    const seen = by('SEEN');
-    const fix = r.notSent.length && r.diag ? gd(r.diag).customer_short_action || '' : '';
-    let h = '';
-    if (r.notSent.length && r.diag) {
-      h += dline(r.notSent.some((c) => c.role === 'required') ? 'FIX_NOW' : 'VERIFY_DECIDE', 'Not sent', typeItems(r.notSent) +
-        '<p class="dn">No diagnostic setting on this source sends ' + (r.notSent.length === 1 ? 'this log type' : 'these log types') + '. <a class="lnk" href="' +
-        esc(evHref(r.diag, sc)) + '">Finding <b>#' + r.diag._no + '</b></a></p>' + (fix ? '<p class="dn"><span class="ch">Fix</span> ' + x(pluralize(fix)) + '</p>' : ''));
-    }
-    const req = typed.filter((c) => c.role === 'required');
-    if (req.length && !amb) {
-      const open = req.filter((c) => c.state !== 'SEEN');
-      h += open.length ? dline('VERIFY_DECIDE', 'Required', '<span class="dv">Not confirmed</span>' + typeItems(open))
-        : dline('CONFIGURED', 'Required', '<span class="dv">Reached the workspace</span>' + typeItems(req));
-    }
-    if (seen.length) h += dline(amb ? 'VERIFY_DECIDE' : 'CONFIGURED', amb ? 'Found, not attributed' : 'Logs found', '<span class="dv">' + seen.length + ' of ' + typesText(typed.length) + '</span>' + typeItems(seen));
-    if (by('NONE_SEEN').length) h += dline('VERIFY_DECIDE', 'No matching records', typeItems(by('NONE_SEEN')));
-    if (by('ZERO').length) h += dline('VERIFY_DECIDE', amb ? '0 records measured, not attributed' : '0 records measured', typeItems(by('ZERO')) +
-      (amb ? '<p class="dn">Overlapping settings prevent attributing this result to this setting.</p>' : ''));
-    const sharedRows = by('SHARED_TABLE').filter((c) => c.shared_result !== 'ZERO');
-    const sharedZero = by('SHARED_TABLE').filter((c) => c.shared_result === 'ZERO');
-    if (sharedRows.length) h += dline('VERIFY_DECIDE', 'Not attributed', typeItems(sharedRows) + '<p class="dn">Rows reached a shared table that does not identify the log type.</p>');
-    if (sharedZero.length) h += dline('VERIFY_DECIDE', 'Table-level 0', typeItems(sharedZero) + '<p class="dn">A table-level 0 was measured for <span class="mono x">' +
-      esc(uniq(sharedZero.flatMap((c) => c.tables || [])).join(', ') || 'the shared table') + '</span>; no 0 is inferred for each log type.</p>');
-    const unchecked = by('NOT_CHECKED').concat(by('NOT_RECORDED'));
-    if (unchecked.length) h += dline('GET_EVIDENCE', 'Not checked', typeItems(unchecked, (c) => ' <span class="cd x">' + esc(cap(c.reason || 'no per-category check was recorded')) + '</span>'));
-    const tr = r.br.filter((c) => c.state === 'TABLE_ROWS');
-    if (tr.length) h += dline('VERIFY_DECIDE', 'No log type', typeItems(tr));
-    if (!typed.length && !tr.length && r.reading) h += dline(r.worst, r.notSent.length ? 'Configuration' : 'Result', '<p>' + x(pluralize(r.reading)) + '</p>');
-    if (r.step && r.step !== fix) h += dline('step', 'Next step', '<p>' + x(pluralize(r.step)) + '</p>');
-    const counts = r.ing && (seen.length || tr.length || by('ZERO').length) ? '<p class="dk"><a class="lnk" href="' + esc(evHref(r.ing, sc)) +
-      '">Matching log records</a> <span>by log type, in Evidence</span></p>' : '';
-    return '<dl class="dg">' + h + '</dl>' + counts;
+    const id = 'path-' + index;
+    const links = [r.diag, r.ing].filter(Boolean).map((f) => {
+      const label = f === r.diag ? 'Configuration' : r.br.length ? 'Matching log records' : 'Delivery check';
+      return '<a class="lnk" id="' + id + '-finding-' + f._no + '" href="' + esc(evHref(f, sc)) + '">Finding ' + f._no + ' · ' + label + '</a>';
+    });
+    return '<tr class="r"><th class="sj" scope="row"><button type="button" class="rowb" id="' + id + '"' + fAttr(r.ids, sc.f.label) +
+      '><span class="nm x">' + esc(r.s.name) + '</span><span class="mt x">' + esc(r.s.meta) + '</span></button>' +
+      identifier(r.s.ref) +
+      '<span class="st ' + r.worst + '">' + gl(r.worst) + esc(BAND[r.worst].label) + '</span>' +
+      '<span class="check">' + esc(r.nodes[3].l === '\u2014' ? r.nodes[0].l : r.nodes[3].l) + '</span>' +
+      '<span class="route-links">' + links.join('') + '</span></th>' + decisionCells((r.ing || r.diag).decision) + '</tr>';
   }
   // Evidence: the route's matching log records per log type for the period, with exact Azure names; never summed.
   const COUNT_STATE = { NONE_SEEN: 'No matching records', SHARED_TABLE: 'Not attributed', NOT_CHECKED: 'Not checked', NOT_RECORDED: 'Not checked' };
@@ -1266,15 +1197,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (!ROUTES.length) h = '<div class="empty" role="status"><p class="t">Log paths <b>0</b></p></div>';
     else if (!m.rows.length) h = barHtml(m, true) + noMatch('logs', 'Log paths', m);
     else {
-      h = barHtml(m, true) + '<table class="lpt"><caption class="sr">Log paths</caption><colgroup><col class="c-s"><col><col><col><col></colgroup><thead><tr><th scope="col">Subject</th>' +
-        NODE_HEAD.map((t) => '<th scope="col">' + esc(t) + '</th>').join('') + '</tr></thead><tbody>';
-      m.rows.forEach((r) => {
-        h += '<tr><th scope="row" rowspan="2"><button type="button" class="rowb"' + fAttr(r.ids, r.s.name + ' \u00b7 Log path ' + r.label) + '><span class="nm x">' + esc(r.s.name) + '</span> <span class="mt x">' + esc(r.s.meta) +
-          '</span></button><span class="st ' + r.worst + '">' + gl(r.worst) + esc(BAND[r.worst].label) + '</span></th>' +
-          r.nodes.map((n, k) => '<td class="nd' + conn(r.nodes, k) + '">' + nodeHtml(n, k, false) + '</td>').join('') + '</tr><tr class="rdr"><td colspan="4">' + decisionHtml(r) + '</td></tr>';
-      });
-      const key = [['CONFIGURED', 'Observed'], ['FIX_NOW', 'Missing'], ['VERIFY_DECIDE', 'Not confirmed or no matching records'], ['GET_EVIDENCE', 'Could not check'], ['none', 'No check']];
-      h += '</tbody></table><ul class="legend" aria-label="Legend">' + key.map(([c, t]) => '<li>' + gl(c) + esc(t) + '</li>').join('') + '</ul>';
+      h = barHtml(m, true) + registerHead('Log paths', 'lpt') + '<tbody>' + m.rows.map(routeRow).join('') + '</tbody></table>';
     }
     return h + identityLogsHtml();
   }
@@ -1287,16 +1210,16 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     return '<section class="sec idl" aria-labelledby="idl-h"><div class="sech"><h2 id="idl-h"><span class="x">' + esc(label) + '</span></h2>' + kv('Findings', IDLOG.length) +
       '<button type="button" class="lnk end"' + fAttr(ids, label) + '>Open findings <b>' + IDLOG.length + '</b></button></div>' +
       '<p class="sdesc">Tenant sign-in and audit log routing and delivery, checked at the tenant rather than on a resource log path.</p>' +
-      '<table class="reg"><caption class="sr">' + esc(label) + '</caption><colgroup><col class="c-no"><col class="c-sj"><col class="c-ck"><col><col></colgroup>' +
-      '<thead><tr><th scope="col">No.</th><th scope="col">Subject</th><th scope="col">Check</th><th scope="col">What\u2019s missing</th><th scope="col">Next step</th></tr></thead><tbody>' +
+      registerHead(label) + '<tbody>' +
       IDLOG.map((f) => regRow(f, sc)).join('') + '</tbody></table></section>';
   }
 
   // Scope and coverage: report facts, coverage gaps, and every finding indexed by subject and by check.
   function scopeText(scope) {
     const m = String(scope || '').match(/^\/subscriptions\/([^/]+)/i);
-    if (m) { const sb = subsById.get(m[1]) || {}; return (sb.displayName ? sb.displayName + ' ' : '') + m[1]; }
-    return lastSeg(scope) || String(scope || '');
+    if (m) return scopeRef(scope).n;
+    if (/^\/tenants\/|^tenant$/i.test(scope) || (META.tenant_id && armKey(scope) === armKey(META.tenant_id))) return scopeRef(scope).n;
+    return displayName(scope) || lastSeg(scope) || String(scope || '');
   }
   function scopeHtml(s) {
     const sc = META.scope || {};
@@ -1305,8 +1228,10 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     const facts = [
       ['Data', META.synthetic === true ? 'Synthetic sample' : 'Report'],
       ['Live scan', META.live_scan === true ? 'Yes' : META.live_scan === false ? 'No' : ''],
-      ['Tenant', META.tenant_id ? '<span class="mono x">' + esc(META.tenant_id) + '</span>' + (META.cloud ? ' \u00b7 ' + x(META.cloud) : '') : '', true],
-      ['Subscriptions', subs.map((s) => x(s.displayName || s.subscriptionId) + ' <span class="mono x">' + esc(s.subscriptionId) + '</span>').join('<br>'), true],
+      ['Tenant', META.tenant_id ? x(tenantName || 'Display name unavailable') + (META.cloud ? ' \u00b7 ' + x(META.cloud) : '') +
+        identifier({ id: META.tenant_id, id_label: 'Tenant ID', name: tenantName }) : '', true],
+      ['Subscriptions', subs.map((s) => x(s.displayName || 'Display name unavailable') +
+        identifier({ id: s.subscriptionId, id_label: 'Subscription ID', name: s.displayName })).join(''), true],
       ['Scope mode', sc.mode || ''],
       ['Assessed subscriptions', sc.assessed_subscription_count != null ? String(sc.assessed_subscription_count) : ''],
       ['Inventory', String(INVENTORY.length)],
@@ -1326,7 +1251,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     }).join('') + '<td class="n"><button type="button" class="nb"' + fAttr(idsOf(fs), label + ' \u00b7 All findings') + '>' + fs.length + '</button></td>';
     const cg = '<colgroup><col class="c-nm"><col class="c-ty">' + present.map(() => '<col class="n">').join('') + '<col class="n"></colgroup>';
     const sm = facetModel('subjects', ALLSUBJ, X(s));
-    const bySubj = sm.rows.map((sj) => '<tr><td class="nm x">' + esc(sj.name) + '</td><td class="ty x">' + esc(sj.type) + '</td>' + nCells(sj.findings, sj.name) + '</tr>').join('');
+    const bySubj = sm.rows.map((sj) => '<tr><td class="nm x">' + esc(sj.name) + identifier(sj.ref) + '</td><td class="ty x">' + esc(sj.type) + '</td>' + nCells(sj.findings, subjectLabel(sj)) + '</tr>').join('');
     const cm = facetModel('checks', CHECKS, X(s));
     const byCheck = cm.rows.map((ch) => '<tr><td class="nm x">' + esc(ch.c) + '</td><td class="ty x">' + esc(ch.family) + '</td>' + nCells(ch.fs, ch.c) + '</tr>').join('');
     const gm = facetModel('gaps', gaps, X(s));
@@ -1346,12 +1271,13 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   // Rendering
   const VIEW = { overview: overviewHtml, priorities: prioritiesHtml, findings: findingsHtml, evidence: evidenceHtml, logs: logsHtml, scope: scopeHtml };
   function rove() {
-    ['reg', 'pli', 'pq'].forEach((grp) => {
-      const items = [...document.querySelectorAll('[data-rove="' + grp + '"]')];
-      if (!items.length) return;
-      const cur = items.find((el) => el.getAttribute('aria-current') === 'true') || items[0];
-      items.forEach((el) => el.setAttribute('tabindex', el === cur ? '0' : '-1'));
-    });
+    document.querySelectorAll('[data-rove="reg"]').forEach((el, i) => { el.tabIndex = i === 0 ? 0 : -1; });
+  }
+  function measureHeaders() {
+    const sticky = document.querySelector('#main .fbar.stk');
+    const top = $('top');
+    $('main').style.setProperty('--top', (getComputedStyle(top).position === 'sticky' ? top.offsetHeight : 0) + 'px');
+    $('main').style.setProperty('--fbh', sticky ? sticky.offsetHeight + 'px' : '0px');
   }
   function render(o) {
     o = o || {};
@@ -1362,12 +1288,29 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     document.title = (state.v === 'overview' ? '' : labelOf(state) + ' \u00b7 ') + 'AIxSec security review' + (META.synthetic === true ? ' \u00b7 Synthetic sample' : '');
     $('top').innerHTML = topHtml(state);
     $('main').innerHTML = VIEW[state.v](state);
-    const sticky = document.querySelector('#main .fbar.stk');
-    $('main').style.setProperty('--fbh', sticky ? sticky.offsetHeight + 'px' : '0px');
+    measureHeaders();
     syncRail(o);
     rove();
     if (state.v === 'overview') highlight(P1 ? P1.ids : []);
-    if (!o.keepScroll) window.scrollTo(0, 0);
+    if (o.restore && Number.isFinite(o.restore.y)) {
+      window.scrollTo(0, o.restore.y);
+      const link = $(o.restore.focusId);
+      if (link && !link.closest('[hidden]')) {
+        if (link.dataset.rove === 'reg') {
+          document.querySelectorAll('[data-rove="reg"]').forEach((el) => { el.tabIndex = el === link ? 0 : -1; });
+        }
+        link.focus({ preventScroll: true });
+        return;
+      }
+    } else if (!o.keepScroll) {
+      const priority = state.v === 'priorities' && state.p && $('priority-' + state.p);
+      if (priority) {
+        priority.scrollIntoView({ block: 'start' });
+        priority.focus({ preventScroll: true });
+        return;
+      }
+      window.scrollTo(0, 0);
+    }
     if (o.focus === 'heading') { const h = $('vh'); if (h) h.focus({ preventScroll: true }); }
     else if (o.focus && o.focus !== 'keep') { const el = document.querySelector(o.focus); (el && !el.disabled ? el : $('vh')).focus({ preventScroll: true }); }
   }
@@ -1470,7 +1413,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     setTimeout(() => { if (!popBusy && !POP.contains(document.activeElement) && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('.fb'))) closePop(false); }, 0);
   });
   window.addEventListener('scroll', () => { if (popAt) placePop(); }, { passive: true });
-  window.addEventListener('resize', () => { if (popAt) placePop(); });
+  window.addEventListener('resize', () => { measureHeaders(); if (popAt) placePop(); });
 
   // Interaction
   function onSearch(e) {
@@ -1496,6 +1439,9 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       return;
     }
     if (popAt) closePop(false);
+    const disclosure = t.closest('button[data-p]');
+    if (disclosure) { togglePriority(disclosure); return; }
+    if (t.closest('.identifier,.cid')) return;
     const fclr = t.closest('[data-fclear]');
     if (fclr) { e.preventDefault(); clearFacets(fclr.dataset.fclear, fclr.dataset.fk, false); return; }
     if (t.closest('.skip')) { e.preventDefault(); $('main').focus(); return; }
@@ -1510,7 +1456,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
     if (fb) {
       e.preventDefault();
       const d = JSON.parse(fb.dataset.f);
-      navigate(fresh({ v: 'findings', b: 'ALL', f: { ids: d.ids, label: d.label } }), { focus: 'heading' });
+      navigate(fresh({ v: 'findings', b: 'ALL', f: { ids: d.ids, label: d.label } }), { focus: 'heading', from: fb });
       return;
     }
     const tab = t.closest('[data-tab]');
@@ -1525,15 +1471,14 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       e.preventDefault();
       const next = parseHash(a.getAttribute('href'));
       if (!next) return;
-      if (a.classList.contains('pli') && state.v === 'priorities') navigate(next, { replace: true, keepScroll: true, focus: '.pli[data-p="' + next.p + '"]' });
-      else navigate(next, { focus: 'heading' });
+      navigate(next, { focus: 'heading', from: a });
       return;
     }
     const tr = t.closest('tr.r');
-    if (tr && FBYID.has(tr.dataset.id)) {
+    if (tr && FBYID.has(tr.dataset.id) && window.getSelection().isCollapsed) {
       const open = tr.querySelector('a.open');
       const next = open ? parseHash(open.getAttribute('href')) : null;
-      navigate(next || fresh(Object.assign({ v: 'evidence', id: tr.dataset.id }, scopeOf(state))), { focus: 'heading' });
+      navigate(next || fresh(Object.assign({ v: 'evidence', id: tr.dataset.id }, scopeOf(state))), { focus: 'heading', from: open });
     }
   });
   document.addEventListener('keydown', (e) => {
@@ -1557,8 +1502,7 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
       const j = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : i + (e.key === 'ArrowDown' ? 1 : -1);
       if (j < 0 || j >= list.length || j === i) return;
       e.preventDefault();
-      list.forEach((el) => el.setAttribute('tabindex', '-1'));
-      list[j].setAttribute('tabindex', '0');
+      if (item.dataset.rove === 'reg') list.forEach((el, k) => { el.tabIndex = j === k ? 0 : -1; });
       list[j].focus();
     }
   });
@@ -1570,7 +1514,8 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
   mainEl.addEventListener('mouseover', (e) => { if (state.v === 'overview') hlFrom(e.target); });
   mainEl.addEventListener('focusin', (e) => { if (state.v === 'overview') hlFrom(e.target); });
   mainEl.addEventListener('mouseleave', () => { if (state.v === 'overview') highlight(P1 ? P1.ids : []); });
-  window.addEventListener('popstate', () => { const next = parseHash(location.hash); if (!next) return; state = next; render({ focus: 'heading' }); });
+  history.scrollRestoration = 'manual';
+  window.addEventListener('popstate', () => { const next = parseHash(location.hash); if (!next) return; state = next; render({ focus: 'heading', restore: history.state }); });
   window.addEventListener('hashchange', () => {
     const next = parseHash(location.hash);
     if (!next || location.hash === toHash(state)) return;

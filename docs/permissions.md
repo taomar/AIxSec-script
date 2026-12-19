@@ -10,6 +10,8 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Explicit linked-subscription validation | `Microsoft.Resources/subscriptions/read` on each referenced destination subscription; it must be readable, enabled, and in the active tenant before automatic inclusion |
 | Management groups | `Microsoft.Management/managementGroups/read` |
 | RBAC | `Microsoft.Authorization/roleAssignments/read`, `roleDefinitions/read` |
+| Managed identity resources and attachments | Resource Graph and resource read access to the identity and its consumers in assessed subscriptions; missing links outside readable scope cannot be ruled out |
+| Grant-specific management operations | `Microsoft.Insights/eventtypes/values/read` for the subscription Activity Log; only successful events with matching assignment and principal evidence are attributed |
 | Azure resource PIM | `roleEligibilityScheduleInstances/read`, `roleAssignmentScheduleInstances/read`, `roleManagementPolicyAssignments/read` |
 | Policy | policy assignments/definitions/set definitions/exemptions read |
 | Cost | budgets, Cost Management alerts, scheduled actions, and referenced action-group read |
@@ -65,6 +67,9 @@ Cross-subscription or centralized workspaces need access at the destination. Exp
 | Authentication registration | `AuditLog.Read.All` plus a supported delegated Microsoft Entra role; AIxSec uses the tenant list report once and keeps only targeted privileged-user evidence |
 | Targeted user display names | `User.ReadBasic.All` for other users' basic profile; `User.Read` covers only the signed-in user |
 | Targeted service-principal / managed-identity display names | `Application.Read.All` |
+| Enterprise app and same-tenant app registration owners | `Application.Read.All` |
+| Group owners | `GroupMember.Read.All` |
+| Display names on limited owner records | `User.ReadBasic.All` for users; `Application.Read.All` for service principals |
 | Targeted group / foreign-group display names | `Group.ReadBasic.All` or another endpoint-supported group read permission |
 | Targeted device display names | `Device.Read.All` |
 | Privileged group typed transitive members | `GroupMember.ReadBasic.All` or `GroupMember.Read.All`; `User.ReadBasic.All` is also needed when user display fields must be populated rather than ID-only |
@@ -94,6 +99,19 @@ service-principal object ID and never enumerates the whole directory.
 AIxSec does not require or request it when narrower type-specific permissions
 are sufficient. An ID-only or unreadable optional name remains an identity
 label limitation, not an `UNKNOWN` RBAC/PIM decision.
+
+For referenced groups and service principals, AIxSec reads the paged
+`/groups/{id}/owners` and `/servicePrincipals/{id}/owners` relationships with
+`$select=id,displayName`, `$count=true` and `ConsistencyLevel: eventual`.
+Recent changes may not be visible immediately. It uses
+`/applications(appId='{appId}')/owners` only when the application registration
+belongs to the active tenant. These lists can return just the type and ID.
+One targeted typed name lookup can fill in a missing name without following
+ownership recursively. Graph v1.0 can omit service principals as group owners;
+some Exchange, distribution and synchronized groups do not expose owners.
+An empty result is not a declaration that an object is unowned. Denied,
+incomplete, skipped and unavailable reads remain distinct. `--skip-graph`
+excludes these Graph calls, not Azure management-plane evidence.
 
 AIxSec reuses the active Azure CLI cloud and tenant. It does not install a
 Graph PowerShell module, start `Connect-MgGraph`, prompt for consent, or change

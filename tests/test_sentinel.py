@@ -449,11 +449,9 @@ class SentinelTests(unittest.TestCase):
 
     def test_shared_workspace_does_not_credit_wrong_source(self) -> None:
         finding = self._find("Diagnostic route ingestion: search-with-private-endpoint")
-        self.assertEqual(ControlStatus.REVIEW, finding.status)
-        self.assertIn(
-            "no row matched this exact source and configured category",
-            finding.evidence[0].summary,
-        )
+        self.assertEqual(ControlStatus.INFO, finding.status)
+        self.assertIn("no matching records for OperationLogs", finding.evidence[0].summary)
+        self.assertEqual("NO_EXACT_ROWS", finding.evidence[0].data["route_outcome"]["decision"])
 
     def test_multi_category_route_reports_unverified_categories(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
@@ -465,7 +463,7 @@ class SentinelTests(unittest.TestCase):
             if row.get("EventCategory") != "AzureOpenAIRequestUsage"
         ]
         finding = self._find("Diagnostic route ingestion: foundry-private")
-        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(ControlStatus.INFO, finding.status)
         evidence = finding.evidence[0].data
         self.assertEqual(
             ["Audit", "RequestResponse"],
@@ -514,12 +512,13 @@ class SentinelTests(unittest.TestCase):
             ],
         )
 
-    def test_enabled_route_with_no_workspace_data_is_review_not_fail(self) -> None:
+    def test_completed_route_with_no_workspace_data_is_informational(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
         self.snapshot["sentinel"]["ingestion"][WORKSPACE_ID] = []
         finding = self._find("Diagnostic route ingestion: foundry-private")
-        self.assertEqual(ControlStatus.REVIEW, finding.status)
-        self.assertIn("quiet workload", finding.evidence[0].summary)
+        self.assertEqual(ControlStatus.INFO, finding.status)
+        self.assertIn("may not have been used", finding.evidence[0].summary)
+        self.assertIn("only if relevant activity was expected", finding.recommendation)
 
     def test_route_requires_positive_finite_event_count(self) -> None:
         source_id = (
@@ -2013,15 +2012,11 @@ class SentinelTests(unittest.TestCase):
                 "supported_security_categories"
             ],
         )
-        self.assertIn(
-            "alllogs",
-            [
-                item.lower()
-                for item in exported.evidence[0].data[
-                    "enabled_category_groups"
-                ]
-            ],
+        self.assertEqual(
+            ["Administrative", "Policy"],
+            exported.evidence[0].data["enabled_categories"],
         )
+        self.assertEqual([], exported.evidence[0].data["enabled_category_groups"])
         self.assertEqual(ControlStatus.REVIEW, research.status)
         self.assertEqual(
             ["audit"],
@@ -2375,6 +2370,21 @@ class SentinelTests(unittest.TestCase):
             "No applicable Entra aggregate query was attempted",
             ingestion.evidence[0].summary,
         )
+        results = {
+            f["finding_id"]: f["decision"]
+            for f in evaluate_snapshot(self.snapshot).to_dict()["findings"]
+        }
+        configuration = results[routing.finding_id]
+        self.assertEqual(
+            set(routing.evidence[0].data["missing_categories"]),
+            {item["id"] for item in configuration["missing"]},
+        )
+        self.assertIn("5 missing", configuration["action"][1]["text"])
+        self.assertNotIn("ManagedIdentitySignInLogs", configuration["action"][1]["text"])
+        delivery = results[ingestion.finding_id]
+        self.assertIn("No delivery query ran", delivery["existing"][0]["text"])
+        self.assertFalse(any(item.get("id") for item in delivery["missing"]))
+        self.assertIn("after tenant routing", delivery["action"][0]["text"])
 
     def test_entra_failed_query_retains_attempted_filter_evidence(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)
@@ -2465,7 +2475,8 @@ class SentinelTests(unittest.TestCase):
         wrong_source = self._find(
             "Microsoft Entra source-specific aggregate ingestion"
         )
-        self.assertEqual(ControlStatus.REVIEW, wrong_source.status)
+        self.assertEqual(ControlStatus.INFO, wrong_source.status)
+        self.assertFalse(wrong_source.evidence[0].data["verified_categories"])
 
         self.snapshot = load_fixture(FIXTURE)
         self.snapshot["sentinel"]["entra_ingestion"][
@@ -2496,7 +2507,7 @@ class SentinelTests(unittest.TestCase):
         wrong_workspace = self._find(
             "Microsoft Entra source-specific aggregate ingestion"
         )
-        self.assertEqual(ControlStatus.REVIEW, wrong_workspace.status)
+        self.assertEqual(ControlStatus.INFO, wrong_workspace.status)
         self.assertEqual(
             "NO_RECENT_EXACT_ROWS",
             wrong_workspace.evidence[0].data[
@@ -2598,7 +2609,7 @@ class SentinelTests(unittest.TestCase):
         finding = self._find(
             "Microsoft Entra source-specific aggregate ingestion"
         )
-        self.assertEqual(ControlStatus.REVIEW, finding.status)
+        self.assertEqual(ControlStatus.INFO, finding.status)
         audit = finding.evidence[0].data["category_ingestion"][
             "AuditLogs"
         ]
@@ -2877,7 +2888,8 @@ class SentinelTests(unittest.TestCase):
         wrong_source = self._find(
             "Foundry project Application Insights: assistant-project"
         )
-        self.assertEqual(ControlStatus.REVIEW, wrong_source.status)
+        self.assertEqual(ControlStatus.INFO, wrong_source.status)
+        self.assertEqual([], wrong_source.evidence[0].data["matching_component_rows"])
 
     def test_split_app_insights_workspace_is_correlation_review(self) -> None:
         self.snapshot = copy.deepcopy(self.snapshot)

@@ -3,6 +3,8 @@
     "scanner_version": "0.4.4",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "tenant_name": "SYNTHETIC AI Directory",
+    "tenant_name_source": "Azure CLI active account",
     "cloud": "AzureCloud",
     "synthetic": true,
     "live_scan": false,
@@ -561,6 +563,21 @@
         "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
         "principalId": "50000000-0000-0000-0000-000000000003",
         "principalType": "ServicePrincipal",
+        "scope": "/subscriptions/11111111-1111-1111-1111-111111111111"
+      },
+      "observedAtScopes": [
+        "/subscriptions/11111111-1111-1111-1111-111111111111",
+        "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod"
+      ]
+    },
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/roleAssignments/40000000-0000-0000-0000-000000000004",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "name": "40000000-0000-0000-0000-000000000004",
+      "properties": {
+        "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635",
+        "principalId": "50000000-0000-0000-0000-000000000001",
+        "principalType": "User",
         "scope": "/subscriptions/11111111-1111-1111-1111-111111111111"
       },
       "observedAtScopes": [
@@ -1133,7 +1150,11 @@
             "workspaceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
             "logs": [
               {
-                "categoryGroup": "allLogs",
+                "category": "Administrative",
+                "enabled": true
+              },
+              {
+                "category": "Policy",
                 "enabled": true
               }
             ]
@@ -1253,6 +1274,15 @@
             "categoryType": "Logs",
             "categoryGroups": [
               "audit",
+              "allLogs"
+            ]
+          }
+        },
+        {
+          "name": "Policy",
+          "properties": {
+            "categoryType": "Logs",
+            "categoryGroups": [
               "allLogs"
             ]
           }
@@ -1585,6 +1615,16 @@
             "localizedValue": "Succeeded"
           },
           "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public/deployments/gpt4o-prod",
+          "authorization": {
+            "action": "Microsoft.CognitiveServices/accounts/deployments/write",
+            "evidence": {
+              "principalId": "50000000-0000-0000-0000-000000000001",
+              "principalType": "User",
+              "roleAssignmentId": "40000000-0000-0000-0000-000000000004",
+              "roleAssignmentScope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+              "roleDefinitionId": "8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
+            }
+          },
           "correlationId": "80000000-0000-0000-0000-000000000002"
         },
         {
@@ -2540,8 +2580,57 @@
     "objects": {
       "50000000-0000-0000-0000-000000000001": {
         "id": "50000000-0000-0000-0000-000000000001",
+        "principalType": "User",
         "displayName": "SYNTHETIC Emergency Owner",
         "userPrincipalName": "synthetic-emergency@example.invalid"
+      },
+      "50000000-0000-0000-0000-000000000002": {
+        "id": "50000000-0000-0000-0000-000000000002",
+        "principalType": "Group",
+        "displayName": "SYNTHETIC Research team"
+      },
+      "50000000-0000-0000-0000-000000000003": {
+        "id": "50000000-0000-0000-0000-000000000003",
+        "principalType": "ServicePrincipal",
+        "servicePrincipalType": "Application",
+        "displayName": "SYNTHETIC Indexing service",
+        "appId": "50000000-0000-0000-0000-000000000004",
+        "appOwnerOrganizationId": "00000000-0000-0000-0000-000000000001"
+      }
+    },
+    "object_lookups": {
+      "50000000-0000-0000-0000-000000000001": {"state": "RESOLVED"},
+      "50000000-0000-0000-0000-000000000002": {"state": "RESOLVED"},
+      "50000000-0000-0000-0000-000000000003": {"state": "RESOLVED"}
+    },
+    "owner_lookups": {
+      "50000000-0000-0000-0000-000000000002": {
+        "group": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "subject_id": "50000000-0000-0000-0000-000000000002",
+          "state": "COMPLETE",
+          "owners": [
+            {"id": "50000000-0000-0000-0000-000000000005", "type": "User", "display_name": "SYNTHETIC Research lead"}
+          ]
+        }
+      },
+      "50000000-0000-0000-0000-000000000003": {
+        "service_principal": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "subject_id": "50000000-0000-0000-0000-000000000003",
+          "state": "COMPLETE",
+          "owners": [
+            {"id": "50000000-0000-0000-0000-000000000006", "type": "User", "display_name": "SYNTHETIC Service operator"}
+          ]
+        },
+        "application": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "subject_id": "50000000-0000-0000-0000-000000000004",
+          "state": "COMPLETE",
+          "owners": [
+            {"id": "50000000-0000-0000-0000-000000000007", "type": "User", "display_name": "SYNTHETIC App maintainer"}
+          ]
+        }
       }
     },
     "sign_ins": [
@@ -2646,7 +2735,29 @@
       "url": "https://management.azure.com/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&%24filter=atScope%28%29",
       "collected_at": "2026-12-16T18:45:00Z",
       "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "RBAC Assignments",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+      "method": "GET",
+      "url": "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&%24filter=atScope%28%29",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
       "item_count": 3,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "RBAC Assignments",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222",
+      "method": "GET",
+      "url": "https://management.azure.com/subscriptions/22222222-2222-2222-2222-222222222222/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&%24filter=atScope%28%29",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
       "page_count": 1,
       "error": null
     },
@@ -2734,7 +2845,7 @@
       "url": "https://management.azure.com/synthetic/subscription-one/diagnosticSettingsCategories",
       "collected_at": "2026-12-16T18:45:00Z",
       "complete": true,
-      "item_count": 2,
+      "item_count": 3,
       "page_count": 1,
       "error": null
     },
@@ -2765,6 +2876,17 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private/projects/assistant-project",
       "method": "GET",
       "url": "https://management.azure.com/synthetic/foundry-project-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/search-service-diagnostics",
       "collected_at": "2026-12-16T18:45:00Z",
       "complete": true,
       "item_count": 1,

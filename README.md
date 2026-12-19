@@ -225,6 +225,8 @@ Open the path printed after `html:`, or [download the committed synthetic ZIP di
 | Optional risky users | Delegated `IdentityRiskyUser.Read.All` |
 | Targeted user display names | Delegated `User.ReadBasic.All` for other users; `User.Read` covers only the signed-in user's own profile |
 | Targeted service-principal / managed-identity display names | Delegated `Application.Read.All` |
+| Enterprise app and same-tenant app registration owners | Delegated `Application.Read.All`; user names can require `User.ReadBasic.All` |
+| Group owners | Delegated `GroupMember.Read.All`; user names can require `User.ReadBasic.All` |
 | Targeted group / foreign-group display names | Delegated `Group.ReadBasic.All` or another endpoint-supported group read permission |
 | Targeted device display names | Delegated `Device.Read.All` |
 | Privileged group typed transitive members | Delegated `GroupMember.ReadBasic.All` or `GroupMember.Read.All`; user display fields additionally need `User.ReadBasic.All` |
@@ -240,8 +242,8 @@ does not add a missing delegated token scope.
 
 `Owner`, `Contributor`, and Microsoft Entra `Global Administrator` are not prerequisites. Missing or denied evidence remains `UNKNOWN` or `PARTIAL`.
 
-AIxSec resolves only deduplicated object IDs already referenced by readable
-RBAC/PIM evidence. It uses exact typed `/users/{id}`, `/groups/{id}`,
+AIxSec resolves deduplicated object IDs from readable RBAC/PIM evidence
+and the owners returned for those objects. It uses exact typed `/users/{id}`, `/groups/{id}`,
 `/servicePrincipals/{id}`, or `/devices/{id}` reads with minimum selected
 fields in the active tenant; it never scans the whole directory or substitutes
 an application/client ID for the service-principal object ID.
@@ -249,6 +251,14 @@ an application/client ID for the service-principal object ID.
 the type-specific scopes above are available. If an optional display name is
 unreadable, Access still shows the actual ARM principal type and full object ID;
 that naming limitation does not change the assignment's security decision.
+
+**Azure Owner** is a role at a specific scope, not the owner of an application.
+The report separates enterprise app, app registration and group owners, and
+shows managed identity resources and attachments only from matching Azure
+evidence. An empty owner list does not prove that nobody owns the workload.
+An Activity Log operation attributed to one grant does not prove a need for
+the full role. If Graph was skipped, rerun without `--skip-graph` only when
+authorized. No other tenant is queried for an app registration.
 
 For privileged identities, AIxSec reads the tenant
 `userRegistrationDetails` report once per scan, follows validated pages, and
@@ -319,11 +329,15 @@ AIxSec does not upload or serve these files.
 
 `index.html` opens the security review workspace. Its persistent navigation
 lists the scanner's customer action bands (**Fix now**, **Gain access or
-evidence**, **Verify or decide**, **Already configured**, **Not applicable**,
+evidence**, **Verify or decide**, **Information only**, **Already configured**, **Not applicable**,
 and the scan coverage summary) with exact counts from `report.json`.
 **Overview** maps affected resources, subscriptions, identities, and tenant
-subjects against checks and shows the scanner's first priority with each
-affected subject, **What's missing**, and **Next step**. **Priorities**,
+subjects against checks. Expand or collapse any **Priority N** in Overview or
+**Priorities**; leave several open to compare them. A priority groups work.
+**Finding N** opens one specific record, including its role and assignment
+scope when applicable. **Open N findings** opens the group's list.
+**Existing**, **Missing**, and **Next action** separate observations from
+confirmed gaps, unanswered questions and instructions. **Priorities**,
 **Findings**, **Evidence**, **Log paths**, and **Scope and coverage** are direct
 routes. Counts and map cells open exactly the matching findings, search covers
 subjects, scopes, and checks, browser Back/Forward returns to the previous
@@ -358,9 +372,19 @@ type for the lookback. These counts support the delivery check; they are not
 API requests or usage totals. Tenant **Identity logging** findings are listed
 below the routes with exact links.
 
+For example, if a Search service has no settings, **Missing** names
+**Operation logs** (`OperationLogs`). Under **Monitoring > Diagnostic settings**,
+add a setting, select that log under **Logs**, choose the approved destination
+and save. Reopen the setting to confirm the route. For Log Analytics, check
+`AzureDiagnostics` for that service after relevant activity, separately from
+the configuration check. A completed query without matching records is
+**Information only** (`INFO`), not a failed export. The feature may not have
+been used. Recheck delivery only if activity was expected. This does not
+resolve a separate missing export, blocked read or retention issue.
+
 `classic.html` keeps the classic report. Its top is a customer action plan:
-**Fix now**, **Gain access or evidence**, **Verify or decide**, and **Already
-configured**. Repeated work is grouped by owner/action, while every count and
+**Fix now**, **Gain access or evidence**, **Verify or decide**, **Information
+only**, **Already configured** and **Not applicable**. Repeated work is grouped by owner/action, while every count and
 affected scope opens the exact underlying finding. The same action, reason,
 owner, portal destination, verification evidence, and limitation are exported
 in `report.json` and `findings.csv`; raw identifiers and technical traces
@@ -368,7 +392,7 @@ remain in Details. Open it from **Classic report** in the workspace navigation;
 keep it in the same folder as `index.html`, as the ZIP does.
 
 In `classic.html`, the **Findings** view is a paged, resource-first table with dedicated
-**Affected resource**, **What's missing**, and **Fix** columns. It groups
+**Subject and check**, **Existing**, **Missing**, and **Next action** columns. It groups
 filtered findings through the same authoritative resource relationships used
 by **Resources**, while identity, policy, budget, tenant, and other
 non-inventory findings remain separate typed subjects. Compact facts and next
@@ -402,7 +426,7 @@ explicitly limited to the current rendered view/page and labels that scope.
 | Cost | Budgets, notification state, recipients, daily InsightAlert configuration, and budget-alert metadata | A budget is not a spending cap; a threshold object does not mean its notification is enabled, and scheduled anomaly notification configuration does not prove anomaly occurrence or receipt. |
 | Application AI security | Prompt, agent/tool, RAG, provenance, and supply-chain checklists | Metadata scanning is not a penetration test. |
 
-`PASS`, `FAIL`, `REVIEW`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
+`PASS`, `FAIL`, `REVIEW`, `INFO`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
 
 Every finding also includes an operator disposition, responsible role, ordered
 next steps, where to work, closure evidence, and an unmet-outcome path. Lists

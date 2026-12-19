@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from ..collection.azure import (
@@ -22,16 +22,19 @@ from ..collection.azure import (
 )
 from ..identity import (
     canonical_principal_type,
+    directory_id,
     graph_principal_name,
+    managed_identity_links,
     meaningful_principal_name,
     normalize_principal_id,
     principal_category,
     principal_type_label,
-    user_assigned_identity_name,
 )
 from ..network import resource_network_posture
 from ..scope import (
+    describe_scope,
     evidence_applies_to_subscription as _scope_evidence_applies_to_subscription,
+    scope_names,
 )
 from ..permissions import (
     allowed_role_actions,
@@ -42,6 +45,8 @@ from ..permissions import (
 )
 from .access import build_access_events
 from .guidance import (
+    QUIET_ACTION,
+    QUIET_EXPLANATION,
     customer_action_band,
     customer_action_family,
     least_privilege_read,
@@ -239,14 +244,16 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
     budget_assessments = (
         [] if coverage_only else _build_budget_assessments(snapshot)
     )
-    access_reviews = (
-        [] if coverage_only else _build_access_reviews(snapshot)
+    metadata["scope_names"] = scope_names(snapshot)
+    identities = {} if coverage_only else _principal_identity_index(snapshot)
+    access_reviews = [] if coverage_only else _build_access_reviews(
+        snapshot, identities, metadata["scope_names"]
     )
     principal_presentations = (
         {}
         if coverage_only
         else _principal_presentation_index(
-            snapshot,
+            identities,
             access_reviews,
         )
     )
@@ -3586,6 +3593,7 @@ def _attach_finding_presentation(
     snapshot: dict[str, Any],
 ) -> None:
     status_limits = {
+        ControlStatus.INFO: QUIET_EXPLANATION,
         ControlStatus.FAIL: (
             "This readable discrepancy does not by itself prove "
             "exploitation or an incident."
@@ -3681,6 +3689,7 @@ def _attach_finding_presentation(
                 "first_action": first_action,
                 "closure_evidence": closure_evidence,
                 "evidence_state": {
+                    ControlStatus.INFO: "COMPLETED_NO_MATCH",
                     ControlStatus.FAIL: (
                         "READABLE_CONTRADICTION"
                     ),
@@ -3840,6 +3849,10 @@ def _stateful_guidance(
             "Use an independently authorized verification path or document the "
             "coverage gap; do not mark the control as passed."
         )
+    elif status == ControlStatus.INFO:
+        disposition = "Information only"
+        lead = QUIET_EXPLANATION
+        if_unmet = QUIET_ACTION
     elif status == ControlStatus.REVIEW:
         disposition = "Owner review"
         lead = (
@@ -3878,7 +3891,10 @@ def _stateful_guidance(
         ),
         finding.evidence[0].summary,
     )
-    if status == ControlStatus.PASS:
+    if status == ControlStatus.INFO:
+        steps = [QUIET_ACTION]
+        expected_outcome = "No remediation is required solely because a completed query found no matching records."
+    elif status == ControlStatus.PASS:
         steps = _deduplicated_guidance_steps(
             [
                 specific_recommendation,
@@ -4962,6 +4978,8 @@ def _evaluate_rbac_and_pim(snapshot: dict[str, Any]) -> list[Finding]:
                             {
                                 "role_name": role_name,
                                 "data_actions": role["ai_data_actions"],
+                                "principal_id": principal_id,
+                                "assignment_id": assignment.get("id"),
                                 "scope": scope,
                             },
                         ),
@@ -5047,6 +5065,7 @@ def _evaluate_rbac_and_pim(snapshot: dict[str, Any]) -> list[Finding]:
                             ),
                             "principal_id": principal_id,
                             "role_definition_id": role_id,
+                            "role_name": role_name if role["privileged"] is not None else None,
                             "scope": scope,
                             "active_assignment_observed": False,
                             "pim_policy_indicators": (
@@ -5114,6 +5133,7 @@ def _principal_identity_index(
     snapshot: dict[str, Any],
 ) -> dict[str, dict[str, Any]]:
     evidence: dict[str, dict[str, Any]] = {}
+    tenant = directory_id((snapshot.get("metadata") or {}).get("tenant_id"))
 
     def add(
         principal_id: Any,
@@ -5162,7 +5182,13 @@ def _principal_identity_index(
             principal_type=properties.get("principalType"),
         )
 
+    for item in (snapshot.get("pim") or {}).get("eligibility_instances") or []:
+        props = item.get("properties") or {}
+        add(props.get("principalId"), source="PIM eligibility", priority=10,
+            principal_type=props.get("principalType"))
+
     graph = snapshot.get("graph", {}) or {}
+    objects = {}
     for mapped_id, value in sorted(
         (graph.get("objects", {}) or {}).items(),
         key=lambda item: normalize_principal_id(item[0]),
@@ -5173,13 +5199,17 @@ def _principal_identity_index(
         returned_id = normalize_principal_id(
             value.get("id") or principal_id
         )
-        if not principal_id or returned_id != principal_id:
+        if (
+            not principal_id or returned_id != principal_id
+            or (value.get("tenantId") and directory_id(value["tenantId"]) != tenant)
+        ):
             continue
+        objects[principal_id] = value
         add(
             principal_id,
             name=graph_principal_name(value, principal_id),
             source="Microsoft Graph typed principal lookup",
-            priority=20,
+            priority=5,
             principal_type=_graph_object_principal_type(value),
             principal_subtype=value.get(
                 "servicePrincipalType"
@@ -5203,45 +5233,30 @@ def _principal_identity_index(
                 principal_type="User",
             )
 
-    resources = [
-        *(snapshot.get("resources", []) or []),
-        *(snapshot.get("dependencies", []) or []),
-    ]
-    for resource in sorted(
-        resources,
-        key=lambda item: str(item.get("id") or "").lower(),
-    ):
-        identity = resource.get("identity", {}) or {}
-        principal_id = identity.get("principalId")
-        if principal_id:
-            add(
-                principal_id,
-                name=resource.get("name"),
-                source="Azure system-assigned managed identity",
-                priority=50,
-                principal_type="ManagedIdentity",
-                principal_subtype="ManagedIdentity",
-            )
-        user_assigned = (
-            identity.get("userAssignedIdentities", {}) or {}
+    subscriptions = {
+        str(item["subscriptionId"]).lower() for item in snapshot.get("subscriptions") or []
+        if item.get("subscriptionId") and (not item.get("tenantId") or directory_id(item["tenantId"]) == tenant)
+    }
+    targets = {
+        pid for pid, facts in evidence.items() if directory_id(pid)
+        and facts["types"] <= {"ServicePrincipal", "ManagedIdentity"}
+        and not facts["subtypes"] - {"ManagedIdentity"}
+    }
+    supplemental = snapshot.get("managed_identity_evidence") or {}
+    if not tenant or directory_id(supplemental.get("tenant_id")) != tenant:
+        supplemental = {}
+    resources = [*(snapshot.get("resources") or []), *(snapshot.get("dependencies") or [])]
+    links = managed_identity_links(
+        resources, tenant, subscriptions, targets, observed=supplemental.get("links"),
+    )
+    for pid, rows in links.items():
+        link = rows[0]
+        add(
+            pid, name=_resource_name(link["resource_id"]),
+            source=("Azure user-assigned managed identity resource reference"
+                    if link["kind"] == "UserAssigned" else "Azure system-assigned managed identity"),
+            priority=30, principal_type="ManagedIdentity", principal_subtype="ManagedIdentity",
         )
-        for resource_id, value in sorted(
-            user_assigned.items(),
-            key=lambda item: str(item[0]).lower(),
-        ):
-            if not isinstance(value, dict):
-                continue
-            add(
-                value.get("principalId"),
-                name=user_assigned_identity_name(resource_id),
-                source=(
-                    "Azure user-assigned managed identity "
-                    "resource reference"
-                ),
-                priority=30,
-                principal_type="ManagedIdentity",
-                principal_subtype="ManagedIdentity",
-            )
 
     index: dict[str, dict[str, Any]] = {}
     for principal_id, entry in sorted(evidence.items()):
@@ -5264,6 +5279,44 @@ def _principal_identity_index(
                 key=str.lower,
             ),
         }
+        obj = objects.get(principal_id) or {}
+        client_id = directory_id(obj.get("appId"))
+        home = directory_id(obj.get("appOwnerOrganizationId"))
+        owner_evidence = {}
+        for kind, record in ((graph.get("owner_lookups") or {}).get(principal_id) or {}).items():
+            if not tenant or directory_id(record.get("tenant_id")) != tenant:
+                continue
+            if kind == "application":
+                if not client_id or home != tenant:
+                    continue
+                expected = client_id
+            elif kind == "service_principal" and entry["types"] <= {"ServicePrincipal", "ManagedIdentity"}:
+                expected = principal_id
+            elif kind == "group" and entry["types"] == {"Group"}:
+                expected = principal_id
+            else:
+                continue
+            if directory_id(record.get("subject_id")) == expected:
+                owner_evidence[kind] = record
+        if entry["types"] & {"ServicePrincipal", "ManagedIdentity"}:
+            if home and home != tenant and "ManagedIdentity" not in entry["subtypes"]:
+                owner_evidence["application"] = {
+                    "state": "OTHER_TENANT", "subject_id": client_id,
+                    "tenant_id": home, "owners": [],
+                }
+            index[principal_id].update({
+                "application_client_id": client_id or None,
+                "application_home_tenant_id": home or None,
+                "managed_identities": links.get(principal_id, []),
+                "managed_identity_lookup_state": supplemental.get("state", "NOT_RECORDED"),
+            })
+        index[principal_id]["owner_lookups"] = owner_evidence
+        lookup = (graph.get("object_lookups") or {}).get(principal_id) or {}
+        index[principal_id].update({
+            "identity_lookup_state": lookup.get("state"),
+            "identity_lookup_note": lookup.get("reason"),
+            "identity_http_status": lookup.get("http_status"),
+        })
     return index
 
 
@@ -5302,10 +5355,89 @@ def _resolved_principal_type(
     return "Multiple", sorted(values)
 
 
-def _build_access_reviews(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+def _assignment_activity(snapshot: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
+    """Only credit a successful operation when authorization identifies this exact grant."""
+    metadata = snapshot.get("metadata") or {}
+    window = metadata.get("activity_window") or {}
+    end = _parse_datetime(window.get("end") or metadata.get("generated_at"))
+    start = _parse_datetime(window.get("start"))
+    days = metadata.get("lookback_days")
+    if not window and end and isinstance(days, int) and days > 0:
+        start = end - timedelta(days=days)
+    tenant = directory_id(metadata.get("tenant_id"))
+    if not tenant or not start or not end:
+        return {}
+    grants = {}
+    for assignment in snapshot.get("role_assignments") or []:
+        key = str(assignment.get("id") or "").lower().rstrip("/")
+        props = assignment.get("properties") or {}
+        scope = str(props.get("scope") or "").lower().rstrip("/")
+        name = directory_id(key.rsplit("/", 1)[-1])
+        if name and key == f"{scope}/providers/microsoft.authorization/roleassignments/{name}":
+            grants[key] = props
+    matches: dict[str, dict[str, dict[str, str]]] = {}
+    subscriptions = {
+        str(sub.get("subscriptionId")).lower() for sub in snapshot.get("subscriptions") or []
+        if not sub.get("tenantId") or directory_id(sub.get("tenantId")) == tenant
+    }
+    for sid, events in ((snapshot.get("monitor") or {}).get("activity_events") or {}).items():
+        if sid.lower() not in subscriptions:
+            continue
+        for event in events or []:
+            auth = event.get("authorization")
+            proof = auth.get("evidence") if isinstance(auth, dict) else None
+            if not isinstance(proof, dict):
+                continue
+            key = str(proof.get("roleAssignmentId") or "").lower().rstrip("/")
+            scope = str(proof.get("roleAssignmentScope") or "").lower().rstrip("/")
+            if directory_id(key) and scope:
+                key = f"{scope}/providers/microsoft.authorization/roleassignments/{key}"
+            props = grants.get(key)
+            if not props or (scope and str(props.get("scope") or "").lower().rstrip("/") != scope):
+                continue
+            pid = directory_id(proof.get("principalId"))
+            role = str(proof.get("roleDefinitionId") or "").lower()
+            definition = str(props.get("roleDefinitionId") or "").lower()
+            resource = str(event.get("resourceId") or "")
+            status = event.get("status")
+            operation = event.get("operationName")
+            timestamp = _parse_datetime(event.get("eventTimestamp"))
+            if (
+                not pid or pid != directory_id(props.get("principalId"))
+                or (proof.get("tenantId") and directory_id(proof["tenantId"]) != tenant)
+                or (role and role != definition and not (directory_id(role) and definition.endswith("/" + role)))
+                or not resource.lower().startswith(f"/subscriptions/{sid.lower()}/")
+                or not timestamp or not start <= timestamp <= end
+                or not isinstance(status, dict) or str(status.get("value")).lower() != "succeeded"
+                or not isinstance(operation, dict) or not operation.get("value")
+            ):
+                continue
+            grant_scope = str(props.get("scope") or "").lower()
+            if grant_scope.startswith("/subscriptions/") and not _scope_applies(grant_scope, resource):
+                continue
+            event_id = str(event.get("eventDataId") or "")
+            action = str(operation["value"])
+            matches.setdefault(key, {})[event_id or f"{timestamp}:{resource}:{action}"] = {
+                "operation": action, "resource_id": resource, "timestamp": timestamp.isoformat(),
+                "event_id": event_id,
+            }
+    return {key: sorted(rows.values(), key=lambda event: (event["timestamp"], event["event_id"]))
+            for key, rows in matches.items()}
+
+
+_IDENTITY_FIELDS = (
+    "owner_lookups", "identity_lookup_state", "identity_lookup_note", "identity_http_status",
+    "application_client_id", "application_home_tenant_id", "managed_identities",
+    "managed_identity_lookup_state",
+)
+
+
+def _build_access_reviews(
+    snapshot: dict[str, Any], identity_index: dict[str, dict], names: dict[str, str],
+) -> list[dict[str, Any]]:
     definitions = snapshot.get("role_definitions", {}) or {}
     pim = snapshot.get("pim", {}) or {}
-    identity_index = _principal_identity_index(snapshot)
+    activity = _assignment_activity(snapshot)
     object_lookups = {
         normalize_principal_id(principal_id): value
         for principal_id, value in (
@@ -5388,6 +5520,8 @@ def _build_access_reviews(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 "role_name": role_name,
                 "role_definition_id": role_definition_id,
                 "scope": scope,
+                "assignment_scope_display": describe_scope(scope, names),
+                "authorization_events": activity.get(assignment_id.lower().rstrip("/"), []),
                 "observed_at_scopes": observed_scopes,
                 "inherited_scope_count": sum(
                     item.lower() != scope.lower() for item in observed_scopes
@@ -5500,6 +5634,7 @@ def _build_access_reviews(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         )
         entry["name_source"] = identity.get("source")
         entry["identity_source"] = identity.get("source")
+        entry.update({key: identity[key] for key in _IDENTITY_FIELDS if key in identity})
         entry["identity_lookup_state"] = lookup_state
         entry["identity_lookup_note"] = lookup_note
         for assignment in assignments:
@@ -5563,7 +5698,7 @@ def _build_access_reviews(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             for assignment in assignments
         )
         entry["narrowing_suggestion"] = (
-            "Remove duplicate or unnecessary grants; prefer the smallest resource/project scope, "
+            "Confirm business need and test before narrowing a grant; prefer the smallest resource/project scope, "
             "eligible PIM for human privilege, managed identity for workloads, conditions where "
             "supported, and separate management from AI data-plane roles."
         )
@@ -5586,13 +5721,11 @@ def _build_access_reviews(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _principal_presentation_index(
-    snapshot: dict[str, Any],
+    identities: dict[str, dict],
     access_reviews: list[dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
     presentations: dict[str, dict[str, Any]] = {}
-    for principal_id, identity in _principal_identity_index(
-        snapshot
-    ).items():
+    for principal_id, identity in identities.items():
         resolved_type, _ = _resolved_principal_type(
             set(),
             identity.get("types", []),
@@ -5622,6 +5755,7 @@ def _principal_presentation_index(
                 else "object-id-fallback"
             ),
             "identity_source": identity.get("source"),
+            **{key: identity[key] for key in _IDENTITY_FIELDS if key in identity},
         }
     for item in access_reviews:
         principal_id = normalize_principal_id(
@@ -5641,6 +5775,9 @@ def _principal_presentation_index(
                 "principal_category",
                 "name_resolution",
                 "identity_source",
+                "identity_lookup_state",
+                "identity_lookup_note",
+                "identity_http_status",
             )
         }
     return presentations
@@ -5689,6 +5826,11 @@ def _attach_principal_presentations(
             or "Principal"
         )
         role_name = finding.title.split(":", 1)[0].strip()
+        if primary.get("active_assignment_observed") is False:
+            continue
+        if "role-definition" in finding.tags:
+            finding.title = "Role privilege classification is unavailable"
+            continue
         for index, evidence in enumerate(finding.evidence):
             if evidence.kind == EvidenceKind.OBSERVED:
                 finding.evidence[index] = Evidence(
@@ -8440,7 +8582,10 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
                             "categories_readable": categories is not None,
                             "settings_partial": settings_partial,
                             "categories_partial": categories_partial,
-                            "setting_count": len(settings or []),
+                            "setting_count": len(settings) if isinstance(settings, list) else None,
+                            "setting_details": comparison["setting_details"],
+                            "covered_categories": comparison["covered_categories"],
+                            "verification_tables": comparison["verification_tables"],
                             "enabled_log_destinations": enabled,
                             "supported_security_categories": comparison[
                                 "supported_security_categories"
@@ -8652,6 +8797,11 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
                             ),
                             "runtime_category_inventory_required": False,
                             "enabled_log_destinations": enabled,
+                            "setting_count": len(subscription_settings) if isinstance(subscription_settings, list) else None,
+                            "setting_details": subscription_comparison["setting_details"],
+                            "covered_categories": subscription_comparison["covered_categories"],
+                            "verification_tables": subscription_comparison["verification_tables"],
+                            "enabled_unrouted_categories": subscription_comparison["enabled_unrouted_categories"],
                             "administrative_export_destinations": (
                                 administrative_exports
                             ),
@@ -9208,6 +9358,18 @@ def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
                     "microsoft.aadiam/diagnosticSettings",
                     {
                         "settings_readable": settings is not None,
+                        "setting_count": len(settings) if isinstance(settings, list) else None,
+                        "setting_details": _setting_details(valid_settings),
+                        "enabled_unrouted_categories": sorted({
+                            log["category"]
+                            for setting in valid_settings
+                            if not _setting_destination_records(setting["properties"])
+                            for log in setting["properties"]["logs"]
+                            if log["enabled"] and log.get("category")
+                        }),
+                        "verification_tables": {
+                            key: [value] for key, value in ENTRA_DIAGNOSTIC_CATEGORY_TABLES.items()
+                        },
                         "categories_readable": None,
                         "category_contract_source": (
                             "Microsoft Entra diagnostic log options"
@@ -9534,7 +9696,7 @@ def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
                 destination_evidence.append(destination_result)
                 any_unknown = True
                 continue
-            destination_rows = [
+            exact_rows = [
                 row
                 for row in rows
                 if isinstance(row, dict)
@@ -9544,12 +9706,16 @@ def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
                 == tenant_id.lower()
                 and str(row.get("SourceTable") or "").lower()
                 == table_name.lower()
-                and _positive_event_count(row)
             ]
+            destination_rows = [row for row in exact_rows if _positive_event_count(row)]
             destination_result["matching_rows"] = destination_rows
             if destination_rows:
                 destination_result["status"] = "VERIFIED"
                 category_rows.extend(destination_rows)
+            elif exact_rows:
+                destination_result["zero_count_rows"] = exact_rows
+                destination_result["status"] = "MEASURED_ZERO"
+                any_unverified = True
             else:
                 destination_result["status"] = (
                     "NO_RECENT_EXACT_ROWS"
@@ -9565,6 +9731,7 @@ def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
         ]
         measured_or_bounded_statuses = {
             "VERIFIED",
+            "MEASURED_ZERO",
             "NO_RECENT_EXACT_ROWS",
             "TABLE_NOT_AVAILABLE",
             "QUERY_NOT_ATTEMPTED_FOR_TABLE_PLAN",
@@ -9702,6 +9869,21 @@ def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
     elif any_unknown:
         ingestion_status = ControlStatus.UNKNOWN
         ingestion_severity = Severity.HIGH
+    elif (
+        aggregate_query_completed and routing_evidence_complete
+        and any(
+            destination["status"] == "NO_RECENT_EXACT_ROWS"
+            for category in category_ingestion.values()
+            for destination in category["destinations"]
+        ) and all(
+            category["destinations"] and all(
+                dest["status"] in {"VERIFIED", "NO_RECENT_EXACT_ROWS"}
+                for dest in category["destinations"]
+            ) for category in category_ingestion.values() if category["status"] != "NOT_CONFIGURED"
+        )
+    ):
+        ingestion_status = ControlStatus.INFO
+        ingestion_severity = Severity.INFO
     elif (
         routing_status != ControlStatus.PASS
         or any_unverified
@@ -10158,7 +10340,7 @@ def _evaluate_foundry_application_observability(
             workspace_rows,
             source_id_field="SourceResourceId",
         )
-        matching_rows = [
+        component_rows = [
             row
             for row in workspace_rows
             if isinstance(row, dict)
@@ -10168,8 +10350,8 @@ def _evaluate_foundry_application_observability(
             == _normalized_resource_id(component_id)
             and str(row.get("SourceTable") or "").lower()
             in eligible_app_tables
-            and _positive_event_count(row)
         ] if workspace_rows_readable else []
+        matching_rows = [row for row in component_rows if _positive_event_count(row)]
         aggregate_query_state = (
             "TABLE_METADATA_UNREADABLE_OR_PARTIAL"
             if not table_metadata_readable
@@ -10184,6 +10366,8 @@ def _evaluate_foundry_application_observability(
                     else (
                         "POSITIVE_EXACT_ROWS"
                         if matching_rows
+                        else "MEASURED_ZERO"
+                        if component_rows
                         else "NO_RECENT_EXACT_ROWS"
                     )
                 )
@@ -10221,9 +10405,12 @@ def _evaluate_foundry_application_observability(
         ):
             status = ControlStatus.UNKNOWN
             severity = Severity.MEDIUM
-        elif split_workspace or not matching_rows:
+        elif split_workspace or aggregate_query_state == "MEASURED_ZERO":
             status = ControlStatus.REVIEW
             severity = Severity.MEDIUM
+        elif not matching_rows:
+            status = ControlStatus.INFO
+            severity = Severity.INFO
         else:
             status = ControlStatus.PASS
             severity = Severity.INFO
@@ -10279,6 +10466,9 @@ def _evaluate_foundry_application_observability(
                                 or not query_execution["completed"]
                                 else matching_rows
                             ),
+                            "zero_component_rows": [
+                                row for row in component_rows if not _positive_event_count(row)
+                            ] if query_execution["completed"] else [],
                             "eligible_analytics_tables": sorted(
                                 eligible_app_tables
                             ),
@@ -12038,6 +12228,9 @@ def _sentinel_route_outcome(
         )
         display = "completed query · no aggregate rows"
 
+    if status == ControlStatus.INFO:
+        result += " " + QUIET_EXPLANATION
+        action = QUIET_ACTION
     return {
         "decision": decision,
         "summary": result,
@@ -12058,6 +12251,11 @@ def _evaluate_sentinel_routes(
     skipped_tables: list[dict[str, Any]] | None = None,
 ) -> list[Finding]:
     findings: list[Finding] = []
+    scope_names_for_routes = {
+        f"/subscriptions/{item['subscriptionId']}".lower(): item["displayName"]
+        for item in snapshot.get("subscriptions") or []
+        if item.get("subscriptionId") and item.get("displayName")
+    }
     for route in routes:
         source_id = str(route.get("source_id"))
         (
@@ -12709,6 +12907,26 @@ def _evaluate_sentinel_routes(
                 "The diagnostic route is enabled but no recent aggregate data was observed. "
                 "This can be a quiet workload, ingestion gap, wrong workspace, or retention issue."
             )
+        # Only a complete, attributable query can support the quiet-window
+        # observation. A returned zero, a blocked read or shared table is different.
+        checked_categories = {
+            normalize_diagnostic_category(category)
+            for category, candidates in category_table_candidates.items()
+            if any(str(table).casefold() in queried_route_tables for table in candidates)
+        }
+        if (
+            status == ControlStatus.REVIEW and query_execution["completed"]
+            and unverified_categories and not route_attribution_ambiguous
+            and not (zero_count_rows or shared_table_positive_rows or shared_table_zero_rows)
+            and not unqueried_route_requirements
+            and enabled_category_map.keys() <= checked_categories
+        ):
+            status = ControlStatus.INFO
+            severity = Severity.INFO
+            interpretation = (
+                "The completed query found no matching records for "
+                f"{', '.join(unverified_categories)}. {QUIET_EXPLANATION}"
+            )
         matching_rows_evidence = (
             None
             if ingestion is None
@@ -12907,13 +13125,13 @@ def _evaluate_sentinel_routes(
                     ",".join(route.get("enabled_category_groups", []) or []),
                 ),
                 control="Sentinel ingestion",
-                title=f"Diagnostic route ingestion: {_resource_name(source_id)}",
+                title=f"Diagnostic route ingestion: {scope_names_for_routes.get(_normalized_resource_id(source_id)) or _resource_name(source_id)}",
                 status=status,
                 severity=severity,
                 scope=source_id,
                 subscription_id=_subscription_id(source_id),
                 resource_id=source_id,
-                recommendation=(
+                recommendation=QUIET_ACTION if status == ControlStatus.INFO else (
                     "Generate a safe, expected management-plane event or wait for normal workload "
                     "activity, then verify the source-specific aggregate count, last event, arrival "
                     "time, workspace route, table plan, and retention. Do not enable sensitive "
@@ -16012,6 +16230,25 @@ def _source_complete_for_subscription(
     )
 
 
+def _setting_details(settings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": setting.get("id"),
+            "name": setting.get("name") or str(setting.get("id") or "").rstrip("/").rsplit("/", 1)[-1],
+            "destinations": _setting_destination_records(setting["properties"]),
+            "enabled": [
+                log["category"] for log in setting["properties"]["logs"]
+                if log["enabled"] and log.get("category")
+            ],
+            "groups": [
+                log["categoryGroup"] for log in setting["properties"]["logs"]
+                if log["enabled"] and log.get("categoryGroup")
+            ],
+        }
+        for setting in settings
+    ]
+
+
 def _diagnostic_category_comparison(
     categories: list[dict[str, Any]] | None,
     settings: list[dict[str, Any]] | None,
@@ -16213,6 +16450,16 @@ def _diagnostic_category_comparison(
         covered.update(category_groups.get(group, set()))
     if "alllogs" in routed_groups:
         covered.update(supported_logs)
+    setting_details = _setting_details(valid_settings)
+    for detail in setting_details:
+        expanded = {normalize_diagnostic_category(name): name for name in detail["enabled"]}
+        for group in detail["groups"]:
+            key = normalize_diagnostic_category(group)
+            for name in supported_logs if key == "alllogs" else category_groups.get(key, ()):
+                expanded.setdefault(name, supported_logs[name])
+        detail["enabled"] = sorted(expanded.values(), key=str.casefold)
+        if not detail["destinations"]:
+            unrouted_categories.update(expanded)
     unresolved_groups = sorted(
         routed_groups[group]
         for group in routed_groups
@@ -16265,6 +16512,13 @@ def _diagnostic_category_comparison(
         if name not in supported_logs
     )
     return {
+        "setting_details": setting_details,
+        "covered_categories": sorted(
+            (supported_logs[name] for name in covered if name in supported_logs), key=str.casefold,
+        ),
+        "verification_tables": _diagnostic_route_table_candidates(
+            resource_type, advertised_required, [], "UNREPORTED", [],
+        ),
         "supported_security_categories": advertised_required,
         "required_security_categories": required,
         "advertised_required_categories": advertised_required,
@@ -19271,6 +19525,7 @@ def _finding_sort_key(finding: Finding) -> tuple[int, int, str]:
         ControlStatus.REVIEW: 2,
         ControlStatus.PASS: 3,
         ControlStatus.NOT_APPLICABLE: 4,
+        ControlStatus.INFO: 5,
     }
     return (
         severity_order[finding.severity],

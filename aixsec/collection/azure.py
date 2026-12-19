@@ -12,7 +12,9 @@ from urllib.parse import quote, urlencode, urlsplit
 from ..assessment.models import ControlStatus, __version__, utc_now
 from ..identity import (
     canonical_principal_type,
+    directory_id,
     graph_principal_lookup,
+    managed_identity_links,
     normalize_principal_id,
 )
 from ..permissions import (
@@ -638,6 +640,16 @@ Resources
 | order by id asc
 """.strip()
 
+MANAGED_IDENTITY_QUERY = r"""
+Resources
+| where type =~ 'microsoft.managedidentity/userassignedidentities'
+    or isnotempty(identity.principalId) or isnotempty(identity.userAssignedIdentities)
+| project id, tenantId, identityType=tostring(identity.type), systemPrincipal=tostring(identity.principalId),
+          systemTenant=tostring(identity.tenantId), assigned=identity.userAssignedIdentities,
+          managedPrincipal=tostring(properties.principalId), managedTenant=tostring(properties.tenantId)
+| order by id asc
+""".strip()
+
 FOUNDRY_CONNECTION_QUERY = r"""
 CognitiveServicesResources
 | where type in~ (
@@ -766,6 +778,14 @@ class LiveAzureCollector:
             selectors=selectors,
             cli_candidates=cli_candidates,
         )
+        tenant_name = account.get("tenantDisplayName")
+        if (
+            isinstance(tenant_name, str) and tenant_name.strip()
+            and tenant_name.strip().lower() != active_tenant.lower()
+            and (not account.get("environmentName") or account["environmentName"] == profile.name)
+        ):
+            self.snapshot["metadata"]["tenant_name"] = tenant_name.strip()
+            self.snapshot["metadata"]["tenant_name_source"] = "Azure CLI active account"
         for item in unresolved:
             self._gap(
                 "Subscription Selection",
@@ -843,6 +863,7 @@ class LiveAzureCollector:
         self._collect_entra_diagnostics()
         self._collect_rbac()
         self._collect_pim()
+        self._collect_identity_links(subscription_ids)
         self._collect_policy()
         self._collect_cost_monitor_defender()
         self._collect_sentinel()
@@ -3227,6 +3248,9 @@ class LiveAzureCollector:
     def _collect_cost_monitor_defender(self) -> None:
         now = datetime.now(timezone.utc)
         start = now - timedelta(days=self.lookback_days)
+        self.snapshot["metadata"]["activity_window"] = {
+            "start": start.isoformat(), "end": now.isoformat(),
+        }
         activity_filter = (
             f"eventTimestamp ge '{start.isoformat().replace('+00:00', 'Z')}' "
             f"and eventTimestamp le '{now.isoformat().replace('+00:00', 'Z')}'"
@@ -3362,9 +3386,10 @@ class LiveAzureCollector:
             succeeded=lambda item: item[2] is not None and item[2].complete,
         ):
             section, name = target.split(".", 1)
-            self.snapshot[section][name][subscription_id] = (
-                result.items if result else None
-            )
+            items = result.items if result else None
+            if name == "activity_events" and items is not None:
+                items = [_activity_projection(item) for item in items]
+            self.snapshot[section][name][subscription_id] = items
 
         def collect_subscription_diagnostics(
             job: tuple[str, str, str],
@@ -4810,6 +4835,60 @@ class LiveAzureCollector:
             if len(resource_ids) == 1
         }
 
+    def _collect_identity_links(self, subscriptions: list[str]) -> None:
+        targets = {
+            directory_id(target["principal_id"])
+            for target in self._graph_principal_targets()
+            if target["principal_type"] in {"ServicePrincipal", "ManagedIdentity"}
+        } - {""}
+        if not targets or not subscriptions:
+            return
+        component = "Managed identity resource links"
+        collected_at = utc_now()
+        result = None
+        with self.progress.phase(component, workers=1):
+            try:
+                result = self.client.query_resource_graph(
+                    self.tenant_id, subscriptions, MANAGED_IDENTITY_QUERY
+                )
+                state = "COMPLETE" if result.complete else "PARTIAL"
+            except AzureRequestError as exc:
+                state = "DENIED" if exc.status == 403 else "UNAVAILABLE"
+            except AzureCliError:
+                state = "UNAVAILABLE"
+
+        projected = (
+            {
+                "id": item.get("id"),
+                "tenantId": item.get("tenantId"),
+                "identity": {
+                    "type": item.get("identityType"),
+                    "principalId": item.get("systemPrincipal"),
+                    "tenantId": item.get("systemTenant"),
+                    "userAssignedIdentities": item.get("assigned"),
+                },
+                "properties": {
+                    "principalId": item.get("managedPrincipal"),
+                    "tenantId": item.get("managedTenant"),
+                },
+            }
+            for item in (result.items if result else [])
+        )
+        links = managed_identity_links(
+            projected,
+            self.tenant_id, {sid.lower() for sid in subscriptions}, targets,
+        )
+        self.snapshot["managed_identity_evidence"] = {
+            "state": state, "tenant_id": self.tenant_id, "links": links,
+        }
+        self._source(
+            component, ",".join(subscriptions), "POST",
+            f"{self.client.profile.resource_manager}/providers/Microsoft.ResourceGraph/resources?api-version={RESOURCE_GRAPH_API}",
+            collected_at, complete=state == "COMPLETE", item_count=len(links),
+            page_count=result.pages if result else 0,
+            error=None if state == "COMPLETE" else f"Optional resource link read: {state}.",
+        )
+
     def _collect_graph(self) -> None:
         with self.progress.phase(
             "Collecting Microsoft Graph identity evidence",
@@ -4841,6 +4920,7 @@ class LiveAzureCollector:
             graph,
             self._graph_principal_targets(),
         )
+        self._collect_graph_owners(graph)
         privileged_users = sorted(
             {
                 normalize_principal_id(
@@ -5029,6 +5109,8 @@ class LiveAzureCollector:
         self,
         graph_endpoint: str,
         targets: Iterable[dict[str, str]],
+        *,
+        name_only: bool = False,
     ) -> None:
         lookups = self.snapshot["graph"].setdefault(
             "object_lookups",
@@ -5086,6 +5168,7 @@ class LiveAzureCollector:
             lambda target: self._graph_principal_lookup(
                 graph_endpoint,
                 target,
+                name_only=name_only,
             ),
             succeeded=lambda item: item[2].get("state")
             in {"RESOLVED", "ID_ONLY"},
@@ -5101,6 +5184,8 @@ class LiveAzureCollector:
         self,
         graph_endpoint: str,
         target: dict[str, str],
+        *,
+        name_only: bool = False,
     ) -> tuple[str, dict[str, Any] | None, dict[str, Any]]:
         principal_id = normalize_principal_id(
             target.get("principal_id")
@@ -5128,6 +5213,8 @@ class LiveAzureCollector:
             )
 
         collection, fields = lookup
+        if name_only:
+            fields = ("id", "displayName")
         component_types = {
             "users": "User",
             "groups": "Group",
@@ -5262,7 +5349,7 @@ class LiveAzureCollector:
             value = response.get(field)
             if isinstance(value, str) and value.strip():
                 sanitized[field] = value.strip()
-            elif isinstance(value, list):
+            elif field == "groupTypes" and isinstance(value, list):
                 sanitized[field] = [
                     str(item)
                     for item in value
@@ -5300,6 +5387,131 @@ class LiveAzureCollector:
                 ),
             },
         )
+
+    def _collect_graph_owners(self, endpoint: str) -> None:
+        graph = self.snapshot["graph"]
+        tenant = directory_id(self.tenant_id)
+        if not self.include_graph or not tenant:
+            return
+        records = graph.setdefault("owner_lookups", {})
+        # An app registration belongs to its home tenant. Its alternate key is
+        # the client ID, never the enterprise application's object ID.
+        pending: dict[tuple[str, str], list[str]] = {}
+        for pid, obj in sorted(graph["objects"].items()):
+            if not directory_id(pid) or directory_id(obj.get("id")) != pid:
+                continue
+            kind = obj.get("principalType")
+            if kind not in {"Group", "ServicePrincipal", "ManagedIdentity"}:
+                continue
+            current = records.setdefault(pid, {})
+            key = "group" if kind == "Group" else "service_principal"
+            if key not in current:
+                pending.setdefault((key, pid), []).append(pid)
+            if kind != "ServicePrincipal" or "application" in current:
+                continue
+            subtype = str(obj.get("servicePrincipalType") or "").casefold()
+            if subtype == "managedidentity":
+                continue
+            home = directory_id(obj.get("appOwnerOrganizationId"))
+            app = directory_id(obj.get("appId"))
+            if subtype == "application" and home == tenant and app:
+                pending.setdefault(("application", app), []).append(pid)
+            else:
+                current["application"] = {
+                    "state": "OTHER_TENANT" if home and home != tenant else "NOT_CHECKED",
+                    "tenant_id": tenant, "subject_id": app, "owners": [],
+                }
+
+        def read(job: tuple[str, str]) -> tuple[tuple[str, str], dict[str, Any]]:
+            kind, subject = job
+            path = {
+                "service_principal": f"servicePrincipals/{subject}",
+                "application": f"applications(appId='{subject}')",
+                "group": f"groups/{subject}",
+            }[kind]
+            params = {"$select": "id,displayName"}
+            headers = None
+            if kind in {"group", "service_principal"}:
+                # Projected owner relationships require Graph advanced queries on every page.
+                params["$count"] = "true"
+                headers = {"ConsistencyLevel": "eventual"}
+            url = f"{endpoint}/v1.0/{path}/owners?" + urlencode(params)
+            collected_at = utc_now()
+            owners: dict[str, dict[str, str]] = {}
+            pages = 0
+            http_status = None
+            try:
+                result = self.client.get_paginated(url, self.tenant_id, headers=headers)
+            except AzureCliError:
+                state = "UNAVAILABLE"
+            except AzureRequestError as exc:
+                http_status = exc.status
+                state = {403: "DENIED", 404: "NOT_FOUND"}.get(exc.status, "UNAVAILABLE")
+            else:
+                pages = result.pages
+                http_status = result.error_status
+                state = "COMPLETE" if result.complete else "PARTIAL"
+                for item in result.items:
+                    oid = directory_id(item.get("id")) if isinstance(item, dict) else ""
+                    if not oid:
+                        state = "PARTIAL"
+                        continue
+                    owner = {"id": oid}
+                    name = item.get("displayName")
+                    if isinstance(name, str) and name.strip() and name.strip().lower() != oid:
+                        owner["display_name"] = name.strip()
+                    owner_type = canonical_principal_type(
+                        str(item.get("@odata.type") or "").rsplit(".", 1)[-1]
+                    )
+                    if owner_type in {"User", "ServicePrincipal", "Group"}:
+                        owner["type"] = owner_type
+                    if oid in owners and owners[oid] != owner:
+                        owners[oid] = {"id": oid}
+                        state = "PARTIAL"
+                    else:
+                        owners[oid] = owner
+                if state == "COMPLETE" and not owners:
+                    state = "EMPTY"
+            complete = state in {"COMPLETE", "EMPTY"}
+            self._source(
+                f"Graph {kind.replace('_', ' ').title()} Owners", subject, "GET", url,
+                collected_at, complete=complete, item_count=len(owners), page_count=pages,
+                error=None if complete else f"Optional owner read: {state}.",
+            )
+            return job, {
+                "state": state, "subject_id": subject, "tenant_id": tenant,
+                "owners": [owners[key] for key in sorted(owners)],
+                **({"http_status": http_status} if http_status else {}),
+            }
+
+        if pending:
+            for job, result in self._parallel_map(
+                "Graph owner relationships", sorted(pending), read,
+                succeeded=lambda item: item[1]["state"] in {"COMPLETE", "EMPTY"},
+            ):
+                for pid in pending[job]:
+                    records[pid][job[0]] = result
+        # A directoryObject relationship can return only id and @odata.type.
+        # Resolve each such typed owner once, without recursively following ownership.
+        unnamed = [
+            owner for relationships in records.values()
+            for relation in relationships.values() for owner in relation["owners"]
+            if not owner.get("display_name") and owner.get("type") in {"User", "ServicePrincipal"}
+        ]
+        self._collect_graph_principal_objects(
+            endpoint,
+            ({"principal_id": owner["id"], "principal_type": owner["type"]} for owner in unnamed),
+            name_only=True,
+        )
+        for owner in unnamed:
+            obj = graph["objects"].get(owner["id"]) or {}
+            if obj.get("principalType") == owner["type"] and obj.get("displayName"):
+                owner["display_name"] = obj["displayName"]
+            else:
+                lookup = graph["object_lookups"].get(owner["id"]) or {}
+                owner["name_state"] = (
+                    "DENIED" if lookup.get("http_status") == 403 else lookup.get("state") or "ID_ONLY"
+                )
 
     @staticmethod
     def _conditional_access_policy_group_ids(
@@ -6819,6 +7031,30 @@ def _resource_specific_ai_endpoint_host(
 
 def _status_code(status: int | None) -> str | None:
     return f"HTTP_{status}" if status is not None else None
+
+
+def _activity_projection(item: dict[str, Any]) -> dict[str, Any]:
+    """Keep management-operation evidence, not claims, callers or request bodies."""
+    projected = {
+        k: item[k] for k in (
+            "eventName", "operationName", "status", "eventTimestamp", "correlationId",
+            "level", "resourceId", "resourceGroupName", "resourceProviderName",
+            "subStatus", "eventDataId",
+        ) if k in item
+    }
+    auth = item.get("authorization")
+    if isinstance(auth, dict):
+        safe = {k: auth[k] for k in ("action", "scope") if isinstance(auth.get(k), str)}
+        evidence = auth.get("evidence")
+        if isinstance(evidence, dict):
+            safe["evidence"] = {
+                k: evidence[k]
+                for k in ("principalId", "roleAssignmentId", "roleAssignmentScope",
+                          "roleDefinitionId", "principalType", "tenantId")
+                if isinstance(evidence.get(k), str)
+            }
+        projected["authorization"] = safe
+    return projected
 
 
 def _sanitize_sensitive(value: Any) -> Any:

@@ -2310,7 +2310,7 @@ class ReportingTests(unittest.TestCase):
         }
 
         self.assertIn(
-            "Add one diagnostic setting",
+            "Search service > Monitoring > Diagnostic settings > Add diagnostic setting",
             by_id["search-logging"]["recommendation"],
         )
         self.assertEqual(
@@ -2322,15 +2322,10 @@ class ReportingTests(unittest.TestCase):
                 "customer_missing_summary"
             ],
         )
-        self.assertEqual(
-            (
-                "Add a diagnostic setting for Operation logs "
-                "(OperationLogs) and select the approved destination."
-            ),
-            by_id["search-logging"]["guidance"][
-                "customer_short_action"
-            ],
-        )
+        search = by_id["search-logging"]["guidance"]
+        self.assertIn("Under Logs, select Operation logs (OperationLogs)", search["customer_short_action"])
+        self.assertIn("Choose an approved destination and save", search["customer_short_action"])
+        self.assertIn("Send to Log Analytics workspace", " ".join(search["next_steps"]))
         self.assertIn(
             "Operation logs (OperationLogs)",
             by_id["search-logging"]["recommendation"],
@@ -2469,19 +2464,11 @@ class ReportingTests(unittest.TestCase):
                 for category in required_entra
             )
         )
-        self.assertIn(
-            "Add a Microsoft Entra diagnostic setting for the 5 listed categories",
-            by_id["entra-logging"]["guidance"][
-                "customer_short_action"
-            ],
-        )
+        entra_action = by_id["entra-logging"]["guidance"]["customer_short_action"]
+        self.assertIn("Add diagnostic setting", entra_action)
+        self.assertNotIn("listed categories", entra_action)
         for category in required_entra:
-            self.assertNotIn(
-                category,
-                by_id["entra-logging"]["guidance"][
-                    "customer_short_action"
-                ],
-            )
+            self.assertIn(category, entra_action)
         self.assertNotIn(
             "existing Microsoft Entra diagnostic setting",
             by_id["entra-logging"]["guidance"][
@@ -3645,7 +3632,7 @@ class ReportingTests(unittest.TestCase):
             application,
         )
         self.assertIn(
-            "<th>Affected resource</th><th>What's missing</th><th>Fix</th>",
+            "<th>Subject and check</th><th>Existing</th><th>Missing</th><th>Next action</th>",
             application,
         )
         self.assertIn(
@@ -3694,12 +3681,7 @@ class ReportingTests(unittest.TestCase):
             confirmed_body.index('"Logging and telemetry"'),
             confirmed_body.index('"Identity and access"'),
         )
-        self.assertLess(
-            confirmed_body.index("<strong>Affected:</strong>"),
-            confirmed_body.index(
-                "<strong>Fix / next action:</strong>"
-            ),
-        )
+        self.assertIn("sorted.map(customerScopeLink)", confirmed_body)
         self.assertNotIn(
             "Missing Search diagnostics and out-of-scope Activity Log destinations remain separate decisions.",
             application,
@@ -4506,7 +4488,7 @@ class ReportingTests(unittest.TestCase):
             }
             self.assertEqual(43, len(linked_finding_ids))
             self.assertEqual(
-                61,
+                62,
                 len(payload["findings"]) - len(linked_finding_ids),
             )
             gateway_priority = next(

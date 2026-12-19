@@ -18,7 +18,7 @@
   ].forEach((key) => {
     if (!Array.isArray(report[key])) report[key] = [];
   });
-  const statusRank = { FAIL: 0, UNKNOWN: 1, REVIEW: 2, PASS: 3, NOT_APPLICABLE: 4 };
+  const statusRank = { FAIL: 0, UNKNOWN: 1, REVIEW: 2, INFO: 3, PASS: 4, NOT_APPLICABLE: 5 };
   const severityRank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
   const customerActionBands = [
     {
@@ -40,6 +40,12 @@
       label: "Verify or decide",
       description:
         "Owner decisions, applicability checks, and effectiveness reviews.",
+    },
+    {
+      key: "INFORMATION",
+      status: "INFO",
+      label: "Information only",
+      description: "Completed checks with no matching activity. This alone does not indicate a delivery failure.",
     },
     {
       key: "CONFIGURED",
@@ -149,6 +155,8 @@
   const attr = escapeHtml;
   const normalizeArmId = (value) =>
     String(value ?? "").trim().replace(/\/+$/, "").toLowerCase();
+  const scopeName = (id) => report.metadata?.scope_names?.[normalizeArmId(id)] || "";
+  const tenantName = scopeName(`/tenants/${report.metadata?.tenant_id}`) || report.metadata?.tenant_name;
   const normalizeIdentityPart = (value) =>
     String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
   const legacyBudgetAssessmentId = (item) => {
@@ -272,9 +280,7 @@
       : "";
   };
   const principalLabel = (item) =>
-    principalDisplayName(item) ||
-    String(item?.principal_label || item?.principal_id || "").trim() ||
-    "Object ID unavailable";
+    principalDisplayName(item) || `${principalTypeLabel(item)} · display name unavailable`;
   const principalTypeLabel = (item) => {
     if (item?.principal_type_label)
       return String(item.principal_type_label);
@@ -315,13 +321,15 @@
   const subscriptionLabel = (id) =>
     distinctSubscriptions.find((item) => item.subscriptionId === id)?.displayLabel ||
     id ||
-    "Tenant/shared";
+    tenantName || "Tenant/shared";
   const singleSubscription = () =>
     distinctSubscriptions.length === 1
       ? distinctSubscriptions.find(() => true)
       : null;
   const scopeLabel = () => {
-    if (distinctSubscriptions.length === 1) return singleSubscription()?.displayLabel;
+    const tenant = tenantName ? `Tenant: ${tenantName} · ` : "";
+    if (distinctSubscriptions.length === 1)
+      return tenant + (singleSubscription()?.displayName || singleSubscription()?.displayLabel);
     const scope = report.metadata?.scope || {};
     const requested = Array.isArray(scope.requested_subscription_ids)
       ? scope.requested_subscription_ids.length
@@ -329,9 +337,9 @@
     const linked = Array.isArray(scope.automatically_included_subscription_ids)
       ? scope.automatically_included_subscription_ids.length
       : 0;
-    return linked
+    return tenant + (linked
       ? `${distinctSubscriptions.length} assessed subscriptions (${requested} requested + ${linked} linked log destinations)`
-      : `${distinctSubscriptions.length} assessed subscriptions`;
+      : `${distinctSubscriptions.length} assessed subscriptions`);
   };
   const formatUtcTimestamp = (value) => {
     if (
@@ -553,49 +561,15 @@
   }
 
   function findingSubject(finding, resource = null) {
-    const data = findingEvidenceData(finding);
     const guidance = finding.guidance || {};
-    if (
-      ["RBAC and PIM", "AI data-plane access"].includes(
-        finding.control,
-      )
-    ) {
-      const principal =
-        guidance.customer_subject_label ||
-        data.principal_name ||
-        data.principal_label ||
-        data.principal_id ||
-        "Unnamed principal";
-      const role =
-        guidance.customer_subject_role ||
-        data.role_name ||
-        String(finding.title || "").split(":", 1)[0] ||
-        "Role";
-      return `${principal} · ${role}`;
-    }
-    if (finding.control === "MFA and Conditional Access")
-      return (
-        data.principal_label ||
-        data.principal_id ||
-        finding.title
-      );
-    if (finding.control === "Cost Management")
-      return data.name || finding.title;
-    if (finding.control === "AI policy guardrails")
-      return finding.title;
-    if (finding.control === "Coverage")
-      return "Scan coverage";
-    if (resource) {
-      const title = String(finding.title || "");
-      const name = String(resource.name || "");
-      return title.toLowerCase().includes(name.toLowerCase())
-        ? finding.control
-        : title || finding.control;
-    }
-    return findingAffectedLabel(finding);
+    if (resource && finding.subject.kind === "resource") return finding.control;
+    return [finding.subject.name, finding.subject.type, guidance.customer_subject_role]
+      .filter(Boolean).join(" · ");
   }
 
   function findingScopeMeta(finding) {
+    if (finding.guidance?.customer_subject_scope) return finding.guidance.customer_subject_scope;
+    if (["subscription", "tenant"].includes(finding.subject.kind)) return "";
     const source = String(
       finding.resource_id || finding.scope || "",
     );
@@ -606,7 +580,7 @@
         finding.subscription_label ||
         (finding.subscription_id
           ? subscriptionLabel(finding.subscription_id)
-          : "Tenant/shared scope"),
+          : tenantName || "Tenant/shared scope"),
       group,
     ]
       .filter(Boolean)
@@ -654,6 +628,7 @@
         FAIL: "Confirmed gap",
         UNKNOWN: "Evidence incomplete",
         REVIEW: "Verify or decide",
+        INFO: "Information only",
         PASS: "Configured",
         NOT_APPLICABLE: "Not applicable",
         PARTIAL: "Incomplete",
@@ -1355,7 +1330,7 @@
         priority.severity,
       )}</span></div>
       <div class="priority-summary"><h3>${escapeHtml(
-        priority.control,
+        `Priority ${index + 1} · ${priority.control}`,
       )}</h3><p class="micro"><button class="count-link" data-overview-target="findings-related" data-overview-value="${attr(
         priority.finding_ids.join(","),
       )}" data-overview-label="${attr(
@@ -1426,6 +1401,11 @@
         status: "UNKNOWN",
         band: "GET_EVIDENCE",
         label: "Evidence or access needed",
+      },
+      {
+        status: "INFO",
+        band: "INFORMATION",
+        label: "Information only",
       },
       {
         status: "PASS",
@@ -1891,7 +1871,7 @@
         </div>
         <div class="findings-facet-row">
           <fieldset class="filter-group"><legend>Status</legend><div class="chip-row" aria-label="Status filters">${chipGroup(
-            ["FAIL", "UNKNOWN", "REVIEW", "PASS", "NOT_APPLICABLE"],
+            ["FAIL", "UNKNOWN", "REVIEW", "INFO", "PASS", "NOT_APPLICABLE"],
             state.statuses,
             "status",
           )}</div></fieldset>
@@ -1992,6 +1972,42 @@
     document.querySelector(focusSelector)?.focus();
   }
 
+  function identifierHtml(item) {
+    if (!item?.id) return "";
+    const id = `<code>${escapeHtml(item.id)}</code>`;
+    if (!item.id_label) return id;
+    const open = /unavailable/i.test(item.name || item.text) ? " open" : "";
+    return `<details class="exact-id"${open}><summary>${escapeHtml(item.id_label)}</summary>${id}</details>`;
+  }
+
+  function grantScopeHtml(assignment) {
+    const scope = assignment.assignment_scope_display;
+    if (!scope) return `<code>${escapeHtml(assignment.scope || "Scope unavailable")}</code>`;
+    return `${escapeHtml(scope.type)}${scope.name ? ` · ${escapeHtml(scope.name)}` : ""}
+      ${identifierHtml({ ...scope, name: scope.name || "Unavailable", id_label: `${scope.type} ID` })}`;
+  }
+
+  function findingLinkLabel(finding) {
+    const rank = finding.priority_number;
+    return `Finding ${finding.finding_number}${rank ? ` · Priority ${rank}` : ""}`;
+  }
+
+  function decisionEntries(items) {
+    return items.map((line, i) => {
+      const label = line.label && line.label !== items[i - 1]?.label
+        ? `<span class="decision-key">${escapeHtml(line.label)}</span>` : "";
+      const value = escapeHtml(line.text).replace(/\/(?=\w)/g, "/<wbr>");
+      return `<div class="decision-entry">${label}${value}${identifierHtml(line)}</div>`;
+    }).join("");
+  }
+
+  function decisionFields(decision) {
+    return [["existing", "Existing"], ["missing", "Missing"], ["action", "Next action"]]
+      .filter(([key]) => decision?.[key]?.length)
+      .map(([key, title]) => `<div class="decision-field"><strong>${title}</strong>${decisionEntries(decision[key])}</div>`)
+      .join("");
+  }
+
   function findingTaskSummary(finding) {
     const guidance = finding.guidance || {};
     const decision = customerDecision(finding);
@@ -2001,13 +2017,7 @@
       guidance.manual_checklist
         ? ' <span class="badge REVIEW">standard checklist</span>'
         : ""
-    }</div><p class="customer-decision-gap"><strong>${escapeHtml(
-      decision.missingLabel,
-    )}:</strong> ${escapeHtml(
-      decision.missingSummary,
-    )}</p><p class="customer-decision-action"><strong>Fix / next action:</strong> ${escapeHtml(
-      decision.shortAction,
-    )}</p><span class="micro"><strong>Owner:</strong> ${escapeHtml(
+    }</div>${decisionFields(finding.decision)}<span class="micro"><strong>Suggested team:</strong> ${escapeHtml(
       decision.owner,
     )} · <strong>Go to:</strong> ${escapeHtml(
       decision.destination,
@@ -2017,33 +2027,14 @@
   }
 
   function findingAffectedLabel(finding) {
-    const resourceId = finding.resource_id || finding.scope;
-    const inventoryItem = itemIndexes.inventory?.get(
-      normalizeArmId(resourceId),
-    );
-    if (inventoryItem?.name) return inventoryItem.name;
-    const parts = String(finding.scope || "")
-      .split("/")
-      .filter(Boolean);
-    if (
-      parts.length === 2 &&
-      parts[0].toLowerCase() === "subscriptions"
-    )
-      return finding.subscription_name || "Subscription scope";
-    if (parts.length > 1 && parts[0].toLowerCase() !== "tenants") {
-      const candidate = parts[parts.length - 1];
-      if (
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-          candidate,
-        )
-      )
-        return (
-          finding.subscription_name ||
-          `${finding.control} scope`
-        );
-      return candidate;
-    }
-    return finding.subscription_name || "Tenant/shared scope";
+    const subject = finding.subject;
+    if (!subject) return finding.title || finding.control;
+    const role = finding.guidance?.customer_subject_role;
+    const scope = finding.guidance?.customer_subject_scope;
+    return [
+      subject.name, subject.kind === "identity" ? subject.type : "",
+      role && scope ? `${role} at ${scope}` : "",
+    ].filter(Boolean).join(" · ");
   }
 
   function customerActionBandKey(finding) {
@@ -2093,11 +2084,14 @@
       finding.resource_id,
     ]) {
       if (!identifier) continue;
-      text = text.replaceAll(String(identifier), label);
+      if (String(identifier).startsWith("/") && identifier !== "/")
+        text = text.replaceAll(String(identifier), scopeName(identifier) ||
+          (finding.subject.kind === "identity" ? finding.guidance.customer_subject_scope || finding.subject.type : label));
     }
     text = text.replace(
       /\/(?:subscriptions|providers|tenants)\/[A-Za-z0-9._~()\/-]+/gi,
       (match) => {
+        if (scopeName(match)) return scopeName(match);
         const parts = match.split("/").filter(Boolean);
         const candidate = parts[parts.length - 1] || "";
         return /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(
@@ -2245,12 +2239,11 @@
   }
 
   function customerScopeLink(finding) {
-    const decision = customerDecision(finding);
     return `<li><button class="customer-scope-link" type="button" data-detail-kind="finding" data-detail-id="${attr(
       finding.finding_id,
-    )}"><strong>${escapeHtml(
+    )}"><strong>${findingLinkLabel(finding)} · ${escapeHtml(
       findingAffectedLabel(finding),
-    )}</strong><span>${escapeHtml(decision.result)}</span></button></li>`;
+    )}</strong></button>${identifierHtml(finding.subject)}${decisionFields(finding.decision)}</li>`;
   }
 
   function customerActionClusterHtml(cluster) {
@@ -2290,7 +2283,7 @@
           cluster.reason,
         )}</p>
         <dl class="customer-action-meta">
-          <div><dt>Owner</dt><dd>${escapeHtml(cluster.owner)}</dd></div>
+          <div><dt>Suggested team</dt><dd>${escapeHtml(cluster.owner)}</dd></div>
           <div><dt>Go to</dt><dd>${escapeHtml(
             cluster.destination,
           )}</dd></div>
@@ -2393,36 +2386,18 @@
                         findingAffectedLabel(right),
                       ),
                   );
-                  const affected = [
-                    ...new Set(
-                      sorted.map(findingAffectedLabel),
-                    ),
-                  ];
-                  const results = [
-                    ...new Set(
-                      sorted.map(
-                        (finding) =>
-                          customerDecision(finding).missingSummary,
-                      ),
-                    ),
-                  ];
                   return `<article class="customer-confirmed-row" data-customer-control="${attr(
                     cluster.control,
                   )}"><div><p class="micro">${escapeHtml(
-                    cluster.family,
+                    cluster.control,
                   )} · <button class="count-link" type="button" data-customer-findings="${attr(
                     sorted
                       .map((finding) => finding.finding_id)
                       .join(","),
                   )}">${escapeHtml(
                     customerCountLabel(cluster),
-                  )}</button></p><p><strong>Affected:</strong> ${escapeHtml(
-                    affected.join("; "),
-                  )}</p><p><strong>Gap / known result:</strong> ${escapeHtml(
-                    results.join("; "),
-                  )}</p><p><strong>Fix / next action:</strong> ${escapeHtml(
-                    cluster.shortAction,
-                  )}</p></div><details><summary>Owner, portal and verification</summary><dl class="customer-action-meta"><div><dt>Owner</dt><dd>${escapeHtml(
+                  )}</button></p><ul class="confirmed-decisions">${sorted.map(customerScopeLink).join("")}</ul>
+                  </div><details><summary>Suggested team, portal and verification</summary><dl class="customer-action-meta"><div><dt>Suggested team</dt><dd>${escapeHtml(
                     cluster.owner,
                   )}</dd></div><div><dt>Go to</dt><dd>${escapeHtml(
                     cluster.destination,
@@ -2656,7 +2631,6 @@
   }
 
   function findingImpactRowHtml(finding, resource = null) {
-    const decision = customerDecision(finding);
     const subject = findingSubject(finding, resource);
     const scopeMeta = resource
       ? [
@@ -2671,22 +2645,20 @@
     const resourceCell = resource
       ? `<button class="impact-resource-link" type="button" data-detail-kind="inventory" data-detail-id="${attr(
           resource.id,
-        )}">${escapeHtml(resource.name || "Unnamed resource")}</button>
+        )}">${escapeHtml(resource.name || finding.subject.name)}</button>
           <span class="impact-meta">${escapeHtml(
             inventoryTypeLabel(resource),
           )}${scopeMeta ? ` · ${escapeHtml(scopeMeta)}` : ""}</span>
-          <span class="impact-subject"><strong>Finding:</strong> ${escapeHtml(
+          <span class="impact-subject">${escapeHtml(
             subject,
-          )}</span>`
+          )}</span>${identifierHtml(finding.subject)}`
       : `<strong class="impact-subject-name">${escapeHtml(
           subject,
         )}</strong>
           <span class="impact-meta">${escapeHtml(
             finding.control,
           )}${scopeMeta ? ` · ${escapeHtml(scopeMeta)}` : ""}</span>
-          <span class="impact-subject">${escapeHtml(
-            finding.title,
-          )}</span>`;
+          ${identifierHtml(finding.subject)}`;
     return `<tr class="impact-finding-row" data-finding-id="${attr(
       finding.finding_id,
     )}">
@@ -2703,18 +2675,12 @@
       )} impact-severity">${escapeHtml(
         customerFindingSeverity(finding),
       )}</span></div></td>
-      <td data-label="Affected resource"><div class="impact-cell-content">${resourceCell}</div></td>
-      <td data-label="What's missing"><div class="impact-cell-content"><strong>${escapeHtml(
-        decision.missingLabel,
-      )}:</strong><p>${escapeHtml(
-        decision.missingSummary,
-      )}</p></div></td>
-      <td data-label="Fix"><div class="impact-cell-content"><p>${escapeHtml(
-        decision.shortAction,
-      )}</p></div></td>
-      <td data-label="Actions"><div class="impact-cell-content"><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+      <td data-label="Subject and check"><div class="impact-cell-content"><button class="count-link" data-detail-kind="finding" data-detail-id="${attr(
         finding.finding_id,
-      )}">Details</button></div></td>
+      )}">Finding ${finding.finding_number}</button>${finding.priority_number ? ` · Priority ${finding.priority_number}` : ""}${resourceCell}</div></td>
+      <td data-label="Existing"><div class="impact-cell-content">${decisionEntries(finding.decision.existing)}</div></td>
+      <td data-label="Missing"><div class="impact-cell-content">${decisionEntries(finding.decision.missing)}</div></td>
+      <td data-label="Next action"><div class="impact-cell-content">${decisionEntries(finding.decision.action)}</div></td>
     </tr>`;
   }
 
@@ -2933,7 +2899,7 @@
       </div>
       ${
         all.length
-          ? `<div class="table-wrap impact-table-wrap"><table class="impact-table"><thead><tr><th>Status</th><th>Affected resource</th><th>What's missing</th><th>Fix</th><th>Actions</th></tr></thead><tbody>${tableRows}</tbody></table></div>`
+          ? `<div class="table-wrap impact-table-wrap"><table class="impact-table"><thead><tr><th>Status</th><th>Subject and check</th><th>Existing</th><th>Missing</th><th>Next action</th></tr></thead><tbody>${tableRows}</tbody></table></div>`
           : '<div class="no-results"><h2>No findings match</h2><p>Clear one or more filters to recover the result set.</p><button class="btn primary" id="no-results-reset">Clear all filters and show results</button></div>'
       }`;
     root.querySelector("#select-page")?.addEventListener(
@@ -3961,32 +3927,15 @@
           ),
       )
       .map((finding) => {
-        const decision = customerDecision(finding);
         return `<article class="monitoring-customer-row">
-          <div>${findingBadge(finding)}<span class="${attr(
-            finding.severity,
-          )}">${escapeHtml(finding.severity)}</span></div>
-          <div><p class="micro">${escapeHtml(
-            finding.control,
-          )}</p><h3>${escapeHtml(
-            findingAffectedLabel(finding),
-          )}</h3><p><strong>${escapeHtml(
-            decision.missingLabel,
-          )}:</strong> ${escapeHtml(
-            decision.missingSummary,
-          )}</p></div>
-          <div><p><strong>Fix / next action:</strong> ${escapeHtml(
-            decision.shortAction,
-          )}</p><p class="micro"><strong>Owner:</strong> ${escapeHtml(
-            decision.owner,
-          )}<br><strong>Go to:</strong> ${escapeHtml(
-            decision.destination,
-          )}<br><strong>Verify:</strong> ${escapeHtml(
-            decision.verification,
-          )}</p></div>
-          <button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+          <div><button class="count-link" data-detail-kind="finding" data-detail-id="${attr(
             finding.finding_id,
-          )}">Details</button>
+          )}">${findingLinkLabel(finding)}</button>
+          <h3>${escapeHtml(findingAffectedLabel(finding))}</h3>
+          ${identifierHtml(finding.subject)}
+          <p class="micro">${escapeHtml(finding.control)}</p>
+          ${findingBadge(finding)} ${finding.severity !== "INFO" ? escapeHtml(finding.severity) : ""}</div>
+          ${decisionFields(finding.decision)}
         </article>`;
       })
       .join("");
@@ -4044,6 +3993,10 @@
           "Logging and telemetry" &&
         customerActionBandKey(finding) === "CONFIGURED",
     );
+    const quietRoutes = report.findings.filter(
+      (finding) => customerActionFamily(finding) === "Logging and telemetry" &&
+        customerActionBandKey(finding) === "INFORMATION",
+    );
     const unresolved = unresolvedWorkspaceReferences(
       destinationRecords,
     );
@@ -4061,7 +4014,7 @@
       destinationRecords
         .map(
           (destination) => `<article class="route">
-            <h3>${escapeHtml(shortId(destination.id))}</h3>
+            <h3>${escapeHtml(scopeName(destination.id) || destination.id.split("/").pop())}</h3>
             <p><strong>${destination.sources.length}</strong> exact source/setting record(s)</p>
             <ul>${destination.sources
               .map(
@@ -4104,9 +4057,10 @@
             record.advertised.join(", ") || "None confirmed",
           )}</td>
           <td>${escapeHtml(record.enabled.join(", ") || "None observed")}${
-            record.blanket ? '<br><span class="badge REVIEW">allLogs</span>' : ""
+            record.blanket ? '<br><span class="micro">allLogs</span>' : ""
           }</td>
-          <td>${escapeHtml(record.missing.join(", ") || "None")}</td>
+          <td>${escapeHtml(record.missing.join(", ") ||
+            (record.status === "UNKNOWN" || record.unresolved.length || record.notAdvertised.length ? "Not established" : "None"))}</td>
           <td>${escapeHtml(
             [
               record.unresolved.length
@@ -4600,6 +4554,12 @@
           "No pending delivery/access check.",
         )}
         ${monitoringCustomerSection(
+          "Information only",
+          "No matching records for one or more enabled log types. The feature may not have been used.",
+          quietRoutes,
+          "No quiet-window observations.",
+        )}
+        ${monitoringCustomerSection(
           "Configured logging and observed route results",
           "Read each condition for configuration versus measured arrival; do not duplicate a setting or treat another source's traffic as verification.",
           configuredAndObservedRoutes,
@@ -4614,6 +4574,7 @@
             "FAIL",
             "UNKNOWN",
             "REVIEW",
+            "INFO",
             "PASS",
             "NOT_APPLICABLE",
           ]
@@ -4889,7 +4850,6 @@
     state.accessPage = page.page;
     const rows = page.rows
       .map((item) => {
-        const displayName = principalDisplayName(item);
         const identityLabel = principalLabel(item);
         const typeLabel = principalTypeLabel(item);
         const grants = item.assignments
@@ -4900,7 +4860,7 @@
               assignment.scope.toLowerCase().includes("/managementgroups/")
                 ? '<span class="badge UNKNOWN">inherited parent</span>'
                 : '<span class="badge">direct/child scope</span>'
-            }<br><code>${escapeHtml(assignment.scope)}</code>${
+            }<br>${grantScopeHtml(assignment)}${
               assignment.condition ? " · condition present" : ""
             }${assignment.potentially_redundant ? " · potentially redundant" : ""}</li>`,
           )
@@ -4908,13 +4868,11 @@
         return `<tr><td>${badge(item.status)}<br><span class="${attr(
           item.severity,
         )}">${escapeHtml(item.severity)}</span></td>
-        <td><strong>${escapeHtml(identityLabel)}</strong>${
-          displayName && item.principal_id
-            ? `<br><code>${escapeHtml(item.principal_id)}</code>`
-            : ""
-        }<br><span class="micro">${escapeHtml(
+        <td><strong>${escapeHtml(identityLabel)}</strong>${identifierHtml({
+          name: identityLabel, id: item.principal_id, id_label: "Object ID",
+        })}<span class="micro">${escapeHtml(
           typeLabel,
-        )} · ${escapeHtml(principalResolutionLabel(item))}</span></td>
+        )} · ${escapeHtml(principalResolutionLabel(item))}</span>${decisionFields(item.identity_evidence)}</td>
         <td>${countedLabel(item.assignment_count, "assignment")} · ${countedLabel(
           item.active_assignment_count,
           "active grant",
@@ -5885,7 +5843,7 @@
 
   function itemTitle(kind, item) {
     if (!item) return "Unknown item";
-    if (kind === "finding") return item.title;
+    if (kind === "finding") return `${findingLinkLabel(item)} · ${findingAffectedLabel(item)} · ${item.control}`;
     if (kind === "access") return principalLabel(item);
     if (kind === "policy") return item.title || item.scenario || item.decision_id;
     if (kind === "access-event")
@@ -6008,6 +5966,9 @@
   }
 
   function scopePath(scope) {
+    const name = scopeName(scope);
+    if (name)
+      return `${escapeHtml(name)}${identifierHtml({ name, id: scope, id_label: "Azure scope" })}`;
     const parts = String(scope || "")
       .split("/")
       .filter(Boolean);
@@ -6166,8 +6127,9 @@
         guidance.affected_scope ||
         "See the affected item";
     const presentedSteps = [];
-    const seenSteps = new Set();
+    const seenSteps = new Set((finding?.decision?.action || []).map((line) => line.text.trim().toLowerCase()));
     steps.forEach((step) => {
+      if (finding && guidance.diagnostic_steps && step === guidance.first_action) return;
       const presented = distinctGuidanceText(
         finding
           ? customerReadableResult(finding, step)
@@ -6205,30 +6167,30 @@
       guidance.legacy_note ||
       "";
     return `<section class="guidance-block customer-guidance">
-      <div class="customer-guidance-result"><h3>${escapeHtml(
+      <div class="customer-guidance-result">${finding
+        ? identifierHtml(finding.subject) + decisionFields(finding.decision)
+        : `<h3>${escapeHtml(
         decision.missingLabel,
       )}</h3><p>${escapeHtml(
         decision.missingSummary,
-      )}</p></div>${
+      )}</p>`}</div>${
       legacyNote
         ? `<div class="warning"><strong>Historical scan result:</strong> ${escapeHtml(
             legacyNote,
           )}</div>`
         : ""
     }
-      <div class="customer-guidance-lead"><span class="badge ${attr(
-        finding?.status || "REVIEW",
-      )}">${escapeHtml(decision.band.label)}</span><div><h3>Do this next</h3><p>${escapeHtml(
+      ${finding ? "" : `<div class="customer-guidance-lead"><span class="badge REVIEW">${escapeHtml(decision.band.label)}</span><div><h3>Do this next</h3><p>${escapeHtml(
         decision.shortAction,
       )}</p></div></div>
       <p><strong>Affected item:</strong> ${escapeHtml(
         affectedLabel,
-      )}</p>
+      )}</p>`}
       <p><strong>Why this matters:</strong> ${escapeHtml(
         decision.reason,
       )}</p>
       <dl class="customer-action-meta customer-guidance-meta">
-        <div><dt>Owner</dt><dd>${escapeHtml(
+        <div><dt>Suggested team</dt><dd>${escapeHtml(
           decision.owner,
         )}</dd></div>
         <div><dt>Go to</dt><dd>${escapeHtml(
@@ -6298,6 +6260,7 @@
       FAIL: "Missing",
       UNKNOWN: "Could not check",
       REVIEW: "Needs verification",
+      INFO: "Information only",
       PASS: "Found",
       NOT_APPLICABLE: "Not applicable",
     }[status] || "Needs verification";
@@ -6352,6 +6315,7 @@
       FAIL: "Action required",
       UNKNOWN: "Evidence required",
       REVIEW: "Owner review",
+      INFO: "Information only",
       PASS: "No immediate change",
       NOT_APPLICABLE: "Document not applicable",
     };
@@ -6627,7 +6591,7 @@
       const related = (
         relatedFindingsForFinding(item)
       );
-      body += `<h2>${escapeHtml(item.control)}</h2>${guidanceHtml(
+      body += `<h2>${escapeHtml(item.title)}</h2>${guidanceHtml(
         item.guidance,
         item,
       )}${scopePath(item.scope)}<h3>Evidence</h3>${(item.evidence || [])
@@ -6712,23 +6676,16 @@
             ? related
                 .map(
                   (finding) => {
-                    const decision =
-                      customerDecision(finding);
                     return `<div class="evidence">${badge(
                       finding.status,
                     )} <span class="${attr(finding.severity)}">${escapeHtml(
                       finding.severity,
                     )}</span> <strong>${escapeHtml(
                       finding.title,
-                    )}</strong><p><strong>${escapeHtml(
-                      decision.missingLabel,
-                    )}:</strong> ${escapeHtml(
-                      decision.missingSummary,
-                    )}</p><p><strong>Next:</strong> ${escapeHtml(
-                      decision.shortAction,
-                    )}</p><button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
+                    )}</strong>${decisionFields(finding.decision)}
+                    <button class="btn small" data-detail-kind="finding" data-detail-id="${attr(
                       finding.finding_id,
-                    )}">Finding evidence</button></div>`;
+                    )}">${findingLinkLabel(finding)} · Evidence</button></div>`;
                   },
                 )
                 .join("") +
@@ -6746,16 +6703,14 @@
             assignment.role_name || "Role name unavailable",
           )}</td><td>${escapeHtml(
             assignment.pim_state || "PIM state unavailable",
-          )}</td><td><code>${escapeHtml(
-            assignment.scope || "Scope unavailable",
-          )}</code></td><td>${escapeHtml(
+          )}</td><td>${grantScopeHtml(assignment)}</td><td>${escapeHtml(
             assignment.role_definition_state === "READABLE"
               ? "Role definition read"
               : "Role definition unavailable",
           )}</td></tr>`,
         )
         .join("");
-      body += `<h2>${escapeHtml(identityLabel)}</h2>${guidanceHtml(
+      body += `<h2>${escapeHtml(identityLabel)}</h2>${decisionFields(item.identity_evidence)}${guidanceHtml(
         itemGuidance(kind, item),
       )}<dl class="kvs">
         <div><dt>Principal type</dt><dd>${escapeHtml(

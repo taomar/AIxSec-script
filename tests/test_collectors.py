@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from aixsec import __version__
 from aixsec.collectors import LiveAzureCollector
@@ -20,6 +20,7 @@ from aixsec.collection.azure import (
     AML_WORKSPACE_LOG_CATEGORY_TABLES,
     DIAGNOSTIC_TABLE_SOURCE_ID_STATES,
     FOUNDRY_CONNECTION_QUERY,
+    _activity_projection,
     _app_insights_ingestion_query,
     _diagnostic_route_table_candidates,
     _entra_ingestion_query,
@@ -2730,9 +2731,10 @@ class CollectorScopeTests(unittest.TestCase):
             },
             {(collection, principal_id) for collection, principal_id, _ in calls},
         )
-        self.assertTrue(
-            all("appId" not in url for _, _, url in calls)
-        )
+        for collection, _, url in calls:
+            self.assertEqual(collection == "servicePrincipals", "appId" in url)
+            self.assertEqual(collection == "servicePrincipals", "appOwnerOrganizationId" in url)
+            self.assertNotIn("credentials", url.lower())
         graph = collector.snapshot["graph"]
         self.assertEqual(
             "ManagedIdentity",
@@ -2786,6 +2788,82 @@ class CollectorScopeTests(unittest.TestCase):
             "token-one",
         ):
             self.assertNotIn(principal_id, progress)
+
+    def test_owner_relationships_use_exact_tenant_and_keep_partial_rows(self):
+        tenant, app, first, second, group, owner, foreign, external = [
+            f"{i:08d}-0000-0000-0000-000000000001" for i in range(8)
+        ]
+        endpoint = "https://graph.microsoft.com"
+        calls = []
+        owner_requests = {}
+
+        class Client:
+            def get_paginated(self, url, tenant_id, *, headers):
+                calls.append((url, tenant_id))
+                parsed = urlsplit(url)
+                owner_requests[parsed.path] = (parse_qs(parsed.query), headers)
+                if group in url:
+                    raise AzureRequestError("sensitive error", status=403)
+                if foreign in url:
+                    return PagedResult([], 1, True)
+                return PagedResult([{
+                    "@odata.type": "#microsoft.graph.user", "id": owner, "mail": "not retained",
+                }], 2, app not in url, error_status=403 if app in url else None)
+
+            def request_json(self, method, url, tenant_id):
+                calls.append((url, tenant_id))
+                return {"id": owner, "displayName": "Test operator", "mail": "not retained"}
+
+        collector = LiveAzureCollector(progress=ProgressReporter(stream=io.StringIO()))
+        collector.client = Client()
+        collector.tenant_id = tenant
+        collector.snapshot = collector._new_snapshot(
+            active_tenant=tenant, cloud_name="AzureCloud", generated_at="2026-12-16T18:45:00Z",
+            subscriptions=[], selectors=[], cli_candidates=[],
+        )
+        graph = collector.snapshot["graph"]
+        for pid in (first, second, foreign):
+            graph["objects"][pid] = {
+                "id": pid, "principalType": "ServicePrincipal", "servicePrincipalType": "Application",
+                "appId": app, "appOwnerOrganizationId": external if pid == foreign else tenant,
+            }
+        graph["objects"][group] = {"id": group, "principalType": "Group"}
+        collector.include_graph = False
+        collector._collect_graph_owners(endpoint)
+        self.assertFalse(calls)
+        collector.include_graph = True
+        collector._collect_graph_owners(endpoint)
+        collector._collect_graph_owners(endpoint)
+        records = graph["owner_lookups"]
+        self.assertEqual({"PARTIAL", "COMPLETE"}, {record["state"] for record in records[first].values()})
+        self.assertEqual(403, records[first]["application"]["http_status"])
+        self.assertEqual("Test operator", records[second]["application"]["owners"][0]["display_name"])
+        self.assertEqual("DENIED", records[group]["group"]["state"])
+        self.assertEqual("EMPTY", records[foreign]["service_principal"]["state"])
+        self.assertEqual("OTHER_TENANT", records[foreign]["application"]["state"])
+        self.assertEqual({tenant}, {tid for _, tid in calls})
+        self.assertEqual(1, sum(f"applications(appId='{app}')" in url for url, _ in calls))
+        self.assertEqual(1, sum(f"users/{owner}" in url for url, _ in calls))
+        self.assertEqual(6, len(calls))
+        projection = {"$select": ["id,displayName"]}
+        advanced = ({**projection, "$count": ["true"]}, {"ConsistencyLevel": "eventual"})
+        self.assertEqual(advanced, owner_requests[f"/v1.0/groups/{group}/owners"])
+        for pid in (first, second, foreign):
+            self.assertEqual(advanced, owner_requests[f"/v1.0/servicePrincipals/{pid}/owners"])
+        self.assertEqual((projection, None), owner_requests[f"/v1.0/applications(appId='{app}')/owners"])
+        self.assertNotIn("not retained", json.dumps(graph))
+        self.assertNotIn("sensitive error", json.dumps(collector.snapshot))
+        self.assertFalse(collector.snapshot["coverage_gaps"])
+
+    def test_activity_keeps_only_allowlisted_authorization_evidence(self):
+        projected = _activity_projection({
+            "claims": "discard", "caller": "discard", "properties": "discard",
+            "authorization": {"scope": "/subscriptions/test", "evidence": {
+                "principalId": "principal", "roleAssignmentId": "assignment", "claims": "discard",
+            }, "extra": "discard"},
+        })
+        self.assertNotIn("discard", json.dumps(projected))
+        self.assertEqual("assignment", projected["authorization"]["evidence"]["roleAssignmentId"])
 
     def test_graph_resolves_non_privileged_service_principal_before_user_flows(
         self,
@@ -7430,7 +7508,10 @@ class CollectorScopeTests(unittest.TestCase):
         class Cli:
             def run_json(self, args):
                 if args == ["account", "show"]:
-                    return {"tenantId": "tenant", "id": subscription_id}
+                    return {
+                        "tenantId": "tenant", "id": subscription_id,
+                        "tenantDisplayName": "Example directory", "environmentName": "AzureCloud",
+                    }
                 if args == ["account", "list", "--all"]:
                     return [subscription]
                 raise AssertionError(args)
@@ -7498,6 +7579,7 @@ class CollectorScopeTests(unittest.TestCase):
         )
         snapshot = collector.collect()
 
+        self.assertEqual("Example directory", snapshot["metadata"]["tenant_name"])
         self.assertEqual(1, len(snapshot["subscriptions"]))
         gaps = [
             gap

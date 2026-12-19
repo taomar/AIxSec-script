@@ -3,6 +3,18 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, urlparse
 
+from ..identity import principal_type_label
+from ..scope import describe_scope
+
+QUIET_EXPLANATION = (
+    "The feature may not have been used, or no relevant activity occurred in this period. "
+    "This is not evidence of failed delivery."
+)
+QUIET_ACTION = (
+    "No setting change is indicated by the absence of records. "
+    "Recheck delivery only if relevant activity was expected."
+)
+
 
 CUSTOMER_ACTION_FAMILY_BY_CONTROL = {
     "Coverage": "Coverage and inventory",
@@ -42,6 +54,7 @@ def customer_action_band(status: object) -> str:
         "FAIL": "FIX_NOW",
         "UNKNOWN": "GET_EVIDENCE",
         "REVIEW": "VERIFY_DECIDE",
+        "INFO": "INFORMATION",
         "PASS": "CONFIGURED",
         "NOT_APPLICABLE": "NOT_APPLICABLE",
     }.get(str(value), "VERIFY_DECIDE")
@@ -59,6 +72,8 @@ def _customer_status(finding: dict) -> tuple[str, str]:
     control = str(finding.get("control") or "")
     data = _first_observed_data(finding)
     guidance = finding.get("guidance", {}) or {}
+    if status == "INFO":
+        return "Information only", QUIET_EXPLANATION
     if status == "FAIL":
         return (
             "Confirmed gap",
@@ -723,6 +738,12 @@ def _duration_display(seconds: object) -> str:
 
 
 _LOG_CATEGORY_LABELS = {
+    "DeveloperPortalAuditLogs": "Developer portal audit logs (DeveloperPortalAuditLogs)",
+    "GatewayLogs": "Gateway logs (GatewayLogs)",
+    "GatewayLlmLogs": "Gateway language model logs (GatewayLlmLogs)",
+    "GatewayMCPLogs": "Gateway MCP logs (GatewayMCPLogs)",
+    "AmlOnlineEndpointTrafficLog": "Endpoint traffic logs (AmlOnlineEndpointTrafficLog)",
+    "AmlOnlineEndpointEventLog": "Endpoint event logs (AmlOnlineEndpointEventLog)",
     "OperationLogs": "Operation logs (OperationLogs)",
     "Audit": "Audit logs (Audit)",
     "AuditLogs": "Directory audit logs (AuditLogs)",
@@ -763,7 +784,8 @@ _LOG_CATEGORY_LABELS = {
 
 def _category_label(value: object) -> str:
     text = str(value or "")
-    return _LOG_CATEGORY_LABELS.get(text, text)
+    label = _category_friendly(text)
+    return f"{label} ({text})" if label else text
 
 
 def _category_list(values: list) -> str:
@@ -775,8 +797,9 @@ def _category_list(values: list) -> str:
 def _category_friendly(value: object) -> str | None:
     """Customer-facing name of an Azure log category, when one is defined."""
     text = str(value or "")
-    label = _LOG_CATEGORY_LABELS.get(text)
-    suffix = f" ({text})"
+    key = next((name for name in _LOG_CATEGORY_LABELS if name.casefold() == text.casefold()), text)
+    label = _LOG_CATEGORY_LABELS.get(key)
+    suffix = f" ({key})"
     if label and label.endswith(suffix):
         return label[: -len(suffix)]
     return None
@@ -976,6 +999,7 @@ def _customer_missing_label(finding: dict) -> str:
         "FAIL": "Gap",
         "UNKNOWN": "Could not check",
         "REVIEW": "Needs verification",
+        "INFO": "No matching records",
         "PASS": "Found",
         "NOT_APPLICABLE": "Not applicable",
     }.get(
@@ -1624,21 +1648,9 @@ def _route_unconfirmed_text(
 
     if groups.get("NONE_SEEN"):
         facts.append(
-            f"No matching records were found for {_role_list(groups['NONE_SEEN'])}."
+            f"No matching records were found for {_role_list(groups['NONE_SEEN'])}. {QUIET_EXPLANATION}"
         )
-        steps.append(
-            "No setting change is indicated by these missing records alone; "
-            f"if activity that generates {_plain_alternatives(names('NONE_SEEN'))} "
-            "was expected, have the AIxSec operator recheck delivery after that "
-            "activity"
-            + (
-                "; repair the existing route only if expected required records "
-                "remain absent"
-                if any(entry.get("role") == "required" for entry in groups["NONE_SEEN"])
-                else ""
-            )
-            + "."
-        )
+        steps.append(QUIET_ACTION)
     if groups.get("ZERO"):
         unattributed = any(
             entry.get("attribution") == "AMBIGUOUS" for entry in groups["ZERO"]
@@ -2310,6 +2322,8 @@ def _sentinel_route_compact_core(
     seen_list = _role_list(
         [entry for entry in breakdown if entry["state"] == "SEEN"]
     ) or _category_list(counted)
+    if finding.get("status") == "INFO":
+        return _quiet_route_report(setting, f"workspace {workspace}", period, breakdown, decision), QUIET_ACTION
     unverified = [
         str(value)
         for value in data.get(
@@ -2706,7 +2720,9 @@ def _customer_missing_summary(finding: dict) -> str:
     )
     if control in {"RBAC and PIM", "AI data-plane access"}:
         subject = str(
-            guidance.get("customer_subject_label")
+            guidance.get("customer_subject_name")
+            or ("(name unavailable)" if guidance.get("customer_subject_id") else "")
+            or guidance.get("customer_subject_label")
             or data.get("principal_name")
             or data.get("principal_label")
             or data.get("principal_id")
@@ -2737,6 +2753,8 @@ def _customer_missing_summary(finding: dict) -> str:
                 f"{role} grants AI data-plane access to {subject_type} "
                 f"{subject} at {scope}. Full data actions remain in Details."
             )
+        if guidance.get("customer_subject_id") and not guidance.get("customer_subject_name"):
+            return f"{subject_type} (name unavailable): {role} at {scope}."
         return concrete
     if control == "Security logging":
         if data.get("source_evidence_complete") is False:
@@ -2749,6 +2767,8 @@ def _customer_missing_summary(finding: dict) -> str:
             summary = (
                 f"{missing_text} are not exported."
             )
+            if data.get("enabled_unrouted_categories"):
+                return concrete
             setting_count = data.get("setting_count")
             destinations = data.get(
                 "enabled_log_destinations"
@@ -3140,31 +3160,16 @@ def _customer_short_action(finding: dict) -> str:
     status = str(finding.get("status") or "")
     data = _merged_evidence_data(finding)
     guidance = finding.get("guidance", {}) or {}
+    if guidance.get("diagnostic_action"):
+        return guidance["diagnostic_action"]
+    if status == "INFO" and not guidance.get("customer_route_source_missing"):
+        return QUIET_ACTION
     if control == "Security logging":
         if data.get("source_evidence_complete") is False:
             return str(
                 guidance.get("first_action")
                 or "Complete the exact settings/category read before changing "
                 "logging."
-            )
-        missing = data.get(
-            "missing_security_categories"
-        ) or []
-        if missing:
-            missing_text = _category_list(missing)
-            if data.get("setting_count") == 0:
-                return (
-                    f"Add a diagnostic setting for {missing_text} and select "
-                    "the approved destination."
-                )
-            if data.get("enabled_log_destinations"):
-                return (
-                    f"Add {missing_text} to the existing approved diagnostic "
-                    "route."
-                )
-            return (
-                f"Enable {missing_text} and an approved destination in a "
-                "diagnostic setting."
             )
         unresolved = (
             data.get("unresolved_required_categories")
@@ -3239,31 +3244,6 @@ def _customer_short_action(finding: dict) -> str:
                 guidance.get("first_action")
                 or "Complete the Microsoft Entra diagnostic-settings read "
                 "before changing routes."
-            )
-        missing = data.get("missing_categories") or []
-        if missing:
-            setting_count = guidance.get(
-                "customer_identity_setting_count"
-            )
-            existing = guidance.get(
-                "customer_identity_existing_setting"
-            )
-            if setting_count == 0:
-                return (
-                    "Add a Microsoft Entra diagnostic setting for the "
-                    f"{len(missing)} listed categories and select the approved "
-                    "destination."
-                )
-            if existing is True:
-                return (
-                    "Edit the confirmed existing Microsoft Entra diagnostic "
-                    f"setting and add the {len(missing)} listed missing "
-                    "categories."
-                )
-            return (
-                "Open Microsoft Entra diagnostic settings, confirm whether a "
-                f"setting exists, then add the {len(missing)} listed missing "
-                "categories."
             )
     if control == "MFA and Conditional Access":
         principal = str(
@@ -3397,6 +3377,8 @@ def _customer_short_action(finding: dict) -> str:
             data,
         )[1]
     if control in {"RBAC and PIM", "AI data-plane access"}:
+        if guidance.get("customer_subject_role") and finding.get("decision"):
+            return finding["decision"]["action"][0]["text"]
         role = str(
             guidance.get("customer_subject_role")
             or data.get("role_name")
@@ -3455,6 +3437,8 @@ def _resource_kind(finding: dict) -> str:
     if "microsoft.apimanagement/service" in resource_id:
         return "API Management service"
     if "microsoft.machinelearningservices/workspaces" in resource_id:
+        if "/onlineendpoints/" in resource_id:
+            return "Azure Machine Learning online endpoint"
         return "Azure Machine Learning workspace"
     if resource_id.rstrip("/").count("/") == 2 and resource_id.startswith(
         "/subscriptions/"
@@ -3511,34 +3495,113 @@ def _logging_portal(finding: dict) -> str:
     return f"{kind} > Monitoring > Diagnostic settings"
 
 
-def _logging_verification(
-    finding: dict,
-    categories: list,
-) -> str:
-    kind = _resource_kind(finding)
-    if kind == "Search service":
+def _logging_verification(finding: dict, categories: list) -> str:
+    data = _first_observed_data(finding)
+    tables = data.get("verification_tables") or {}
+    names = sorted({table for category in categories for table in tables.get(category) or []})
+    table_text = _human_list(names) if names else {
+        "subscription": "AzureActivity", "Search service": "AzureDiagnostics",
+        "Foundry account": "AzureDiagnostics", "Foundry project": "AzureDiagnostics",
+    }.get(_resource_kind(finding), "the configured table")
+    period = (finding.get("guidance") or {}).get("diagnostic_window") or "the scan window"
+    if finding.get("control") == "Identity logging":
         return (
-            "After normal search activity, rerun AIxSec. It reads the setting's "
-            "table mode and checks this Search resource's OperationLogs in "
-            "AzureDiagnostics or the documented resource-specific table; "
-            "record the match, measured zero, or exact blocker."
-        )
-    if kind == "subscription":
-        return (
-            "After a normal management change, rerun AIxSec so it checks the "
-            "configured subscription categories in AzureActivity at the "
-            "approved destination."
-        )
-    if kind in {"Foundry account", "Foundry project"}:
-        return (
-            "After normal service/project activity, rerun AIxSec so it reads "
-            "the setting mode and checks source-specific "
-            f"{_category_list(categories)} rows at the configured destination "
-            "without collecting prompt or response content."
+            f"After relevant activity, check receipt at the destination for {period}. "
+            f"In Log Analytics, filter {table_text} by the active tenant's AADTenantId. "
+            "An empty window alone is not a failure."
         )
     return (
-        "After normal activity, rerun AIxSec so it checks source-specific rows "
-        f"for {_category_list(categories)} at the configured destination."
+        f"Verify delivery separately after relevant activity. In Log Analytics, check {table_text} "
+        f"for this exact source during {period}, using the table for the setting's mode. "
+        "For another destination, verify receipt there. An empty window alone is not a failure."
+    )
+
+
+def _diagnostic_fix(
+    finding: dict, data: dict, missing: list, portal: str, owner: str, reason: str,
+    destinations: list[dict], setting_count: int | None,
+) -> None:
+    names = sorted({
+        value for value in (
+            *[setting.get("name") for setting in data.get("setting_details") or []],
+            *[_resource_tail(row.get("setting_id")) for row in destinations if row.get("setting_id")],
+        ) if isinstance(value, str) and value.strip()
+    }, key=str.casefold)
+    exists = bool(names or destinations or setting_count)
+    identity = finding.get("control") == "Identity logging"
+    if exists:
+        edit = (
+            f"Edit setting {names[0]} if it is the intended route"
+            if len(names) == 1 else "Choose the intended existing setting and select Edit setting"
+        )
+        setting = "Existing settings: " + _human_list(names) if names else "An existing setting was observed"
+    elif setting_count == 0:
+        edit = "Add diagnostic setting. Enter a name"
+        setting = "Complete read: zero " + ("Microsoft Entra " if identity else "") + "diagnostic settings; no destination"
+    else:
+        edit = "Edit the intended setting if present; otherwise select Add diagnostic setting"
+        setting = "The setting count was not reported"
+    target_names = sorted({
+        _destination_summary(row) for row in destinations if row.get("destination")
+    })
+    if not target_names:
+        target_names = sorted({
+            _destination_summary(row) for item in data.get("setting_details") or []
+            for row in item.get("destinations") or []
+        })
+    destination = "Confirm the intended destination" if target_names else "Choose an approved destination"
+    workspace = "For Log Analytics, select Send to Log Analytics workspace, then the subscription and workspace."
+    unrouted = {_category_key(name) for name in data.get("enabled_unrouted_categories") or []}
+    to_enable = [name for name in missing if _category_key(name) not in unrouted]
+    selected = [name for name in missing if _category_key(name) in unrouted]
+    category_step = " ".join(filter(None, [
+        f"Under Logs, select {_category_list(to_enable)}." if to_enable else "",
+        f"Keep {_category_list(selected)} enabled and connect a destination." if selected else "",
+    ]))
+    listed = _category_list(missing)
+    delivery_target = f"{destination}. " + ("" if target_names else workspace + " ") + "Keep other exports and save."
+    action = f"{portal} > {edit}. {category_step}"
+    guide = finding.setdefault("guidance", {})
+    guide["diagnostic_action"] = (
+        f"Add {listed} to the intended existing setting. Confirm its destination and save."
+        if exists and not selected and target_names else f"{edit}. {category_step} {destination} and save."
+    )
+    verify = "Reopen the setting and rerun AIxSec. Confirm the required types and destination."
+    delivery = _logging_verification(finding, missing)
+    selection = category_step
+    if identity and len(to_enable) > 1 and not selected:
+        selection = f"Under Logs, select the {len(to_enable)} missing audit and sign-in types."
+    guide["diagnostic_steps"] = [
+        f"{portal} > {edit}.",
+        selection,
+        delivery_target,
+        verify,
+        delivery,
+    ]
+    _set_customer_action(
+        finding,
+        result=f"{setting}. " + (f"Observed destinations: {_human_list(target_names)}. " if target_names else "")
+        + f"Missing required export: {listed}."
+        + (f" Enabled without a destination: {_category_list(selected)}." if selected else ""),
+        action=action, steps=[action, delivery_target, verify, delivery],
+        closure=f"Configuration: {listed} routed to the intended destination. {delivery}",
+        owner=owner, destination=portal, reason=reason,
+        limit="A setting proves configuration only, not delivery, retention or alerting.",
+    )
+
+
+def _quiet_route_report(
+    setting: str, destination: str, period: str, breakdown: list[dict], decision: str,
+    *, configuration: str = "",
+) -> str:
+    quiet = [row for row in breakdown if row["state"] == "NONE_SEEN"]
+    received = _route_found_text(breakdown, period) if any(row["state"] == "SEEN" for row in breakdown) else ""
+    query = "The query returned no aggregate rows. " if decision == "QUIET_COMPLETE" else ""
+    return (
+        (configuration or f"Setting {setting} to {destination}.") + " "
+        + (received + " " if received else f"During {period}: ")
+        + query + f"No matching records were found for {_role_list(quiet) or 'the checked log types'}. "
+        + f"This is not a measured zero. {QUIET_EXPLANATION}"
     )
 
 
@@ -3620,7 +3683,11 @@ def _security_route_outcome_decision(
             shared_decision
         )
         return fact, action, limit
-    if decision == "POSITIVE_EXACT":
+    if route_finding.get("status") == "INFO":
+        fact = _quiet_route_report(setting_name, destination_label, period, breakdown, decision,
+                                   configuration=configuration if "category group" in category_text else "")
+        followup = QUIET_ACTION
+    elif decision == "POSITIVE_EXACT":
         fact = f"{configuration} {found_text}"
         followup = (
             "No change to these exports is indicated; repeat the exact "
@@ -3836,7 +3903,7 @@ def _security_route_outcome_decision(
             "Open the linked route evidence and repeat one exact "
             "source/category check before changing logging."
         )
-    if source_missing and decision == "POSITIVE_EXACT":
+    if source_missing and (decision == "POSITIVE_EXACT" or route_finding.get("status") == "INFO"):
         # The source misses a required log type: keeping these exports is not the whole answer.
         listed = _role_list([{"category": name} for name in source_missing])
         followup = (
@@ -4132,6 +4199,7 @@ def _enrich_security_logging_action(
         "guidance",
         {},
     )
+    security_guidance["linked_route_ids"] = [row["finding_id"] for row in route_findings if row.get("finding_id")]
     security_guidance[
         "customer_has_linked_route_outcome"
     ] = linked_route_count > 0
@@ -4248,73 +4316,16 @@ def _enrich_security_logging_action(
         )
         return
     if missing:
-        missing_text = _category_list(missing)
-        setting_count = data.get("setting_count")
-        no_setting = setting_count == 0
-        if no_setting:
-            action = (
-                f"Add one diagnostic setting in {portal}; select "
-                f"{missing_text}, choose the approved destination type "
-                "(an approved Log Analytics workspace when that is the SOC "
-                "design), and save."
-            )
-            steps = [
-                action,
-                (
-                    "Do not copy an unrelated workspace or destination from "
-                    "another resource; use the approved logging design."
-                ),
-                _logging_verification(finding, missing),
-            ]
-            result = (
-                f"Complete read: this {kind} has zero diagnostic settings. "
-                f"Missing required logs: {missing_text}."
-            )
-        elif not destinations:
-            action = (
-                f"Open {portal}; edit an existing setting if present, "
-                f"otherwise add one. Enable only {missing_text}, choose the "
-                "approved destination, and save."
-            )
-            steps = [
-                action,
-                _logging_verification(finding, missing),
-            ]
-            result = (
-                f"No enabled route was found for {missing_text}; the setting "
-                "count was not reported, so duplicate settings must be avoided."
-            )
-        else:
-            action = (
-                f"Edit the existing diagnostic setting in {portal}; add only "
-                f"{missing_text}, keep the existing enabled categories and "
-                "approved destination, then save."
-            )
-            steps = [
-                action,
-                _logging_verification(finding, missing),
-            ]
-            result = (
-                f"Existing configuration: {configured_summary}. Missing "
-                f"required logs: {missing_text}."
-            )
+        _diagnostic_fix(finding, data, missing, portal, owner, reason, destinations, data.get("setting_count"))
+        return
+    unadvertised = data.get("required_categories_not_advertised") or []
+    if unadvertised:
+        listed = _category_list(unadvertised)
+        action = f"In {portal}, check support for {listed} on this resource before changing any setting."
         _set_customer_action(
-            finding,
-            result=result,
-            action=action,
-            steps=steps,
-            closure=(
-                f"{missing_text} are enabled on the intended setting and "
-                "source-specific delivery is verified at the approved "
-                "destination."
-            ),
-            owner=owner,
-            destination=portal,
-            reason=reason,
-            limit=(
-                "The settings read proves configuration only; successful "
-                "delivery and alerting require the separate verification step."
-            ),
+            finding, result=f"Azure did not advertise the required type: {listed}. The export gap is unconfirmed.",
+            action=action, steps=[action], owner=owner, destination=portal,
+            closure="The supported categories and intended destination are confirmed for this resource.",
         )
         return
     if unresolved:
@@ -4371,6 +4382,23 @@ def _enrich_security_logging_action(
                 "A configured category group or unreadable destination cannot "
                 "be treated as a missing setting or as proven delivery."
             ),
+        )
+        return
+    if not destinations and not required:
+        supported = data.get("supported_log_categories") or []
+        action = (
+            f"In {portal}, confirm the required types with the logging owner. "
+            + ("Select Add diagnostic setting and enter a name. " if data.get("setting_count") == 0
+               else "Edit the intended setting, or add one if absent. ")
+            + "Select the approved logs and destination, then save."
+        )
+        _set_customer_action(
+            finding,
+            result="No enabled log destination was found. No required-category baseline was supplied.",
+            action=action, steps=[action, "Reopen the setting to verify its types and destination.",
+                                  _logging_verification(finding, supported)],
+            closure="The agreed categories are routed and delivery is checked separately.",
+            owner=owner, destination=portal,
         )
         return
     if destinations and not required:
@@ -4470,10 +4498,7 @@ def _enrich_security_logging_action(
             result=result,
             action=action,
             steps=steps,
-            closure=(
-                "The current setting remains owned and source-specific delivery "
-                "is verified after normal activity."
-            ),
+            closure="The required types remain configured. Check delivery separately only when activity is expected.",
             owner=owner,
             destination=portal,
             reason=(
@@ -4494,6 +4519,30 @@ def _enrich_identity_logging_action(
     if finding.get("control") != "Identity logging":
         return
     data = _first_observed_data(finding)
+    if data.get("category_ingestion") and finding.get("status") == "NOT_APPLICABLE":
+        action = "Verify delivery after tenant routing is configured and relevant activity occurs."
+        _set_customer_action(
+            finding, result="No eligible tenant route. No delivery query ran for this configuration.",
+            action=action, steps=[action], closure="Check each configured table for the active tenant (AADTenantId).",
+            limit="The separate routing check identifies the configuration gap.",
+        )
+        return
+    if data.get("category_ingestion") and finding.get("status") == "INFO":
+        received, quiet = [], []
+        for category, item in data["category_ingestion"].items():
+            for dest in item.get("destinations") or []:
+                target = received if dest["status"] == "VERIFIED" else quiet
+                target.append(f"{_category_label(category)} at {_destination_summary(dest)}")
+        period = finding["guidance"].get("diagnostic_window") or "the scan window"
+        _set_customer_action(
+            finding, result=f"Active tenant, {period}. "
+            + (f"Received: {_human_list(received)}. " if received else "")
+            + f"No matching records: {_human_list(quiet)}. {QUIET_EXPLANATION}",
+            action=QUIET_ACTION, steps=[QUIET_ACTION], reason=QUIET_EXPLANATION,
+            closure="No remediation is required for an empty window alone.",
+            limit="Only the queried tenant, categories and destinations were checked.",
+        )
+        return
     if "missing_categories" not in data:
         return
     portal = (
@@ -4554,10 +4603,7 @@ def _enrich_identity_logging_action(
         )
         return
     if missing:
-        missing_text = _category_list(missing)
-        setting_count = context.get(
-            "entra_setting_count"
-        )
+        setting_count = data.get("setting_count", context.get("entra_setting_count"))
         existing = bool(destinations) or (
             isinstance(setting_count, int)
             and setting_count > 0
@@ -4572,78 +4618,10 @@ def _enrich_identity_logging_action(
         identity_guidance[
             "customer_identity_existing_setting"
         ] = existing
-        if existing:
-            action = (
-                "Edit the existing Microsoft Entra diagnostic setting"
-            )
-        elif setting_count == 0:
-            action = "Add one Microsoft Entra diagnostic setting"
-        else:
-            action = (
-                "Open Microsoft Entra diagnostic settings; edit an existing "
-                "setting if present, otherwise add one"
-            )
-        action += (
-            f" in {portal}; select {missing_text}, choose the approved "
-            "destination, and save. Add only the missing categories."
-        )
-        tables = [
-            {
-                "AuditLogs": "AuditLogs",
-                "SignInLogs": "SigninLogs",
-                "NonInteractiveUserSignInLogs": (
-                    "AADNonInteractiveUserSignInLogs"
-                ),
-                "ServicePrincipalSignInLogs": (
-                    "AADServicePrincipalSignInLogs"
-                ),
-                "ManagedIdentitySignInLogs": (
-                    "AADManagedIdentitySignInLogs"
-                ),
-            }.get(category, category)
-            for category in missing
-        ]
-        _set_customer_action(
-            finding,
-            result=(
-                (
-                    f"Existing configuration: {_settings_summary(destinations)}. "
-                    if existing
-                    else (
-                        "Complete read: zero Microsoft Entra diagnostic settings. "
-                        if setting_count == 0
-                        else (
-                            "No enabled route was found for the missing categories; "
-                            "the setting count was not reported. "
-                        )
-                    )
-                )
-                + f"Missing tenant logs: {missing_text}."
-            ),
-            action=action,
-            steps=[
-                action,
-                (
-                    "If Log Analytics is the approved destination, verify "
-                    f"{_human_list(tables)} with the active tenant ID filter "
-                    "after normal sign-in/directory activity."
-                ),
-            ],
-            closure=(
-                f"{missing_text} are routed to the approved tenant destination "
-                "and tenant-filtered delivery is verified."
-            ),
-            owner=owner,
-            destination=portal,
-            reason=(
-                "These five categories cover directory changes plus human, "
-                "non-interactive, service-principal, and managed-identity "
-                "sign-ins."
-            ),
-            limit=(
-                "A configured destination still needs tenant-specific delivery "
-                "verification; Graph API reads are a separate evidence source."
-            ),
+        _diagnostic_fix(
+            finding, data, missing, portal, owner,
+            "These categories cover directory changes and user and workload sign-ins.",
+            destinations, setting_count,
         )
         return
     if destinations:
@@ -4733,6 +4711,7 @@ def _enrich_sentinel_route_action(
     )
     scoped = _source_missing_action(fix, listed)
     if not exact:
+        guidance["delivery_followup"] = action
         scoped = f"{scoped} For the log types this route sends: {_lead_lower(action)}"
     result = str(guidance.get("concrete_result") or "")
     guidance["concrete_result"] = result if result.startswith(gap) else f"{gap} {result}".strip()
@@ -4812,6 +4791,19 @@ def _enrich_sentinel_route_core(
     route_guidance[
         "customer_route_workspace"
     ] = destination
+    if finding.get("status") == "INFO":
+        breakdown = _route_category_breakdown(data, route_guidance.get("customer_route_category_roles"))
+        observed = _quiet_route_report(setting, f"workspace {destination}", lookback_text, breakdown, decision)
+        counts = _route_counts_text(breakdown, outcome.get("category_counts") or [])
+        _set_customer_action(
+            finding, result=observed + (f" Matching log records during {lookback_text}: {counts}." if counts else ""),
+            action=QUIET_ACTION, steps=[QUIET_ACTION],
+            closure="No remediation is required for an empty window alone.",
+            reason=QUIET_EXPLANATION,
+            limit="No matching row is not a measured zero. It does not establish delivery or a delivery failure.",
+            if_unmet=QUIET_ACTION,
+        )
+        return
     kind = _resource_kind(finding)
     event_description = (
         "subscription Azure Activity Log events"
@@ -5836,6 +5828,111 @@ def _enrich_security_monitoring_action(
     )
 
 
+def _line(text: str, label: str = "", identifier: str = "", id_label: str = "") -> dict:
+    return {key: value for key, value in (
+        ("text", text), ("label", label), ("id", identifier), ("id_label", id_label)
+    ) if value}
+
+
+def _scope_label(display: dict) -> str:
+    return " ".join(filter(None, [display["type"], display.get("name")]))
+
+
+def _principal_facts(principal: dict) -> tuple[list[dict], list[dict], list[dict]]:
+    facts, unknowns, steps = [], [], []
+    state = principal.get("identity_lookup_state")
+    kind = principal.get("principal_type")
+    subtype = principal.get("principal_subtype")
+    relationships = principal.get("owner_lookups") or {}
+    permission = {
+        "User": "User.ReadBasic.All", "Group": "Group.ReadBasic.All", "ForeignGroup": "Group.ReadBasic.All",
+        "ServicePrincipal": "Application.Read.All", "ManagedIdentity": "Application.Read.All",
+        "Device": "Device.Read.All",
+    }.get(kind)
+    if state == "SKIPPED":
+        unknowns.append(_line("Not checked: Microsoft Graph was skipped.", "Directory lookup"))
+        steps.append(_line("If permitted, rerun without --skip-graph.", "Name and ownership"))
+    elif not principal.get("principal_name") or (
+        not relationships and kind in {"Group", "ServicePrincipal", "ManagedIdentity"}
+    ):
+        denied = principal.get("identity_http_status") == 403 or state == "DENIED"
+        note = {
+            "NOT_FOUND": "Object not found in this tenant.",
+            "UNAVAILABLE": "Microsoft Graph authentication unavailable.",
+            "TYPE_CONFLICT": "Conflicting object types; no typed lookup.",
+            "TYPE_UNAVAILABLE": "No supported object type for a typed lookup.",
+            "INVALID_RESPONSE": "Graph did not return the requested object.",
+            "ID_ONLY": "Microsoft Graph returned no display name.",
+            "UNREADABLE": "Graph could not read this object.",
+        }.get(state, "No directory lookup result recorded.")
+        if denied:
+            note = "Microsoft Graph denied the object read (403)."
+        if not principal.get("principal_name") or state not in {"RESOLVED", "ID_ONLY"}:
+            unknowns.append(_line(note, "Directory lookup"))
+        if permission and (denied or state == "ID_ONLY"):
+            steps.append(_line(f"Check delegated {permission} in the active tenant and rerun.", "Display name"))
+        if not relationships and kind in {"Group", "ServicePrincipal", "ManagedIdentity"}:
+            unknowns.append(_line("No owner read recorded.", "Directory owners"))
+
+    for key, label in (("group", "Group"), ("service_principal", "Enterprise app"),
+                       ("application", "App registration")):
+        result = relationships.get(key)
+        if not result:
+            continue
+        read = result.get("state")
+        for owner in result.get("owners") or []:
+            owner_name = owner.get("display_name") or "Name unavailable"
+            owner_type = principal_type_label(owner.get("type"))
+            facts.append(_line(f"{owner_name} ({owner_type})", f"{label} owner", owner.get("id"), "Owner object ID"))
+            if not owner.get("display_name"):
+                reason = "Name read denied (403)." if owner.get("name_state") == "DENIED" else "Graph returned only limited object information."
+                unknowns.append(_line(reason, f"{label} owner name"))
+                required = {"User": "User.ReadBasic.All", "ServicePrincipal": "Application.Read.All"}.get(owner.get("type"))
+                if required:
+                    step = _line(f"Check delegated {required} for owner display names and rerun.", label)
+                    if step not in steps:
+                        steps.append(step)
+        if read == "EMPTY":
+            facts.append(_line("No owners returned by Microsoft Graph.", f"{label} owners"))
+        elif read == "OTHER_TENANT":
+            unknowns.append(_line("Registration is in another tenant; not queried.", "App registration",
+                                  principal.get("application_home_tenant_id"), "Home tenant ID"))
+        elif read != "COMPLETE":
+            note = {
+                "DENIED": "Read denied (403).",
+                "PARTIAL": "Incomplete owner list; only returned entries are shown.",
+                "UNAVAILABLE": "Microsoft Graph unavailable.",
+                "NOT_FOUND": "Object not found in the active tenant.",
+            }.get(read, "Registration identity or home tenant not established.")
+            if result.get("http_status") and read not in {"DENIED", "NOT_FOUND"}:
+                note += f" HTTP {result['http_status']}."
+            unknowns.append(_line(note, f"{label} owners"))
+            if read == "DENIED" or result.get("http_status") == 403:
+                required = "GroupMember.Read.All" if key == "group" else "Application.Read.All"
+                steps.append(_line(f"Check delegated {required} and retry the owner read.", label))
+        if key == "group" and read in {"COMPLETE", "PARTIAL", "EMPTY"}:
+            facts.append(_line("Graph v1.0 can omit service principals and some group types.", "Group owner coverage"))
+
+    for link in principal.get("managed_identities") or []:
+        rid = link["resource_id"]
+        label = "System-assigned resource" if link["kind"] == "SystemAssigned" else "User-assigned identity"
+        facts.append(_line(_resource_tail(rid), label, rid, "Resource ID"))
+        for attachment in link["attachments"]:
+            facts.append(_line(_resource_tail(attachment), "Attached to", attachment, "Resource ID"))
+        if link["kind"] == "UserAssigned" and not link["attachments"]:
+            facts.append(_line("No attachment returned in readable scope.", "Attachments"))
+    if kind == "ManagedIdentity" or subtype == "ManagedIdentity":
+        state = principal.get("managed_identity_lookup_state")
+        if state != "COMPLETE" or not principal.get("managed_identities"):
+            unknowns.append(_line({
+                "DENIED": "Resource Graph read denied. Verify read access to the identity and its consumers.",
+                "PARTIAL": "Resource Graph returned partial results.",
+                "UNAVAILABLE": "Resource Graph was unavailable.",
+                "COMPLETE": "No unique backing resource matched in readable scope.",
+            }.get(state, "Only saved resource links are available."), "Resource links"))
+    return facts, unknowns, steps
+
+
 def _enrich_access_action(
     finding: dict,
     context: dict,
@@ -5909,12 +6006,12 @@ def _enrich_access_action(
         or data.get("scope")
         or finding.get("scope")
     )
-    scope_label = _friendly_scope(scope)
+    display = describe_scope(scope, context.get("scope_names", {}))
+    scope_label = _scope_label(display)
     principal_id = str(data.get("principal_id") or "")
+    review = context.get("principal_index", {}).get(principal_id.lower(), data)
     principal_name = str(
-        data.get("principal_name")
-        or data.get("principal_label")
-        or ""
+        review.get("principal_name") or data.get("principal_name") or data.get("principal_label") or ""
     )
     principal_label = (
         principal_name
@@ -5924,10 +6021,25 @@ def _enrich_access_action(
         or "unnamed principal"
     )
     principal_type = str(
-        data.get("principal_type_label")
+        review.get("principal_type_label")
+        or data.get("principal_type_label")
         or data.get("principal_type")
         or "Principal"
     )
+    if not principal_id and not principal_name and control == "RBAC and PIM":
+        return
+    principal_facts, lookup_gaps, lookup_steps = _principal_facts(review)
+    target = principal_label if principal_label != principal_id else "this principal"
+    assignment_id = _scope_key(data.get("assignment_id") or finding.get("resource_id"))
+    grant = [
+        item for item in context.get("access_assignment_index", {}).get(assignment_id, [])
+        if _scope_key(item.get("scope")) == _scope_key(scope)
+        and str(item.get("principal_id") or "").lower() == principal_id.lower()
+        and (not data.get("role_definition_id")
+             or _scope_key(item.get("role_definition_id")) == _scope_key(data["role_definition_id"]))
+        and (not data.get("role_name") or item.get("role_name") == data["role_name"])
+    ]
+    assignment = grant[0] if len(grant) == 1 else {}
     category = str(
         data.get("principal_category") or ""
     ).lower()
@@ -5943,11 +6055,7 @@ def _enrich_access_action(
         and str(value).strip()
         and str(value).strip().lower() != "none"
     ]
-    pim_label = (
-        pim_state.replace("-", " ")
-        if pim_state
-        else "standing"
-    )
+    pim_label = pim_state.replace("-", " ") or "duration not established"
     if end_dates:
         duration = (
             f"{pim_label} assignment; observed end "
@@ -5995,7 +6103,7 @@ def _enrich_access_action(
     )
     if category == "human":
         action = (
-            f"Have the identity owner confirm why {principal_label} needs "
+            f"Confirm why {target} needs "
             f"{role} at {scope_label}. If standing access is not required, "
             + (
                 "use Microsoft Entra PIM directly where resource eligibility "
@@ -6016,25 +6124,25 @@ def _enrich_access_action(
         )
     elif category == "workload":
         action = (
-            f"Identify the application/managed-identity owner for "
-            f"{principal_label} and its dependency on {role}. Test the "
-            "workload, then narrow to the smallest working role/scope through "
-            "change control; do not interrupt the service automatically."
+            f"Confirm which operations {target} needs with the accountable service team. "
+            f"Test a narrower alternative to {role} before any approved change; do not interrupt the workload."
         )
         verification = (
             "The workload succeeds with the approved least-privilege role/"
             "scope and its owner/dependency test is recorded."
         )
-    else:
+    elif category == "group":
         action = (
-            f"Confirm the owner and membership/use of {principal_type} "
-            f"{principal_label}, then narrow {role} or its scope only after "
-            "an approved access review."
+            f"Review membership and the need for {role} with the group owner. Test the "
+            "proposed scope before any approved change."
         )
         verification = (
             "Membership/ownership and business need are current, and the "
             "approved role/scope is documented."
         )
+    else:
+        action = f"Verify the principal type and need for {role} at this scope before changing access."
+        verification = "The exact principal, role, scope and approved purpose are documented."
     if control == "AI data-plane access":
         data_actions = data.get("data_actions") or []
         result = (
@@ -6049,7 +6157,7 @@ def _enrich_access_action(
         )
         action = (
             (
-                f"Have the owner of {principal_type} {principal_label} confirm "
+                f"Confirm with the accountable team that {target} has "
                 f"the need for {role} at {scope_label}. Test the workload, "
                 "then keep only the required data actions and scope; do not "
                 "interrupt the service automatically."
@@ -6066,12 +6174,67 @@ def _enrich_access_action(
             "The approved caller can perform required AI operations and no "
             "unneeded data action remains at a wider scope."
         )
+    eligible = data.get("active_assignment_observed") is False
+    unreadable = "role-definition" in (finding.get("tags") or [])
+    if eligible:
+        duration = "Eligible only; no matching active assignment observed"
+        result = f"{principal_type} {principal_label}: {role} at {scope_label}. {duration}."
+        action = "Review PIM activation approval, MFA, justification and duration. Eligibility is not active access."
+        verification = "The eligibility and activation controls match the documented business need."
+    if unreadable:
+        role = "Unreadable role"
+        result = f"Active assignment for {principal_label} at {scope_label}; the role definition was unreadable."
+        action = "Check Microsoft.Authorization/roleDefinitions/read at the assignment scope and rerun."
+        verification = "The exact role definition is readable and its privileges have been assessed."
+    if data.get("condition") and not data.get("condition_evaluated"):
+        lookup_gaps.append(_line("Assignment condition not evaluated; effective access is unknown."))
+    facts = [_line(role, "Azure role" if not eligible else "Eligible role"),
+             _line(display.get("name") or "Display name unavailable", display["type"],
+                   display["id"], f"{display['type']} ID")]
+    if control == "RBAC and PIM" and not unreadable:
+        facts.append(_line(duration, "PIM"))
+    if control == "AI data-plane access":
+        facts.extend(_line(operation, "Data action") for operation in data.get("data_actions") or [])
+    facts.extend(principal_facts)
+    activity = assignment.get("authorization_events") or []
+    for event in activity:
+        facts.append(_line(f"{event['operation']} on {_resource_tail(event['resource_id'])}",
+                           "Activity Log · " + event["timestamp"], event["resource_id"], "Resource ID"))
+    if activity:
+        facts.append(_line("These operations do not establish a need for the full role.", "Activity limit"))
+    elif assignment and not eligible:
+        facts.append(_line("No successful operation attributed to this grant in the available Activity Log.",
+                           "Use not established"))
+    gap = (
+        "Privilege could not be classified." if unreadable else
+        "Review eligibility; no active grant to remove." if eligible else
+        "Need for these data actions at this scope is not established." if control == "AI data-plane access" else
+        f"Standing {role} access. Business need and minimum scope not established."
+        if pim_state in {"standing-active", "permanent-active"} else
+        "Approval, duration or minimum scope still needs review."
+    )
+    short = (
+        action if eligible or unreadable else
+        f"Confirm the required data actions for {target}. Test a narrower scope before changing access."
+        if control == "AI data-plane access" else
+        f"Review the need for {role}. Test narrower access before any approved change; do not interrupt the workload."
+        if category == "workload" else
+        f"Review the need for {role}. Test narrower or time-limited access before any approved change."
+    )
+    guidance = finding.setdefault("guidance", {})
+    guidance["customer_subject_id"] = principal_id
+    guidance["customer_subject_name"] = principal_name if principal_name.lower() != principal_id.lower() else ""
+    finding["decision"] = {
+        "existing": facts, "missing": [_line(gap), *lookup_gaps],
+        "action": [_line(short), *lookup_steps],
+    }
     _set_customer_action(
         finding,
         result=result,
         action=action,
         steps=[
             action,
+            *(step["text"] for step in lookup_steps),
             "Record the owner, business purpose, approval, and verification result.",
         ],
         closure=verification,
@@ -6083,11 +6246,11 @@ def _enrich_access_action(
             "workloads."
         ),
         limit=(
-            "Role potential and assignment metadata do not prove the "
-            "permission was used or that removal is safe."
+            "Azure Owner is a role, not a workload owner. Directory ownership or a resource "
+            "attachment does not prove business responsibility. A matching Activity Log event "
+            "shows one authorized operation, not that the full role is necessary or safe to remove."
         ),
     )
-    guidance = finding.setdefault("guidance", {})
     guidance["customer_subject_label"] = principal_label
     guidance["customer_subject_type"] = principal_type
     guidance["customer_subject_scope"] = scope_label
@@ -8344,6 +8507,21 @@ def _enrich_foundry_project_action(
             ),
         )
         return
+    if finding.get("status") == "INFO":
+        _set_customer_action(
+            finding, result="A direct Application Insights connection exists. No matching project trace was found. "
+            + QUIET_EXPLANATION, action=QUIET_ACTION, steps=[QUIET_ACTION], reason=QUIET_EXPLANATION,
+            closure="No remediation is required for an empty window alone.",
+            limit="Connection metadata does not establish that the application emitted traces.",
+        )
+        return
+    if query_state == "MEASURED_ZERO":
+        action = "Confirm expected tracing activity and the SDK configuration before any change."
+        _set_customer_action(
+            finding, result="The completed query returned a count of zero for the linked component.",
+            action=action, steps=[action], closure="Trace expectations and the measured result are reconciled.",
+        )
+        return
     if query_state == "NO_RECENT_EXACT_ROWS":
         action = (
             "Keep the existing project connection; verify SDK tracing and "
@@ -8494,8 +8672,8 @@ def _apply_exact_coverage_blocker(
         return
     if scope_label is None:
         subscription_label = str(
-            finding.get("subscription_label")
-            or finding.get("subscription_name")
+            finding.get("subscription_name")
+            or finding.get("subscription_label")
             or _resource_tail(
                 _subscription_scope(
                     finding.get("scope")
@@ -8679,6 +8857,461 @@ def _apply_exact_coverage_blocker(
     )
 
 
+def _subject_display(finding: dict, data: dict, context: dict) -> dict:
+    names = context.get("scope_names", {})
+    guidance = finding["guidance"]
+    pid = data.get("principal_id") or guidance.get("customer_subject_id")
+    if pid and finding.get("control") in {
+        "RBAC and PIM", "AI data-plane access", "MFA and Conditional Access", "Compromised identities",
+    }:
+        principal = context.get("principal_index", {}).get(str(pid).lower(), data)
+        name = principal.get("principal_name") or guidance.get("customer_subject_name")
+        return {
+            "kind": "identity", "type": principal.get("principal_type_label")
+            or guidance.get("customer_subject_type") or "Principal",
+            "name": name or "Name unavailable", "id": pid, "id_label": "Object ID",
+            "source": principal.get("identity_source"),
+        }
+    path = _finding_source(finding)
+    tenant = context.get("tenant_id")
+    if tenant and _scope_key(path) in {"tenant", _scope_key(tenant), ""}:
+        path = f"/tenants/{tenant}"
+    display = describe_scope(path, names)
+    kind = display["type"]
+    inventory = context.get("resource_index", {}).get(_scope_key(path), {})
+    name = display.get("name") or inventory.get("name")
+    if kind == "Subscription" and not name and _scope_key(display["id"]) == _scope_key(finding.get("subscription_id")):
+        name = finding.get("subscription_name")
+    if kind == "Resource":
+        kind = inventory.get("resource_family") or _resource_kind(finding)
+        if finding.get("control") == "Sentinel analytics" and data.get("kind"):
+            kind = "Sentinel rule"
+            name = str(finding.get("title") or "").partition(": ")[2] or name
+        elif data.get("rule_name"):
+            name = data["rule_name"]
+        elif data.get("budget_id"):
+            kind = "Budget"
+    return {
+        "kind": {"Subscription": "subscription", "Tenant": "tenant"}.get(kind, "resource"),
+        "type": kind, "id": display["id"], "id_label": display["type"] + " ID",
+        "name": name or ("Name unavailable" if display["id"] else "Scope not reported"),
+        "resource_group": inventory.get("resource_group"),
+    }
+
+
+def _category_line(name: str, label: str) -> dict:
+    friendly = _category_friendly(name)
+    return _line(friendly or name, label, name if friendly else "")
+
+
+def _destination_line(destination: dict, names: dict) -> dict:
+    path = destination.get("destination") or destination.get("workspace_id") or destination.get("resource_id")
+    display = describe_scope(path, names)
+    return _line(
+        display.get("name") or _resource_tail(path), destination.get("destination_type") or "Destination",
+        path, "Destination ID",
+    )
+
+
+def _route_observations(route: dict) -> tuple[list[dict], list[dict]]:
+    """Keep observations on their own route. Missing rows are not missing exports."""
+    guidance = route["guidance"]
+    data = _first_observed_data(route)
+    categories = guidance.get("customer_route_categories") or []
+    days = data.get("lookback_days") or guidance.get("customer_route_lookback_days")
+    period = f" in {days} days" if days else " in the scan window"
+    facts, limits = [], []
+    if not categories:
+        reason = guidance.get("customer_exact_blocker_result") or (
+            data.get("destination_reason") if data.get("destination_status") == "UNREADABLE" else None
+        )
+        for name in data.get("effective_attribution_categories") or data.get("enabled_categories") or []:
+            facts.append(_category_line(name, "Enabled"))
+        limits.append(_line(reason or guidance["customer_missing_summary"], "Delivery not established"))
+        return facts, limits
+    for item in sorted(categories, key=lambda row: row["state"] != "SEEN"):
+        name = item.get("category")
+        state = item.get("state")
+        tables = ", ".join(item.get("tables") or [])
+        role = f" · {item['role']}" if item.get("role") else ""
+        if item.get("attribution") == "AMBIGUOUS":
+            label = "Observed" if state == "SEEN" else "Measured 0"
+            limits.append(_category_line(name, f"{label}, setting not attributable{role}"))
+        elif state == "SEEN":
+            facts.append(_category_line(name, "Received" + period + role))
+        elif state == "NONE_SEEN":
+            facts.append(_category_line(name, "Enabled, not observed" + period + role))
+        elif state == "ZERO":
+            facts.append(_category_line(name, "Measured 0" + period + role))
+        elif state == "SHARED_TABLE":
+            result = "Table-level 0" if item.get("shared_result") == "ZERO" else "Shared rows"
+            limits.append(_category_line(name, f"{result} in {tables}{period}, not attributable{role}"))
+        elif state == "TABLE_ROWS":
+            limits.append(_line(tables, "Table rows without a log type"))
+        else:
+            limits.append(_category_line(name, "Not checked" + role))
+            if item.get("reason"):
+                limits.append(_line(item["reason"]))
+    return facts, limits
+
+
+def _identity_delivery(data: dict, names: dict, period: str) -> tuple[list[dict], list[dict]]:
+    routes: dict[tuple, list] = {}
+    facts, limits = [], []
+    for name, result in data["category_ingestion"].items():
+        if not result.get("destinations"):
+            if result["status"] == "NOT_CONFIGURED":
+                limits.append(_category_line(name, "Not configured · see tenant routing"))
+            else:
+                limits.append(_category_line(name, "Not checked · " + result["status"].replace("_", " ").lower()))
+        for destination in result.get("destinations") or []:
+            key = (destination.get("setting_id"), destination.get("workspace_id"), destination.get("destination_type"))
+            routes.setdefault(key, []).append((name, destination))
+    for (setting, _, _), results in routes.items():
+        if setting:
+            facts.append(_line(_resource_tail(setting), "Setting", setting, "Setting ID"))
+        facts.append(_destination_line(results[0][1], names))
+        for name, destination in results:
+            status = destination["status"]
+            label = {
+                "VERIFIED": "Received", "NO_RECENT_EXACT_ROWS": "No matches", "MEASURED_ZERO": "Measured 0",
+            }.get(status)
+            if label:
+                facts.append(_category_line(name, f"{label} · {period}"))
+            else:
+                reason = {
+                    "ALTERNATE_SINK_CONFIGURED": "Alternate destination not queried",
+                    "AMBIGUOUS_ROUTE_ATTRIBUTION": "Overlapping settings; not attributable",
+                    "QUERY_UNAVAILABLE_OR_PARTIAL": "Query unavailable or incomplete",
+                    "TABLE_NOT_AVAILABLE": "Table unavailable",
+                    "QUERY_NOT_ATTEMPTED_FOR_TABLE_PLAN": "Not queried on this table plan",
+                }.get(status, (status or "Not checked").replace("_", " ").capitalize())
+                target = f" · {_resource_tail(setting)}" if len(routes) > 1 and setting else ""
+                limits.append(_category_line(name, reason + target))
+    return facts, limits
+
+
+def _logging_decision(finding: dict, data: dict, context: dict) -> dict:
+    guidance = finding["guidance"]
+    names = context.get("scope_names", {})
+    period = guidance.get("diagnostic_window") or "scan window"
+    control = finding["control"]
+    status = finding["status"]
+    facts, gaps = [], []
+    actions = [_line(guidance["customer_short_action"])]
+    if control == "Identity logging" and "category_ingestion" in data:
+        if status == "NOT_APPLICABLE":
+            facts.append(_line(guidance["concrete_result"]))
+            gaps.append(_line("Not applicable. See Identity logging · Routing for the required exports."))
+        else:
+            facts, gaps = _identity_delivery(data, names, period)
+        if not gaps:
+            gaps.append(_line("None identified by this delivery check."))
+        if status == "PASS":
+            actions = [_line("Keep the tenant routes. Recheck after a routing change.")]
+    elif control == "Sentinel ingestion":
+        setting = data.get("diagnostic_setting_id") or data.get("setting_id")
+        if setting:
+            facts.append(_line(data.get("diagnostic_setting_name") or _resource_tail(setting),
+                               "Setting", setting, "Setting ID"))
+        if data.get("workspace_id"):
+            facts.append(_destination_line({**data, "destination_type": "Log Analytics workspace"}, names))
+        source = context.get("route_sources", {}).get(finding.get("finding_id"))
+        config = _first_observed_data(source) if source else {}
+        groups = data.get("enabled_category_groups") or []
+        enabled = data.get("effective_attribution_categories") or data.get("enabled_categories") or []
+        if groups:
+            facts.append(_line(", ".join(groups), "Category group"))
+        if enabled:
+            facts.append(_line(str(len({_category_key(name) for name in enabled})), "Enabled log types"))
+        observed, limits = _route_observations(finding)
+        facts.extend(observed)
+        missing = guidance.get("customer_route_source_missing") or []
+        if missing:
+            gaps.extend(_category_line(name, "Required export missing at source") for name in missing)
+        elif config.get("source_evidence_complete") is False:
+            gaps.append(_line("Configuration evidence is incomplete.", "Could not verify"))
+        elif config.get("required_security_categories"):
+            unclear = config.get("unresolved_required_categories") or config.get("required_categories_not_advertised")
+            if unclear:
+                gaps.extend(_category_line(name, "Required · coverage unconfirmed") for name in unclear)
+            elif config.get("source_evidence_complete") and not config.get("missing_security_categories"):
+                gaps.append(_line("None.", "Required configuration missing"))
+        for name in config.get("missing_recommended_categories") or []:
+            gaps.append(_category_line(name, "Recommended only · not exported"))
+        gaps.extend(limits)
+        if status == "UNKNOWN" and data.get("destination_status") == "UNREADABLE" and not missing:
+            actions = [_line("Have the workspace owner resolve the destination read and rerun this route. "
+                             "Do not change the export based on an unreadable destination.")]
+        if status == "PASS" and not missing:
+            actions = [_line("Keep the existing exports. Recheck after a routing change.")]
+        if status == "REVIEW" and not limits:
+            gaps.append(_line("Delivery not confirmed. A measured zero does not establish a failure."
+                              if data.get("zero_count_rows") else guidance["customer_missing_summary"]))
+        if missing and source and source["guidance"].get("diagnostic_steps"):
+            actions = _diagnostic_actions(source["guidance"])
+            if status == "INFO":
+                actions.append(_line(QUIET_ACTION, "Existing exports"))
+            elif status != "PASS" and guidance.get("delivery_followup"):
+                actions.append(_line(guidance["delivery_followup"], "Existing exports"))
+    else:
+        identity = control == "Identity logging"
+        required = data.get("required_categories" if identity else "required_security_categories") or []
+        complete = data.get("routing_evidence_complete" if identity else "source_evidence_complete")
+        missing = data.get("missing_categories" if identity else "missing_security_categories") or []
+        unclear = data.get("unresolved_required_categories") or data.get("required_categories_not_advertised") or []
+        roles = {_category_key(name): role for key, role in _CATEGORY_ROLE_FIELDS for name in data.get(key) or []}
+        roles.update({_category_key(name): "required" for name in required})
+        settings = data.get("setting_details") or []
+        linked = context.get("route_index", {})
+        quiet = False
+        if complete and data.get("setting_count") == 0:
+            facts.append(_line("0 diagnostic settings"))
+            facts.append(_line("No destination"))
+        for setting in settings:
+            setting_id = setting.get("id")
+            label = setting.get("name") or _resource_tail(setting_id)
+            facts.append(_line(label, "Setting", setting_id, "Setting ID"))
+            destinations = setting.get("destinations") or []
+            if not destinations:
+                facts.append(_line("No destination"))
+            for group in setting.get("groups") or []:
+                facts.append(_line(group, "Category group"))
+            if setting.get("enabled"):
+                facts.append(_line(str(len(setting["enabled"])), "Enabled log types"))
+            observed_keys = set()
+            if not setting.get("enabled") and not setting.get("groups"):
+                facts.append(_line("No enabled logs."))
+            for dest in destinations:
+                facts.append(_destination_line(dest, names))
+                key = _route_key(_finding_source(finding), setting_id, dest.get("destination"))
+                route = linked.get(key)
+                if route and not identity:
+                    observations, limits = _route_observations(route)
+                    facts.extend(observations)
+                    gaps.extend(limits)
+                    quiet |= route.get("status") == "INFO"
+                    observed_keys.update(_category_key(item["category"]) for item in
+                                         route["guidance"]["customer_route_categories"] if item.get("category"))
+                    observed_keys.update(_category_key(name) for name in _first_observed_data(route).get("enabled_categories") or [])
+            for name in setting.get("enabled") or []:
+                key = _category_key(name)
+                if key not in observed_keys:
+                    role = " · " + roles[key] if key in roles else ""
+                    facts.append(_category_line(name, "Enabled" + role))
+        if complete is False or status == "UNKNOWN":
+            gaps.insert(0, _line(guidance["customer_missing_summary"], "Could not verify"))
+        elif missing:
+            unrouted = {_category_key(name) for name in data.get("enabled_unrouted_categories") or []}
+            gaps[:0] = [_category_line(name, "Required · destination missing" if _category_key(name) in unrouted
+                                        else "Required · not exported") for name in missing]
+            if guidance.get("diagnostic_steps"):
+                actions = _diagnostic_actions(guidance)
+        elif unclear:
+            gaps[:0] = [_category_line(name, "Required · coverage unconfirmed") for name in unclear]
+        elif required and complete:
+            gaps.insert(0, _line("None.", "Required configuration missing"))
+            if status == "PASS" and not gaps[1:]:
+                actions = [_line(QUIET_ACTION if quiet else "Keep the existing exports. Verify delivery after relevant activity.")]
+        elif not required:
+            gaps.append(_line("No required category defined for this source." if complete else
+                              "No required baseline was confirmed."))
+        for name in data.get("missing_recommended_categories") or []:
+            gaps.append(_category_line(name, "Recommended only · not exported"))
+        if quiet:
+            facts.append(_line(QUIET_EXPLANATION, "No matches"))
+    if status == "INFO":
+        facts.append(_line(QUIET_EXPLANATION, "Information only"))
+    if not facts:
+        facts.append(_line(guidance["customer_missing_summary"] if status != "UNKNOWN"
+                           else "No complete result available."))
+    return {
+        "existing": facts, "missing": gaps or [_line("No gap established by this check.")],
+        "action": actions,
+    }
+
+
+def _diagnostic_actions(guidance: dict) -> list[dict]:
+    edit, categories, destination, configuration, delivery = guidance["diagnostic_steps"]
+    return [
+        _line(edit), _line(categories), _line(destination),
+        _line(configuration, "Verify configuration"), _line(delivery, "Delivery check"),
+    ]
+
+
+def _attach_decision(finding: dict, context: dict) -> None:
+    data = _merged_evidence_data(finding)
+    control = finding.get("control")
+    guidance = finding["guidance"]
+    subject = _subject_display(finding, data, context)
+    finding["subject"] = subject
+    guidance.setdefault("customer_subject_label", subject["name"])
+    guidance.setdefault("customer_subject_type", subject["type"])
+    if control in {"RBAC and PIM", "AI data-plane access"} and finding.get("decision"):
+        return
+    if control in {"Security logging", "Identity logging", "Sentinel ingestion"}:
+        finding["decision"] = _logging_decision(finding, data, context)
+        return
+    status = guidance.get("customer_derived_status") or finding.get("status")
+    summary = guidance["customer_missing_summary"]
+    action = guidance["customer_short_action"]
+    facts, gaps, steps = [], [], [_line(action)]
+    if control == "Manual AI security assessment":
+        facts.append(_line("Manual check. Runtime behavior was not inspected."))
+        gaps.append(_line(finding["title"], "Owner evidence needed"))
+    elif control == "Correlated AI risk":
+        facts.append(_line("Roll-up of checks for the same resource, not an additional defect."))
+        gaps.extend(_line(signal) for signal in data.get("signals") or [])
+    elif control == "Compromised identities" and data.get("risk_level"):
+        facts.extend([_line(data["risk_level"], "Risk level"), _line(data.get("risk_state") or "Unknown", "Risk state")])
+        gaps.append(_line("The signal needs investigation. It does not prove compromise."))
+    elif control == "AI key access":
+        disabled = data.get("local_auth_disabled")
+        facts.append(_line("Disabled" if disabled is True else "Enabled" if disabled is False else "Not verified",
+                           "Local authentication"))
+        seen = set()
+        for grant in data.get("matching_assignments") or []:
+            pid = grant.get("principal_id")
+            principal = context.get("principal_index", {}).get(str(pid).lower(), grant)
+            display = describe_scope(grant.get("assignment_scope"), context.get("scope_names", {}))
+            name = principal.get("principal_name") or "Name unavailable"
+            kind = principal.get("principal_type_label") or "Principal"
+            facts.append(_line(f"{name} ({kind})", "May list or regenerate keys",
+                               pid if pid not in seen else "", "Object ID"))
+            facts.append(_line(f"{grant.get('role_name') or 'Role unknown'} at {_scope_label(display)}",
+                               "Grant", display["id"], display["type"] + " ID"))
+            if pid and pid not in seen:
+                owner_facts, limits, lookups = _principal_facts(principal)
+                facts.extend(owner_facts)
+                gaps.extend(limits)
+                steps.extend(lookups)
+                seen.add(pid)
+        if data.get("permission_may_permit_key_access"):
+            gaps.insert(0, _line("Business need for key access is unverified. Permission is not evidence of use."))
+            steps[0] = _line("Confirm which clients need keys. Test before narrowing permissions. Do not rotate keys automatically.")
+        if data.get("permission_evidence_complete") is False:
+            gaps.append(_line("The applicable permission reads were incomplete."))
+        elif data.get("permission_may_permit_key_access") is False:
+            facts.append(_line("No matching permission found in the assessed assignments."))
+        if disabled is False and status == "FAIL":
+            gaps.insert(0, _line("Local key authentication is not disabled."))
+    elif control == "Keyless authentication" and status == "FAIL":
+        facts.append(_line(summary))
+        gaps.append(_line("Entra-only authentication is not enforced."))
+    elif control == "AI network exposure" and status == "FAIL":
+        facts.append(_line(summary))
+        gaps.append(_line("The public endpoint is not restricted to approved networks."
+                          if data.get("posture") == "unrestricted-public" else "Public access remains enabled."))
+    elif control == "MFA and Conditional Access":
+        registered = data.get("is_mfa_registered")
+        facts.append(_line("Registered" if registered is True else "Not registered" if registered is False
+                           else "Not established", "MFA registration"))
+        if data.get("matching_required_mfa_policy_ids") == [] and status == "FAIL":
+            facts.append(_line("0 required-MFA policy matches in the retained evidence."))
+            gaps.append(_line("Effective MFA enforcement not established. Check targeting and exclusions."))
+        elif status != "PASS":
+            gaps.append(_line(summary))
+    elif control == "Linked Key Vault" and status == "FAIL":
+        facts.append(_line(summary))
+        if data.get("network_posture") == "UNRESTRICTED":
+            gaps.append(_line("Public network restrictions"))
+        if data.get("enable_purge_protection") is False:
+            gaps.append(_line("Purge protection"))
+        if data.get("enable_soft_delete") is False:
+            gaps.append(_line("Soft delete"))
+    elif control == "Cost Management" and status == "FAIL" and (
+        data.get("kind") == "budget-coverage" or
+        (data.get("kind") == "cost-anomaly" and data.get("scheduled_action_item_count") == 0)
+    ):
+        budget = data["kind"] == "budget-coverage"
+        facts.append(_line("0 subscription budgets" if budget else "0 scheduled actions"))
+        gaps.append(_line("Subscription budget" if budget else "Daily cost-anomaly notification"))
+    elif control == "Cost Management" and data.get("reasons") and status in {"FAIL", "REVIEW"}:
+        facts.append(_line(data.get("name") or finding["title"], "Budget" if data.get("budget_id") else "Check"))
+        gaps.extend(_line(reason) for reason in data["reasons"])
+    elif control == "Log Analytics data export" and data.get("destination_resource_id"):
+        facts.append(_destination_line({"destination": data["destination_resource_id"]}, context.get("scope_names", {})))
+        facts.extend(_line(table, "Export table") for table in data.get("configured_tables") or [])
+        if isinstance(data.get("enabled"), bool):
+            facts.append(_line("Enabled" if data["enabled"] else "Disabled", "Rule"))
+        if status not in {"PASS", "NOT_APPLICABLE"}:
+            gaps.append(_line(summary.replace(data["destination_resource_id"], _resource_tail(data["destination_resource_id"]))))
+    elif control == "Defender for Cloud" and data.get("display_names"):
+        facts.append(_line("Defender returned unhealthy assessments."))
+        gaps.extend(_line(name) for name in data["display_names"])
+    elif control == "Defender for Cloud" and "pricing_api_readable" in data:
+        for key in ("cloud_posture_plan", "ai_threat_protection_plan"):
+            plan = data.get(key) or {}
+            tier = (plan.get("summary") or {}).get("pricing_tier")
+            if plan.get("state") == "READABLE" and tier:
+                name = plan.get("expected_name") or key
+                facts.append(_line(str(tier).capitalize(), name))
+                if str(tier).lower() == "free" and status == "FAIL":
+                    gaps.append(_line(f"{name} is on Free, not Standard. Confirm the approved baseline."))
+        if not facts:
+            facts.append(_line("No verified subscription plan tier."))
+    elif control == "Sentinel analytics" and isinstance(data.get("enabled"), bool):
+        facts.append(_line("Enabled" if data["enabled"] else "Disabled", "Rule"))
+        if data.get("matching_health_success_count") and data.get("health_query_completed"):
+            facts.append(_line(str(data["matching_health_success_count"]), "Successful operations"))
+        if status not in {"PASS", "NOT_APPLICABLE"}:
+            gaps.append(_line(summary))
+    elif control == "Microsoft Sentinel" and data.get("connector_health_attribution") and status == "REVIEW":
+        facts.append(_line(str(data["connector_count"]), "Connectors"))
+        for item in data["connector_health_attribution"]:
+            if not item.get("health_rows"):
+                gaps.append(_line(item.get("connector_name") or item.get("connector_kind"),
+                                  "Health not attributable", item.get("connector_id"), "Connector ID"))
+    elif control == "Sentinel retention" and data.get("readable") and not data.get("table_collection_partial"):
+        days = data.get("requested_query_lookback_days")
+        if days and not data.get("tables_not_queryable_for_scan_lookback"):
+            facts.append(_line(f"Assessed tables support the {days}-day scan window."))
+        for key, label in (
+            ("tables_not_queryable_for_scan_lookback", "Insufficient for scan window"),
+            ("tables_not_queryable_for_alert_lookback", "Insufficient for alert lookback"),
+            ("tables_below_advisory_total_retention", f"Below optional {data.get('advisory_audit_log_retention_days')}-day advisory"),
+        ):
+            gaps.extend(_line(table, label) for table in data.get(key) or [])
+    elif control == "Security monitoring" and status == "FAIL" and data.get("activity_log_alert_count") == 0 and data.get("scheduled_query_rule_count") == 0:
+        facts.extend([_line("0 Activity Log alerts"), _line("0 scheduled-query rules")])
+        gaps.extend(_line(name) for name in ("Role changes", "Policy changes", "AI resource creation"))
+    elif control == "Security monitoring" and status == "REVIEW":
+        gaps.append(_line("Approval for the observed changes needs review." if "event_count" in data
+                          else "Rule coverage, enabled state and alert delivery not verified."))
+    elif control == "AI gateway relationship":
+        for rid in data.get("matched_resource_ids") or []:
+            facts.append(_line(context.get("scope_names", {}).get(_scope_key(rid)) or _resource_tail(rid),
+                               "Referenced AI resource", rid, "Resource ID"))
+        if status == "REVIEW":
+            gaps.append(_line("Effective policy selection and runtime traffic not verified."))
+    elif control == "AI gateway ingress" and status == "REVIEW":
+        gaps.append(_line("Approved client path and effective network restrictions not verified."))
+    elif control == "Encryption" and status == "REVIEW":
+        gaps.append(_line("Whether customer-managed keys are required is a policy decision."))
+    elif control == "AI model lifecycle" and status == "REVIEW":
+        gaps.append(_line("Model support, retirement date and safety policy need owner review."))
+    elif control == "AI policy guardrails":
+        facts.append(_line(finding["title"], "Scenario"))
+        (facts if status == "PASS" else gaps).append(_line(summary))
+    elif control == "Coverage":
+        facts.append(_line(summary))
+        gaps.extend(_line(name, "Incomplete read") for name in data.get("components") or [])
+    if not facts:
+        if status == "UNKNOWN":
+            facts.append(_line("No complete result available.", finding["title"]))
+        elif status == "FAIL":
+            facts.append(_line(finding["title"]))
+        else:
+            facts.append(_line(summary))
+    if not gaps:
+        gaps.append(_line({
+            "PASS": "None for this check.", "INFO": "No gap established.",
+            "NOT_APPLICABLE": "Not applicable.",
+            "REVIEW": "Effectiveness or applicability needs confirmation.",
+        }.get(status, summary), "Could not verify" if status == "UNKNOWN" else ""))
+    finding["decision"] = {"existing": facts, "missing": gaps, "action": steps}
+
+
 def enrich_customer_action_findings(
     findings: list[dict],
     *,
@@ -8735,6 +9368,8 @@ def enrich_customer_action_findings(
                 )
             ]
     for finding in findings:
+        if finding.get("control") in {"Security logging", "Identity logging"} and context.get("lookback_days"):
+            finding.setdefault("guidance", {})["diagnostic_window"] = f"the last {context['lookback_days']} days"
         _enrich_security_logging_action(
             finding,
             context,
@@ -8899,6 +9534,21 @@ def enrich_customer_action_findings(
             finding.setdefault("guidance", {})[
                 "customer_missing_categories"
             ] = missing
+    sources = {}
+    routes = {}
+    for finding in findings:
+        if finding.get("control") == "Security logging":
+            for route_id in finding["guidance"].get("linked_route_ids") or []:
+                sources[route_id] = finding
+        elif finding.get("control") == "Sentinel ingestion":
+            data = _first_observed_data(finding)
+            key = _route_key(_finding_source(finding), data.get("diagnostic_setting_id") or data.get("setting_id"),
+                             data.get("workspace_id"))
+            if all(key):
+                routes[key] = finding if key not in routes else None
+    context = {**context, "route_index": routes, "route_sources": sources}
+    for finding in findings:
+        _attach_decision(finding, context)
     return findings
 
 
@@ -9253,7 +9903,12 @@ def enrich_customer_action_payload(
             entra_setting_count = source.get("item_count")
             break
     access_assignment_index: dict[str, list[dict]] = {}
+    principal_index = {}
     for review in payload.get("access_reviews", []) or []:
+        if review.get("principal_id"):
+            principal_index[str(review["principal_id"]).lower()] = review
+            facts, limits, steps = _principal_facts(review)
+            review["identity_evidence"] = {"existing": facts, "missing": limits, "action": steps}
         for assignment in review.get("assignments", []) or []:
             assignment_id = str(
                 assignment.get("assignment_id") or ""
@@ -9309,6 +9964,10 @@ def enrich_customer_action_payload(
         payload.get("findings", []),
         context={
             "entra_setting_count": entra_setting_count,
+            "principal_index": principal_index,
+            "tenant_id": metadata.get("tenant_id"),
+            "resource_index": {_scope_key(row.get("id")): row for row in payload.get("inventory") or [] if row.get("id")},
+            "scope_names": metadata.get("scope_names") or {},
             "lookback_days": (
                 payload.get("metadata", {}).get(
                     "lookback_days"
@@ -9349,13 +10008,20 @@ def enrich_customer_action_payload(
     payload["priorities"] = build_priority_actions(
         payload.get("findings", [])
     )
+    priority_by_id = {
+        fid: rank for rank, group in enumerate(payload["priorities"], 1)
+        for fid in group["finding_ids"]
+    }
+    for number, finding in enumerate(payload.get("findings", []), 1):
+        finding["finding_number"] = number
+        finding["priority_number"] = priority_by_id.get(finding.get("finding_id"))
     return payload
 
 
 def build_priority_actions(
     findings: list[dict],
 ) -> list[dict]:
-    grouped: dict[tuple[str, str, str, str], dict] = {}
+    grouped: dict[tuple, dict] = {}
     for finding in findings:
         guidance = finding.get("guidance", {}) or {}
         status = (
@@ -9379,11 +10045,20 @@ def build_priority_actions(
             "HIGH",
         }:
             continue
+        group = str(finding.get("recommendation"))
+        if finding.get("control") in {"RBAC and PIM", "AI data-plane access"}:
+            data = _merged_evidence_data(finding)
+            group = (
+                _scope_key(guidance.get("customer_subject_id")),
+                _scope_key(data.get("assignment_scope") or data.get("scope") or finding.get("scope")),
+                _scope_key(data.get("assignment_id") or finding.get("resource_id") or finding.get("finding_id")),
+                group,
+            )
         key = (
             str(status),
             str(severity),
             str(finding.get("control")),
-            str(finding.get("recommendation")),
+            group,
         )
         entry = grouped.setdefault(
             key,
@@ -9430,6 +10105,10 @@ def build_priority_actions(
 
 def least_privilege_read(component: str) -> str:
     lowered = component.lower()
+    if lowered in {"graph service principal owners", "graph application owners"}:
+        return "Application.Read.All to list owners; User.ReadBasic.All for user display names."
+    if lowered == "graph group owners":
+        return "GroupMember.Read.All to list owners; User.ReadBasic.All for user display names."
     if "graph risky users" in lowered:
         return (
             "IdentityRiskyUser.Read.All plus a supported delegated "

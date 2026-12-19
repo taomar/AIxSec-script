@@ -13,6 +13,77 @@ _GUID = re.compile(
 )
 
 
+def scope_names(snapshot: dict[str, Any]) -> dict[str, str]:
+    """Keep names keyed by typed ARM paths: a tenant and root group can share a GUID."""
+    metadata = snapshot.get("metadata") or {}
+    tenant = str(metadata.get("tenant_id") or "").lower()
+    candidates: dict[str, set[str]] = {}
+
+    def record(path: str, name: Any) -> None:
+        if isinstance(name, str) and name.strip() and name.strip().lower() != path.lower().rsplit("/", 1)[-1]:
+            candidates.setdefault(path.lower(), set()).add(name.strip())
+
+    def in_tenant(row: dict) -> bool:
+        return not row.get("tenantId") or str(row["tenantId"]).lower() == tenant
+
+    if tenant:
+        record(f"/tenants/{tenant}", metadata.get("tenant_name"))
+    prefix = "/providers/microsoft.management/managementgroups/"
+    for group in snapshot.get("management_groups") or []:
+        props = group.get("properties") or {}
+        path = str(group.get("id") or "").lower().rstrip("/")
+        if (
+            path.startswith(prefix) and path[len(prefix):]
+            and "/" not in path[len(prefix):] and in_tenant(group) and in_tenant(props)
+            and (not group.get("name") or str(group["name"]).lower() == path[len(prefix):])
+        ):
+            record(path, props.get("displayName") or group.get("displayName"))
+    subscriptions = set()
+    for sub in snapshot.get("subscriptions") or []:
+        sid = str(sub.get("subscriptionId") or "").lower()
+        if not sid or not in_tenant(sub):
+            continue
+        subscriptions.add(sid)
+        record(f"/subscriptions/{sid}", sub.get("displayName"))
+        for parent in sub.get("managementGroupAncestorsChain") or []:
+            if isinstance(parent, dict) and parent.get("name") and in_tenant(parent):
+                record(prefix + str(parent["name"]), parent.get("displayName"))
+    for collection in ("resources", "dependencies"):
+        for resource in snapshot.get(collection) or []:
+            path = str(resource.get("id") or "").lower().rstrip("/")
+            parts = path.split("/")
+            if len(parts) >= 9 and parts[:2] == ["", "subscriptions"] and parts[2] in subscriptions and in_tenant(resource):
+                record(path, (resource.get("properties") or {}).get("displayName") or resource.get("name"))
+    return {path: next(iter(names)) for path, names in sorted(candidates.items()) if len(names) == 1}
+
+
+def describe_scope(scope: Any, names: dict[str, str]) -> dict[str, str]:
+    path = str(scope or "").strip().rstrip("/")
+    key = path.lower()
+    parts = key.split("/")
+    identifier = path.rsplit("/", 1)[-1]
+    if key.startswith("/providers/microsoft.management/managementgroups/") and len(parts) == 5:
+        kind = "Management group"
+    elif key.startswith("/subscriptions/") and len(parts) == 3:
+        kind = "Subscription"
+    elif key.startswith("/tenants/") and len(parts) == 3:
+        kind = "Tenant"
+    elif scope == "/":
+        return {"type": "Azure root scope", "id": "/"}
+    elif len(parts) == 5 and parts[3] == "resourcegroups":
+        kind = "Resource group"
+    else:
+        kind = "Resource"
+    name = names.get(key)
+    if not name and kind in {"Resource", "Resource group"} and not _GUID.fullmatch(identifier):
+        name = identifier
+    return {
+        "type": kind,
+        "id": path if kind in {"Resource", "Resource group"} else identifier,
+        **({"name": name} if name else {}),
+    }
+
+
 def evidence_subscription_scope(
     item: dict[str, Any],
     known_subscription_ids: Iterable[str],

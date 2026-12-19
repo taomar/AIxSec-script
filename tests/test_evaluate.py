@@ -189,6 +189,7 @@ class EvaluateTests(unittest.TestCase):
                     "FIX_NOW",
                     "GET_EVIDENCE",
                     "VERIFY_DECIDE",
+                    "INFORMATION",
                     "CONFIGURED",
                     "NOT_APPLICABLE",
                     "COVERAGE_SUMMARY",
@@ -793,10 +794,9 @@ class EvaluateTests(unittest.TestCase):
                     "(Policy States, HTTP 403)",
                     condition,
                 )
-                self.assertIn(
-                    finding["subscription_label"],
-                    condition,
-                )
+                self.assertEqual(finding["subscription_id"], finding["subject"]["id"])
+                self.assertIn(finding["subscription_name"], condition)
+                self.assertNotIn(finding["subscription_id"], condition)
                 self.assertNotIn(
                     "assignment decision was readable",
                     condition,
@@ -811,10 +811,8 @@ class EvaluateTests(unittest.TestCase):
                     "scan identity's Policy States read access",
                     action,
                 )
-                self.assertIn(
-                    finding["subscription_label"],
-                    action,
-                )
+                self.assertIn(finding["subscription_name"], action)
+                self.assertNotIn(finding["subscription_id"], action)
                 self.assertIn(
                     "Exact Azure Policy States diagnostic",
                     guidance["concrete_result"],
@@ -1122,7 +1120,8 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(
             [
                 "No matching records were found for Azure OpenAI request usage "
-                "(AzureOpenAIRequestUsage; operational).",
+                "(AzureOpenAIRequestUsage; operational). The feature may not have been used, "
+                "or no relevant activity occurred in this period. This is not evidence of failed delivery.",
                 "No per-category check was recorded for diagnostic traces "
                 "(Trace; optional).",
                 "AIxSec did not check managed network events "
@@ -1133,19 +1132,13 @@ class EvaluateTests(unittest.TestCase):
             facts,
         )
         self.assertEqual(3, len(steps))
+        self.assertIn("No setting change", steps[0])
+        self.assertIn("only if relevant activity was expected", steps[0])
         self.assertEqual(
-            "No setting change is indicated by these missing records alone; if "
-            "activity that generates Azure OpenAI request usage was expected, "
-            "have the AIxSec operator recheck delivery after that activity.",
             steps[0],
-        )
-        self.assertTrue(
             _route_unconfirmed_text(
                 [{"category": "Audit", "state": "NONE_SEEN", "role": "required"}]
-            )[1][0].endswith(
-                "repair the existing route only if expected required records "
-                "remain absent."
-            )
+            )[1][0],
         )
         self.assertEqual(
             "Records for audit logs (Audit) reached the workspace during the "
@@ -1279,7 +1272,7 @@ class EvaluateTests(unittest.TestCase):
                     item
                     for item in items
                     if item["control"] == "Sentinel ingestion"
-                    and item["title"].endswith(subscription.rsplit("/", 1)[-1])
+                    and item["resource_id"] == subscription
                 ),
                 "Administrative Activity Log events (Administrative)",
             ),
@@ -1349,7 +1342,7 @@ class EvaluateTests(unittest.TestCase):
             next(
                 item
                 for item in items
-                if item["control"] == "Sentinel ingestion" and item["title"].endswith(suffix)
+                if item["control"] == "Sentinel ingestion" and item["resource_id"].endswith(suffix)
             )
             for suffix in (subscription.rsplit("/", 1)[-1], "foundry-private")
         )
@@ -1628,10 +1621,9 @@ class EvaluateTests(unittest.TestCase):
             item
             for item in payload["findings"]
             if item["control"] == "Sentinel ingestion"
-            and item["title"].endswith(
-                "11111111-1111-1111-1111-111111111111"
-            )
+            and item["resource_id"] == "/subscriptions/11111111-1111-1111-1111-111111111111"
         )
+        self.assertIn("SYNTHETIC-AI-Production", activity_route["title"])
         self.assertIn(
             "Matching log records during the last 30 days: Administrative: 85.",
             activity_route["guidance"]["concrete_result"],
@@ -1663,10 +1655,7 @@ class EvaluateTests(unittest.TestCase):
             ],
         )
         self.assertIn(
-            "Keep the existing route; no setting change is indicated by these "
-            "missing records alone; if activity that generates Policy Activity "
-            "Log events was expected, have the AIxSec operator recheck "
-            "delivery after that activity.",
+            "Recheck delivery only if relevant activity was expected.",
             activity_route["guidance"][
                 "customer_short_action"
             ],
@@ -2254,7 +2243,7 @@ class EvaluateTests(unittest.TestCase):
             ]["decision"],
         )
         self.assertIn(
-            "retained no aggregate rows",
+            "returned no aggregate rows",
             quiet_finding["guidance"]["concrete_result"],
         )
         self.assertIn(
@@ -4406,6 +4395,54 @@ class EvaluateTests(unittest.TestCase):
             ],
         )
 
+    def test_all_logs_separates_received_and_quiet_types_from_missing_exports(self):
+        snapshot = load_fixture(FIXTURE)
+        route = next(
+            row for row in snapshot["sentinel"]["routes"]
+            if row["source_id"].endswith("/foundry-private")
+        )
+        source = route["source_id"]
+        monitor = snapshot["monitor"]
+        monitor["diagnostic_settings"][source][0]["properties"]["logs"] = [
+            {"categoryGroup": "allLogs", "enabled": True}
+        ]
+        route.update(
+            enabled_categories=[],
+            enabled_category_groups=["allLogs"],
+            resolved_group_categories=[
+                item["name"] for item in monitor["diagnostic_categories"][source]
+                if item["properties"]["categoryType"] == "Logs"
+            ],
+        )
+        report = evaluate_snapshot(snapshot).to_dict()
+        checks = {
+            f["control"]: f for f in report["findings"]
+            if f["resource_id"] == source
+        }
+        self.assertEqual("PASS", checks["Security logging"]["status"])
+        delivery = checks["Sentinel ingestion"]
+        self.assertEqual(("INFO", "INFO"), (delivery["status"], delivery["severity"]))
+        self.assertIsNone(delivery["priority_number"])
+        for finding in (checks["Security logging"], delivery):
+            decision = finding["decision"]
+            facts = decision["existing"]
+            self.assertIn({"label": "Category group", "text": "allLogs"}, facts)
+            self.assertIn({"label": "Enabled log types", "text": "5"}, facts)
+            self.assertEqual(
+                ["Audit", "AzureOpenAIRequestUsage", "RequestResponse"],
+                [row["id"] for row in facts if row.get("label", "").startswith("Received in 30 days")],
+            )
+            self.assertEqual(
+                ["ManagedNetworkEvent", "Trace"],
+                [row["id"] for row in facts if "not observed in 30 days" in row.get("label", "")],
+            )
+            self.assertEqual(
+                [{"label": "Required configuration missing", "text": "None."}],
+                decision["missing"],
+            )
+            self.assertIn("may not have been used", str(facts))
+            self.assertIn("only if relevant activity was expected", str(decision["action"]))
+
     def test_security_logging_presentation_keeps_partial_and_configured_groups_distinct(
         self,
     ) -> None:
@@ -4417,10 +4454,7 @@ class EvaluateTests(unittest.TestCase):
             and item["status"] == "PASS"
             and item["title"].startswith("Activity Log export")
         )
-        self.assertIn(
-            "allLogs",
-            activity_export["guidance"]["concrete_result"],
-        )
+        self.assertNotIn("allLogs", activity_export["guidance"]["concrete_result"])
         self.assertIn(
             "Logs were found for 1 of 2 enabled log types during the last 30 days",
             activity_export["guidance"]["concrete_result"],
@@ -4981,11 +5015,13 @@ class EvaluateTests(unittest.TestCase):
             "NOT_APPLICABLE",
             no_destination_ingestion["status"],
         )
+        # Retained aggregates cannot be credited without an eligible route.
+        delivery = no_destination_ingestion["evidence"][0]["data"]
+        self.assertFalse(delivery["aggregate_query_attempted"])
+        self.assertIsNone(delivery["matching_rows"])
         self.assertIn(
-            "no aggregate query result was inferred",
-            no_destination_ingestion["guidance"][
-                "concrete_result"
-            ].lower(),
+            "No eligible tenant route",
+            no_destination_ingestion["guidance"]["concrete_result"],
         )
 
         partial_split = copy.deepcopy(base)
@@ -6820,6 +6856,95 @@ class EvaluateTests(unittest.TestCase):
             )
         )
 
+    def test_names_owners_and_activity_are_scoped_to_the_correct_grant(self):
+        snapshot = load_fixture(FIXTURE)
+        tenant = snapshot["metadata"]["tenant_id"]
+        snapshot["metadata"]["tenant_name"] = "Example directory"
+        sub = snapshot["subscriptions"][0]
+        sid = sub["subscriptionId"]
+        mg = f"/providers/Microsoft.Management/managementGroups/{tenant}"
+        snapshot["management_groups"] = [{"id": mg, "properties": {"displayName": "Example root"}}]
+        assignment = snapshot["role_assignments"][0]
+        pid = assignment["properties"]["principalId"]
+        sub_scope = f"/subscriptions/{sid}"
+        second = copy.deepcopy(assignment)
+        second["properties"]["scope"] = sub_scope
+        second["id"] = f"{sub_scope}/providers/Microsoft.Authorization/roleAssignments/90000000-0000-0000-0000-000000000001"
+        assignment["properties"]["scope"] = mg
+        assignment["id"] = f"{mg}/providers/Microsoft.Authorization/roleAssignments/90000000-0000-0000-0000-000000000002"
+        snapshot["role_assignments"] = [assignment, second]
+        event = {
+            "operationName": {"value": "Microsoft.Example/service/write"}, "eventTimestamp": "2026-12-14T15:00:00Z",
+            "resourceId": sub_scope + "/resourceGroups/test/providers/Microsoft.Example/service/example",
+            "status": {"value": "Succeeded"}, "authorization": {"evidence": {
+                "roleAssignmentId": second["id"], "principalId": pid, "tenantId": tenant,
+            }},
+        }
+        events = [event]
+        for k, v in (("tenantId", sid), ("principalId", sid), ("roleAssignmentScope", mg)):
+            invalid = copy.deepcopy(event)
+            invalid["authorization"]["evidence"][k] = v
+            invalid["eventDataId"] = "wrong-" + k
+            events.append(invalid)
+        events.extend([{**event, "status": {"value": "Failed"}}, {**event, "eventTimestamp": "2023-01-01T00:00:00Z"}])
+        snapshot["monitor"]["activity_events"] = {sid: events}
+        payload = evaluate_snapshot(snapshot).to_dict()
+        self.assertEqual("Example directory", payload["metadata"]["scope_names"][f"/tenants/{tenant}"])
+        reviews = payload["access_reviews"][0]["assignments"]
+        self.assertEqual("Example root", reviews[0]["assignment_scope_display"]["name"])
+        self.assertEqual(sub["displayName"], reviews[1]["assignment_scope_display"]["name"])
+        self.assertEqual([0, 1], [len(grant["authorization_events"]) for grant in reviews])
+        grants = {f["scope"]: f for f in payload["findings"] if f["control"] == "RBAC and PIM" and f["resource_id"] in {assignment["id"], second["id"]}}
+        self.assertNotIn("Microsoft.Example/service/write", str(grants[mg]["decision"]))
+        self.assertIn("Microsoft.Example/service/write", str(grants[sub_scope]["decision"]))
+        self.assertNotIn(tenant, grants[mg]["recommendation"])
+        self.assertEqual(len(grants), 2)
+        self.assertNotEqual(grants[mg]["priority_number"], grants[sub_scope]["priority_number"])
+        for scope, name in ((mg, "Example root"), (sub_scope, sub["displayName"])):
+            finding = grants[scope]
+            priority = payload["priorities"][finding["priority_number"] - 1]
+            self.assertEqual(priority["finding_ids"], [finding["finding_id"]])
+            self.assertEqual(finding["subject"]["name"], "SYNTHETIC Emergency Owner")
+            self.assertEqual(finding["guidance"]["customer_subject_role"], "Owner")
+            self.assertIn(name, finding["guidance"]["customer_subject_scope"])
+            self.assertIn(name, str(finding["decision"]["existing"]))
+            self.assertNotIn("Example directory", str(finding["decision"]))
+        manual = next(f for f in payload["findings"] if f["control"] == "Manual AI security assessment")
+        self.assertEqual(manual["subject"]["id"], tenant)
+        self.assertEqual(manual["subject"]["name"], "Example directory")
+
+    def test_workload_owner_evidence_distinguishes_skip_foreign_and_missing_names(self):
+        snapshot = load_fixture(FIXTURE)
+        tenant = snapshot["metadata"]["tenant_id"]
+        grant = snapshot["role_assignments"][2]
+        pid = grant["properties"]["principalId"]
+        graph = snapshot["graph"]
+        graph["objects"].pop(pid, None)
+        graph["object_lookups"] = {pid: {"state": "SKIPPED"}}
+        graph["owner_lookups"] = {}
+
+        def decision():
+            payload = evaluate_snapshot(snapshot).to_dict()
+            return next(f["decision"] for f in payload["findings"] if f.get("resource_id") == grant["id"])
+
+        skipped = decision()
+        self.assertIn("without --skip-graph", str(skipped["action"]))
+        self.assertNotIn("denied", str(skipped))
+        external = "aaaaaaaa-1111-2222-3333-444444444444"
+        graph["object_lookups"][pid] = {"state": "RESOLVED"}
+        graph["objects"][pid] = {"id": pid, "principalType": "ServicePrincipal",
+            "displayName": "Example app", "servicePrincipalType": "Application",
+            "appOwnerOrganizationId": external, "appId": external}
+        graph["owner_lookups"][pid] = {
+            "service_principal": {"tenant_id": tenant, "subject_id": pid, "state": "EMPTY", "owners": []},
+            "application": {"tenant_id": external, "subject_id": external, "state": "COMPLETE",
+                            "owners": [{"id": external, "display_name": "Wrong tenant"}]},
+        }
+        item = decision()
+        self.assertIn("No owners returned", str(item["existing"]))
+        self.assertIn("another tenant", str(item["missing"]))
+        self.assertNotIn("Wrong tenant", str(item))
+
     def test_access_identity_uses_typed_id_and_deterministic_uami_name(
         self,
     ) -> None:
@@ -6958,6 +7083,10 @@ class EvaluateTests(unittest.TestCase):
         }
         workload = reviews[uami_id]
         self.assertEqual("shared-uami", workload["principal_name"])
+        self.assertEqual(
+            [item["id"] for item in snapshot["resources"]],
+            workload["managed_identities"][0]["attachments"],
+        )
         self.assertNotEqual(
             "consumer-one",
             workload["principal_name"],
@@ -7174,7 +7303,14 @@ class EvaluateTests(unittest.TestCase):
     def test_identity_labels_propagate_to_rbac_mfa_and_key_references(
         self,
     ) -> None:
-        payload = self.report.to_dict()
+        snapshot = load_fixture(FIXTURE)
+        group_id = next(
+            pid for pid, obj in snapshot["graph"]["objects"].items()
+            if obj["principalType"] == "Group"
+        )
+        snapshot["graph"]["objects"][group_id].pop("displayName")
+        snapshot["graph"]["object_lookups"][group_id]["state"] = "ID_ONLY"
+        payload = evaluate_snapshot(snapshot).to_dict()
         evidence_rows = []
         for finding in payload["findings"]:
             if finding["control"] not in {
@@ -7199,16 +7335,11 @@ class EvaluateTests(unittest.TestCase):
                 row.get("principal_type_label"),
                 row,
             )
-        id_fallback = next(
-            row
-            for row in evidence_rows
-            if row.get("principal_name") is None
-            and row.get("principal_id")
-        )
-        self.assertEqual(
-            id_fallback["principal_id"],
-            id_fallback["principal_label"],
-        )
+        id_only = [row for row in evidence_rows if row.get("principal_id") == group_id]
+        self.assertTrue(id_only)
+        for row in id_only:
+            self.assertIsNone(row.get("principal_name"))
+            self.assertEqual(group_id, row["principal_label"])
 
     def test_optional_display_names_do_not_change_access_or_cross_rule_decisions(
         self,

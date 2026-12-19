@@ -257,6 +257,8 @@ Microsoft Graph checks are optional and separate from Azure RBAC:
 | Risky users | `IdentityRiskyUser.Read.All` |
 | Targeted user display names | `User.ReadBasic.All` for other users; `User.Read` covers only the signed-in user's own profile |
 | Targeted service-principal / managed-identity display names | `Application.Read.All` |
+| Enterprise app and same-tenant app registration owners | `Application.Read.All`; user names can require `User.ReadBasic.All` |
+| Group owners | `GroupMember.Read.All`; user names can require `User.ReadBasic.All` |
 | Targeted group / foreign-group display names | `Group.ReadBasic.All` or another endpoint-supported group read permission |
 | Targeted device display names | `Device.Read.All` |
 | Privileged group typed transitive members | `GroupMember.ReadBasic.All` or `GroupMember.Read.All`; user display fields additionally need `User.ReadBasic.All` |
@@ -273,13 +275,23 @@ does not add a missing delegated token scope.
 
 Principal naming is a targeted convenience read, not a prerequisite for RBAC
 assessment. AIxSec deduplicates object IDs already present in readable
-assignment/PIM evidence and calls only the matching typed object endpoint in
+assignment/PIM evidence or returned owner lists and uses typed endpoints in
 the active tenant with minimum selected fields. It does not enumerate the
 directory, cross tenants, or treat an application/client ID as a
 service-principal object ID. `Directory.Read.All` is a broader fallback rather
 than the default when the type-specific scopes above are available. If Graph
 returns only an ID or the lookup is skipped/denied, Access keeps the actual ARM
 principal type and full object ID without changing the assignment finding.
+
+When permitted, AIxSec lists owners separately for the tenant's enterprise
+app, a verified local app registration, and targeted groups. It never follows
+a registration into a different tenant. Graph can return only IDs and types,
+omit some owners, or return an incomplete list. **No owners returned** does not
+mean unowned. If Graph was intentionally skipped, an authorized operator can
+rerun without `--skip-graph`. Azure resource links establish managed identity
+attachments, not a human owner. Successful management operations are shown
+only when attributable to that exact role assignment. Neither use nor silence
+establishes whether the workload needs Azure Owner.
 
 AIxSec uses the current Azure CLI cloud and tenant for Graph on Cloud Shell
 Bash, Cloud Shell PowerShell, and Windows PowerShell. When privileged user
@@ -330,8 +342,11 @@ lists the scanner's customer action bands with exact counts from
 `report.json`, plus direct routes to **Overview**, **Priorities**,
 **Findings**, **Evidence**, **Log paths**, **Scope and coverage**, and the
 **Classic report**. Overview maps affected resources, subscriptions,
-identities, and tenant subjects against checks and shows the scanner's first
-priority with each affected subject, **What's missing**, and **Next step**.
+identities, and tenant subjects against checks. In Overview and Priorities,
+toggle any **Priority N** with Enter, Space or a click. Open multiple groups
+to compare grants. **Finding N** opens that record; **Open N findings** lists
+the group's records. Filtering does not renumber them. The report separates
+**Existing**, **Missing** and **Next action** for each named subject and check.
 Counts and map cells open exactly the matching findings; search covers
 subjects, scopes, and checks; browser Back/Forward returns to the previous
 scope; and **Reset** returns to the default view. **Log paths** shows one row
@@ -353,6 +368,15 @@ filters, show matched of total, and stay in the address for Back, Forward,
 links, and Evidence previous/next; **Clear filters** restores the list. Keep
 `classic.html` in the same folder; the ZIP does.
 
+For a confirmed required gap, edit the intended existing setting or add one
+if none exists. Select the named log types, confirm the destination, save
+and reopen the setting. Check receipt separately for that source, destination
+and window. Search uses **Logs > Operation logs** (`OperationLogs`) and, for
+Log Analytics, `AzureDiagnostics`. A completed readable query with no matches
+is **Information only** (`INFO`): the feature may have been unused. Recheck
+only if activity was expected. A measured zero, ambiguous attribution and a
+blocked query are distinct outcomes, not proof of a missing setting.
+
 The classic report (`classic.html`) preserves scoped budget/anomaly assessment IDs through
 Details, Review and export, including repeated absence labels in different
 subscriptions. Review counters use one selection set. Browser exports say
@@ -370,8 +394,8 @@ destination inventory merges only exact source/setting/destination
 configuration and route-check records, labels configuration separately from
 measured arrival, and never treats a checked destination as verified delivery.
 
-Classic Findings uses one paged resource-first table with explicit **Affected
-resource**, **What's missing**, and **Fix** columns. Resource counts reuse the
+Classic Findings uses one paged resource-first table with explicit **Subject
+and check**, **Existing**, **Missing**, and **Next action** columns. Resource counts reuse the
 authoritative Resources relation; grants, identities, policies, budgets,
 subscriptions, and tenant findings remain typed non-inventory subjects rather
 than being counted as assets. The compact fact and next action reuse the same
@@ -385,7 +409,7 @@ log categories, selects the documented resource-specific or
 `AzureDiagnostics` candidate for that mode, and performs source/category
 restricted aggregate checks. The modes are alternatives, not duplicate
 requirements. A denied or wrong-tenant query reports the exact blocked read;
-a completed zero remains a measured quiet result; an older report without the
+an explicit zero remains a measured count; an older report without the
 mode/per-category fields asks for a corrected rerun rather than a customer
 guess.
 
@@ -471,7 +495,7 @@ Explicit scope is fail-closed: it never falls back to all subscriptions, and an 
 
 Live reports are sensitive. Git ignores default `aixsec-output*/` and `reports/` directories, but a custom `--output` path is not automatically ignored.
 
-`PASS`, `FAIL`, `REVIEW`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
+`PASS`, `FAIL`, `REVIEW`, `INFO`, `UNKNOWN`, and `NOT_APPLICABLE` are evidence states, not a compliance score. Technical claims are labeled `OBSERVED` or `INFERRED`.
 
 Every finding includes a task/no-change disposition, responsible role, ordered
 next steps, where to work, closure evidence, and what to do if the outcome is
