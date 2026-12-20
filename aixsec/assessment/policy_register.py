@@ -13,13 +13,17 @@ import hashlib
 import re
 from typing import Any
 
-from ..collection.azure import AI_PRIMARY_TYPES
+from ..inventory import AI_PRIMARY_TYPES
 from .policy import (
+    ENABLEMENT_CONTROLS,
     POLICY_CHECK_BY_ID,
     POLICY_CHECKS,
     POLICY_GUARDRAILS,
     POLICY_IDS,
     POLICY_SERVICES,
+    REFERENCES,
+    SUBSCRIPTION_TYPE,
+    WORKSPACE_TYPE,
     _policy_exemptions_incomplete,
     _policy_gap_applies_to_subscription,
     _resource_id_type,
@@ -98,7 +102,25 @@ WHY = {
     "diagnostics": "Without resource logs there's no record to investigate misuse of the service.",
     "model": "Unapproved or preview models can bypass your model risk review.",
     "capacity": "Unbounded capacity commitments can create unplanned spend.",
+    "defender-plan": "Without the Defender for Cloud plan, Microsoft doesn't raise its alerts or posture findings for this subscription's AI resources.",
+    "sentinel": "Logs in a workspace that isn't onboarded to Microsoft Sentinel aren't covered by its analytics rules, incidents or hunting.",
     "other": "Your organization's rule governs this AI resource type.",
+}
+# Why each enablement control matters, more exactly than its guardrail can say.
+ENABLEMENT_WHY = {
+    "defender-ai": (
+        "Defender for AI Services raises threat alerts for AI workloads, such as jailbreak attempts, sensitive data "
+        "exposure and credential misuse; without it, those attacks aren't detected by Defender for Cloud."
+    ),
+    "defender-cspm": (
+        "Defender CSPM adds AI security posture management and attack path analysis; without it, risky AI "
+        "configurations and the paths to them aren't surfaced."
+    ),
+    "defender-plans": "Defender for AI Services provides threat alerts; Defender CSPM adds AI posture and attack path analysis.",
+    "sentinel": (
+        "AI resource logs sent to a workspace that isn't onboarded to Microsoft Sentinel aren't covered by its analytics "
+        "rules, incidents or hunting."
+    ),
 }
 WHO = "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)"
 RESULT_LABEL = {
@@ -139,6 +161,7 @@ POLICY_FAMILIES = {
     "identity": "Authentication & identity",
     "encryption": "Encryption & customer-managed keys",
     "logging": "Diagnostic logging & monitoring",
+    "threat": "Threat protection & security monitoring",
     "models": "Model deployment & capacity governance",
     "other": "Other AI policy rules",
 }
@@ -149,6 +172,8 @@ GUARDRAIL_FAMILY = {
     "managed-identity": "identity",
     "cmk": "encryption",
     "diagnostics": "logging",
+    "defender-plan": "threat",
+    "sentinel": "threat",
     "model": "models",
     "capacity": "models",
     "other": "other",
@@ -230,6 +255,8 @@ class _Context:
                     )
         self.sub_ids = {item["id"] for item in self.subscriptions}
         self.sub_names = {item["id"]: item["name"] for item in self.subscriptions}
+        for item in self.subscriptions:
+            self.names.setdefault("/subscriptions/" + item["id"], item["name"])
         self.inventory = [
             item
             for item in payload.get("inventory") or []
@@ -245,6 +272,12 @@ class _Context:
         self.sources = [item for item in payload.get("sources") or [] if isinstance(item, dict)]
         self.gaps = [item for item in payload.get("coverage_gaps") or [] if isinstance(item, dict)]
         self._exemption_gaps: dict[str, bool] = {}
+        # What the Defender plan and Sentinel checks are judged on; None in a report saved before they were kept.
+        enablement = (evidence or {}).get("enablement")
+        self.enablement = enablement if isinstance(enablement, dict) else None
+        for item in (self.enablement or {}).get("workspaces") or []:
+            if isinstance(item, dict) and item.get("id") and item.get("name"):
+                self.names.setdefault(_lower(item["id"]), item["name"])
 
     def enrollments_read(self, sid: str) -> bool:
         return any(
@@ -255,6 +288,8 @@ class _Context:
         )
 
     def scope_name(self, scope: Any) -> str:
+        if scope == "/":
+            return "Tenant root"
         key = _lower(scope)
         if not key:
             return "Unknown scope"
@@ -369,6 +404,8 @@ def _within(inner: str, outer: str) -> bool:
 
 def _contains(ctx: _Context, scope: Any, target: str, sid: str, observed: set[str]) -> bool | None:
     """Whether an assignment, exclusion or exemption scope contains a target; None when ancestry is unknown."""
+    if scope == "/":
+        return True
     scope = _lower(scope)
     if not scope:
         return None
@@ -406,13 +443,19 @@ def _selector_group(group: dict[str, Any], resource: dict[str, Any]) -> bool | N
         inside = [str(item).strip().lower().replace(" ", "") for item in selector.get("in") or []]
         outside = [str(item).strip().lower().replace(" ", "") for item in selector.get("notIn") or []]
         if kind == "resourcewithoutlocation":
-            # It selects subscription-level resources without a location; anything in a resource group isn't one.
-            if "/resourcegroups/" not in _lower(resource.get("id")):
+            # It selects subscription-level resources without a location: a subscription itself is one, anything in a
+            # resource group isn't; for any other resource it can't be told.
+            resource_id = _lower(resource.get("id"))
+            if re.fullmatch(r"/subscriptions/[^/]+", resource_id):
+                subscription_level = True
+            elif "/resourcegroups/" in resource_id:
+                subscription_level = False
+            else:
                 return None
             if inside == ["subscriptionlevelresources"]:
-                results.append(False)
+                results.append(subscription_level)
             elif outside == ["subscriptionlevelresources"]:
-                results.append(True)
+                results.append(not subscription_level)
             else:
                 return None
             continue
@@ -531,7 +574,7 @@ def _validity(ctx: _Context, trace: dict[str, Any], sid: str, model_sem: str | N
         if restriction == "nonrestrictive":
             return "unrestricted", summary, None
         note = summary
-    if effect not in {"disabled", "donotenforce"} and ctx.exemptions_incomplete(sid):
+    if (effect not in {"disabled", "donotenforce"} or (resource or {}).get("target_level")) and ctx.exemptions_incomplete(sid):
         return None, (
             f"{who}: exemptions for {ctx.sub_names.get(sid, sid)} weren't read completely, so an exemption could remove it"
         ), "exemptions"
@@ -681,6 +724,13 @@ def _evaluate(ctx: _Context, trace: dict[str, Any], target: str, sid: str, resou
     }
     observed = {_lower(item) for item in trace.get("observed_subscription_ids") or []}
     is_sub = resource is None
+    if resource and resource.get("target_level") and rule_if is not None:
+        # A carve-out is a gap only for an eligible target, even if the assignment is Disabled or out of scope.
+        applies = rule_applicability(rule_if, "auditifnotexists", resource, trace.get("parameters") or {})
+        if not isinstance(applies, bool) or trace.get("definition_version_consistent") is False:
+            return [{**base, "reach": "unknown", "hint": "rule", "why": f"{who}: target eligibility or the assigned rule version isn't verified"}]
+        if not applies:
+            return [{**base, "reach": "rule-out", "why": f"{who}: its rule doesn't select this {resource['target_level']}"}]
     reach = _contains(ctx, trace.get("assignment_scope"), target, sid, observed)
     if reach is None:
         return [{**base, "reach": "unknown", "hint": "ancestry", "why": (
@@ -1065,6 +1115,8 @@ def _combine(ctx: _Context, traces: list[dict[str, Any]], target: str, sid: str,
 
 
 def target_label(item: dict[str, Any]) -> str:
+    if item.get("plans"):
+        return "; ".join(f"{plan['plan']}: {plan['label']}" for plan in item["plans"])
     if item.get("result") == "APPLIED":
         label = EFFECT_LABEL.get(item.get("effect") or "", "Applied")
         if item.get("at_least"):
@@ -1209,6 +1261,22 @@ def _state_record(ctx: _Context, state: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _states_read(ctx: _Context, component: str, kept: list[dict[str, Any]]) -> tuple[str, int | None]:
+    """How one compliance read went: complete, partial, failed or absent, and how many records it returned."""
+    source = [item for item in ctx.sources if _lower(item.get("component")) == component]
+    returned = sum(int(item["item_count"]) for item in source) if source and all(
+        item.get("item_count") is not None for item in source
+    ) else None
+    if returned is not None and returned < len(kept):
+        returned = None
+    gap = any(_lower(item.get("component")) == component for item in ctx.gaps)
+    if not source:
+        return ("partial" if kept else "failed" if gap else "absent"), returned
+    if all(item.get("complete") is True for item in source) and not gap:
+        return "complete", returned
+    return ("partial" if returned or kept else "failed"), returned or None
+
+
 def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
     evidence = payload.get("policy_evidence")
     full = isinstance(evidence, dict) and evidence.get("version") == 1
@@ -1239,17 +1307,12 @@ def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
                     kept.setdefault(key, state)
         states = list(kept.values())
         unreadable = []
-    state_source = [item for item in ctx.sources if _lower(item.get("component")) == "azure policy states"]
     # Records from a read that stopped early are kept and counted, but the read isn't treated as complete: a policy
     # with no non-compliant record is then not known to be clean.
-    states_returned = sum(int(item.get("item_count") or 0) for item in state_source)
-    states_gap = any(_lower(gap.get("component")) == "azure policy states" for gap in ctx.gaps)
-    if not state_source:
-        states_read = "partial" if states and states_gap else "absent"
-    elif all(item.get("complete") is True for item in state_source) and not states_gap:
-        states_read = "complete"
-    else:
-        states_read = "partial" if states_returned or states else "failed"
+    states_read, states_returned = _states_read(ctx, "azure policy states", states)
+    # The enablement definitions' compliance comes only from their own read, never from the AI-only states read.
+    enable_states = [item for item in (ctx.enablement or {}).get("states") or [] if isinstance(item, dict)]
+    enable_read = _states_read(ctx, "azure policy enablement states", enable_states)
     decisions_by_trace: dict[tuple[str, str, str], set[str]] = {}
     decisions_by_scenario: dict[str, set[str]] = {}
     for decision in decisions:
@@ -1266,7 +1329,12 @@ def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
         by_definition.setdefault(_lower(trace.get("definition_id")), []).append(trace)
     ids = [check["definition_id"] for check in POLICY_CHECKS]
     ids += sorted(key for key in by_definition if key not in POLICY_CHECK_BY_ID)
-    linked_states, unlinked = _link_states(ctx, traces, states)
+    enable_ids = {
+        key for key in ids
+        if _enablement_spec(POLICY_CHECK_BY_ID.get(key), definitions.get(key) or {}, by_definition.get(key, []))
+    }
+    linked_states, unlinked = _link_states(ctx, [t for t in traces if _lower(t.get("definition_id")) not in enable_ids], states)
+    linked_enable, unlinked_enable = _link_states(ctx, [t for t in traces if _lower(t.get("definition_id")) in enable_ids], enable_states)
     rows = []
     for definition_id in ids:
         check = POLICY_CHECK_BY_ID.get(definition_id)
@@ -1281,11 +1349,12 @@ def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
             row_traces,
             summary,
             definitions,
-            linked_states.get(definition_id, []),
+            (linked_enable if definition_id in enable_ids else linked_states).get(definition_id, []),
             bool(states),
             unreadable,
             states_read,
             states_returned,
+            enable_read=(enable_read[0], enable_read[1], bool(enable_states)),
         )
         links = set()
         for trace in row_traces:
@@ -1317,12 +1386,12 @@ def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
         )
     if states_read == "partial":
         limitations.append(
-            "The Azure Policy compliance read didn't complete"
+            "The AI resource policy compliance read didn't complete"
             + (f" ({_plural(states_returned, 'record')} returned before it stopped)" if states_returned else "")
             + ", so a policy without a non-compliant record here isn't shown as compliant."
         )
     elif states_read == "failed":
-        limitations.append("The Azure Policy compliance read failed, so no compliance results are shown.")
+        limitations.append("The AI resource policy compliance read failed; this does not describe the separate Defender and Sentinel read.")
     if unreadable:
         limitations.append(
             f"{_plural(len(unreadable), 'assigned definition')} couldn't be read, so whether they govern AI resources is unknown."
@@ -1364,17 +1433,26 @@ def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
             limitations.append(
                 f"Policy enrollment reads didn't complete for {_names(unread_subs)}, so where Enroll-mode assignments enforce there isn't verified."
             )
+    limitations += _enablement_limitations(ctx, rows, full, enable_read[0])
+    excluded = sum(len(row["states"]["records_not_counted"]) for row in rows if row["enablement"])
     counts = {
         "policies": len(rows),
         "catalog_policies": sum(1 for row in rows if row["catalog"]),
-        "other_ai_policies": sum(1 for row in rows if not row["catalog"]),
+        "other_ai_policies": sum(1 for row in rows if not row["catalog"] and not row.get("enablement")),
+        "enablement_policies": sum(1 for row in rows if row.get("enablement")),
         "definitions_found": sum(1 for row in rows if row["definition_status"] == "FOUND"),
         "assigned_policies": sum(1 for row in rows if row["assigned_status"] == "ASSIGNED"),
         "assignments": len({_lower(trace.get("assignment_id")) for trace in kept_traces}),
         "initiatives": len({_lower(trace.get("initiative_id")) for trace in kept_traces if trace.get("initiative_id")}),
-        "states_returned": states_returned if state_source else None,
+        "states_returned": states_returned,
         "states_read": states_read,
         "states_kept": len(states),
+        "enablement_states_read": enable_read[0],
+        "enablement_states_returned": enable_read[1],
+        "enablement_states_kept": len(enable_states),
+        "enablement_states_linked": sum(len(items) for items in linked_enable.values()) - excluded,
+        "enablement_states_excluded": excluded,
+        "enablement_states_unlinked": len(unlinked_enable),
         "states_linked": sum(len(items) for items in linked_states.values()),
         "states_unlinked": len(unlinked),
         "subscriptions": len(ctx.subscriptions),
@@ -1390,21 +1468,77 @@ def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
         "subscriptions": ctx.subscriptions,
         "counts": counts,
         "rows": rows,
-        "unlinked_states": unlinked,
+        "unlinked_states": [
+            {**record, "stream": stream}
+            for stream, records in (("AI resources", unlinked), ("Defender and Sentinel", unlinked_enable))
+            for record in records
+        ],
         "unreadable_assignments": unreadable,
         "limitations": limitations,
     }
+
+
+def _enablement_limitations(ctx: _Context, rows: list[dict[str, Any]], full: bool, read: str) -> list[str]:
+    """What the Defender plan and Sentinel checks couldn't settle, said once for all of them."""
+    enablement = [row for row in rows if row.get("enablement")]
+    if not enablement or not full:
+        return []
+    if ctx.enablement is None:
+        return [
+            "This report was saved before AIxSec checked the Defender for Cloud plan and Microsoft Sentinel onboarding "
+            "policies, so whether they're assigned or have gaps isn't verified; run AIxSec again to check them."
+        ]
+    result = []
+    unsupported = ctx.enablement.get("unverified_bindings") or []
+    if unsupported:
+        result.append(
+            f"Enablement not verified for {_plural(len(unsupported), 'assignment or member')}: the exact rule, selected "
+            "plan, version or deployment target could not be established. See policy_evidence.enablement.unverified_bindings in report.json."
+        )
+    if any(row["assigned_status"] == "ASSIGNED" for row in enablement) and read != "complete":
+        result.append(
+            "Azure Policy compliance for the Defender for Cloud plan and Microsoft Sentinel policies "
+            + {
+                "absent": "wasn't read for this report",
+                "failed": "couldn't be read",
+                "partial": "wasn't read completely",
+            }.get(read, "wasn't read completely")
+            + ", so a subscription or workspace without a non-compliant record there isn't shown as compliant."
+        )
+    sentinel = any(row["enablement"]["control"] == "sentinel" for row in enablement)
+    unread = int(ctx.enablement.get("diagnostic_settings_unread") or 0) if sentinel else 0
+    if unread:
+        result.append(
+            f"Diagnostic settings weren't read completely for {_plural(unread, 'AI or linked resource')}, so a configured destination "
+            "may be missing from the Microsoft Sentinel onboarding policies."
+        )
+    outside = int(ctx.enablement.get("workspaces_outside_scope") or 0) if sentinel else 0
+    if outside:
+        result.append(
+            f"{_plural(outside, 'workspace')} configured for AI logs {'is' if outside == 1 else 'are'} outside the assessed "
+            "subscriptions, so whether a Microsoft Sentinel onboarding policy covers "
+            + ("it" if outside == 1 else "them") + " isn't assessed."
+        )
+    if sentinel and ctx.enablement.get("discovery_incomplete"):
+        result.append("Some configured log destinations or links to AI resources couldn't be verified; Sentinel coverage may be incomplete.")
+    elif sentinel and ctx.enablement.get("unverified_source_links"):
+        result.append("Some source links to AI couldn't be verified. Their workspaces are included through independent AI links.")
+    return result
 
 
 def _gap_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """How many policies have a confirmed gap, by kind and family, and what they impact; the rest are counted apart."""
     gaps = [row for row in rows if row["gap"]["status"] == "GAP"]
     impacted = {_lower(item["id"]) for row in gaps for item in row["gap"]["impact"]["resources"]}
+    # A subscription a Defender plan policy leaves exposed is a scope, not a resource, so it's counted apart.
+    subscriptions = {item for item in impacted if re.fullmatch(r"/subscriptions/[^/]+", item)}
+    impacted -= subscriptions
     return {
         "policies": len(gaps),
         "by_kind": {kind: sum(1 for row in gaps if kind in row["gap"]["kinds"]) for kind in GAP_KINDS},
         "by_family": {family: sum(1 for row in gaps if row["family"] == family) for family in POLICY_FAMILIES},
         "impacted_resources": len(impacted),
+        "impacted_subscriptions": len(subscriptions),
         "noncompliant_records": sum((row["states"]["counts"] or {}).get("NonCompliant", 0) for row in gaps),
         "by_impact": {
             status: sum(1 for row in gaps if row["gap"]["impact"]["status"] == status) for status in ("affected", "none", "unknown")
@@ -1528,7 +1662,199 @@ def _targets(
     return eligible, unread
 
 
-def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_kept, unreadable, states_read, states_returned):
+def _selected_controls(spec: dict[str, Any]) -> list[str]:
+    return spec.get("controls") or [spec["control"]]
+
+
+def _enablement_spec(check: dict[str, Any] | None, summary: dict[str, Any], traces: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What an enablement check requires: from its own rule when read, else from the catalog for a built-in.
+
+    A built-in whose rule was read but doesn't match the requirement AIxSec knows is flagged, so its targets stay
+    unverified instead of being judged on an assumption.
+    """
+    selected = [trace["enablement"] for trace in traces if trace.get("enablement")]
+    if selected:
+        controls = sorted({key for item in selected for key in _selected_controls(item)})
+        spec = {**selected[0], "basis": "rule"}
+        if len(controls) > 1:
+            spec.update(control="defender-plans", controls=controls, plan=None)
+        return spec
+    spec = summary.get("enablement")
+    if isinstance(spec, dict):
+        return {**spec, "basis": "rule"}
+    catalog = (check or {}).get("enablement")
+    if not catalog:
+        return None
+    unrecognized = bool(traces or summary)
+    return {**catalog, "basis": "catalog", **({"unrecognized": True} if unrecognized else {})}
+
+
+def _enablement_requirement(spec: dict[str, Any]) -> str:
+    control = ENABLEMENT_CONTROLS[spec["control"]]
+    deploys = "deployifnotexists" in (spec.get("effects") or [])
+    extra = "; it also requires " + "; ".join(spec["extra"]) if spec.get("extra") else ""
+    if spec["level"] == "subscription":
+        plans = " and ".join(ENABLEMENT_CONTROLS[key]["plan"] for key in _selected_controls(spec))
+        return (
+            f"Requires pricing tier Standard for {control['label']} ({plans}) where selected by the assignment{extra}."
+            + (" DeployIfNotExists requests configuration; it doesn't prove deployment succeeded." if deploys else "")
+        )
+    if spec["mechanism"] == "onboarding-state":
+        return (
+            "Each Log Analytics workspace must be onboarded to Microsoft Sentinel (its "
+            f"Microsoft.SecurityInsights/onboardingStates resource exists){extra}"
+            + ("; DeployIfNotExists requests onboarding but doesn't prove it succeeded." if deploys else ".")
+        )
+    return (
+        "Each Log Analytics workspace must have the Microsoft Sentinel solution (OMSGallery/SecurityInsights) installed "
+        f"for that same workspace{extra}" + ("; DeployIfNotExists requests deployment but doesn't prove it succeeded." if deploys else ".")
+    )
+
+
+def _deployment_review(spec: dict[str, Any]) -> str:
+    review = "Review costs, data sharing and any extensions" if spec["level"] == "subscription" else "Review costs and data sharing"
+    return (
+        f"{review} before deployment. Confirm the assignment's managed identity has the required roles at the target. "
+        "For existing targets, run a remediation task only for confirmed, approved changes."
+    )
+
+
+def _matching_layers(target: dict[str, Any], records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A subscription can have different plans selected by different members of the same initiative."""
+    keys = {
+        (_lower(r["assignment_id"]), _lower(r.get("reference_id"))) for r in records
+        if _lower(r["resource_id"]) == _lower(target["id"])
+    }
+    return [
+        layer for layer in target["layers"]
+        if (_lower(layer["assignment_id"]), _lower(layer.get("reference_id"))) in keys
+    ]
+
+
+def _enablement_fix(spec: dict[str, Any], resources: list[dict[str, Any]], records: list[dict[str, Any]]) -> str:
+    """Use the exact assignment/member that produced a record, not the strongest effect elsewhere."""
+    effects = {
+        layer["effect"] for target in resources for layer in _matching_layers(target, records)
+    }
+    where = "Defender for Cloud › Environment settings › Defender plans" if spec["level"] == "subscription" else "Microsoft Sentinel › Workspaces"
+    review = "Review the selected plans, extensions and data sharing. " if spec.get("extra") and spec["level"] == "subscription" else ""
+    action = f"Compare the last Policy evaluation with current settings in {where}. {review}Correct only confirmed differences and re-evaluate."
+    if "deployifnotexists" in effects:
+        action += " " + _deployment_review(spec)
+    return action
+
+
+def _enablement_targets(ctx: _Context, spec: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """The subscriptions or workspaces an enablement check is about, each with its state as actually read.
+
+    A Defender plan matters for each assessed subscription that holds AI resources; one with none, read completely,
+    isn't a target, and one whose AI inventory read didn't complete is returned apart, as not settled. Sentinel
+    onboarding matters for each assessed workspace configured for AI resources' logs; reads that may have missed
+    one are returned as notes.
+    """
+    evidence = ctx.enablement
+    if evidence is None:
+        return [], [], ["this report was saved before AIxSec checked the Defender for Cloud plan and Microsoft Sentinel onboarding policies"]
+    targets: list[dict[str, Any]] = []
+    unsettled: list[dict[str, Any]] = []
+    notes: list[str] = []
+    if spec["level"] == "subscription":
+        plans = evidence.get("subscriptions") or {}
+        for sub in ctx.subscriptions:
+            sid = sub["id"]
+            count = sum(
+                1 for item in ctx.inventory
+                if _lower(item.get("subscription_id") or _sub_of(item.get("id"))) == sid
+                and _inventory_type(str(item.get("type") or "")) in AI_PRIMARY_TYPES
+            )
+            if not count:
+                state, detail = ctx.inventory_read(sid)
+                if state != "complete":
+                    unsettled.append({"id": sid, "name": sub["name"], "state": state, "detail": detail})
+                continue
+            evidence = plans.get(sid) or {}
+            for key in _selected_controls(spec):
+                control = ENABLEMENT_CONTROLS[key]
+                plan = (evidence.get("plans") or {}).get(control["plan"]) or {}
+                tier = _lower(plan.get("tier"))
+                state = "on" if tier == "standard" else "off" if tier == "free" else "unknown"
+                targets.append({
+                    "id": "/subscriptions/" + sid, "name": sub["name"], "type": "Microsoft.Resources/subscriptions",
+                    "policy_name": sid, "target_level": "subscription", "control": key, "plan": control["plan"],
+                    "kind": None, "location": None, "resource_group": None, "subscription_id": sid,
+                    "id_label": "Subscription ID", "relevance": f"Holds {_plural(count, 'AI resource')}",
+                    "actual": {
+                        "state": state, "complete": evidence.get("pricings_read") == "complete",
+                        "text": {
+                            "on": f"{control['label']} plan is on (Standard)",
+                            "off": f"{control['label']} plan is off (Free)",
+                            "unknown": f"whether the {control['label']} plan is on couldn't be read",
+                        }[state],
+                    },
+                })
+        return targets, unsettled, notes
+    for workspace in evidence.get("workspaces") or []:
+        sid = _lower(workspace.get("subscription_id"))
+        if sid not in ctx.sub_ids or not workspace.get("id"):
+            continue
+        routes = [
+            part for part in (
+                _plural(int(workspace.get("log_sources") or 0), "diagnostic log route") if workspace.get("log_sources") else "",
+                _plural(int(workspace.get("linked_sources") or 0), "linked gateway or dependency route") if workspace.get("linked_sources") else "",
+                "Application Insights telemetry" if workspace.get("app_insights") else "",
+            ) if part
+        ]
+        state = workspace.get("onboarding") if workspace.get("onboarding") in {"on", "off"} else "unknown"
+        targets.append({
+            "id": workspace["id"], "name": workspace.get("name") or _last(workspace["id"]),
+            "policy_name": _last(workspace["id"]), "target_level": "workspace",
+            "type": "Microsoft.OperationalInsights/workspaces", "kind": None, "location": workspace.get("location"),
+            "resource_group": workspace.get("resource_group"), "subscription_id": sid, "id_label": "Resource ID",
+            "relevance": "Configured destination for " + " and ".join(routes) + "; delivery not established",
+            "actual": {
+                "state": state, "complete": workspace.get("onboarding_read") == "complete",
+                "text": {
+                    "on": "Onboarded to Microsoft Sentinel",
+                    "off": "Not onboarded to Microsoft Sentinel",
+                    "unknown": "whether it's onboarded to Microsoft Sentinel couldn't be read",
+                }[state],
+            },
+        })
+    unread = int(evidence.get("diagnostic_settings_unread") or 0)
+    if unread:
+        notes.append(
+            f"diagnostic settings weren't fully read for {_plural(unread, 'AI or linked resource')}, so configured destinations may be missing"
+        )
+    if evidence.get("discovery_incomplete") or any(ctx.inventory_read(s["id"])[0] != "complete" for s in ctx.subscriptions):
+        notes.append("some configured destinations or their links to AI resources couldn't be verified")
+    return targets, unsettled, notes
+
+
+def _subscription_results(resources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep one coverage target per subscription and the individual effects of every selected plan."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in resources:
+        grouped.setdefault(item["id"], []).append(item)
+    results = []
+    for plans in grouped.values():
+        if len(plans) == 1:
+            results.append(plans[0])
+            continue
+        first = plans[0]
+        same = len({item["label"] for item in plans}) == 1
+        target = {
+            **{key: first[key] for key in ("id", "name", "id_label", "subscription_id", "type", "target_level")},
+            "result": first["result"] if same else "PARTIAL", "effect": first["effect"] if same else None,
+            "plans": plans, "actual": {"text": "; ".join(p["actual"]["text"] for p in plans)},
+            "notes": [first["relevance"], *(p["actual"]["text"] for p in plans)],
+            **{key: [value for p in plans for value in p[key]] for key in ("reasons", "layers", "blocked", "unverified", "hints")},
+        }
+        target["label"] = target_label(target)
+        results.append(target)
+    return results
+
+
+def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_kept, unreadable, states_read, states_returned, enable_read=None):
     readable = [trace for trace in traces if trace.get("semantics") != "unreadable"]
     guid = _last(definition_id)
     name = (
@@ -1538,12 +1864,21 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         or guid
     )
     version = summary.get("version") or next((t.get("definition_version") for t in readable if t.get("definition_version")), None)
-    target_types, basis = _row_types(check, summary, traces)
-    unverified_types = _unverified_types(check, basis, version, ctx.full)
-    services = sorted(
-        {_service_of_type(item) for item in target_types if _service_of_type(item)},
-        key=list(POLICY_SERVICES).index,
-    ) or list((check or {}).get("services") or [])
+    enable = _enablement_spec(check, summary, traces)
+    control = ENABLEMENT_CONTROLS[enable["control"]] if enable else None
+    if enable:
+        # An enablement check is about the subscription or workspace itself, never the AI resources inside it.
+        target_types = [SUBSCRIPTION_TYPE if enable["level"] == "subscription" else WORKSPACE_TYPE]
+        basis = enable["basis"]
+        unverified_types = {}
+        services = [control["service"]]
+    else:
+        target_types, basis = _row_types(check, summary, traces)
+        unverified_types = _unverified_types(check, basis, version, ctx.full)
+        services = sorted(
+            {_service_of_type(item) for item in target_types if _service_of_type(item)},
+            key=list(POLICY_SERVICES).index,
+        ) or list((check or {}).get("services") or [])
     rule_if = summary.get("rule_if") if ctx.full else None
     policy_type = summary.get("policy_type") or ("BuiltIn" if check else None)
     # Model parameters mean something only for the built-in definition itself; a custom definition that reuses its
@@ -1552,9 +1887,14 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
     model_sem = MODEL_SEMANTICS.get(guid) if canonical and _lower(policy_type) in {"", "builtin"} else None
     guardrail = (
         (check or {}).get("guardrail")
+        or (control or {}).get("guardrail")
         or summary.get("guardrail")
         or next((trace.get("guardrail") for trace in traces if trace.get("guardrail")), "other")
     )
+    if enable:
+        states_read, states_returned, any_kept = enable_read or ("absent", 0, False)
+    noun = ("subscription" if enable["level"] == "subscription" else "workspace") if enable else "resource"
+    scope_noun = noun + "s" if enable else "AI resources"
     effects = list((check or {}).get("effects") or summary.get("effect_allowed") or [])
     # The strongest effect is named only from effects this definition, or a resolved assignment of it, actually has;
     # effects of equal rank stay distinct (Audit isn't AuditIfNotExists), and an effect nobody read stays unknown.
@@ -1604,6 +1944,8 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
                 "effect": trace.get("effect"),
                 "effect_class": effect,
                 "effect_label": label,
+                **({"plans": [ENABLEMENT_CONTROLS[key]["plan"] for key in _selected_controls(trace["enablement"])]}
+                   if (trace.get("enablement") or {}).get("level") == "subscription" else {}),
                 "enforcement_mode": trace.get("enforcement_mode") or "Default",
                 "enrollments": None if not enroll or "enrollments" not in trace else [
                     {
@@ -1639,7 +1981,9 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
 
     hidden = [item for item in unreadable if not item.get("initiative_id") or _lower(item.get("definition_id")) == definition_id]
 
-    def absent(sid: str, resource_id: str | None) -> tuple[bool, str, str]:
+    def absent(sid: str, resource_id: str | None, subscription_level: bool = False) -> tuple[bool, str, str]:
+        """Whether no assignment reaches a target is proven; a subscription-level target (the subscription itself)
+        can't be reached by assignments on its resource groups and resources, so those needn't be listed."""
         if not ctx.full:
             return False, "Not verified: this saved report kept only assignments linked to a scenario finding", "saved"
         if not ctx.assignments_read(sid):
@@ -1652,7 +1996,7 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
             for item in hidden
         ):
             return False, "Not verified: an assignment here has a definition that couldn't be read", "definition"
-        if not ctx.descendants_listed(sid):
+        if not ctx.descendants_listed(sid) and not subscription_level:
             if resource_id:
                 return False, "Not verified: assignments on resource groups and resources weren't listed", "descendants"
             return True, (
@@ -1662,21 +2006,59 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         return True, "", ""
 
     subs = []
-    for sub in ctx.subscriptions:
-        result = _combine(ctx, traces, "/subscriptions/" + sub["id"], sub["id"], None, rule_if, model_sem, absent(sub["id"], None), target_types)
-        subs.append({"id": sub["id"], "name": sub["name"], **result})
-    eligible, unread = _targets(ctx, target_types, rule_if, kinds)
-    unlisted = [
-        {"id": sub["id"], "name": sub["name"], "state": state, "detail": detail}
-        for sub in ctx.subscriptions
-        for state, detail in [ctx.inventory_read(sub["id"])]
-        if ctx.full and state != "complete"
-    ]
+    enable_notes: list[str] = []
+    if enable:
+        # Judged per target: a subscription (the subscription-level resource itself, which a resource group's
+        # notScope or exemption doesn't remove) or a workspace, never across a whole subscription's resources.
+        eligible, unlisted, enable_notes = _enablement_targets(ctx, enable)
+        unread = []
+        if enable.get("unrecognized"):
+            for item in eligible:
+                item["unrecognized"] = (
+                    f"Its rule, as read (version {version or 'unknown'}), isn't the {control['label']} check AIxSec "
+                    "recognizes, so what it requires isn't assumed"
+                )
+    else:
+        for sub in ctx.subscriptions:
+            result = _combine(ctx, traces, "/subscriptions/" + sub["id"], sub["id"], None, rule_if, model_sem, absent(sub["id"], None), target_types)
+            subs.append({"id": sub["id"], "name": sub["name"], **result})
+        eligible, unread = _targets(ctx, target_types, rule_if, kinds)
+        unlisted = [
+            {"id": sub["id"], "name": sub["name"], "state": state, "detail": detail}
+            for sub in ctx.subscriptions
+            for state, detail in [ctx.inventory_read(sub["id"])]
+            if ctx.full and state != "complete"
+        ]
     resources = []
+    unresolved_bindings = [
+        binding for binding in (ctx.enablement or {}).get("unverified_bindings") or []
+        if binding["definition_id"] == definition_id and _lower(binding.get("effect")) != "disabled"
+    ] if enable else []
     for item in eligible:
         sid = item["subscription_id"]
-        reason = unverified_types.get(_inventory_type(str(item.get("type") or "")))
-        result = _combine(ctx, traces, item["id"], sid, item, rule_if, model_sem, absent(sid, item["id"]), target_types)
+        reason = unverified_types.get(_inventory_type(str(item.get("type") or ""))) or item.pop("unrecognized", None)
+        subscription_level = _lower(item.get("type")) == SUBSCRIPTION_TYPE
+        applicable = traces
+        if enable and (enable["control"] == "defender-plans" or enable.get("parameterized")):
+            applicable = [t for t in traces if t.get("enablement") and item["control"] in _selected_controls(t["enablement"])]
+            # A different plan selected on another subscription isn't a mandate here.
+            if not any(_contains(ctx, t.get("assignment_scope"), item["id"], sid, set(t.get("observed_subscription_ids") or []))
+                       is not False or _within(t.get("assignment_scope"), item["id"]) for t in applicable):
+                continue
+        result = _combine(
+            ctx, applicable, item["id"], sid, item, rule_if, model_sem,
+            absent(sid, None if subscription_level else item["id"], subscription_level), target_types,
+        )
+        if any(
+            _contains(ctx, binding.get("assignment_scope"), item["id"], sid, set(binding.get("observed_subscription_ids") or []))
+            is not False for binding in unresolved_bindings
+        ):
+            limit = "Another assignment or member has an unresolved plan or deployment binding at this scope"
+            if result["result"] == "APPLIED":
+                result["unverified"].append(limit)
+                result["at_least"] = True
+            else:
+                reason = limit
         if reason and result["result"] == "NOT_APPLIED":
             # No assignment reaches it either way; only whether the policy would select this type at all is open.
             result = {**result, "applicability": "potential", "reasons": [f"{result['reasons'][0]}; whether it would apply is open: {reason[0].lower()}{reason[1:]}"]}
@@ -1691,6 +2073,10 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
                 "unverified": [reason],
                 "hints": ["rule" if ctx.full else "saved"],
             }
+        if enable:
+            # Why it's a target and its actual state, beside how the policy reaches it.
+            actual = item["actual"]["text"]
+            result = {**result, "notes": [item["relevance"], actual[:1].upper() + actual[1:], *result["notes"]]}
         resources.append({**item, **result})
     # Azure Policy keeps a compliance result only for resources a rule applies to, so a Compliant or NonCompliant
     # result from the same assignment and initiative member that decides a resource proves the rule applies there.
@@ -1709,8 +2095,31 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
     for item in subs + resources:
         item["label"] = target_label(item)
 
+    if enable:
+        # Records for subscriptions or workspaces the check isn't about (no AI resources, no AI logs) stay as evidence
+        # but don't count toward its compliance.
+        # Don't let an evaluated sibling member or a different target substitute for the record's own assignment.
+        allowed = {
+            (_lower(item["id"]), _lower(layer.get("assignment_id")), _lower(layer.get("reference_id")))
+            for item in resources for layer in item["layers"] if layer.get("effect") != "disabled"
+        }
+        outside_records, counted = [], []
+        for record in matched:
+            key = (_lower(record.get("resource_id")), _lower(record.get("assignment_id")), _lower(record.get("reference_id")))
+            (counted if key in allowed and not record.get("members") else outside_records).append(record)
+        matched = counted
+    else:
+        outside_records = []
     if traces:
         assigned_status = "ASSIGNED"
+    elif enable:
+        assigned_status = (
+            "NOT_ASSIGNED"
+            if ctx.enablement is not None
+            and all(absent(sub["id"], None, True)[0] for sub in ctx.subscriptions)
+            and all(item["result"] == "NOT_APPLIED" for item in resources)
+            else "NOT_VERIFIED"
+        )
     elif (
         subs
         and all(s["result"] == "NOT_APPLIED" for s in subs)
@@ -1729,6 +2138,16 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         )
     elif assigned_status == "NOT_ASSIGNED":
         assigned_note = "No assignment reaches any assessed scope"
+    elif enable and ctx.full and ctx.enablement is None:
+        assigned_note = (
+            "Not verified: this report was saved before AIxSec checked the Defender for Cloud plan and Microsoft "
+            "Sentinel onboarding policies"
+        )
+    elif enable:
+        assigned_note = next(
+            (item["reasons"][0] for item in resources if item.get("reasons")),
+            next((reason for sub in ctx.subscriptions for ok, reason, _ in [absent(sub["id"], None, True)] if not ok), "Not verified"),
+        )
     else:
         assigned_note = next((s["reasons"][0] for s in subs if s.get("reasons")), "Not verified")
 
@@ -1739,26 +2158,32 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         state_status, state_note = "kept", None
     elif matched or states_read == "partial":
         state_status, state_note = "partial", (
-            "This report has no record that the compliance read completed, so records for other resources may be missing"
+            f"This report has no record that the compliance read completed, so records for other {noun}s may be missing"
             if states_read == "absent"
-            else "The compliance read didn't complete, so records for other resources may be missing"
+            else f"The compliance read didn't complete, so records for other {noun}s may be missing"
             if matched
             else "The compliance read didn't complete, so no record here doesn't show compliance"
         )
     elif states_read != "complete":
         state_status, state_note = "not-read", (
-            "The compliance read failed for this report" if states_read == "failed" else "Compliance records weren't read for this report"
+            f"The compliance read for these {scope_noun} failed" if states_read == "failed"
+            else "Compliance records for subscription and workspace policies weren't read for this report" if enable
+            else "Compliance records weren't read for this report"
         )
-    elif not ctx.full and states_returned and not any_kept:
-        state_status, state_note = "not-kept", f"Not kept in this saved report ({states_returned} AI compliance records were returned overall)"
+    elif states_returned and not any_kept:
+        state_status, state_note = "not-kept", f"Not kept in this report ({states_returned} compliance records were returned by this read)"
     elif traces:
-        state_status, state_note = (
-            "none",
-            "Azure Policy returned no compliance record for AI resources from these assignments; that doesn't show whether they apply",
-        )
+        absence = "No matching" if outside_records else "Azure Policy returned no"
+        state_status = "none"
+        state_note = f"{absence} compliance record for {'these ' + scope_noun if enable else scope_noun} from these assignments; that doesn't show whether they apply"
     else:
         state_status, state_note = "none", "No compliance record: nothing evaluates this policy without an assignment"
+    if outside_records:
+        state_note = ((state_note + ". ") if state_note else "") + (
+            f"Not counted: {_plural(len(outside_records), 'record')} without a verified matching target and active assignment"
+        )
     noncompliant = [record for record in matched if record["state"] == "NonCompliant"]
+    compliant = [record for record in matched if record["state"] == "Compliant"]
 
     targets = subs + resources
     results = {item["result"] for item in targets}
@@ -1767,7 +2192,14 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
     if definition_status == "NOT_FOUND":
         band, outcome = "INFORMATION", "Definition not found"
     elif not targets:
-        band, outcome = "INFORMATION", "No subscriptions assessed"
+        band, outcome = "INFORMATION", (
+            "No subscriptions assessed" if not enable or not ctx.subscriptions
+            else "Not verified" if ctx.enablement is None
+            else "No plan selected for the assessed AI subscriptions" if eligible
+            else "No subscription in scope holds AI resources" if enable["level"] == "subscription" and not unlisted
+            else "Whether a subscription holds AI resources isn't known" if enable["level"] == "subscription"
+            else "Workspace discovery incomplete" if enable_notes else "No assessed workspace configured as an AI log destination"
+        )
     elif results == {"APPLIED"} and len(labels) == 1:
         effect = targets[0]["effect"]
         potential = any(item.get("applicability") == "potential" for item in targets)
@@ -1777,6 +2209,10 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         elif potential:
             # Reach is proven; where the rule applies depends on conditions only Azure evaluates.
             outcome = f"{EFFECT_LABEL.get(effect, effect)} reaches all of scope; applies only where its conditions match"
+        elif enable:
+            outcome = f"{target_label(targets[0])} on assessed {scope_noun}"
+            if effect == "deployifnotexists":
+                outcome += "; deployment success not verified"
         else:
             outcome = f"{target_label(targets[0])} everywhere in scope"
         if none_now:
@@ -1787,6 +2223,10 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
             "CONFIGURED"
             if len(meets) == len(targets) and not noncompliant and not unread and not unlisted and not potential
             and best_label and (not reports_only or state_status == "kept")
+            and (not enable or (not enable_notes and state_status == "kept" and all(
+                not t["unverified"] and t["actual"]["state"] == "on" and t["actual"]["complete"] and _matching_layers(t, compliant)
+                for t in targets
+            )))
             else "VERIFY_DECIDE"
         )
     elif results == {"NOT_APPLIED"}:
@@ -1798,7 +2238,7 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         outcome = " · ".join(dict.fromkeys(entry["label"] for entry in _tally(targets)))
     missing, action = _guidance(
         ctx, name, guardrail, subs, resources, unread, best, best_label, definition_status, noncompliant, traces, target_types,
-        state_status, unlisted,
+        state_status, unlisted, noun=noun, enable=enable, notes=enable_notes,
     )
     where = (
         "Azure portal › Policy › Assignments › " + ", ".join(sorted({a["assignment_name"] for a in assignments}))
@@ -1806,12 +2246,16 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         else f"Azure portal › Policy › Definitions › search “{name}”"
     )
     verify = (
+        f"Azure portal › Policy › Compliance › {name}: check the latest evaluation for the assessed {noun}s "
+        "against each assignment and the current settings. Re-evaluate after any approved changes."
+    ) if enable else (
         f"Azure portal › Policy › Compliance › {name}: confirm the subscriptions and resources named under What's missing, "
         f"then run AIxSec again; each should show "
         + (best_label or "the effect your baseline requires")
         + "."
     )
-    return {
+    coverage_resources = _subscription_results(resources) if enable and enable["control"] == "defender-plans" else resources
+    row = {
         "key": _row_key(definition_id),
         "name": name,
         "definition_id": definition_id,
@@ -1830,11 +2274,20 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         "guardrail": guardrail,
         "guardrail_label": POLICY_GUARDRAILS.get(guardrail, guardrail),
         "guardrail_basis": "catalog" if check else (traces[0].get("guardrail_basis") if traces else "unknown"),
-        "requirement": (check or {}).get("requirement") or "Defined by this policy's rule; review the rule for its exact condition.",
+        "requirement": (_enablement_requirement(enable) if enable else None) or (check or {}).get("requirement")
+        or "Defined by this policy's rule; review the rule for its exact condition.",
         "effects_allowed": effects,
         "strongest_effect": best_label or "Not known: the definition's effect wasn't read",
         "version": version,
-        "reference": (check or {}).get("reference"),
+        "reference": (check or {}).get("reference") or (
+            REFERENCES["defender_policy" if enable["control"] != "sentinel" else "sentinel_onboarding"] if enable else None
+        ),
+        "enablement": {
+            "control": enable["control"], "label": control["label"], "plan": enable.get("plan"), "level": enable["level"],
+            "mechanism": enable["mechanism"], "extra": list(enable.get("extra") or []), "basis": enable["basis"],
+            **({"controls": enable["controls"]} if enable.get("controls") else {}),
+        } if enable else None,
+        "target_noun": noun + "s" if enable else None,
         "definition_status": definition_status,
         "definition_note": definition_note,
         "assigned_status": assigned_status,
@@ -1842,20 +2295,20 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         "assignments": assignments,
         "coverage": {
             "subscriptions": subs,
-            "resources": resources,
+            "resources": coverage_resources,
             "unread_accounts": unread,
             "unlisted_subscriptions": unlisted,
-            "tally": {"subscriptions": _tally(subs), "resources": _tally(resources)},
+            "tally": {"subscriptions": _tally(subs), "resources": _tally(coverage_resources)},
             "resource_types_in_inventory": bool(eligible),
             "rule_evaluated": rule_if is not None,
         },
-        "states": {"status": state_status, "note": state_note, "counts": counts, "records": matched},
+        "states": {"status": state_status, "note": state_note, "counts": counts, "records": matched, "records_not_counted": outside_records},
         "family": GUARDRAIL_FAMILY.get(guardrail, "other"),
         "family_label": POLICY_FAMILIES[GUARDRAIL_FAMILY.get(guardrail, "other")],
         "gap": _policy_gap(
             ctx,
             guardrail=guardrail,
-            requirement=(check or {}).get("requirement") or "",
+            requirement=(check or {}).get("requirement") or (_enablement_requirement(enable) if enable else ""),
             effects_allowed=effects,
             traces=traces,
             assignments=assignments,
@@ -1868,16 +2321,27 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
             target_types=target_types,
             assigned_status=assigned_status,
             definition_status=definition_status,
+            enable=enable,
+            enable_notes=enable_notes,
         ),
         "band": band,
         "outcome": outcome,
         "missing": missing,
         "action": action,
-        "why": WHY.get(guardrail, WHY["other"]),
+        "why": ENABLEMENT_WHY[enable["control"]] if enable else WHY.get(guardrail, WHY["other"]),
         "who": WHO,
         "where": where,
         "verify": verify,
     }
+    if enable and row["gap"]["items"]:
+        row["action"] = [_line(text) for text in dict.fromkeys(item["action"] for item in row["gap"]["items"])]
+        row["missing"] = [_line(item["text"]) for item in row["gap"]["items"]] + [_line(note) for note in row["gap"]["uncertain"]]
+    elif enable and band != "CONFIGURED" and assigned_status == "ASSIGNED":
+        row["missing"] = [line for line in missing if line.get("label") != "No gap"]
+        if state_note:
+            row["missing"].append(_line(state_note, "Compliance"))
+        row["action"] = [_line("Compare the assignment, its latest compliance details and the current settings. An effect is not proof of deployment or compliance.")]
+    return row
 
 
 def _policy_gap(
@@ -1897,6 +2361,8 @@ def _policy_gap(
     target_types: list[str],
     assigned_status: str,
     definition_status: str,
+    enable: dict[str, Any] | None = None,
+    enable_notes: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """The gap an assigned policy has from its own point of view, and, separately, the resources it impacts.
 
@@ -1909,6 +2375,10 @@ def _policy_gap(
     Reads that didn't settle, conditions a rule may leave out, an Audit-only definition and unassigned alternatives
     aren't gaps. Impact is separate: a gap can exist with no resource affected by it today, and a resource counts as
     impacted only when it's reported non-compliant or the policy doesn't cover it.
+
+    An enablement check (a Defender plan, Sentinel onboarding) is judged per target instead: each subscription that
+    holds AI resources, or each workspace configured for their logs, is covered, weakly enforced or not; a subscription or
+    workspace the check isn't about is never a gap, and one whose relevance couldn't be read stays unconfirmed.
     """
     if assigned_status != "ASSIGNED" or definition_status == "NOT_FOUND":
         status = "NOT_ASSIGNED" if assigned_status == "NOT_ASSIGNED" else "NOT_VERIFIED"
@@ -1951,7 +2421,7 @@ def _policy_gap(
             )
         parameter = trace.get("effect_parameter_name")
         if parameter:
-            return f"Set the effect parameter {parameter} of {named(entry)} to {value}"
+            return f"In {named(entry)}, set the parameter {parameter} (this policy’s effect) to {value}"
         return override + "; the definition doesn’t take its effect from a parameter"
 
     def raw_label(entry: dict[str, Any]) -> str:
@@ -2004,7 +2474,48 @@ def _policy_gap(
                 if code:
                     add("enforcement", code, sub, area=item["name"], entry=effects[0], others=effects[1:])
 
-    for sub in subs:
+    level = (enable or {}).get("level")
+    for item in resources if level else []:
+        sid = item["subscription_id"]
+        sub = {"id": sid, "name": ctx.sub_names.get(sid, sid)}
+        area = f"workspace {item['name']}" if level == "workspace" else (
+            ENABLEMENT_CONTROLS[item["control"]]["label"] if enable["control"] == "defender-plans" else None
+        )
+        who = f"{area} in {sub['name']}" if area else item["name"]
+        result, blocked = item["result"], item.get("blocked") or []
+        if result == "UNVERIFIED":
+            uncertain.append(f"{who}: " + "; ".join(item.get("reasons") or ["not verified"]))
+            continue
+        if result == "RULE_OUT":
+            continue
+        if result in {"NOT_APPLIED", "EXCLUDED", "EXEMPT", "OUT_OF_ROLLOUT"}:
+            if any(_lower(b.get("category")) == "mitigated" for b in blocked if b["reach"] == "exempt"):
+                continue
+            if item.get("applicability") == "potential" or (result != "NOT_APPLIED" and any(b["reach"] == "rule-out" for b in blocked)):
+                uncertain.append(f"{who}: " + "; ".join(item.get("reasons") or []))
+                continue
+            add("coverage", result.lower(), sub, area=area, reason="; ".join(item.get("reasons") or []), blocked=blocked)
+            continue
+        effects = layered(item)
+        code = weakness(effects) if effects else None
+        if not code:
+            continue
+        if item.get("applicability") == "potential":
+            uncertain.append(f"{who}: {EFFECT_LABEL.get(effects[0]['effect'], effects[0]['effect'])} reaches it, but whether its rule's conditions select it isn't known")
+            continue
+        if item.get("unverified") and _rank(effects[0]) < EFFECT_RANK["deny"]:
+            # Another assignment whose reach or effect isn't settled could apply something stronger here.
+            uncertain.append(f"{who}: " + "; ".join(item["unverified"]))
+            continue
+        add("enforcement", code, sub, area=area, entry=effects[0], others=effects[1:])
+    if level == "subscription":
+        uncertain += [
+            f"{item['name']}: whether it holds AI resources isn't known; the AI resource inventory read {item['detail']}"
+            for item in unlisted
+        ]
+    if level:
+        uncertain += [str(item)[0].upper() + str(item)[1:] for item in enable_notes]
+    for sub in [] if level else subs:
         result = sub["result"]
         before = len(found)
         if result == "UNVERIFIED":
@@ -2134,6 +2645,8 @@ def _policy_gap(
             else:
                 text = f"Not covered {place}: only assignments on narrower scopes apply here."
                 action = f"Assign this policy at {_names([s['name'] for s in gap['subs']], limit=6)}, or add assignments for the scopes left out."
+        if enable and "deployifnotexists" in allowed:
+            action += " " + _deployment_review(enable)
         items.append({
             "kind": gap["kind"], "code": code, "text": text, "action": action, "closed_when": closed,
             "subscriptions": [{"id": s["id"], "name": s["name"]} for s in gap["subs"]],
@@ -2151,16 +2664,20 @@ def _policy_gap(
         fixers = effects_present & {"modify", "deployifnotexists"}
         records = sum(len(items_) for items_ in noncompliant.values())
         rule = requirement if requirement else "Meet this policy's rule; open the definition for its exact condition."
+        noun = {"subscription": "subscription", "workspace": "workspace"}.get(level or "", "resource")
         items.append({
             "kind": "compliance", "code": "noncompliant",
             "text": (
-                f"Azure Policy reports {_plural(len(noncompliant), 'resource')} non-compliant"
+                f"Azure Policy reports {_plural(len(noncompliant), noun)} non-compliant"
                 + (f" ({_plural(records, 'record')})" if records != len(noncompliant) else "") + "."
+                + (f" Its rule also requires {'; '.join(enable['extra'])}, so a non-compliant result doesn't by itself show the "
+                   + ("plan is off." if level == "subscription" else "workspace isn't onboarded.") if (enable or {}).get("extra") else "")
             ),
             "action": (
-                "Run a remediation task for the non-compliant resources; Modify and DeployIfNotExists don't change existing resources on their own."
+                _enablement_fix(enable, resources, [r for group in noncompliant.values() for r in group]) if enable
+                else f"Run a remediation task for the non-compliant {noun}s; Modify and DeployIfNotExists don't change existing resources on their own."
                 if fixers
-                else f"Correct the non-compliant resources. The rule: {rule}"
+                else f"Correct the non-compliant {noun}s. The rule: {rule}"
                 + (" Deny blocks only new creates and updates, so existing resources stay as they are until changed." if "deny" in effects_present else "")
             ),
             "closed_when": "Closed when Azure Policy shows them Compliant.",
@@ -2183,8 +2700,8 @@ def _policy_gap(
         "uncertain": list(dict.fromkeys(uncertain)),
         "impact": _gap_impact(
             ctx, resources, unread, unlisted, noncompliant,
-            {_lower(record.get("resource_id")) for record in matched if record.get("state") == "Compliant"},
-            state_status, target_types,
+            [record for record in matched if record.get("state") == "Compliant"],
+            state_status, target_types, enable=enable, enable_notes=enable_notes,
         ),
     }
 
@@ -2195,19 +2712,39 @@ def _gap_impact(
     unread: list[dict[str, Any]],
     unlisted: list[dict[str, Any]],
     noncompliant: dict[str, list[dict[str, Any]]],
-    compliant: set[str],
+    compliant: list[dict[str, Any]],
     state_status: str,
     target_types: list[str],
+    enable: dict[str, Any] | None = None,
+    enable_notes: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Which resources a policy's gap impacts: reported non-compliant, or not covered by it. Never zero by default.
 
     A resource that's compliant, or that the rule doesn't select, isn't impacted. One that's covered but has no
     compliance result, isn't evaluated, or couldn't be checked stays unknown, and so does anything a read missed.
+
+    For an enablement check, the subscription's plan or the workspace's onboarding as actually read decides what a
+    missing or Disabled policy leaves exposed: already on isn't impacted, off is, and unread stays unknown.
     """
     sub_names = {sub["id"]: sub["name"] for sub in ctx.subscriptions}
     affected: dict[str, dict[str, Any]] = {}
     unknown: list[dict[str, Any]] = []
-    clean = {"compliant": 0, "rule": 0, "mitigated": 0}
+    clean = {"compliant": 0, "rule": 0, "mitigated": 0, "already": 0}
+    level = (enable or {}).get("level")
+    noun = level or "resource"
+    extra = list((enable or {}).get("extra") or [])
+
+    def by_state(item: dict[str, Any], reason: str) -> None:
+        """A target the policy doesn't evaluate or cover: impacted only when its actual state is shown off."""
+        actual = item.get("actual") or {}
+        if actual.get("state") == "on" and actual.get("complete") and not extra:
+            clean["already"] += 1
+        elif actual.get("state") == "off":
+            target = entry(item["id"], item["name"], item.get("type"), item["subscription_id"], item.get("resource_group"))
+            target["reasons"].append({"kind": "not-covered", "text": f"{reason}; {actual['text']}"})
+        else:
+            limit = "; other policy requirements not verified" if extra else "; read incomplete" if not actual.get("complete") else ""
+            unknown.append({"name": item["name"], "reason": f"{reason[:1].lower()}{reason[1:]}; {actual.get('text') or 'its actual state is unknown'}{limit}"})
 
     def entry(resource_id: str, name: str, resource_type: Any, sid: str, group: Any) -> dict[str, Any]:
         return affected.setdefault(_lower(resource_id), {
@@ -2216,6 +2753,7 @@ def _gap_impact(
         })
 
     by_id = {_lower(item["id"]): item for item in resources}
+    compliant_ids = {_lower(record["resource_id"]) for record in compliant}
     for resource_id, records in noncompliant.items():
         item = by_id.get(resource_id) or {}
         target = entry(
@@ -2223,9 +2761,22 @@ def _gap_impact(
             item.get("type") or records[0].get("resource_type"), item.get("subscription_id") or _sub_of(resource_id),
             item.get("resource_group") or records[0].get("resource_group"),
         )
-        target["reasons"].append({"kind": "noncompliant", "text": "Non-compliant" + (f" ({_plural(len(records), 'record')})" if len(records) > 1 else "")})
+        text = "Non-compliant" + (f" ({_plural(len(records), 'record')})" if len(records) > 1 else "")
+        if level:
+            times = sorted({str(r["timestamp"]) for r in records if r.get("timestamp")})
+            text = "Azure Policy: " + text + (" at " + ", ".join(times) if times else " (evaluation time not recorded)")
+            observed = [r["actual"] for r in resources if _matching_layers(r, records)]
+            if observed:
+                text += ". Current read: " + "; ".join(actual["text"] for actual in observed)
+            if extra or any(actual["state"] == "on" for actual in observed):
+                text += ". The evaluation may predate changes"
+                if extra:
+                    text += f" or concern other requirements ({'; '.join(extra)}); the failed condition isn't established"
+        target["reasons"].append({"kind": "noncompliant", "text": text})
     for item in resources:
         resource_id = _lower(item["id"])
+        if level and _matching_layers(item, noncompliant.get(resource_id, [])):
+            continue
         result = item["result"]
         reasons = item.get("reasons") or []
         mitigated = any(_lower(b.get("category")) == "mitigated" for b in item.get("blocked") or [] if b["reach"] == "exempt")
@@ -2233,17 +2784,29 @@ def _gap_impact(
             clean["rule"] += resource_id not in noncompliant
         elif result == "EXEMPT" and mitigated:
             clean["mitigated"] += resource_id not in noncompliant
+        elif level and (
+            result in {"EXCLUDED", "EXEMPT", "OUT_OF_ROLLOUT"} or (result == "NOT_APPLIED" and item.get("applicability") != "potential")
+        ):
+            by_state(item, f"{RESULT_LABEL[result]}: " + "; ".join(reasons))
+        elif level and result in {"APPLIED", "PARTIAL"} and item.get("effect") == "disabled":
+            by_state(item, "Not evaluated: the assignment is Disabled")
         elif result in {"EXCLUDED", "EXEMPT", "OUT_OF_ROLLOUT"} or (result == "NOT_APPLIED" and item.get("applicability") != "potential"):
             target = entry(item["id"], item["name"], item.get("type"), item["subscription_id"], item.get("resource_group"))
             target["reasons"].append({"kind": "not-covered", "text": f"{RESULT_LABEL[result]}: " + "; ".join(reasons)})
-        elif resource_id in noncompliant:
+        elif not level and resource_id in noncompliant:
             continue
         elif result in {"APPLIED", "PARTIAL"} and item.get("effect") == "disabled":
             unknown.append({"name": item["name"], "reason": "not evaluated: the assignment is Disabled"})
         elif result in {"APPLIED", "PARTIAL"} and item.get("effect") == "unrestricted":
             unknown.append({"name": item["name"], "reason": "not checked: its rule restricts nothing"})
         elif result in {"APPLIED", "PARTIAL"}:
-            if resource_id in compliant:
+            if level and (item.get("actual") or {}).get("state") == "off":
+                target = entry(item["id"], item["name"], item.get("type"), item["subscription_id"], item.get("resource_group"))
+                note = "the Compliant result may predate a change" if _matching_layers(item, compliant) else "no matching compliance result"
+                target["reasons"].append({"kind": "actual", "text": f"{item['actual']['text']}; {note}"})
+            elif level:
+                by_state(item, "Current impact")
+            elif resource_id in compliant_ids:
                 clean["compliant"] += 1
             else:
                 unknown.append({
@@ -2253,7 +2816,13 @@ def _gap_impact(
         else:
             unknown.append({"name": item["name"], "reason": "; ".join(reasons) or RESULT_LABEL.get(result, result)})
     gaps = [f"{item['name']}: {item['reason']}" for item in unknown]
-    gaps += [f"the AI resource inventory read for {item['name']} {item['detail']}" for item in unlisted]
+    gaps += [
+        f"whether {item['name']} holds AI resources isn't known: the AI resource inventory read {item['detail']}"
+        if level
+        else f"the AI resource inventory read for {item['name']} {item['detail']}"
+        for item in unlisted
+    ]
+    gaps += list(enable_notes)
     gaps += [f"the model deployment read for {item['name']} {item['detail']}" for item in unread]
     if DEPLOYMENT_TYPE in target_types and not ctx.full:
         gaps.append("model deployments weren't kept in this saved report")
@@ -2261,9 +2830,9 @@ def _gap_impact(
         gaps.append("which resource types its rule selects isn't known")
     listed = sorted(affected.values(), key=lambda item: (item["subscription"] or "", item["name"]))
     if listed:
-        status, label = "affected", _plural(len(listed), "impacted resource")
+        status, label = "affected", _plural(len(listed), f"impacted {noun}")
     elif not gaps:
-        status, label = "none", "No impacted resources"
+        status, label = "none", f"No impacted {noun}s"
     else:
         status, label = "unknown", "Impact not fully known"
     parts = [
@@ -2272,6 +2841,7 @@ def _gap_impact(
             (clean["compliant"], "compliant"),
             (clean["rule"], "not selected by its rule"),
             (clean["mitigated"], "exempt as mitigated"),
+            (clean["already"], "already " + ("onboarded" if level == "workspace" else "with the plan on")),
         )
         if count
     ]
@@ -2279,13 +2849,15 @@ def _gap_impact(
         note = (
             "Not impacted: " + ", ".join(parts) + "."
             if parts
+            else "No assessed subscription holds AI resources." if level == "subscription"
+            else "No assessed workspace configured as an AI log destination." if level == "workspace"
             else "No resources of the types it targets are in the assessed subscriptions."
         )
     elif status == "unknown":
-        note = "No resource is shown to be impacted, but not every resource could be checked."
+        note = ("Not impacted: " + ", ".join(parts) + ". " if parts else "") + f"No {noun} is shown to be impacted, but not every {noun} could be checked."
     else:
         note = ("Not impacted: " + ", ".join(parts) + ". ") if parts else ""
-        note += "Some resources couldn't be checked." if gaps else ""
+        note += f"Some {noun}s couldn't be checked." if gaps else ""
     return {"status": status, "label": label, "resources": listed, "unknown": gaps, "note": note.strip() or None}
 
 
@@ -2302,7 +2874,7 @@ def _target_gap(item: dict[str, Any], best: int) -> str | None:
     return "; ".join(item.get("reasons") or [RESULT_LABEL.get(result, result)])
 
 
-def _guidance(ctx, name, guardrail, subs, resources, unread, best, best_known, definition_status, noncompliant, traces, target_types, state_status, unlisted=()):
+def _guidance(ctx, name, guardrail, subs, resources, unread, best, best_known, definition_status, noncompliant, traces, target_types, state_status, unlisted=(), noun="resource", enable=None, notes=()):
     missing: list[dict[str, str]] = []
     action: list[dict[str, str]] = []
     best_label = best_known or "the effect your baseline requires"
@@ -2319,16 +2891,27 @@ def _guidance(ctx, name, guardrail, subs, resources, unread, best, best_known, d
         names = [item["name"] for item in items]
         if len(items) == 1:
             ident = "/subscriptions/" + items[0]["id"] if kind == "subscription" else items[0]["id"]
-            missing.append(_line(text + ".", names[0], ident, "Subscription ID" if kind == "subscription" else "Resource ID"))
+            label = "Subscription ID" if kind == "subscription" else items[0].get("id_label") or "Resource ID"
+            missing.append(_line(text + ".", names[0], ident, label))
         else:
-            missing.append(_line(text + ".", f"{_plural(len(items), kind)}: {_names(names)}"))
+            missing.append(_line(text + ".", f"{_plural(len(items), noun if kind == 'resource' else kind)}: {_names(names)}"))
     for item in unlisted:
         missing.append(
             _line(
-                f"The AI resource inventory read for this subscription {item['detail']}, so its resources may be missing from this list.",
+                f"The AI resource inventory read for this subscription {item['detail']}, so "
+                + ("whether it holds AI resources, and needs this plan, isn't known." if enable else "its resources may be missing from this list."),
                 item["name"], "/subscriptions/" + item["id"], "Subscription ID",
             )
         )
+    for note in notes:
+        missing.append(_line(f"{note[:1].upper()}{note[1:]}.", "Discovery"))
+    if enable and ctx.enablement is not None and not resources and not unlisted and not notes:
+        missing.append(_line(
+            "No assessed subscription with AI resources is targeted by this plan selection."
+            if enable["level"] == "subscription"
+            else "No assessed Log Analytics workspace is a configured AI log destination, so Sentinel onboarding isn't assessed.",
+            "Scope",
+        ))
     for item in unread:
         missing.append(
             _line(
@@ -2460,13 +3043,13 @@ def _guidance(ctx, name, guardrail, subs, resources, unread, best, best_known, d
             part
             for part in (
                 _plural(len(subs), "subscription") if subs else "",
-                _plural(len(resources), "resource") if resources else "",
+                _plural(len(resources), noun) if resources else "",
             )
             if part
         )
         missing.append(
             _line(
-                f"None: {label} applies to all {scope} in scope"
+                f"None: {label} applies to {'all ' if len(subs) + len(resources) > 1 else ''}{scope} in scope"
                 + ("; none of the resources it selects are in scope now, so no resource result confirms it." if none_now else "."),
                 "No gap",
             )
@@ -2486,6 +3069,9 @@ def policy_register_rows_csv(register: dict[str, Any]) -> list[dict[str, Any]]:
     rows = []
     for row in register.get("rows") or []:
         coverage = row.get("coverage") or {}
+        plans = (row.get("enablement") or {}).get("level") == "subscription"
+        targets = coverage.get("resources") or []
+        subscriptions = targets if plans else coverage.get("subscriptions") or []
         gap = row.get("gap") or {}
         impact = gap.get("impact")
         rows.append(
@@ -2502,10 +3088,16 @@ def policy_register_rows_csv(register: dict[str, Any]) -> list[dict[str, Any]]:
                     f"{item['assignment_name']} at {item['scope_name']} ({item['effect_label']}, {item['enforcement_mode']})"
                     for item in row.get("assignments") or []
                 ),
-                "subscriptions": "; ".join(f"{item['name']}: {target_label(item)}" for item in coverage.get("subscriptions") or []),
-                "resources": "; ".join(f"{item['name']}: {target_label(item)}" for item in coverage.get("resources") or []),
-                "compliance": "; ".join(f"{key} {value}" for key, value in (row.get("states") or {}).get("counts", {}).items())
-                or (row.get("states") or {}).get("note"),
+                "subscriptions": "; ".join(f"{item['name']}: {target_label(item)}" for item in subscriptions),
+                "resources": "" if plans else "; ".join(f"{item['name']}: {target_label(item)}" for item in targets),
+                # Defender plan and Sentinel checks: each subscription's plan or workspace's onboarding as read.
+                "actual_state": "; ".join(
+                    f"{item['name']}: {item['actual']['text']}" for item in coverage.get("resources") or [] if item.get("actual")
+                ),
+                "compliance": "; ".join(
+                    [f"{key} {value}" for key, value in row["states"]["counts"].items()]
+                    + ([row["states"]["note"]] if row["states"]["note"] else [])
+                ),
                 "outcome": row.get("outcome"),
                 "gap": gap.get("label") or {
                     "NONE": "No confirmed gap",

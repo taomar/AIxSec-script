@@ -34,12 +34,15 @@
       "/providers/microsoft.authorization/policydefinitions/71ef260a-8f18-47b7-abcb-62d0673d94dc": "Azure AI Services resources should have key access disabled",
       "/providers/microsoft.authorization/policydefinitions/8791d062-ba96-4c34-b604-8538f7e30ca0": "Foundry model eligibility",
       "/providers/microsoft.authorization/policydefinitions/aafe3651-cb78-4f68-9f81-e7e41509110f": "Foundry approved model publishers and assets",
+      "/providers/microsoft.authorization/policydefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87": "Microsoft Defender for AI Services should be enabled",
       "/providers/microsoft.authorization/policydefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3": "Azure AI Search services should disable public network access",
       "/providers/microsoft.authorization/roledefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635": "Owner",
       "/providers/microsoft.authorization/roledefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa": "SYNTHETIC AI Data Operator",
       "/providers/microsoft.authorization/roledefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c": "Contributor",
       "/providers/microsoft.management/managementgroups/synthetic-ai": "SYNTHETIC AI",
+      "/providers/microsoft.management/managementgroups/synthetic-ai/providers/microsoft.authorization/policydefinitions/selected-defender-plan": "SYNTHETIC Configure the selected Defender plan",
       "/subscriptions/11111111-1111-1111-1111-111111111111": "SYNTHETIC-AI-Production",
+      "/subscriptions/11111111-1111-1111-1111-111111111111/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000003": "SYNTHETIC Log Analytics workspaces should have Microsoft Sentinel",
       "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-ai-prod/providers/microsoft.cognitiveservices/accounts/foundry-private/projects/assistant-project": "SYNTHETIC Assistant Project",
       "/subscriptions/22222222-2222-2222-2222-222222222222": "SYNTHETIC-AI-Research",
       "/subscriptions/22222222-2222-2222-2222-222222222222/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000002": "SYNTHETIC Deny public OpenAI at selected scope",
@@ -21980,7 +21983,7 @@
   ],
   "policy_evidence": {
     "version": 1,
-    "assignment_count": 7,
+    "assignment_count": 10,
     "definitions": {
       "/providers/microsoft.authorization/policydefinitions/037eea7a-bd0a-46c5-9a66-03aea78705d3": {
         "id": "/providers/microsoft.authorization/policydefinitions/037eea7a-bd0a-46c5-9a66-03aea78705d3",
@@ -22156,6 +22159,86 @@
               "like": "Standard_N*"
             }
           ]
+        }
+      },
+      "/providers/microsoft.authorization/policydefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87": {
+        "id": "/providers/microsoft.authorization/policydefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87",
+        "display_name": "Microsoft Defender for AI Services should be enabled",
+        "version": "1.0.0",
+        "policy_type": "BuiltIn",
+        "mode": "All",
+        "category": "Security Center",
+        "resource_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "ai_resource_types": [],
+        "guardrail": "other",
+        "effect_allowed": [
+          "AuditIfNotExists",
+          "Disabled"
+        ],
+        "effect_fixed": null,
+        "effect_default": "AuditIfNotExists",
+        "rule_if": {
+          "field": "type",
+          "equals": "Microsoft.Resources/subscriptions"
+        },
+        "enablement": {
+          "control": "defender-ai",
+          "plan": "AI",
+          "level": "subscription",
+          "mechanism": "pricing",
+          "extra": [],
+          "effects": [
+            "auditifnotexists",
+            "disabled"
+          ]
+        }
+      },
+      "/providers/microsoft.management/managementgroups/synthetic-ai/providers/microsoft.authorization/policydefinitions/selected-defender-plan": {
+        "id": "/providers/microsoft.management/managementgroups/synthetic-ai/providers/microsoft.authorization/policydefinitions/selected-defender-plan",
+        "display_name": "SYNTHETIC Configure the selected Defender plan",
+        "version": "1.0.0",
+        "policy_type": "Custom",
+        "mode": "All",
+        "category": "Security Center",
+        "resource_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "ai_resource_types": [],
+        "guardrail": "other",
+        "effect_allowed": [
+          "DeployIfNotExists",
+          "Disabled"
+        ],
+        "effect_fixed": null,
+        "effect_default": "DeployIfNotExists",
+        "rule_if": {
+          "field": "type",
+          "equals": "Microsoft.Resources/subscriptions"
+        }
+      },
+      "/subscriptions/11111111-1111-1111-1111-111111111111/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000003": {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000003",
+        "display_name": "SYNTHETIC Log Analytics workspaces should have Microsoft Sentinel",
+        "version": null,
+        "policy_type": "Custom",
+        "mode": "Indexed",
+        "category": "",
+        "resource_types": [
+          "microsoft.operationalinsights/workspaces"
+        ],
+        "ai_resource_types": [],
+        "guardrail": "other",
+        "effect_allowed": [
+          "AuditIfNotExists",
+          "Disabled"
+        ],
+        "effect_fixed": null,
+        "effect_default": "AuditIfNotExists",
+        "rule_if": {
+          "field": "type",
+          "equals": "Microsoft.OperationalInsights/workspaces"
         }
       }
     },
@@ -22639,6 +22722,235 @@
         ],
         "guardrail": "capacity",
         "guardrail_basis": "rule"
+      },
+      {
+        "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/defender-ai-audit",
+        "assignment_name": "defender-ai-audit",
+        "assignment_display_name": "SYNTHETIC Defender for AI Services audit (Production only)",
+        "assignment_scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+        "observed_at_scopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ],
+        "observed_subscription_ids": [
+          "11111111-1111-1111-1111-111111111111"
+        ],
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87",
+        "definition_display_name": "Microsoft Defender for AI Services should be enabled",
+        "initiative_id": null,
+        "policy_definition_reference_id": null,
+        "semantics": "unsupported",
+        "effect": "AuditIfNotExists",
+        "parameters": {
+          "effect": "AuditIfNotExists"
+        },
+        "enforcement_mode": "Default",
+        "not_scopes": [],
+        "resource_selectors": [],
+        "overrides": [],
+        "assignment_definition_version": null,
+        "assignment_effective_definition_version": null,
+        "definition_version": "1.0.0",
+        "exemptions": [],
+        "limitations": [
+          "Custom condition is retained as supporting evidence but not used as universal Deny proof: unsupported operators/values"
+        ],
+        "target_kinds": [],
+        "base_effect": "AuditIfNotExists",
+        "effect_resolution_state": "NONE",
+        "effect_override_state": "NONE",
+        "effect_parameter_name": "effect",
+        "effect_parameter_overridden_globally": false,
+        "definition_version_override_state": "NONE",
+        "effect_variants": [
+          "AuditIfNotExists"
+        ],
+        "scoped_definition_versions": [],
+        "override_evidence": [],
+        "override_definition_version_consistent": true,
+        "override_limitations": [],
+        "condition_fields": [
+          "type"
+        ],
+        "target_resource_types": [
+          "Microsoft.Resources/subscriptions"
+        ],
+        "rule_resource_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "service_semantics": {},
+        "base_definition_version_consistent": true,
+        "definition_version_consistent": true,
+        "member_definition_version": null,
+        "initiative_definition_version": null,
+        "catalog_check": true,
+        "enablement": {
+          "control": "defender-ai",
+          "plan": "AI",
+          "level": "subscription",
+          "mechanism": "pricing",
+          "extra": [],
+          "effects": [
+            "auditifnotexists",
+            "disabled"
+          ]
+        },
+        "ai_resource_types": [],
+        "guardrail": "defender-plan",
+        "guardrail_basis": "catalog"
+      },
+      {
+        "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/defender-cspm-deploy",
+        "assignment_name": "defender-cspm-deploy",
+        "assignment_display_name": "SYNTHETIC Defender CSPM deployment (not enforced)",
+        "assignment_scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+        "observed_at_scopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "/subscriptions/22222222-2222-2222-2222-222222222222"
+        ],
+        "observed_subscription_ids": [
+          "11111111-1111-1111-1111-111111111111",
+          "22222222-2222-2222-2222-222222222222"
+        ],
+        "definition_id": "/providers/microsoft.management/managementgroups/synthetic-ai/providers/microsoft.authorization/policydefinitions/selected-defender-plan",
+        "definition_display_name": "SYNTHETIC Configure the selected Defender plan",
+        "initiative_id": null,
+        "policy_definition_reference_id": null,
+        "semantics": "unsupported",
+        "effect": "DeployIfNotExists",
+        "parameters": {
+          "effect": "DeployIfNotExists",
+          "selectedPlan": "CloudPosture"
+        },
+        "enforcement_mode": "DoNotEnforce",
+        "not_scopes": [],
+        "resource_selectors": [],
+        "overrides": [],
+        "assignment_definition_version": null,
+        "assignment_effective_definition_version": null,
+        "definition_version": "1.0.0",
+        "exemptions": [],
+        "limitations": [
+          "Custom condition is retained as supporting evidence but not used as universal Deny proof: unsupported operators/values"
+        ],
+        "target_kinds": [],
+        "base_effect": "DeployIfNotExists",
+        "effect_resolution_state": "NONE",
+        "effect_override_state": "NONE",
+        "effect_parameter_name": "effect",
+        "effect_parameter_overridden_globally": false,
+        "definition_version_override_state": "NONE",
+        "effect_variants": [
+          "DeployIfNotExists"
+        ],
+        "scoped_definition_versions": [],
+        "override_evidence": [],
+        "override_definition_version_consistent": true,
+        "override_limitations": [],
+        "condition_fields": [
+          "type"
+        ],
+        "target_resource_types": [
+          "Microsoft.Resources/subscriptions"
+        ],
+        "rule_resource_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "service_semantics": {},
+        "base_definition_version_consistent": true,
+        "definition_version_consistent": true,
+        "member_definition_version": null,
+        "initiative_definition_version": null,
+        "catalog_check": false,
+        "enablement": {
+          "control": "defender-cspm",
+          "plan": "CloudPosture",
+          "level": "subscription",
+          "parameterized": true,
+          "mechanism": "pricing",
+          "extra": [],
+          "effects": [
+            "deployifnotexists",
+            "disabled"
+          ]
+        },
+        "ai_resource_types": [],
+        "guardrail": "other",
+        "guardrail_basis": "rule"
+      },
+      {
+        "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/sentinel-solution-audit",
+        "assignment_name": "sentinel-solution-audit",
+        "assignment_display_name": "SYNTHETIC Sentinel solution audit (switched off)",
+        "assignment_scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+        "observed_at_scopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ],
+        "observed_subscription_ids": [
+          "11111111-1111-1111-1111-111111111111"
+        ],
+        "definition_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000003",
+        "definition_display_name": "SYNTHETIC Log Analytics workspaces should have Microsoft Sentinel",
+        "initiative_id": null,
+        "policy_definition_reference_id": null,
+        "semantics": "unsupported",
+        "effect": "Disabled",
+        "parameters": {
+          "effect": "Disabled"
+        },
+        "enforcement_mode": "Default",
+        "not_scopes": [],
+        "resource_selectors": [],
+        "overrides": [],
+        "assignment_definition_version": null,
+        "assignment_effective_definition_version": null,
+        "definition_version": null,
+        "exemptions": [],
+        "limitations": [
+          "Custom condition is retained as supporting evidence but not used as universal Deny proof: unsupported operators/values"
+        ],
+        "target_kinds": [],
+        "base_effect": "Disabled",
+        "effect_resolution_state": "NONE",
+        "effect_override_state": "NONE",
+        "effect_parameter_name": "effect",
+        "effect_parameter_overridden_globally": false,
+        "definition_version_override_state": "NONE",
+        "effect_variants": [
+          "Disabled"
+        ],
+        "scoped_definition_versions": [],
+        "override_evidence": [],
+        "override_definition_version_consistent": true,
+        "override_limitations": [],
+        "condition_fields": [
+          "type"
+        ],
+        "target_resource_types": [
+          "Microsoft.OperationalInsights/workspaces"
+        ],
+        "rule_resource_types": [
+          "microsoft.operationalinsights/workspaces"
+        ],
+        "service_semantics": {},
+        "base_definition_version_consistent": true,
+        "definition_version_consistent": true,
+        "member_definition_version": null,
+        "initiative_definition_version": null,
+        "catalog_check": false,
+        "enablement": {
+          "control": "sentinel",
+          "plan": null,
+          "level": "workspace",
+          "mechanism": "sentinel-solution",
+          "extra": [],
+          "effects": [
+            "auditifnotexists",
+            "disabled"
+          ]
+        },
+        "ai_resource_types": [],
+        "guardrail": "other",
+        "guardrail_basis": "rule"
       }
     ],
     "unreadable_traces": [],
@@ -22668,6 +22980,79 @@
         }
       ],
       "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-ai-prod/providers/microsoft.cognitiveservices/accounts/foundry-private": []
+    },
+    "enablement": {
+      "version": 1,
+      "subscriptions": {
+        "11111111-1111-1111-1111-111111111111": {
+          "pricings_read": "complete",
+          "plans": {
+            "AI": {
+              "state": "READABLE",
+              "tier": "free",
+              "extensions": []
+            },
+            "CloudPosture": {
+              "state": "READABLE",
+              "tier": "standard",
+              "extensions": [
+                {
+                  "name": "AgentlessVmScanning",
+                  "is_enabled": "true"
+                }
+              ]
+            }
+          }
+        },
+        "22222222-2222-2222-2222-222222222222": {
+          "pricings_read": "unknown",
+          "plans": {
+            "AI": {
+              "state": "UNREADABLE",
+              "tier": null,
+              "extensions": null
+            },
+            "CloudPosture": {
+              "state": "UNREADABLE",
+              "tier": null,
+              "extensions": null
+            }
+          }
+        }
+      },
+      "workspaces": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+          "name": "security",
+          "subscription_id": "11111111-1111-1111-1111-111111111111",
+          "resource_group": "rg-monitor",
+          "location": "eastus",
+          "log_sources": 3,
+          "linked_sources": 0,
+          "app_insights": 2,
+          "onboarding_read": "complete",
+          "onboarding": "on"
+        }
+      ],
+      "workspaces_outside_scope": 0,
+      "unverified_source_links": 0,
+      "discovery_incomplete": false,
+      "diagnostic_settings_unread": 0,
+      "states": [
+        {
+          "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.PolicyInsights/policyStates/latest/subscription-ai-plan",
+          "subscriptionId": "11111111-1111-1111-1111-111111111111",
+          "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "policyAssignmentId": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/defender-ai-audit",
+          "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87",
+          "policySetDefinitionId": "",
+          "policyDefinitionReferenceId": "",
+          "complianceState": "NonCompliant",
+          "timestamp": "2026-12-16T18:45:00Z"
+        }
+      ],
+      "state_query": "Azure Policy States of the Defender for Cloud plan and Microsoft Sentinel definitions for subscriptions and Log Analytics workspaces",
+      "unverified_bindings": []
     }
   },
   "landing_zone_alignment": [
@@ -23062,7 +23447,7 @@
       "scope_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "control": "Azure Policy",
       "state": "PARTIAL",
-      "successful_source_count": 2,
+      "successful_source_count": 3,
       "incomplete_source_count": 1,
       "coverage_gap_count": 0,
       "reasons": [
@@ -23090,7 +23475,7 @@
       "scope_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "control": "Monitoring",
       "state": "ASSESSED",
-      "successful_source_count": 9,
+      "successful_source_count": 11,
       "incomplete_source_count": 0,
       "coverage_gap_count": 0,
       "reasons": [],
@@ -23102,8 +23487,8 @@
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "scope_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "control": "Defender for Cloud",
-      "state": "UNASSESSED",
-      "successful_source_count": 0,
+      "state": "ASSESSED",
+      "successful_source_count": 1,
       "incomplete_source_count": 0,
       "coverage_gap_count": 0,
       "reasons": [],
@@ -23170,7 +23555,7 @@
       "scope_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
       "control": "Azure Policy",
       "state": "PARTIAL",
-      "successful_source_count": 2,
+      "successful_source_count": 3,
       "incomplete_source_count": 1,
       "coverage_gap_count": 1,
       "reasons": [
@@ -23198,7 +23583,7 @@
       "scope_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
       "control": "Monitoring",
       "state": "ASSESSED",
-      "successful_source_count": 5,
+      "successful_source_count": 9,
       "incomplete_source_count": 0,
       "coverage_gap_count": 0,
       "reasons": [],
@@ -24312,6 +24697,191 @@
         "id_label": "Subscription IDs",
         "name": "SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
       }
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/openai-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "subscription_ids": [
+        "11111111-1111-1111-1111-111111111111"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+        "id_label": "Resource ID",
+        "name": "aoai-public"
+      }
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/ml-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
+        "id_label": "Resource ID",
+        "name": "ml-private"
+      }
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.KeyVault/vaults/synthetic-ml-vault",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/ml-vault-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.KeyVault/vaults/synthetic-ml-vault",
+        "id_label": "Resource ID",
+        "name": "synthetic-ml-vault"
+      }
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Storage/storageAccounts/syntheticmlstorage",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/ml-storage-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Storage/storageAccounts/syntheticmlstorage",
+        "id_label": "Resource ID",
+        "name": "syntheticmlstorage"
+      }
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.ContainerRegistry/registries/syntheticmlacr",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/ml-registry-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.ContainerRegistry/registries/syntheticmlacr",
+        "id_label": "Resource ID",
+        "name": "syntheticmlacr"
+      }
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/gateway-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "subscription_ids": [
+        "11111111-1111-1111-1111-111111111111"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Resource",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+        "id_label": "Resource ID",
+        "name": "ai-public-gateway"
+      }
+    },
+    {
+      "component": "Defender for Cloud Plans",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/production-pricings",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "subscription_ids": [
+        "11111111-1111-1111-1111-111111111111"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "11111111-1111-1111-1111-111111111111",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Production"
+      }
+    },
+    {
+      "component": "Azure Policy Enablement States",
+      "scope": "11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": null,
+      "subscription_ids": [
+        "11111111-1111-1111-1111-111111111111",
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": null,
+      "subscription_label": "2 subscriptions",
+      "scope_display": {
+        "type": "Subscriptions",
+        "id": "11111111-1111-1111-1111-111111111111, 22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription IDs",
+        "name": "SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+      }
     }
   ],
   "references": [
@@ -24442,12 +25012,15 @@
     "/providers/microsoft.authorization/policydefinitions/71ef260a-8f18-47b7-abcb-62d0673d94dc": "Azure AI Services resources should have key access disabled",
     "/providers/microsoft.authorization/policydefinitions/8791d062-ba96-4c34-b604-8538f7e30ca0": "Foundry model eligibility",
     "/providers/microsoft.authorization/policydefinitions/aafe3651-cb78-4f68-9f81-e7e41509110f": "Foundry approved model publishers and assets",
+    "/providers/microsoft.authorization/policydefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87": "Microsoft Defender for AI Services should be enabled",
     "/providers/microsoft.authorization/policydefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3": "Azure AI Search services should disable public network access",
     "/providers/microsoft.authorization/roledefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635": "Owner",
     "/providers/microsoft.authorization/roledefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa": "SYNTHETIC AI Data Operator",
     "/providers/microsoft.authorization/roledefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c": "Contributor",
     "/providers/microsoft.management/managementgroups/synthetic-ai": "SYNTHETIC AI",
+    "/providers/microsoft.management/managementgroups/synthetic-ai/providers/microsoft.authorization/policydefinitions/selected-defender-plan": "SYNTHETIC Configure the selected Defender plan",
     "/subscriptions/11111111-1111-1111-1111-111111111111": "SYNTHETIC-AI-Production",
+    "/subscriptions/11111111-1111-1111-1111-111111111111/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000003": "SYNTHETIC Log Analytics workspaces should have Microsoft Sentinel",
     "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-ai-prod/providers/microsoft.cognitiveservices/accounts/foundry-private/projects/assistant-project": "SYNTHETIC Assistant Project",
     "/subscriptions/22222222-2222-2222-2222-222222222222": "SYNTHETIC-AI-Research",
     "/subscriptions/22222222-2222-2222-2222-222222222222/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000002": "SYNTHETIC Deny public OpenAI at selected scope",
@@ -24688,8 +25261,8 @@
     ],
     "missing_permission_count": 0,
     "tenant_id": "00000000-0000-0000-0000-000000000001",
-    "read_count": 38,
-    "complete_read_count": 33,
+    "read_count": 46,
+    "complete_read_count": 41,
     "historical_event_count": 4
   },
   "policy_register": {
@@ -24706,50 +25279,59 @@
       }
     ],
     "counts": {
-      "policies": 34,
-      "catalog_policies": 32,
+      "policies": 42,
+      "catalog_policies": 38,
       "other_ai_policies": 2,
-      "definitions_found": 7,
-      "assigned_policies": 7,
-      "assignments": 7,
+      "enablement_policies": 8,
+      "definitions_found": 10,
+      "assigned_policies": 10,
+      "assignments": 10,
       "initiatives": 0,
       "states_returned": 1,
       "states_read": "partial",
       "states_kept": 1,
+      "enablement_states_read": "complete",
+      "enablement_states_returned": 1,
+      "enablement_states_kept": 1,
+      "enablement_states_linked": 1,
+      "enablement_states_excluded": 0,
+      "enablement_states_unlinked": 0,
       "states_linked": 0,
       "states_unlinked": 1,
       "subscriptions": 2,
       "by_band": {
         "GET_EVIDENCE": 0,
-        "VERIFY_DECIDE": 34,
+        "VERIFY_DECIDE": 42,
         "CONFIGURED": 0,
         "INFORMATION": 0
       },
       "gaps": {
-        "policies": 7,
+        "policies": 10,
         "by_kind": {
-          "enforcement": 3,
-          "coverage": 6,
-          "compliance": 0
+          "enforcement": 5,
+          "coverage": 7,
+          "compliance": 1
         },
         "by_family": {
           "network": 3,
           "identity": 1,
           "encryption": 0,
           "logging": 0,
+          "threat": 3,
           "models": 3,
           "other": 0
         },
         "impacted_resources": 2,
-        "noncompliant_records": 0,
+        "impacted_subscriptions": 1,
+        "noncompliant_records": 1,
         "by_impact": {
-          "affected": 2,
-          "none": 0,
-          "unknown": 5
+          "affected": 3,
+          "none": 1,
+          "unknown": 6
         },
         "assigned_no_gap": 0,
         "assigned_uncertain": 0,
-        "not_assigned": 27,
+        "not_assigned": 32,
         "not_verified": 0
       }
     },
@@ -24783,6 +25365,8 @@
         "strongest_effect": "Deny",
         "version": "1.0.1",
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "FOUND",
         "definition_note": "Read from Azure, version 1.0.1",
         "assigned_status": "ASSIGNED",
@@ -24934,7 +25518,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -25046,6 +25631,8 @@
         "strongest_effect": "Deny",
         "version": "3.3.0",
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "FOUND",
         "definition_note": "Read from Azure, version 3.3.0",
         "assigned_status": "ASSIGNED",
@@ -25249,7 +25836,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -25346,6 +25934,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": null,
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "FOUND",
         "definition_note": "Read from Azure",
         "assigned_status": "ASSIGNED",
@@ -25483,7 +26073,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -25617,6 +26208,8 @@
         "strongest_effect": "Audit",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -25676,7 +26269,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -25736,6 +26330,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -25823,7 +26419,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -25893,6 +26490,8 @@
         "strongest_effect": "Modify",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -25980,7 +26579,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -26050,6 +26650,8 @@
         "strongest_effect": "Modify",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -26137,7 +26739,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -26207,6 +26810,8 @@
         "strongest_effect": "Modify",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -26314,7 +26919,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -26387,6 +26993,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -26474,7 +27082,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -26545,6 +27154,8 @@
         "strongest_effect": "Audit",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -26679,7 +27290,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -26751,6 +27363,8 @@
         "strongest_effect": "Audit",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -26838,7 +27452,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -26903,6 +27518,8 @@
         "strongest_effect": "DeployIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -26990,7 +27607,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -27058,6 +27676,8 @@
         "strongest_effect": "DeployIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -27165,7 +27785,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "network",
         "family_label": "Network access & private connectivity",
@@ -27232,6 +27853,8 @@
         "strongest_effect": "Deny",
         "version": "1.1.0",
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "FOUND",
         "definition_note": "Read from Azure, version 1.1.0",
         "assigned_status": "ASSIGNED",
@@ -27435,7 +28058,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "identity",
         "family_label": "Authentication & identity",
@@ -27558,6 +28182,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -27645,7 +28271,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "identity",
         "family_label": "Authentication & identity",
@@ -27714,6 +28341,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -27773,7 +28402,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "identity",
         "family_label": "Authentication & identity",
@@ -27832,6 +28462,8 @@
         "strongest_effect": "Modify",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -27919,7 +28551,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "identity",
         "family_label": "Authentication & identity",
@@ -27987,6 +28620,8 @@
         "strongest_effect": "DeployIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -28094,7 +28729,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "identity",
         "family_label": "Authentication & identity",
@@ -28160,6 +28796,8 @@
         "strongest_effect": "DeployIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -28247,7 +28885,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "identity",
         "family_label": "Authentication & identity",
@@ -28315,6 +28954,8 @@
         "strongest_effect": "Modify",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -28374,7 +29015,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "identity",
         "family_label": "Authentication & identity",
@@ -28433,6 +29075,8 @@
         "strongest_effect": "Modify",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -28540,7 +29184,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "identity",
         "family_label": "Authentication & identity",
@@ -28607,6 +29252,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -28714,7 +29361,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "identity",
         "family_label": "Authentication & identity",
@@ -28780,6 +29428,8 @@
         "strongest_effect": "AuditIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -28867,7 +29517,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "encryption",
         "family_label": "Encryption & customer-managed keys",
@@ -28933,6 +29584,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -29040,7 +29693,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "encryption",
         "family_label": "Encryption & customer-managed keys",
@@ -29104,6 +29758,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -29191,7 +29847,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "encryption",
         "family_label": "Encryption & customer-managed keys",
@@ -29256,6 +29913,8 @@
         "strongest_effect": "AuditIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -29343,7 +30002,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "encryption",
         "family_label": "Encryption & customer-managed keys",
@@ -29408,6 +30068,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -29495,7 +30157,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "encryption",
         "family_label": "Encryption & customer-managed keys",
@@ -29563,6 +30226,8 @@
         "strongest_effect": "AuditIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -29697,7 +30362,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "logging",
         "family_label": "Diagnostic logging & monitoring",
@@ -29770,6 +30436,8 @@
         "strongest_effect": "DeployIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -29877,7 +30545,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "logging",
         "family_label": "Diagnostic logging & monitoring",
@@ -29943,6 +30612,8 @@
         "strongest_effect": "AuditIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -30030,7 +30701,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "logging",
         "family_label": "Diagnostic logging & monitoring",
@@ -30095,6 +30767,8 @@
         "strongest_effect": "AuditIfNotExists",
         "version": null,
         "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "NOT_CHECKED",
         "definition_note": "This scan didn't read the definition",
         "assigned_status": "NOT_ASSIGNED",
@@ -30182,7 +30856,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "logging",
         "family_label": "Diagnostic logging & monitoring",
@@ -30223,6 +30898,1603 @@
         ]
       },
       {
+        "key": "pf4c2a45f6c",
+        "name": "Microsoft Defender for AI Services should be enabled",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Microsoft Defender for Cloud"
+        ],
+        "service_keys": [
+          "defender"
+        ],
+        "services_basis": "rule",
+        "target_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "guardrail": "defender-plan",
+        "guardrail_label": "Defender for Cloud plan",
+        "guardrail_basis": "catalog",
+        "requirement": "Requires pricing tier Standard for Defender for AI Services (AI) where selected by the assignment.",
+        "effects_allowed": [
+          "AuditIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "AuditIfNotExists",
+        "version": "1.0.0",
+        "reference": "https://learn.microsoft.com/azure/defender-for-cloud/policy-reference",
+        "enablement": {
+          "control": "defender-ai",
+          "label": "Defender for AI Services",
+          "plan": "AI",
+          "level": "subscription",
+          "mechanism": "pricing",
+          "extra": [],
+          "basis": "rule"
+        },
+        "target_noun": "subscriptions",
+        "definition_status": "FOUND",
+        "definition_note": "Read from Azure, version 1.0.0",
+        "assigned_status": "ASSIGNED",
+        "assigned_note": "1 assignment",
+        "assignments": [
+          {
+            "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/defender-ai-audit",
+            "assignment_name": "SYNTHETIC Defender for AI Services audit (Production only)",
+            "assignment_scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+            "scope_name": "SYNTHETIC-AI-Production (subscription)",
+            "read_at": [
+              "SYNTHETIC-AI-Production (subscription)"
+            ],
+            "via": "Direct",
+            "initiative_id": null,
+            "initiative_name": null,
+            "reference_id": null,
+            "effect": "AuditIfNotExists",
+            "effect_class": "auditifnotexists",
+            "effect_label": "AuditIfNotExists",
+            "plans": [
+              "AI"
+            ],
+            "enforcement_mode": "Default",
+            "enrollments": null,
+            "parameters": {
+              "effect": "AuditIfNotExists"
+            },
+            "not_scopes": [],
+            "exemptions": [],
+            "resource_selectors": null,
+            "overrides": [],
+            "definition_version": "1.0.0",
+            "limitations": [
+              "Custom condition is retained as supporting evidence but not used as universal Deny proof: unsupported operators/values"
+            ]
+          }
+        ],
+        "coverage": {
+          "subscriptions": [],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "11111111-1111-1111-1111-111111111111",
+              "target_level": "subscription",
+              "control": "defender-ai",
+              "plan": "AI",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 3 AI resources",
+              "actual": {
+                "state": "off",
+                "complete": true,
+                "text": "Defender for AI Services plan is off (Free)"
+              },
+              "result": "APPLIED",
+              "effect": "auditifnotexists",
+              "by": "SYNTHETIC Defender for AI Services audit (Production only) at SYNTHETIC-AI-Production (subscription)",
+              "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/defender-ai-audit",
+              "note": null,
+              "reasons": [],
+              "notes": [
+                "Holds 3 AI resources",
+                "Defender for AI Services plan is off (Free)"
+              ],
+              "layers": [
+                {
+                  "effect": "auditifnotexists",
+                  "label": "AuditIfNotExists",
+                  "by": "SYNTHETIC Defender for AI Services audit (Production only) at SYNTHETIC-AI-Production (subscription)",
+                  "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/defender-ai-audit",
+                  "reference_id": null,
+                  "where": "all of it",
+                  "whole": true,
+                  "note": null,
+                  "via": null,
+                  "applicability": "proven"
+                }
+              ],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "applicability": "proven",
+              "at_least": false,
+              "label": "AuditIfNotExists"
+            },
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "22222222-2222-2222-2222-222222222222",
+              "target_level": "subscription",
+              "control": "defender-ai",
+              "plan": "AI",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 2 AI resources",
+              "actual": {
+                "state": "unknown",
+                "complete": false,
+                "text": "whether the Defender for AI Services plan is on couldn't be read"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 2 AI resources",
+                "Whether the Defender for AI Services plan is on couldn't be read"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [],
+            "resources": [
+              {
+                "label": "AuditIfNotExists",
+                "count": 1,
+                "result": "APPLIED",
+                "effect": "auditifnotexists"
+              },
+              {
+                "label": "Not applied",
+                "count": 1,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": true
+        },
+        "states": {
+          "status": "kept",
+          "note": null,
+          "counts": {
+            "NonCompliant": 1
+          },
+          "records": [
+            {
+              "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+              "resource_name": "SYNTHETIC-AI-Production",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "state": "NonCompliant",
+              "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/defender-ai-audit",
+              "initiative_id": null,
+              "reference_id": null,
+              "timestamp": "2026-12-16T18:45:00Z"
+            }
+          ],
+          "records_not_counted": []
+        },
+        "family": "threat",
+        "family_label": "Threat protection & security monitoring",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "coverage",
+            "compliance"
+          ],
+          "label": "Coverage & compliance gaps",
+          "items": [
+            {
+              "kind": "coverage",
+              "code": "not_applied",
+              "text": "Not applied in SYNTHETIC-AI-Research: No assignment of this policy reaches it.",
+              "action": "Assign this policy at SYNTHETIC-AI-Research or a management group above, or widen an existing assignment (now at SYNTHETIC-AI-Production (subscription)) to include it.",
+              "closed_when": "Closed when this policy shows AuditIfNotExists in SYNTHETIC-AI-Research.",
+              "subscriptions": [
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "name": "SYNTHETIC-AI-Research"
+                }
+              ],
+              "area": null,
+              "assignment": null,
+              "effect": null
+            },
+            {
+              "kind": "compliance",
+              "code": "noncompliant",
+              "text": "Azure Policy reports 1 subscription non-compliant.",
+              "action": "Compare the last Policy evaluation with current settings in Defender for Cloud › Environment settings › Defender plans. Correct only confirmed differences and re-evaluate.",
+              "closed_when": "Closed when Azure Policy shows them Compliant.",
+              "subscriptions": [],
+              "area": null,
+              "assignment": null,
+              "effect": null
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "affected",
+            "label": "1 impacted subscription",
+            "resources": [
+              {
+                "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+                "name": "SYNTHETIC-AI-Production",
+                "type": "Microsoft.Resources/subscriptions",
+                "subscription": "SYNTHETIC-AI-Production",
+                "resource_group": null,
+                "reasons": [
+                  {
+                    "kind": "noncompliant",
+                    "text": "Azure Policy: Non-compliant at 2026-12-16T18:45:00Z. Current read: Defender for AI Services plan is off (Free)"
+                  }
+                ]
+              }
+            ],
+            "unknown": [
+              "SYNTHETIC-AI-Research: not applied: No assignment of this policy reaches it; whether the Defender for AI Services plan is on couldn't be read; read incomplete"
+            ],
+            "note": "Some subscriptions couldn't be checked."
+          }
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "AuditIfNotExists · Not applied",
+        "missing": [
+          {
+            "text": "Not applied in SYNTHETIC-AI-Research: No assignment of this policy reaches it."
+          },
+          {
+            "text": "Azure Policy reports 1 subscription non-compliant."
+          }
+        ],
+        "action": [
+          {
+            "text": "Assign this policy at SYNTHETIC-AI-Research or a management group above, or widen an existing assignment (now at SYNTHETIC-AI-Production (subscription)) to include it."
+          },
+          {
+            "text": "Compare the last Policy evaluation with current settings in Defender for Cloud › Environment settings › Defender plans. Correct only confirmed differences and re-evaluate."
+          }
+        ],
+        "why": "Defender for AI Services raises threat alerts for AI workloads, such as jailbreak attempts, sensitive data exposure and credential misuse; without it, those attacks aren't detected by Defender for Cloud.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Assignments › SYNTHETIC Defender for AI Services audit (Production only)",
+        "verify": "Azure portal › Policy › Compliance › Microsoft Defender for AI Services should be enabled: check the latest evaluation for the assessed subscriptions against each assignment and the current settings. Re-evaluate after any approved changes.",
+        "finding_ids": []
+      },
+      {
+        "key": "pa6d546f6aa",
+        "name": "SYNTHETIC Configure the selected Defender plan",
+        "definition_id": "/providers/microsoft.management/managementgroups/synthetic-ai/providers/microsoft.authorization/policydefinitions/selected-defender-plan",
+        "catalog": false,
+        "legacy": false,
+        "source": "Custom",
+        "services": [
+          "Microsoft Defender for Cloud"
+        ],
+        "service_keys": [
+          "defender"
+        ],
+        "services_basis": "rule",
+        "target_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "guardrail": "defender-plan",
+        "guardrail_label": "Defender for Cloud plan",
+        "guardrail_basis": "rule",
+        "requirement": "Requires pricing tier Standard for Defender CSPM (CloudPosture) where selected by the assignment. DeployIfNotExists requests configuration; it doesn't prove deployment succeeded.",
+        "effects_allowed": [
+          "DeployIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "DeployIfNotExists",
+        "version": "1.0.0",
+        "reference": "https://learn.microsoft.com/azure/defender-for-cloud/policy-reference",
+        "enablement": {
+          "control": "defender-cspm",
+          "label": "Defender CSPM",
+          "plan": "CloudPosture",
+          "level": "subscription",
+          "mechanism": "pricing",
+          "extra": [],
+          "basis": "rule"
+        },
+        "target_noun": "subscriptions",
+        "definition_status": "FOUND",
+        "definition_note": "Read from Azure, version 1.0.0",
+        "assigned_status": "ASSIGNED",
+        "assigned_note": "1 assignment",
+        "assignments": [
+          {
+            "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/defender-cspm-deploy",
+            "assignment_name": "SYNTHETIC Defender CSPM deployment (not enforced)",
+            "assignment_scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+            "scope_name": "SYNTHETIC AI (management group)",
+            "read_at": [
+              "SYNTHETIC-AI-Production (subscription)",
+              "SYNTHETIC-AI-Research (subscription)"
+            ],
+            "via": "Direct",
+            "initiative_id": null,
+            "initiative_name": null,
+            "reference_id": null,
+            "effect": "DeployIfNotExists",
+            "effect_class": "donotenforce",
+            "effect_label": "Not enforced (DoNotEnforce)",
+            "plans": [
+              "CloudPosture"
+            ],
+            "enforcement_mode": "DoNotEnforce",
+            "enrollments": null,
+            "parameters": {
+              "effect": "DeployIfNotExists",
+              "selectedPlan": "CloudPosture"
+            },
+            "not_scopes": [],
+            "exemptions": [],
+            "resource_selectors": null,
+            "overrides": [],
+            "definition_version": "1.0.0",
+            "limitations": [
+              "Custom condition is retained as supporting evidence but not used as universal Deny proof: unsupported operators/values"
+            ]
+          }
+        ],
+        "coverage": {
+          "subscriptions": [],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "11111111-1111-1111-1111-111111111111",
+              "target_level": "subscription",
+              "control": "defender-cspm",
+              "plan": "CloudPosture",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 3 AI resources",
+              "actual": {
+                "state": "on",
+                "complete": true,
+                "text": "Defender CSPM plan is on (Standard)"
+              },
+              "result": "APPLIED",
+              "effect": "donotenforce",
+              "by": "SYNTHETIC Defender CSPM deployment (not enforced) at SYNTHETIC AI (management group)",
+              "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/defender-cspm-deploy",
+              "note": null,
+              "reasons": [],
+              "notes": [
+                "Holds 3 AI resources",
+                "Defender CSPM plan is on (Standard)"
+              ],
+              "layers": [
+                {
+                  "effect": "donotenforce",
+                  "label": "Not enforced (DoNotEnforce)",
+                  "by": "SYNTHETIC Defender CSPM deployment (not enforced) at SYNTHETIC AI (management group)",
+                  "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/defender-cspm-deploy",
+                  "reference_id": null,
+                  "where": "all of it",
+                  "whole": true,
+                  "note": null,
+                  "via": null,
+                  "applicability": "proven"
+                }
+              ],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "applicability": "proven",
+              "at_least": false,
+              "label": "Not enforced (DoNotEnforce)"
+            },
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "22222222-2222-2222-2222-222222222222",
+              "target_level": "subscription",
+              "control": "defender-cspm",
+              "plan": "CloudPosture",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 2 AI resources",
+              "actual": {
+                "state": "unknown",
+                "complete": false,
+                "text": "whether the Defender CSPM plan is on couldn't be read"
+              },
+              "result": "APPLIED",
+              "effect": "donotenforce",
+              "by": "SYNTHETIC Defender CSPM deployment (not enforced) at SYNTHETIC AI (management group)",
+              "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/defender-cspm-deploy",
+              "note": null,
+              "reasons": [],
+              "notes": [
+                "Holds 2 AI resources",
+                "Whether the Defender CSPM plan is on couldn't be read"
+              ],
+              "layers": [
+                {
+                  "effect": "donotenforce",
+                  "label": "Not enforced (DoNotEnforce)",
+                  "by": "SYNTHETIC Defender CSPM deployment (not enforced) at SYNTHETIC AI (management group)",
+                  "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/defender-cspm-deploy",
+                  "reference_id": null,
+                  "where": "all of it",
+                  "whole": true,
+                  "note": null,
+                  "via": null,
+                  "applicability": "proven"
+                }
+              ],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "applicability": "proven",
+              "at_least": false,
+              "label": "Not enforced (DoNotEnforce)"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [],
+            "resources": [
+              {
+                "label": "Not enforced (DoNotEnforce)",
+                "count": 2,
+                "result": "APPLIED",
+                "effect": "donotenforce"
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": true
+        },
+        "states": {
+          "status": "none",
+          "note": "Azure Policy returned no compliance record for these subscriptions from these assignments; that doesn't show whether they apply",
+          "counts": {},
+          "records": [],
+          "records_not_counted": []
+        },
+        "family": "threat",
+        "family_label": "Threat protection & security monitoring",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "enforcement"
+          ],
+          "label": "Enforcement gap",
+          "items": [
+            {
+              "kind": "enforcement",
+              "code": "donotenforce",
+              "text": "Not enforced in SYNTHETIC-AI-Production, SYNTHETIC-AI-Research: “SYNTHETIC Defender CSPM deployment (not enforced)” at SYNTHETIC AI (management group) is in DoNotEnforce mode, so it evaluates compliance but doesn't apply its DeployIfNotExists.",
+              "action": "Set the enforcement mode of “SYNTHETIC Defender CSPM deployment (not enforced)” at SYNTHETIC AI (management group) to Default once its impact on existing workloads is reviewed. Review costs, data sharing and any extensions before deployment. Confirm the assignment's managed identity has the required roles at the target. For existing targets, run a remediation task only for confirmed, approved changes.",
+              "closed_when": "Closed when “SYNTHETIC Defender CSPM deployment (not enforced)” at SYNTHETIC AI (management group) is in Default enforcement mode.",
+              "subscriptions": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "name": "SYNTHETIC-AI-Production"
+                },
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "name": "SYNTHETIC-AI-Research"
+                }
+              ],
+              "area": null,
+              "assignment": "“SYNTHETIC Defender CSPM deployment (not enforced)” at SYNTHETIC AI (management group)",
+              "effect": "Not enforced (DoNotEnforce)"
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "unknown",
+            "label": "Impact not fully known",
+            "resources": [],
+            "unknown": [
+              "SYNTHETIC-AI-Research: current impact; whether the Defender CSPM plan is on couldn't be read; read incomplete"
+            ],
+            "note": "Not impacted: 1 already with the plan on. No subscription is shown to be impacted, but not every subscription could be checked."
+          }
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not enforced (DoNotEnforce) on assessed subscriptions",
+        "missing": [
+          {
+            "text": "Not enforced in SYNTHETIC-AI-Production, SYNTHETIC-AI-Research: “SYNTHETIC Defender CSPM deployment (not enforced)” at SYNTHETIC AI (management group) is in DoNotEnforce mode, so it evaluates compliance but doesn't apply its DeployIfNotExists."
+          }
+        ],
+        "action": [
+          {
+            "text": "Set the enforcement mode of “SYNTHETIC Defender CSPM deployment (not enforced)” at SYNTHETIC AI (management group) to Default once its impact on existing workloads is reviewed. Review costs, data sharing and any extensions before deployment. Confirm the assignment's managed identity has the required roles at the target. For existing targets, run a remediation task only for confirmed, approved changes."
+          }
+        ],
+        "why": "Defender CSPM adds AI security posture management and attack path analysis; without it, risky AI configurations and the paths to them aren't surfaced.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Assignments › SYNTHETIC Defender CSPM deployment (not enforced)",
+        "verify": "Azure portal › Policy › Compliance › SYNTHETIC Configure the selected Defender plan: check the latest evaluation for the assessed subscriptions against each assignment and the current settings. Re-evaluate after any approved changes.",
+        "finding_ids": []
+      },
+      {
+        "key": "p7d010bbec3",
+        "name": "Configure Microsoft Defender CSPM plan",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/72f8cee7-2937-403d-84a1-a4e3e57f3c21",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Microsoft Defender for Cloud"
+        ],
+        "service_keys": [
+          "defender"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "guardrail": "defender-plan",
+        "guardrail_label": "Defender for Cloud plan",
+        "guardrail_basis": "catalog",
+        "requirement": "Requires pricing tier Standard for Defender CSPM (CloudPosture) where selected by the assignment; it also requires extension settings for SensitiveDataDiscovery, ContainerRegistriesVulnerabilityAssessments, AgentlessDiscoveryForKubernetes, AgentlessVmScanning, EntraPermissionsManagement.",
+        "effects_allowed": [
+          "DeployIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "DeployIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/defender-for-cloud/policy-reference",
+        "enablement": {
+          "control": "defender-cspm",
+          "label": "Defender CSPM",
+          "plan": "CloudPosture",
+          "level": "subscription",
+          "mechanism": "pricing",
+          "extra": [
+            "extension settings for SensitiveDataDiscovery, ContainerRegistriesVulnerabilityAssessments, AgentlessDiscoveryForKubernetes, AgentlessVmScanning, EntraPermissionsManagement"
+          ],
+          "basis": "catalog"
+        },
+        "target_noun": "subscriptions",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "11111111-1111-1111-1111-111111111111",
+              "target_level": "subscription",
+              "control": "defender-cspm",
+              "plan": "CloudPosture",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 3 AI resources",
+              "actual": {
+                "state": "on",
+                "complete": true,
+                "text": "Defender CSPM plan is on (Standard)"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 3 AI resources",
+                "Defender CSPM plan is on (Standard)"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "22222222-2222-2222-2222-222222222222",
+              "target_level": "subscription",
+              "control": "defender-cspm",
+              "plan": "CloudPosture",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 2 AI resources",
+              "actual": {
+                "state": "unknown",
+                "complete": false,
+                "text": "whether the Defender CSPM plan is on couldn't be read"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 2 AI resources",
+                "Whether the Defender CSPM plan is on couldn't be read"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "none",
+          "note": "No compliance record: nothing evaluates this policy without an assignment",
+          "counts": {},
+          "records": [],
+          "records_not_counted": []
+        },
+        "family": "threat",
+        "family_label": "Threat protection & security monitoring",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Configure Microsoft Defender CSPM plan”. If it does, assign it at the management group above your AI subscriptions with effect DeployIfNotExists."
+          }
+        ],
+        "why": "Defender CSPM adds AI security posture management and attack path analysis; without it, risky AI configurations and the paths to them aren't surfaced.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Configure Microsoft Defender CSPM plan”",
+        "verify": "Azure portal › Policy › Compliance › Configure Microsoft Defender CSPM plan: check the latest evaluation for the assessed subscriptions against each assignment and the current settings. Re-evaluate after any approved changes.",
+        "finding_ids": []
+      },
+      {
+        "key": "pe44287576b",
+        "name": "Configure Microsoft Defender CSPM to be enabled",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/689f7782-ef2c-4270-a6d0-7664869076bd",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Microsoft Defender for Cloud"
+        ],
+        "service_keys": [
+          "defender"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "guardrail": "defender-plan",
+        "guardrail_label": "Defender for Cloud plan",
+        "guardrail_basis": "catalog",
+        "requirement": "Requires pricing tier Standard for Defender CSPM (CloudPosture) where selected by the assignment.",
+        "effects_allowed": [
+          "DeployIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "DeployIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/defender-for-cloud/policy-reference",
+        "enablement": {
+          "control": "defender-cspm",
+          "label": "Defender CSPM",
+          "plan": "CloudPosture",
+          "level": "subscription",
+          "mechanism": "pricing",
+          "extra": [],
+          "basis": "catalog"
+        },
+        "target_noun": "subscriptions",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "11111111-1111-1111-1111-111111111111",
+              "target_level": "subscription",
+              "control": "defender-cspm",
+              "plan": "CloudPosture",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 3 AI resources",
+              "actual": {
+                "state": "on",
+                "complete": true,
+                "text": "Defender CSPM plan is on (Standard)"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 3 AI resources",
+                "Defender CSPM plan is on (Standard)"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "22222222-2222-2222-2222-222222222222",
+              "target_level": "subscription",
+              "control": "defender-cspm",
+              "plan": "CloudPosture",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 2 AI resources",
+              "actual": {
+                "state": "unknown",
+                "complete": false,
+                "text": "whether the Defender CSPM plan is on couldn't be read"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 2 AI resources",
+                "Whether the Defender CSPM plan is on couldn't be read"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "none",
+          "note": "No compliance record: nothing evaluates this policy without an assignment",
+          "counts": {},
+          "records": [],
+          "records_not_counted": []
+        },
+        "family": "threat",
+        "family_label": "Threat protection & security monitoring",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Configure Microsoft Defender CSPM to be enabled”. If it does, assign it at the management group above your AI subscriptions with effect DeployIfNotExists."
+          }
+        ],
+        "why": "Defender CSPM adds AI security posture management and attack path analysis; without it, risky AI configurations and the paths to them aren't surfaced.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Configure Microsoft Defender CSPM to be enabled”",
+        "verify": "Azure portal › Policy › Compliance › Configure Microsoft Defender CSPM to be enabled: check the latest evaluation for the assessed subscriptions against each assignment and the current settings. Re-evaluate after any approved changes.",
+        "finding_ids": []
+      },
+      {
+        "key": "p697ee5c0ae",
+        "name": "Configure Microsoft Defender threat protection for AI Services",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/359a48a3-351a-4618-bb32-f1628645694b",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Microsoft Defender for Cloud"
+        ],
+        "service_keys": [
+          "defender"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "guardrail": "defender-plan",
+        "guardrail_label": "Defender for Cloud plan",
+        "guardrail_basis": "catalog",
+        "requirement": "Requires pricing tier Standard for Defender for AI Services (AI) where selected by the assignment; it also requires extension settings for AIPromptEvidence, AIPromptSharingWithPurview.",
+        "effects_allowed": [
+          "DeployIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "DeployIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/defender-for-cloud/policy-reference",
+        "enablement": {
+          "control": "defender-ai",
+          "label": "Defender for AI Services",
+          "plan": "AI",
+          "level": "subscription",
+          "mechanism": "pricing",
+          "extra": [
+            "extension settings for AIPromptEvidence, AIPromptSharingWithPurview"
+          ],
+          "basis": "catalog"
+        },
+        "target_noun": "subscriptions",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "11111111-1111-1111-1111-111111111111",
+              "target_level": "subscription",
+              "control": "defender-ai",
+              "plan": "AI",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 3 AI resources",
+              "actual": {
+                "state": "off",
+                "complete": true,
+                "text": "Defender for AI Services plan is off (Free)"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 3 AI resources",
+                "Defender for AI Services plan is off (Free)"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "22222222-2222-2222-2222-222222222222",
+              "target_level": "subscription",
+              "control": "defender-ai",
+              "plan": "AI",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 2 AI resources",
+              "actual": {
+                "state": "unknown",
+                "complete": false,
+                "text": "whether the Defender for AI Services plan is on couldn't be read"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 2 AI resources",
+                "Whether the Defender for AI Services plan is on couldn't be read"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "none",
+          "note": "No compliance record: nothing evaluates this policy without an assignment",
+          "counts": {},
+          "records": [],
+          "records_not_counted": []
+        },
+        "family": "threat",
+        "family_label": "Threat protection & security monitoring",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Configure Microsoft Defender threat protection for AI Services”. If it does, assign it at the management group above your AI subscriptions with effect DeployIfNotExists."
+          }
+        ],
+        "why": "Defender for AI Services raises threat alerts for AI workloads, such as jailbreak attempts, sensitive data exposure and credential misuse; without it, those attacks aren't detected by Defender for Cloud.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Configure Microsoft Defender threat protection for AI Services”",
+        "verify": "Azure portal › Policy › Compliance › Configure Microsoft Defender threat protection for AI Services: check the latest evaluation for the assessed subscriptions against each assignment and the current settings. Re-evaluate after any approved changes.",
+        "finding_ids": []
+      },
+      {
+        "key": "p00d472a09b",
+        "name": "Enable threat protection for AI workloads",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/7e92882a-2f8a-4991-9bc4-d3147d40abb0",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Microsoft Defender for Cloud"
+        ],
+        "service_keys": [
+          "defender"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "guardrail": "defender-plan",
+        "guardrail_label": "Defender for Cloud plan",
+        "guardrail_basis": "catalog",
+        "requirement": "Requires pricing tier Standard for Defender for AI Services (AI) where selected by the assignment.",
+        "effects_allowed": [
+          "DeployIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "DeployIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/defender-for-cloud/policy-reference",
+        "enablement": {
+          "control": "defender-ai",
+          "label": "Defender for AI Services",
+          "plan": "AI",
+          "level": "subscription",
+          "mechanism": "pricing",
+          "extra": [],
+          "basis": "catalog"
+        },
+        "target_noun": "subscriptions",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "11111111-1111-1111-1111-111111111111",
+              "target_level": "subscription",
+              "control": "defender-ai",
+              "plan": "AI",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 3 AI resources",
+              "actual": {
+                "state": "off",
+                "complete": true,
+                "text": "Defender for AI Services plan is off (Free)"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 3 AI resources",
+                "Defender for AI Services plan is off (Free)"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "22222222-2222-2222-2222-222222222222",
+              "target_level": "subscription",
+              "control": "defender-ai",
+              "plan": "AI",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 2 AI resources",
+              "actual": {
+                "state": "unknown",
+                "complete": false,
+                "text": "whether the Defender for AI Services plan is on couldn't be read"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 2 AI resources",
+                "Whether the Defender for AI Services plan is on couldn't be read"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "none",
+          "note": "No compliance record: nothing evaluates this policy without an assignment",
+          "counts": {},
+          "records": [],
+          "records_not_counted": []
+        },
+        "family": "threat",
+        "family_label": "Threat protection & security monitoring",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Enable threat protection for AI workloads”. If it does, assign it at the management group above your AI subscriptions with effect DeployIfNotExists."
+          }
+        ],
+        "why": "Defender for AI Services raises threat alerts for AI workloads, such as jailbreak attempts, sensitive data exposure and credential misuse; without it, those attacks aren't detected by Defender for Cloud.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Enable threat protection for AI workloads”",
+        "verify": "Azure portal › Policy › Compliance › Enable threat protection for AI workloads: check the latest evaluation for the assessed subscriptions against each assignment and the current settings. Re-evaluate after any approved changes.",
+        "finding_ids": []
+      },
+      {
+        "key": "p5b83343f14",
+        "name": "Microsoft Defender CSPM should be enabled",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/1f90fc71-a595-4066-8974-d4d0802e8ef0",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Microsoft Defender for Cloud"
+        ],
+        "service_keys": [
+          "defender"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.resources/subscriptions"
+        ],
+        "guardrail": "defender-plan",
+        "guardrail_label": "Defender for Cloud plan",
+        "guardrail_basis": "catalog",
+        "requirement": "Requires pricing tier Standard for Defender CSPM (CloudPosture) where selected by the assignment.",
+        "effects_allowed": [
+          "AuditIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "AuditIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/defender-for-cloud/policy-reference",
+        "enablement": {
+          "control": "defender-cspm",
+          "label": "Defender CSPM",
+          "plan": "CloudPosture",
+          "level": "subscription",
+          "mechanism": "pricing",
+          "extra": [],
+          "basis": "catalog"
+        },
+        "target_noun": "subscriptions",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "11111111-1111-1111-1111-111111111111",
+              "target_level": "subscription",
+              "control": "defender-cspm",
+              "plan": "CloudPosture",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 3 AI resources",
+              "actual": {
+                "state": "on",
+                "complete": true,
+                "text": "Defender CSPM plan is on (Standard)"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 3 AI resources",
+                "Defender CSPM plan is on (Standard)"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "type": "Microsoft.Resources/subscriptions",
+              "policy_name": "22222222-2222-2222-2222-222222222222",
+              "target_level": "subscription",
+              "control": "defender-cspm",
+              "plan": "CloudPosture",
+              "kind": null,
+              "location": null,
+              "resource_group": null,
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "id_label": "Subscription ID",
+              "relevance": "Holds 2 AI resources",
+              "actual": {
+                "state": "unknown",
+                "complete": false,
+                "text": "whether the Defender CSPM plan is on couldn't be read"
+              },
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [
+                "Holds 2 AI resources",
+                "Whether the Defender CSPM plan is on couldn't be read"
+              ],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "none",
+          "note": "No compliance record: nothing evaluates this policy without an assignment",
+          "counts": {},
+          "records": [],
+          "records_not_counted": []
+        },
+        "family": "threat",
+        "family_label": "Threat protection & security monitoring",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Microsoft Defender CSPM should be enabled”. If it does, assign it at the management group above your AI subscriptions with effect AuditIfNotExists."
+          }
+        ],
+        "why": "Defender CSPM adds AI security posture management and attack path analysis; without it, risky AI configurations and the paths to them aren't surfaced.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Microsoft Defender CSPM should be enabled”",
+        "verify": "Azure portal › Policy › Compliance › Microsoft Defender CSPM should be enabled: check the latest evaluation for the assessed subscriptions against each assignment and the current settings. Re-evaluate after any approved changes.",
+        "finding_ids": []
+      },
+      {
+        "key": "p2bbd576a77",
+        "name": "SYNTHETIC Log Analytics workspaces should have Microsoft Sentinel",
+        "definition_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000003",
+        "catalog": false,
+        "legacy": false,
+        "source": "Custom",
+        "services": [
+          "Microsoft Sentinel"
+        ],
+        "service_keys": [
+          "sentinel"
+        ],
+        "services_basis": "rule",
+        "target_types": [
+          "microsoft.operationalinsights/workspaces"
+        ],
+        "guardrail": "sentinel",
+        "guardrail_label": "Microsoft Sentinel onboarding",
+        "guardrail_basis": "rule",
+        "requirement": "Each Log Analytics workspace must have the Microsoft Sentinel solution (OMSGallery/SecurityInsights) installed for that same workspace.",
+        "effects_allowed": [
+          "AuditIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "AuditIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/sentinel/quickstart-onboard",
+        "enablement": {
+          "control": "sentinel",
+          "label": "Microsoft Sentinel",
+          "plan": null,
+          "level": "workspace",
+          "mechanism": "sentinel-solution",
+          "extra": [],
+          "basis": "rule"
+        },
+        "target_noun": "workspaces",
+        "definition_status": "FOUND",
+        "definition_note": "Read from Azure",
+        "assigned_status": "ASSIGNED",
+        "assigned_note": "1 assignment",
+        "assignments": [
+          {
+            "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/sentinel-solution-audit",
+            "assignment_name": "SYNTHETIC Sentinel solution audit (switched off)",
+            "assignment_scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+            "scope_name": "SYNTHETIC-AI-Production (subscription)",
+            "read_at": [
+              "SYNTHETIC-AI-Production (subscription)"
+            ],
+            "via": "Direct",
+            "initiative_id": null,
+            "initiative_name": null,
+            "reference_id": null,
+            "effect": "Disabled",
+            "effect_class": "disabled",
+            "effect_label": "Disabled",
+            "enforcement_mode": "Default",
+            "enrollments": null,
+            "parameters": {
+              "effect": "Disabled"
+            },
+            "not_scopes": [],
+            "exemptions": [],
+            "resource_selectors": null,
+            "overrides": [],
+            "definition_version": null,
+            "limitations": [
+              "Custom condition is retained as supporting evidence but not used as universal Deny proof: unsupported operators/values"
+            ]
+          }
+        ],
+        "coverage": {
+          "subscriptions": [],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/security",
+              "name": "security",
+              "policy_name": "security",
+              "target_level": "workspace",
+              "type": "Microsoft.OperationalInsights/workspaces",
+              "kind": null,
+              "location": "eastus",
+              "resource_group": "rg-monitor",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "id_label": "Resource ID",
+              "relevance": "Configured destination for 3 diagnostic log routes and Application Insights telemetry; delivery not established",
+              "actual": {
+                "state": "on",
+                "complete": true,
+                "text": "Onboarded to Microsoft Sentinel"
+              },
+              "result": "APPLIED",
+              "effect": "disabled",
+              "by": "SYNTHETIC Sentinel solution audit (switched off) at SYNTHETIC-AI-Production (subscription)",
+              "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/sentinel-solution-audit",
+              "note": null,
+              "reasons": [],
+              "notes": [
+                "Configured destination for 3 diagnostic log routes and Application Insights telemetry; delivery not established",
+                "Onboarded to Microsoft Sentinel"
+              ],
+              "layers": [
+                {
+                  "effect": "disabled",
+                  "label": "Disabled",
+                  "by": "SYNTHETIC Sentinel solution audit (switched off) at SYNTHETIC-AI-Production (subscription)",
+                  "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/sentinel-solution-audit",
+                  "reference_id": null,
+                  "where": "all of it",
+                  "whole": true,
+                  "note": null,
+                  "via": null,
+                  "applicability": "proven"
+                }
+              ],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "applicability": "proven",
+              "at_least": false,
+              "label": "Disabled"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [],
+            "resources": [
+              {
+                "label": "Disabled",
+                "count": 1,
+                "result": "APPLIED",
+                "effect": "disabled"
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": true
+        },
+        "states": {
+          "status": "none",
+          "note": "Azure Policy returned no compliance record for these workspaces from these assignments; that doesn't show whether they apply",
+          "counts": {},
+          "records": [],
+          "records_not_counted": []
+        },
+        "family": "threat",
+        "family_label": "Threat protection & security monitoring",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "enforcement"
+          ],
+          "label": "Enforcement gap",
+          "items": [
+            {
+              "kind": "enforcement",
+              "code": "disabled",
+              "text": "Disabled for workspace security in SYNTHETIC-AI-Production via SYNTHETIC Sentinel solution audit (switched off) at SYNTHETIC-AI-Production (subscription): the rule isn't evaluated, so nothing is reported or enforced.",
+              "action": "In “SYNTHETIC Sentinel solution audit (switched off)” at SYNTHETIC-AI-Production (subscription), set the parameter effect (this policy’s effect) to AuditIfNotExists, so it's evaluated.",
+              "closed_when": "Closed when it shows AuditIfNotExists or stronger instead of Disabled for workspace security in SYNTHETIC-AI-Production.",
+              "subscriptions": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "name": "SYNTHETIC-AI-Production"
+                }
+              ],
+              "area": "workspace security",
+              "assignment": "“SYNTHETIC Sentinel solution audit (switched off)” at SYNTHETIC-AI-Production (subscription)",
+              "effect": "Disabled"
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "none",
+            "label": "No impacted workspaces",
+            "resources": [],
+            "unknown": [],
+            "note": "Not impacted: 1 already onboarded."
+          }
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Disabled on assessed workspaces",
+        "missing": [
+          {
+            "text": "Disabled for workspace security in SYNTHETIC-AI-Production via SYNTHETIC Sentinel solution audit (switched off) at SYNTHETIC-AI-Production (subscription): the rule isn't evaluated, so nothing is reported or enforced."
+          }
+        ],
+        "action": [
+          {
+            "text": "In “SYNTHETIC Sentinel solution audit (switched off)” at SYNTHETIC-AI-Production (subscription), set the parameter effect (this policy’s effect) to AuditIfNotExists, so it's evaluated."
+          }
+        ],
+        "why": "AI resource logs sent to a workspace that isn't onboarded to Microsoft Sentinel aren't covered by its analytics rules, incidents or hunting.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Assignments › SYNTHETIC Sentinel solution audit (switched off)",
+        "verify": "Azure portal › Policy › Compliance › SYNTHETIC Log Analytics workspaces should have Microsoft Sentinel: check the latest evaluation for the assessed workspaces against each assignment and the current settings. Re-evaluate after any approved changes.",
+        "finding_ids": []
+      },
+      {
         "key": "p032bb03e77",
         "name": "Foundry approved model publishers and assets",
         "definition_id": "/providers/microsoft.authorization/policydefinitions/aafe3651-cb78-4f68-9f81-e7e41509110f",
@@ -30251,6 +32523,8 @@
         "strongest_effect": "Deny",
         "version": "1.0.2",
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "FOUND",
         "definition_note": "Read from Azure, version 1.0.2",
         "assigned_status": "ASSIGNED",
@@ -30424,7 +32698,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "models",
         "family_label": "Model deployment & capacity governance",
@@ -30516,6 +32791,8 @@
         "strongest_effect": "Deny",
         "version": "1.0.1",
         "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "FOUND",
         "definition_note": "Read from Azure, version 1.0.1",
         "assigned_status": "ASSIGNED",
@@ -30687,7 +32964,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "models",
         "family_label": "Model deployment & capacity governance",
@@ -30807,6 +33085,8 @@
         "strongest_effect": "Deny",
         "version": null,
         "reference": null,
+        "enablement": null,
+        "target_noun": null,
         "definition_status": "FOUND",
         "definition_note": "Read from Azure",
         "assigned_status": "ASSIGNED",
@@ -31037,7 +33317,8 @@
           "status": "partial",
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
-          "records": []
+          "records": [],
+          "records_not_counted": []
         },
         "family": "models",
         "family_label": "Model deployment & capacity governance",
@@ -31116,12 +33397,13 @@
         "reference_id": null,
         "timestamp": "2026-12-16T18:45:00Z",
         "definition_id": "/providers/Microsoft.Authorization/policyDefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3",
-        "reason": "Its resource isn't in this report's inventory; it may have been deleted or moved since."
+        "reason": "Its resource isn't in this report's inventory; it may have been deleted or moved since.",
+        "stream": "AI resources"
       }
     ],
     "unreadable_assignments": [],
     "limitations": [
-      "The Azure Policy compliance read didn't complete (1 record returned before it stopped), so a policy without a non-compliant record here isn't shown as compliant."
+      "The AI resource policy compliance read didn't complete (1 record returned before it stopped), so a policy without a non-compliant record here isn't shown as compliant."
     ]
   }
 }

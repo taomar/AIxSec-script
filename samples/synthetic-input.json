@@ -783,6 +783,67 @@
           "/subscriptions/11111111-1111-1111-1111-111111111111",
           "/subscriptions/22222222-2222-2222-2222-222222222222"
         ]
+      },
+      {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/defender-ai-audit",
+        "name": "defender-ai-audit",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Defender for AI Services audit (Production only)",
+          "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87",
+          "enforcementMode": "Default",
+          "parameters": {
+            "effect": {
+              "value": "AuditIfNotExists"
+            }
+          }
+        },
+        "observedAtScopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ]
+      },
+      {
+        "id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/defender-cspm-deploy",
+        "name": "defender-cspm-deploy",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Defender CSPM deployment (not enforced)",
+          "scope": "/providers/Microsoft.Management/managementGroups/synthetic-ai",
+          "policyDefinitionId": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyDefinitions/selected-defender-plan",
+          "enforcementMode": "DoNotEnforce",
+          "parameters": {
+            "selectedPlan": {
+              "value": "CloudPosture"
+            },
+            "effect": {
+              "value": "DeployIfNotExists"
+            }
+          }
+        },
+        "observedAtScopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "/subscriptions/22222222-2222-2222-2222-222222222222"
+        ]
+      },
+      {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/sentinel-solution-audit",
+        "name": "sentinel-solution-audit",
+        "type": "Microsoft.Authorization/policyAssignments",
+        "properties": {
+          "displayName": "SYNTHETIC Sentinel solution audit (switched off)",
+          "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+          "policyDefinitionId": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyDefinitions/70000000-0000-0000-0000-000000000003",
+          "enforcementMode": "Default",
+          "parameters": {
+            "effect": {
+              "value": "Disabled"
+            }
+          }
+        },
+        "observedAtScopes": [
+          "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ]
       }
     ],
     "exemptions": [
@@ -997,6 +1058,170 @@
             }
           }
         }
+      },
+      "/providers/microsoft.authorization/policydefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87": {
+        "id": "/providers/Microsoft.Authorization/policyDefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87",
+        "name": "c2c0c6d8-007b-4a48-8d9b-3539bddd8e87",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "Microsoft Defender for AI Services should be enabled",
+          "policyType": "BuiltIn",
+          "mode": "All",
+          "metadata": {
+            "version": "1.0.0",
+            "category": "Security Center"
+          },
+          "version": "1.0.0",
+          "parameters": {
+            "effect": {
+              "type": "string",
+              "defaultValue": "AuditIfNotExists",
+              "allowedValues": [
+                "AuditIfNotExists",
+                "Disabled"
+              ]
+            }
+          },
+          "policyRule": {
+            "if": {
+              "field": "type",
+              "equals": "Microsoft.Resources/subscriptions"
+            },
+            "then": {
+              "effect": "[parameters('effect')]",
+              "details": {
+                "type": "Microsoft.Security/pricings",
+                "name": "AI",
+                "existenceScope": "subscription",
+                "existenceCondition": {
+                  "field": "Microsoft.Security/pricings/pricingTier",
+                  "equals": "Standard"
+                }
+              }
+            }
+          }
+        }
+      },
+      "/providers/microsoft.management/managementgroups/synthetic-ai/providers/microsoft.authorization/policydefinitions/selected-defender-plan": {
+        "id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyDefinitions/selected-defender-plan",
+        "name": "selected-defender-plan",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "SYNTHETIC Configure the selected Defender plan",
+          "policyType": "Custom",
+          "mode": "All",
+          "metadata": {
+            "version": "1.0.0",
+            "category": "Security Center"
+          },
+          "version": "1.0.0",
+          "parameters": {
+            "selectedPlan": {
+              "type": "string",
+              "allowedValues": ["AI", "CloudPosture"]
+            },
+            "effect": {
+              "type": "string",
+              "defaultValue": "DeployIfNotExists",
+              "allowedValues": [
+                "DeployIfNotExists",
+                "Disabled"
+              ]
+            }
+          },
+          "policyRule": {
+            "if": {
+              "field": "type",
+              "equals": "Microsoft.Resources/subscriptions"
+            },
+            "then": {
+              "effect": "[parameters('effect')]",
+              "details": {
+                "type": "Microsoft.Security/pricings",
+                "name": "[parameters('selectedPlan')]",
+                "deploymentScope": "subscription",
+                "existenceScope": "subscription",
+                "roleDefinitionIds": [
+                  "/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
+                ],
+                "existenceCondition": {
+                  "field": "Microsoft.Security/pricings/pricingTier",
+                  "equals": "Standard"
+                },
+                "deployment": {
+                  "location": "westeurope",
+                  "properties": {
+                    "mode": "incremental",
+                    "parameters": {
+                      "target": {"value": "[parameters('selectedPlan')]"}
+                    },
+                    "template": {
+                      "$schema": "https://schema.management.azure.com/schemas/2015-01-01/deploymentTemplate.json#",
+                      "contentVersion": "1.0.0.0",
+                      "parameters": {"target": {"type": "string"}},
+                      "variables": {},
+                      "resources": [
+                        {
+                          "type": "Microsoft.Security/pricings",
+                          "apiVersion": "2023-01-01",
+                          "name": "[parameters('target')]",
+                          "properties": {
+                            "pricingTier": "Standard"
+                          }
+                        }
+                      ],
+                      "outputs": {}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/subscriptions/11111111-1111-1111-1111-111111111111/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000003": {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyDefinitions/70000000-0000-0000-0000-000000000003",
+        "name": "70000000-0000-0000-0000-000000000003",
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+          "displayName": "SYNTHETIC Log Analytics workspaces should have Microsoft Sentinel",
+          "policyType": "Custom",
+          "mode": "Indexed",
+          "parameters": {
+            "effect": {
+              "type": "String",
+              "allowedValues": [
+                "AuditIfNotExists",
+                "Disabled"
+              ],
+              "defaultValue": "AuditIfNotExists"
+            }
+          },
+          "policyRule": {
+            "if": {
+              "field": "type",
+              "equals": "Microsoft.OperationalInsights/workspaces"
+            },
+            "then": {
+              "effect": "[parameters('effect')]",
+              "details": {
+                "type": "Microsoft.OperationsManagement/solutions",
+                "existenceCondition": {
+                  "allOf": [
+                    {
+                      "field": "Microsoft.OperationsManagement/solutions/plan.product",
+                      "equals": "OMSGallery/SecurityInsights"
+                    },
+                    {
+                      "field": "Microsoft.OperationsManagement/solutions/workspaceResourceId",
+                      "equals": "[field('id')]"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
       }
     },
     "states": [
@@ -1006,6 +1231,19 @@
         "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.Search/searchServices/search-public",
         "policyAssignmentId": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/deny-public-search",
         "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/ee980b6d-0eca-4501-8d54-f6290fd512c3",
+        "policySetDefinitionId": "",
+        "policyDefinitionReferenceId": "",
+        "complianceState": "NonCompliant",
+        "timestamp": "2026-12-16T18:45:00Z"
+      }
+    ],
+    "enablement_states": [
+      {
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.PolicyInsights/policyStates/latest/subscription-ai-plan",
+        "subscriptionId": "11111111-1111-1111-1111-111111111111",
+        "resourceId": "/subscriptions/11111111-1111-1111-1111-111111111111",
+        "policyAssignmentId": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/defender-ai-audit",
+        "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87",
         "policySetDefinitionId": "",
         "policyDefinitionReferenceId": "",
         "complianceState": "NonCompliant",
@@ -1260,7 +1498,10 @@
           }
         }
       ],
-      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.KeyVault/vaults/synthetic-ml-vault": []
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.KeyVault/vaults/synthetic-ml-vault": [],
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Storage/storageAccounts/syntheticmlstorage": [],
+      "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.ContainerRegistry/registries/syntheticmlacr": [],
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway": []
     },
     "diagnostic_categories": {
       "/subscriptions/11111111-1111-1111-1111-111111111111": [
@@ -3107,6 +3348,94 @@
       "item_count": 1,
       "page_count": 2,
       "error": "Synthetic page 2 authorization failure after earlier policy-state rows were retained."
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/openai-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/ml-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.KeyVault/vaults/synthetic-ml-vault",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/ml-vault-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Storage/storageAccounts/syntheticmlstorage",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/ml-storage-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.ContainerRegistry/registries/syntheticmlacr",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/ml-registry-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "AI Resource Diagnostic Settings",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/gateway-diagnostics",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 0,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Defender for Cloud Plans",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+      "method": "GET",
+      "url": "https://management.azure.com/synthetic/production-pricings",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null
+    },
+    {
+      "component": "Azure Policy Enablement States",
+      "scope": "11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null
     }
   ],
   "coverage_gaps": [

@@ -6,7 +6,9 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from ..inventory import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES, linked_dependency_ids
 from ..network import resource_network_posture
+from .defender import _defender_plan_evidence, _defender_plan_tier
 
 
 POLICY_IDS = {
@@ -30,6 +32,14 @@ POLICY_IDS = {
     "search_diagnostics": "b4330a05-a843-4bc8-bf9a-cacce50c67f4",
     "ml_public_disable": "438c38d2-3772-465a-a9cc-7a6666a275ce",
     "ml_public_modify": "a10ee784-7409-4941-b091-663697637c0f",
+}
+ENABLEMENT_IDS = {
+    "defender_ai_audit": "c2c0c6d8-007b-4a48-8d9b-3539bddd8e87",
+    "defender_ai_deploy": "7e92882a-2f8a-4991-9bc4-d3147d40abb0",
+    "defender_ai_full": "359a48a3-351a-4618-bb32-f1628645694b",
+    "defender_cspm_audit": "1f90fc71-a595-4066-8974-d4d0802e8ef0",
+    "defender_cspm_deploy": "689f7782-ef2c-4270-a6d0-7664869076bd",
+    "defender_cspm_full": "72f8cee7-2937-403d-84a1-a4e3e57f3c21",
 }
 
 BUILTIN_CATALOG = {
@@ -63,6 +73,8 @@ REFERENCES = {
     "policy_states": "https://learn.microsoft.com/azure/governance/policy/samples/resource-graph-samples",
     "search_policy": "https://learn.microsoft.com/azure/search/policy-reference",
     "ml_policy": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+    "defender_policy": "https://learn.microsoft.com/azure/defender-for-cloud/policy-reference",
+    "sentinel_onboarding": "https://learn.microsoft.com/azure/sentinel/quickstart-onboard",
 }
 
 AI_PROVIDER_NAMESPACES = (
@@ -75,6 +87,8 @@ POLICY_SERVICES = {
     "search": "Azure AI Search",
     "ml": "Azure Machine Learning",
     "multiple": "Several AI services",
+    "defender": "Microsoft Defender for Cloud",
+    "sentinel": "Microsoft Sentinel",
 }
 POLICY_GUARDRAILS = {
     "network": "Network access",
@@ -85,8 +99,35 @@ POLICY_GUARDRAILS = {
     "diagnostics": "Diagnostic logs",
     "model": "Model deployments",
     "capacity": "Capacity and SKU",
+    "defender-plan": "Defender for Cloud plan",
+    "sentinel": "Microsoft Sentinel onboarding",
     "other": "Other AI rule",
 }
+SUBSCRIPTION_TYPE = "microsoft.resources/subscriptions"
+WORKSPACE_TYPE = "microsoft.operationalinsights/workspaces"
+# Enablement controls: a Defender for Cloud plan on each subscription that holds AI resources, and Microsoft Sentinel
+# on each Log Analytics workspace configured for their logs. A policy counts as one only from its exact rule.
+ENABLEMENT_CONTROLS = {
+    "defender-ai": {
+        "label": "Defender for AI Services", "plan": "AI", "level": "subscription",
+        "guardrail": "defender-plan", "service": "defender",
+    },
+    "defender-cspm": {
+        "label": "Defender CSPM", "plan": "CloudPosture", "level": "subscription",
+        "guardrail": "defender-plan", "service": "defender",
+    },
+    "defender-plans": {
+        "label": "Defender for AI Services and Defender CSPM", "plan": None, "level": "subscription",
+        "guardrail": "defender-plan", "service": "defender",
+    },
+    "sentinel": {
+        "label": "Microsoft Sentinel", "plan": None, "level": "workspace",
+        "guardrail": "sentinel", "service": "sentinel",
+    },
+}
+_DEFENDER_PLAN_CONTROL = {"ai": "defender-ai", "cloudposture": "defender-cspm"}
+_BATCH_PRICING_ID = "/providers/microsoft.authorization/policydefinitions/27ac9ca0-9bc7-4f82-be36-a9023a132e01"
+_BATCH_SWITCHES = {"enableAi": "defender-ai", "enableCloudPosture": "defender-cspm"}
 _AI_NETWORK = tuple(
     f"{kind}-{posture}"
     for kind in ("aiservices", "openai")
@@ -107,6 +148,7 @@ def _check(
     legacy: bool = False,
     service_versions: dict[str, tuple[str, ...]] | None = None,
     types: tuple[str, ...] = (),
+    enablement: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "guid": guid,
@@ -122,11 +164,22 @@ def _check(
         "service_versions": {key: list(value) for key, value in (service_versions or {}).items()},
         # Exact resource types the rule selects, when they aren't the service's main type (deployments, computes).
         "types": list(types),
+        # What an enablement built-in requires, as its rule states it; used only when a report has no rule to read.
+        "enablement": enablement,
         "reference": {
             "ai-services": REFERENCES["policy_catalog"],
             "search": REFERENCES["search_policy"],
             "ml": REFERENCES["ml_policy"],
+            "defender": REFERENCES["defender_policy"],
+            "sentinel": REFERENCES["sentinel_onboarding"],
         }[services.split("+")[0]],
+    }
+
+
+def _plan_check(control: str, extra: tuple[str, ...] = ()) -> dict[str, Any]:
+    spec = ENABLEMENT_CONTROLS[control]
+    return {
+        "control": control, "plan": spec["plan"], "level": spec["level"], "mechanism": "pricing", "extra": list(extra),
     }
 
 
@@ -165,6 +218,15 @@ POLICY_CHECKS = (
     _check("ba769a63-b8cc-4b2d-abf6-ac33c7204be8", "ml", "cmk", "Azure Machine Learning workspaces should be encrypted with a customer-managed key", "Audit,Deny,Disabled", "Workspaces must be encrypted with a customer-managed key."),
     _check("7f40cee6-e933-4d0f-a782-b96615e0f4a6", "ml", "cmk", "Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key", "AuditIfNotExists,Disabled", "Workspaces must use a customer-managed key, checked after deployment."),
     _check("afe0c3be-ba3b-4544-ba52-0c99672a8ad6", "ml", "diagnostics", "Resource logs in Azure Machine Learning Workspaces should be enabled", "AuditIfNotExists,Disabled", "Workspaces must have resource logs enabled."),
+    # Defender for Cloud plans, as Microsoft Learn's Defender for Cloud policy reference names them. Each evaluates the
+    # subscription itself and checks its Microsoft.Security/pricings plan; the "full features" versions also check
+    # extension settings, so a non-compliant result there doesn't show the plan is off.
+    _check(ENABLEMENT_IDS["defender_ai_audit"], "defender", "defender-plan", "Microsoft Defender for AI Services should be enabled", "AuditIfNotExists,Disabled", "Each subscription must have the Defender for AI Services plan on (pricing tier Standard); subscriptions without it are reported.", types=(SUBSCRIPTION_TYPE,), enablement=_plan_check("defender-ai")),
+    _check(ENABLEMENT_IDS["defender_ai_deploy"], "defender", "defender-plan", "Enable threat protection for AI workloads", "DeployIfNotExists,Disabled", "Turns the Defender for AI Services plan on (pricing tier Standard) on subscriptions that don't have it.", types=(SUBSCRIPTION_TYPE,), enablement=_plan_check("defender-ai")),
+    _check(ENABLEMENT_IDS["defender_ai_full"], "defender", "defender-plan", "Configure Microsoft Defender threat protection for AI Services", "DeployIfNotExists,Disabled", "Turns the Defender for AI Services plan on (pricing tier Standard) with its AIPromptEvidence and AIPromptSharingWithPurview extensions set as the assignment's parameters say; a subscription with the plan on but other extension settings is still non-compliant.", types=(SUBSCRIPTION_TYPE,), enablement=_plan_check("defender-ai", ("extension settings for AIPromptEvidence, AIPromptSharingWithPurview",))),
+    _check(ENABLEMENT_IDS["defender_cspm_audit"], "defender", "defender-plan", "Microsoft Defender CSPM should be enabled", "AuditIfNotExists,Disabled", "Each subscription must have the Defender CSPM plan on (pricing tier Standard); subscriptions without it are reported.", types=(SUBSCRIPTION_TYPE,), enablement=_plan_check("defender-cspm")),
+    _check(ENABLEMENT_IDS["defender_cspm_deploy"], "defender", "defender-plan", "Configure Microsoft Defender CSPM to be enabled", "DeployIfNotExists,Disabled", "Turns the Defender CSPM plan on (pricing tier Standard) on subscriptions that don't have it.", types=(SUBSCRIPTION_TYPE,), enablement=_plan_check("defender-cspm")),
+    _check(ENABLEMENT_IDS["defender_cspm_full"], "defender", "defender-plan", "Configure Microsoft Defender CSPM plan", "DeployIfNotExists,Disabled", "Turns the Defender CSPM plan on (pricing tier Standard) with its SensitiveDataDiscovery, ContainerRegistriesVulnerabilityAssessments, AgentlessDiscoveryForKubernetes, AgentlessVmScanning and EntraPermissionsManagement extensions set as the assignment's parameters say; a subscription with the plan on but other extension settings is still non-compliant.", types=(SUBSCRIPTION_TYPE,), enablement=_plan_check("defender-cspm", ("extension settings for SensitiveDataDiscovery, ContainerRegistriesVulnerabilityAssessments, AgentlessDiscoveryForKubernetes, AgentlessVmScanning, EntraPermissionsManagement",))),
 )
 POLICY_CHECK_BY_ID = {item["definition_id"]: item for item in POLICY_CHECKS}
 
@@ -1050,8 +1112,14 @@ def _plane_type(resource_type: str) -> str:
 
 
 def _resource_id_type(resource_id: str) -> str:
-    """The exact resource type of an ARM ID: accounts and accounts/projects are different types."""
+    """The exact resource type of an ARM ID: accounts and accounts/projects are different types.
+
+    A subscription's own ID is the subscription-level resource Microsoft.Resources/subscriptions, which policies
+    such as the Defender for Cloud plan checks evaluate.
+    """
     lowered = resource_id.strip().lower().rstrip("/")
+    if re.fullmatch(r"/subscriptions/[^/]+", lowered):
+        return SUBSCRIPTION_TYPE
     index = lowered.rfind("/providers/")
     if index < 0:
         return ""
@@ -2907,6 +2975,298 @@ def _definition_summary(definition: dict[str, Any], definition_id: str) -> dict[
     }
 
 
+def _text(value: Any) -> str:
+    return str(value or "").lower()
+
+
+def _existence_terms(condition: Any) -> list[dict[str, Any]] | None:
+    """The conditions an existenceCondition requires together; None when it isn't a plain condition or allOf."""
+    if condition is None:
+        return []
+    node = _rule_node(condition)
+    if not isinstance(node, dict) or _AMBIGUOUS in node:
+        return None
+    if "allOf" in node and len(node) == 1:
+        children = node["allOf"]
+        if not isinstance(children, list):
+            return None
+        terms = [_rule_node(child) for child in children]
+        return terms if all(isinstance(term, dict) and _AMBIGUOUS not in term for term in terms) else None
+    return [node]
+
+
+def _field_equals(term: dict[str, Any], fields: tuple[str, ...], value: str) -> bool:
+    """A condition that is exactly field equals a literal (compared without case), for one of the fields named."""
+    field = str(term.get("field") or "").lower()
+    if set(term) != {"field", "equals"} or field not in fields:
+        return False
+    return isinstance(term["equals"], str) and _text(term["equals"]) == _text(value)
+
+
+def _extension_names(terms: list[dict[str, Any]]) -> list[str]:
+    names: list[str] = []
+
+    def walk(item: Any) -> None:
+        if isinstance(item, list):
+            for child in item:
+                walk(child)
+        elif isinstance(item, dict):
+            node = _rule_node(item)
+            field = str(node.get("field") or "").lower() if isinstance(node, dict) else ""
+            if field.endswith("extensions[*].name") and isinstance(node.get("equals"), str):
+                names.append(node["equals"])
+            for child in (node.values() if isinstance(node, dict) else []):
+                walk(child)
+
+    walk(terms)
+    return list(dict.fromkeys(names))
+
+
+def _requires_type(node: Any, resource_type: str) -> bool:
+    """A type test in one optional branch doesn't constrain the whole rule."""
+    node = _rule_node(node)
+    if not isinstance(node, dict) or _AMBIGUOUS in node:
+        return False
+    for op, combine in (("allOf", any), ("anyOf", all)):
+        children = node.get(op)
+        if isinstance(children, list) and children:
+            return combine(_requires_type(child, resource_type) for child in children)
+    return _field_equals(node, ("type",), resource_type) or (
+        set(node) == {"field", "in"} and _text(node["field"]) == "type"
+        and isinstance(node["in"], list) and [_text(item) for item in node["in"]] == [resource_type]
+    )
+
+
+def _deploys_target(details: dict[str, Any], parameters: dict[str, Any], plan: str | None = None) -> bool:
+    """Prove the deployment binds the checked target. ARM parameters aren't policy parameters.
+
+    Only deployment.properties.parameters values run in the policy context. A nested deployment starts
+    a new scope and binding context, so its resources cannot serve as evidence here.
+    """
+    scope = _text(_key(details, "deploymentScope") or "resourceGroup")
+    if scope != ("subscription" if plan else "resourcegroup") or _key(details, "resourceGroupName") is not None:
+        return False
+    if plan and not _key(_key(details, "deployment"), "location"):
+        return False
+    deployment = _key(_key(details, "deployment"), "properties")
+    resources = _key(_key(deployment, "template"), "resources")
+    bindings = _key(deployment, "parameters") or {}
+    if not isinstance(resources, list) or not isinstance(bindings, dict):
+        return False
+    workspace_id, workspace_name = object(), object()
+    values = {}
+    for key, binding in bindings.items():
+        raw = _key(binding, "value")
+        field = re.fullmatch(r"""\[\s*field\(\s*(['"])(id|name)\1\s*\)\s*\]""", str(raw), re.I)
+        if field:
+            values[key] = workspace_id if field[2].lower() == "id" else workspace_name
+        else:
+            values[key] = _rule_value(raw, parameters)[1]
+
+    def resolve(raw: Any) -> Any:
+        return _rule_value(raw, values)[1]
+
+    def same_workspace(raw: Any, *, relative_scope: bool = False) -> bool:
+        if resolve(raw) is workspace_id:
+            return True
+        # A relative scope is valid for an extension resource, not for a solution's workspaceResourceId.
+        start = r"resourceId\(\s*'Microsoft\.OperationalInsights/workspaces'"
+        if relative_scope:
+            start = rf"(?:{start}|concat\(\s*'Microsoft\.OperationalInsights/workspaces/')"
+        match = re.fullmatch(
+            rf"\[\s*{start}\s*,\s*parameters\('([^']+)'\)\s*\)\s*\]",
+            str(raw), re.I,
+        )
+        return bool(match and values.get(match[1]) is workspace_name)
+
+    def solution_name(raw: Any) -> bool:
+        match = re.fullmatch(
+            r"\[\s*concat\(\s*'SecurityInsights\('\s*,\s*parameters\('([^']+)'\)\s*,\s*'\)'\s*\)\s*\]",
+            str(raw), re.I,
+        )
+        return bool(match and values.get(match[1]) is workspace_name)
+
+    related = _text(_key(details, "type"))
+    for item in resources:
+        if not isinstance(item, dict) or any(_key(item, key) is not None for key in ("copy", "subscriptionId", "resourceGroup")):
+            continue
+        if _key(item, "condition") is not None and resolve(_key(item, "condition")) is not True:
+            continue
+        kind, name = _text(_key(item, "type")), _key(item, "name")
+        target = _key(item, "scope")
+        properties = _key(item, "properties")
+        if plan:
+            if (kind == related and target is None and _text(resolve(name)) == _text(plan)
+                    and _text(resolve(_key(properties, "pricingTier"))) == "standard"):
+                return True
+        elif related == "microsoft.operationsmanagement/solutions":
+            if (kind == related and target is None and solution_name(name) and same_workspace(_key(properties, "workspaceResourceId"))
+                    and resolve(_key(_key(item, "plan"), "product")) == "OMSGallery/SecurityInsights"):
+                return True
+        elif kind == related and _text(resolve(name)) == "default" and same_workspace(target, relative_scope=True):
+            return True
+        elif kind == WORKSPACE_TYPE + "/providers/onboardingstates" and target is None:
+            match = re.fullmatch(
+                r"\[\s*concat\(\s*parameters\('([^']+)'\)\s*,\s*'/Microsoft\.SecurityInsights/default'\s*\)\s*\]",
+                str(name), re.I,
+            )
+            if match and values.get(match[1]) is workspace_name:
+                return True
+    return False
+
+
+def _batch_pricing(definition: dict[str, Any], details: dict[str, Any], parameters: dict[str, Any], effects: set[str]) -> dict[str, Any] | None:
+    """Microsoft's versioned batch policy evaluates one aggregate, not one state per switch or extension."""
+    properties = definition["properties"]
+    deployment = _key(details, "deployment")
+    template = _key(_key(deployment, "properties"), "template")
+    resources = _key(template, "resources")
+    bindings = _key(_key(deployment, "properties"), "parameters")
+    count = _key(_key(details, "existenceCondition"), "count")
+    if (
+        _text(definition.get("id")) != _BATCH_PRICING_ID
+        or _text(properties.get("policyType")) != "builtin"
+        or (properties.get("version") or (properties.get("metadata") or {}).get("version")) != "1.0.0"
+        or effects != {"deployifnotexists", "disabled"}
+        or _text(_key(details, "name")) != "global"
+        or _text(_key(details, "deploymentScope")) != "subscription"
+        or _text(_key(count, "field")) != "microsoft.security/batchpricings/plansconfigurations[*]"
+        or not _key(deployment, "location") or _key(details, "resourceGroupName") is not None
+        or not isinstance(resources, list) or len(resources) != 1
+        or _text(_key(resources[0], "type")) != "microsoft.security/batchpricings"
+        or _text(_key(resources[0], "name")) != "global"
+        or any(_key(resources[0], name) is not None for name in ("scope", "condition", "copy", "subscriptionId", "resourceGroup"))
+        or _key(_key(resources[0], "properties"), "plansConfigurations") != "[variables('plansConfigurations')]"
+        or not _key(_key(template, "variables"), "plansConfigurations")
+        or any(_parameter_expression(_key(_key(bindings, switch), "value")) != switch for switch in _BATCH_SWITCHES)
+        or any(not isinstance(parameters.get(switch), bool) for switch in _BATCH_SWITCHES)
+    ):
+        return None
+    controls = [control for switch, control in _BATCH_SWITCHES.items() if parameters.get(switch) is True]
+    if not controls:
+        return None
+    control = controls[0] if len(controls) == 1 else "defender-plans"
+    return {
+        "control": control, "controls": controls, "level": "subscription", "mechanism": "batch-pricing", "parameterized": True,
+        "plan": ENABLEMENT_CONTROLS[control]["plan"], "effects": sorted(effects),
+        "extra": ["managed extensions and any other selected plans"],
+    }
+
+
+def enablement_semantics(definition: dict[str, Any] | None, parameters: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Whether a definition's own rule requires a Defender for Cloud plan or Microsoft Sentinel, read exactly.
+
+    Recognized only from what the rule evaluates, never from names, categories or keywords:
+    - a Defender plan: if selects Microsoft.Resources/subscriptions (mode All), then.details is the
+      Microsoft.Security/pricings plan resolved to AI or CloudPosture with existenceScope subscription, and its
+      existenceCondition requires pricingTier Standard; the verified batch definition uses boolean switches;
+    - Microsoft Sentinel: if selects Microsoft.OperationalInsights/workspaces, and then.details is either the
+      workspace's Microsoft.SecurityInsights/onboardingStates (named default, or unnamed), or a
+      Microsoft.OperationsManagement/solutions resource whose existenceCondition requires plan.product
+      OMSGallery/SecurityInsights and workspaceResourceId equal to the evaluated workspace's own ID.
+    The effect must be AuditIfNotExists or DeployIfNotExists (Disabled may also be allowed), and a DeployIfNotExists
+    template must deploy that same plan or onboarding. Any other condition the rule adds is listed under extra, as a
+    non-compliant result then doesn't show the plan or onboarding itself is missing.
+    """
+    if not isinstance(definition, dict):
+        return None
+    if parameters is None:
+        parameters = _effective_parameters(definition, {}, {}, None)
+    properties = definition.get("properties", {}) or {}
+    rule = properties.get("policyRule") or {}
+    rule_if, details = _key(rule, "if"), _key(_key(rule, "then"), "details")
+    if not isinstance(details, dict):
+        return None
+    allowed, _, fixed = _rule_effects(properties)
+    effects = {str(item).lower() for item in ([fixed] if fixed else allowed)}
+    if not effects or not effects <= {"auditifnotexists", "deployifnotexists", "disabled"} or not effects & {"auditifnotexists", "deployifnotexists"}:
+        return None
+    deploys = "deployifnotexists" in effects
+    types = _rule_type_values(rule_if)
+    related = _text(_key(details, "type"))
+    terms = _existence_terms(_key(details, "existenceCondition"))
+    if len(types) != 1 or not _requires_type(rule_if, types[0]):
+        return None
+    if types[0] == SUBSCRIPTION_TYPE:
+        if _text(properties.get("mode")) != "all" or _text(_key(details, "existenceScope")) != "subscription":
+            return None
+        if related == "microsoft.security/batchpricings":
+            return _batch_pricing(definition, details, parameters, effects)
+        name = _rule_value(_key(details, "name"), parameters)[1]
+        control = _DEFENDER_PLAN_CONTROL.get(_text(name))
+        if control is None or related != "microsoft.security/pricings" or terms is None:
+            return None
+        tier = [
+            term for term in terms if "equals" in term and _field_equals(
+                {**term, "equals": _rule_value(term["equals"], parameters)[1]},
+                ("microsoft.security/pricings/pricingtier",), "Standard",
+            )
+        ]
+        if not tier:
+            return None
+        if deploys and not _deploys_target(details, parameters, name):
+            return None
+        rest = [term for term in terms if term not in tier]
+        names = _extension_names(rest)
+        extra = (
+            [f"extension settings for {', '.join(names)}"] if names and len(names) == len(rest)
+            else ["other conditions on the plan"] if rest else []
+        )
+        return {
+            "control": control, "plan": ENABLEMENT_CONTROLS[control]["plan"], "level": "subscription",
+            **({"parameterized": True} if name != _key(details, "name") else {}),
+            "mechanism": "pricing", "extra": extra, "effects": sorted(effects),
+        }
+    if types[0] != WORKSPACE_TYPE or terms is None or _key(details, "resourceGroupName") is not None:
+        return None
+    if deploys and not _deploys_target(details, parameters):
+        return None
+    if related == "microsoft.securityinsights/onboardingstates":
+        name = _key(details, "name")
+        if name is not None and _text(name) != "default":
+            return None
+        return {
+            "control": "sentinel", "plan": None, "level": "workspace", "mechanism": "onboarding-state",
+            "extra": ["other conditions on the onboarding state"] if terms else [], "effects": sorted(effects),
+        }
+    if related == "microsoft.operationsmanagement/solutions":
+        product = [term for term in terms if _field_equals(term, (related + "/plan.product",), "OMSGallery/SecurityInsights")
+                   and term["equals"] == "OMSGallery/SecurityInsights"]
+        workspace = [
+            term for term in terms
+            if _field_equals(term, (related + "/workspaceresourceid",), "[field('id')]")
+            or _field_equals(term, (related + "/workspaceresourceid",), '[field("id")]')
+        ]
+        if not product or not workspace or _key(details, "name") is not None:
+            return None
+        rest = [term for term in terms if term not in product and term not in workspace]
+        extra = ["other conditions on the solution"] if rest else []
+        return {
+            "control": "sentinel", "plan": None, "level": "workspace", "mechanism": "sentinel-solution",
+            "extra": extra, "effects": sorted(effects),
+        }
+    return None
+
+
+def _unverified_enablement(definition: dict[str, Any], trace: dict[str, Any]) -> bool:
+    """Preserve plausible but unsupported bindings as limitations, not assignments of an inferred control."""
+    rule = (definition.get("properties") or {}).get("policyRule")
+    details = _key(_key(rule, "then"), "details")
+    related = _text(_key(details, "type"))
+    params = trace["parameters"]
+    if related == "microsoft.security/batchpricings":
+        return trace["definition_id"].lower() == _BATCH_PRICING_ID and any(
+            params.get(key) is not False for key in _BATCH_SWITCHES
+        )
+    if related == "microsoft.security/pricings":
+        known, plan = _rule_value(_key(details, "name"), params)
+        return not known or _text(plan) in _DEFENDER_PLAN_CONTROL or _text(plan).startswith("[")
+    if related == "microsoft.operationsmanagement/solutions":
+        return any(term.get("equals") == "OMSGallery/SecurityInsights"
+                   for term in _existence_terms(_key(details, "existenceCondition")) or [])
+    return related == "microsoft.securityinsights/onboardingstates"
+
+
 _IF_NOT_EXISTS = {"auditifnotexists", "deployifnotexists"}
 _SCOPING_FIELDS = {"type", "name", "kind"}
 
@@ -2945,7 +3305,11 @@ def _rule_value(value: Any, parameters: dict[str, Any]) -> tuple[bool, Any]:
 
 
 def _compare(actual: Any, node: dict[str, Any], parameters: dict[str, Any]) -> bool | None:
+    identity = _text(node.get("field")) == "id"
+
     def text(item: Any) -> str:
+        if identity:
+            return _text(item)
         return str(item).strip().lower().replace(" ", "") if item is not None else ""
 
     for operator in ("equals", "notEquals", "in", "notIn", "like", "notLike", "contains", "notContains", "exists"):
@@ -2954,6 +3318,12 @@ def _compare(actual: Any, node: dict[str, Any], parameters: dict[str, Any]) -> b
         known, expected = _rule_value(node[operator], parameters)
         if not known:
             return None
+        if identity:
+            if operator not in {"equals", "notEquals", "in", "notIn"}:
+                return None
+            values = expected if operator in {"in", "notIn"} else [expected]
+            if not isinstance(values, list) or not all(isinstance(value, str) and value.startswith("/") for value in values):
+                return None
         if operator == "exists":
             return (actual not in (None, "")) == (str(expected).lower() == "true")
         if operator in {"in", "notIn"}:
@@ -3019,7 +3389,7 @@ def _applies(node: Any, considered: set[str] | None, resource: dict[str, Any], p
             hit = _plane_type(expected) == actual
             return hit if "equals" in node else not hit
         return _compare(actual, node, parameters)
-    if field in {"name", "kind", "location"}:
+    if field in {"id", "name", "kind", "location"}:
         # Azure Policy's name field is a child resource's own name; policy_name carries it when name is for display.
         actual = resource.get("policy_name", resource.get("name")) if field == "name" else resource.get(field)
         return None if actual is None else _compare(actual, node, parameters)
@@ -3093,7 +3463,7 @@ def rule_applicability(
     conditions, treat the rest as true, and apply Microsoft's special cases: a rule of only kind or only name
     conditions applies to all resources; type with kind, or type with name, considers only type; type and kind
     (or type and name) with other conditions considers both. True and False are proven from the attributes known
-    (type, name, kind, location) and the assignment's parameters; POTENTIAL means only an IfNotExists condition on
+    (type, id, name, kind, location) and the assignment's parameters; POTENTIAL means only an IfNotExists condition on
     the resource's own properties is left, which Azure decides at evaluation; None means a deciding condition
     couldn't be evaluated.
     """
@@ -3132,10 +3502,12 @@ def rule_applicability(
 def build_policy_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
     """The policy evidence a report keeps so its policy checks can be answered later without a new scan.
 
-    Kept: every assignment trace whose definition is an AI check from the catalog, has engine semantics, selects an
-    AI resource type or alias in its rule, or produced an AI Policy States row; the catalog definitions that were
-    read (assigned or not); and every returned AI Policy States row. Assignment traces whose definition could not
-    be read are listed separately because whether they govern AI resources is unknown.
+    Kept: every assignment trace whose definition is a check from the catalog, has engine semantics, selects an AI
+    resource type or alias in its rule, requires a Defender for Cloud plan or Microsoft Sentinel in its exact rule, or
+    produced an AI Policy States row; the catalog definitions that were read (assigned or not); every returned AI
+    Policy States row; and, separately, the enablement evidence those plan and Sentinel checks are judged on. Assignment
+    traces whose definition could not be read are listed separately because whether they govern AI resources is
+    unknown.
     """
     policy = snapshot.get("policy", {}) or {}
     definitions = policy.get("definitions", {}) or {}
@@ -3149,6 +3521,7 @@ def build_policy_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
     }
     traces: list[dict[str, Any]] = []
     unreadable: list[dict[str, Any]] = []
+    unverified_enablement = []
     kept_definitions: dict[str, dict[str, Any]] = {}
     for trace in _policy_traces(snapshot):
         definition_id = str(trace.get("definition_id") or "").lower()
@@ -3156,9 +3529,20 @@ def build_policy_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
         catalog = POLICY_CHECK_BY_ID.get(definition_id)
         profile = policy_rule_profile(definition) if isinstance(definition, dict) else None
         readable = profile is not None and trace.get("semantics") != "unreadable"
+        enablement = enablement_semantics(definition, trace["parameters"]) if readable else None
+        if readable and not enablement and _unverified_enablement(definition, trace):
+            unverified_enablement.append({
+                "definition_id": definition_id, "assignment_id": trace.get("assignment_id"),
+                "reference_id": trace.get("policy_definition_reference_id"),
+                "assignment_scope": trace.get("assignment_scope"),
+                "observed_subscription_ids": trace.get("observed_subscription_ids"),
+                "effect": trace.get("effect"),
+                "reason": "Cannot establish the exact rule, selected plan, version or deployment binding.",
+            })
         relevant = (
             catalog is not None
             or (readable and profile["ai"])
+            or enablement is not None
             or trace.get("semantics") not in {"unsupported", "unreadable", None}
             or (str(trace.get("assignment_id") or "").lower(), definition_id) in state_pairs
         )
@@ -3184,6 +3568,8 @@ def build_policy_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
             continue
         kept = dict(trace)
         kept["catalog_check"] = bool(catalog)
+        if enablement:
+            kept["enablement"] = enablement
         if readable:
             kept["ai_resource_types"] = profile["ai_resource_types"]
             kept["guardrail"] = catalog["guardrail"] if catalog else profile["guardrail"]
@@ -3196,10 +3582,9 @@ def build_policy_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
     for check in POLICY_CHECKS:
         definition = definitions.get(check["definition_id"])
         if isinstance(definition, dict):
-            kept_definitions.setdefault(
-                check["definition_id"],
-                _definition_summary(definition, check["definition_id"]),
-            )
+            summary = kept_definitions.setdefault(check["definition_id"], _definition_summary(definition, check["definition_id"]))
+            if check.get("enablement"):
+                summary["enablement"] = enablement_semantics(definition)
     for initiative_id in {str(item.get("initiative_id") or "").lower() for item in traces}:
         initiative = definitions.get(initiative_id)
         if initiative_id and isinstance(initiative, dict):
@@ -3224,6 +3609,153 @@ def build_policy_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
         "states": states,
         "state_query": "Azure Policy States for Microsoft.CognitiveServices, Microsoft.Search and Microsoft.MachineLearningServices resources",
         "deployments": _deployment_targets(snapshot),
+        "enablement": {**_enablement_evidence(snapshot), "unverified_bindings": unverified_enablement},
+    }
+
+
+def enablement_definition_ids(definitions: dict[str, Any], assignments: list[dict[str, Any]]) -> list[str]:
+    """Use the same direct and initiative bindings for the collector and for saved evidence."""
+    ids = set()
+    for trace in _policy_traces({"policy": {"definitions": definitions, "assignments": assignments}}):
+        definition_id = str(trace.get("definition_id") or "").lower()
+        if (POLICY_CHECK_BY_ID.get(definition_id) or {}).get("enablement") or enablement_semantics(
+            definitions.get(definition_id), trace["parameters"]
+        ):
+            ids.add(definition_id)
+    return sorted(ids)
+
+
+def _read_status(snapshot: dict[str, Any], component: str, scope: str) -> str:
+    """complete, incomplete or unknown for one recorded read; only a completed source with no gap is complete."""
+    component, scope = component.lower(), scope.lower().rstrip("/")
+    sources = [
+        item for item in snapshot.get("sources", []) or []
+        if isinstance(item, dict) and str(item.get("component") or "").lower() == component
+        and str(item.get("scope") or "").lower().rstrip("/") == scope
+    ]
+    gaps = [
+        item for item in snapshot.get("coverage_gaps", []) or []
+        if isinstance(item, dict) and str(item.get("component") or "").lower() == component
+        and str(item.get("scope") or "").lower().rstrip("/") == scope
+    ]
+    if not sources and not gaps:
+        return "unknown"
+    return "complete" if sources and all(item.get("complete") is True for item in sources) and not gaps else "incomplete"
+
+
+def _enablement_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """What the enablement checks are judged on, kept apart from the AI evidence.
+
+    - per assessed subscription, each Defender plan's tier as read from its Microsoft.Security/pricings list;
+    - the Log Analytics workspaces configured for the assessed AI resources' diagnostic logs or backing their Application
+      Insights, with their Microsoft Sentinel onboarding as read; whether every AI resource's diagnostic settings were
+      read, since an unread one may send logs to a workspace not listed;
+    - the Azure Policy compliance rows of the enablement definitions for subscriptions and workspaces, from their own
+      read (never from the AI-only states read).
+    """
+    pricings = {str(key).lower(): value for key, value in ((snapshot.get("defender") or {}).get("pricings") or {}).items()}
+    subscriptions = {}
+    for item in snapshot.get("subscriptions", []) or []:
+        sid = str(item.get("subscriptionId") or "").lower()
+        if not sid:
+            continue
+        listed = pricings.get(sid)
+        plans = {}
+        for plan in ("AI", "CloudPosture"):
+            evidence = _defender_plan_evidence(listed, sid, plan) if listed is not None else None
+            plans[plan] = {
+                "state": evidence["state"] if evidence else "UNREADABLE",
+                "tier": _defender_plan_tier(evidence) or None if evidence else None,
+                "extensions": ((evidence or {}).get("summary") or {}).get("extensions"),
+            }
+        subscriptions[sid] = {"pricings_read": _read_status(snapshot, "Defender for Cloud Plans", "/subscriptions/" + sid), "plans": plans}
+
+    sentinel = snapshot.get("sentinel") or {}
+    assessed = {str(key).lower(): (key, value) for key, value in (sentinel.get("workspaces") or {}).items() if isinstance(value, dict)}
+    onboarding = {str(key).lower(): value for key, value in (sentinel.get("onboarding") or {}).items()}
+    diagnostics = {_text(key).rstrip("/"): value for key, value in ((snapshot.get("monitor") or {}).get("diagnostic_settings") or {}).items()}
+    primary = {
+        _text(item["id"]).rstrip("/") for item in snapshot.get("resources") or []
+        if item.get("id") and _text(item.get("type")) in AI_PRIMARY_TYPES and _resource_id_type(item["id"]) == _text(item["type"])
+    }
+    linked = {_text(item).rstrip("/") for item in linked_dependency_ids(snapshot)}
+    for gateway, relationship in ((snapshot.get("apim") or {}).get("relationships") or {}).items():
+        if _resource_id_type(gateway) in AI_GATEWAY_TYPES and any(
+            _text(match).rstrip("/") in primary for match in (relationship or {}).get("matched_resource_ids") or []
+        ):
+            linked.add(_text(gateway).rstrip("/"))
+    destinations: dict[str, dict[str, int]] = {}
+    outside: set[str] = set()
+    unresolved_links: list[str] = []
+    details = snapshot.get("ai_details") or {}
+    incomplete = bool(details.get("app_insights_connection_issues")) or any(
+        _text(item.get("component")) in {"ai resource inventory", "foundry app insights connections", "application insights components"}
+        and item.get("complete") is not True
+        for item in (snapshot.get("sources") or []) + (snapshot.get("coverage_gaps") or [])
+    )
+
+    def destination(workspace: Any, status: Any, key: str) -> None:
+        nonlocal incomplete
+        wid = _text(workspace).rstrip("/")
+        if not re.fullmatch(r"/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft\.operationalinsights/workspaces/[^/]+", wid):
+            incomplete = True
+        elif _subscription_id(wid) not in subscriptions:
+            outside.add(wid)
+        elif status == "INCLUDED" and wid in assessed and _text(assessed[wid][1].get("id") or wid).rstrip("/") == wid:
+            counts = destinations.setdefault(wid, {"log_sources": 0, "linked_sources": 0, "app_insights": 0})
+            counts[key] += 1
+        else:
+            incomplete = True
+
+    for route in sentinel.get("routes") or []:
+        source = _text(route.get("source_id")).rstrip("/")
+        if source in primary or source in linked:
+            destination(route.get("workspace_id"), route.get("destination_status"), "log_sources" if source in primary else "linked_sources")
+        elif _resource_id_type(source) in AI_GATEWAY_TYPES | AI_PRIMARY_TYPES:
+            unresolved_links.append(_text(route.get("workspace_id")).rstrip("/"))
+    for link in details.get("app_insights_links") or []:
+        if any(_text(link.get(key)).rstrip("/") in primary for key in ("account_id", "project_id")):
+            destination(link.get("workspace_id"), link.get("workspace_status"), "app_insights")
+        else:
+            unresolved_links.append(_text(link.get("workspace_id")).rstrip("/"))
+    workspaces = []
+    for workspace_id, counts in sorted(destinations.items()):
+        original, workspace = assessed[workspace_id]
+        items = onboarding.get(workspace_id)
+        read = _read_status(snapshot, "Microsoft Sentinel Onboarding", workspace_id)
+        onboarded = isinstance(items, list) and any(
+            isinstance(item, dict) and _text(item.get("id")).rstrip("/") == workspace_id + "/providers/microsoft.securityinsights/onboardingstates/default"
+            for item in items
+        )
+        workspaces.append({
+            "id": original,
+            "name": workspace.get("name") or original.rstrip("/").rsplit("/", 1)[-1],
+            "subscription_id": _subscription_id(original),
+            "resource_group": (re.search(r"/resourcegroups/([^/]+)", workspace_id) or [None, None])[1],
+            "location": workspace.get("location"),
+            **counts,
+            # Onboarded only when the read returned an onboarding state; not onboarded only when a completed read
+            # returned none.
+            "onboarding_read": read,
+            "onboarding": "on" if onboarded else ("off" if items == [] and read == "complete" else "unknown"),
+        })
+    unrouted = [
+        key for key in primary | linked
+        if not isinstance(diagnostics.get(key), list) or _read_status(snapshot, "AI Resource Diagnostic Settings", key) != "complete"
+    ]
+    policy = snapshot.get("policy") or {}
+    states = policy.get("enablement_states")
+    return {
+        "version": 1,
+        "subscriptions": subscriptions,
+        "workspaces": workspaces,
+        "workspaces_outside_scope": len(outside),
+        # An unverified source doesn't create a new destination if another proven link already establishes it.
+        "unverified_source_links": len(unresolved_links),
+        "discovery_incomplete": incomplete or any(wid not in destinations for wid in unresolved_links),
+        "diagnostic_settings_unread": len(unrouted),
+        "states": [dict(item) for item in states if isinstance(item, dict)] if isinstance(states, list) else [],
+        "state_query": "Azure Policy States of the Defender for Cloud plan and Microsoft Sentinel definitions for subscriptions and Log Analytics workspaces",
     }
 
 

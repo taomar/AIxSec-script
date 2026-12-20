@@ -14,6 +14,7 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Grant-specific management operations | `Microsoft.Insights/eventtypes/values/read` for the subscription Activity Log; only successful events with matching assignment and principal evidence are attributed |
 | Azure resource PIM | `roleEligibilityScheduleInstances/read`, `roleAssignmentScheduleInstances/read`, `roleManagementPolicyAssignments/read` |
 | Policy | policy assignments/definitions/set definitions/exemptions read; `Microsoft.Authorization/policyEnrollments/read` only when an Enroll-mode assignment reaches an assessed subscription |
+| Azure Policy States and Azure Policy Enablement States | Two independent Azure Resource Graph queries (`Microsoft.ResourceGraph/resources/read` and read access to the queried compliance data). The second runs only for assigned Defender plan or Sentinel onboarding checks. [Resource Graph can silently omit inaccessible resources](https://learn.microsoft.com/azure/governance/resource-graph/overview#permissions-in-azure-resource-graph); a completed query without a matching record does not prove compliance. |
 | Cost | budgets, Cost Management alerts, scheduled actions, and referenced action-group read |
 | Monitor | resource diagnostic settings/categories, subscription Activity Log diagnostic settings, activity log alerts, scheduled query rules, action groups, Activity Log read |
 | Defender | `Microsoft.Security/assessments/read`, `Microsoft.Security/pricings/read` |

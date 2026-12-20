@@ -10,7 +10,8 @@ from typing import Any, Callable, Iterable, TypeVar
 from urllib.parse import quote, urlencode, urlsplit
 
 from ..assessment.models import ControlStatus, __version__, utc_now
-from ..assessment.policy import POLICY_CHECKS
+from ..assessment.policy import POLICY_CHECKS, enablement_definition_ids
+from ..inventory import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES, linked_dependency_ids
 from ..identity import (
     canonical_principal_type,
     directory_id,
@@ -125,20 +126,6 @@ def _validated_table_plan_index(
     }
     return index, malformed_count, duplicate_names
 
-
-AI_PRIMARY_TYPES = {
-    "microsoft.cognitiveservices/accounts",
-    "microsoft.cognitiveservices/accounts/projects",
-    "microsoft.search/searchservices",
-    "microsoft.machinelearningservices/workspaces",
-    "microsoft.machinelearningservices/workspaces/computes",
-    "microsoft.machinelearningservices/workspaces/onlineendpoints",
-    "microsoft.machinelearningservices/workspaces/batchendpoints",
-}
-
-AI_GATEWAY_TYPES = {
-    "microsoft.apimanagement/service",
-}
 
 AML_WORKSPACE_LOG_CATEGORY_TABLES = {
     "AmlComputeClusterEvent": "AmlComputeClusterEvent",
@@ -703,6 +690,32 @@ PolicyResources
           timestamp=tostring(properties.timestamp)
 | order by id asc
 """.strip()
+
+# The Defender plan and Sentinel enablement definitions evaluate subscriptions and Log Analytics workspaces, which the
+# AI states query above never returns; {definition_ids} is replaced with the assigned enablement definitions.
+ENABLEMENT_STATES_QUERY = r"""
+PolicyResources
+| where type =~ 'microsoft.policyinsights/policystates'
+| extend resourceId=tostring(properties.resourceId),
+         definitionKey=tolower(tostring(properties.policyDefinitionId))
+| where definitionKey in ({definition_ids})
+| where resourceId matches regex @'(?i)^/subscriptions/[^/]+$'
+    or resourceId matches regex @'(?i)^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft\.operationalinsights/workspaces/[^/]+$'
+| project id,
+          subscriptionId,
+          resourceId,
+          policyAssignmentId=tostring(properties.policyAssignmentId),
+          policyDefinitionId=tostring(properties.policyDefinitionId),
+          policySetDefinitionId=tostring(properties.policySetDefinitionId),
+          policyDefinitionReferenceId=tostring(properties.policyDefinitionReferenceId),
+          complianceState=tostring(properties.complianceState),
+          timestamp=tostring(properties.timestamp)
+| order by id asc
+""".strip()
+
+
+def _kql_string(value: str) -> str:
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
 class CollectionFatalError(RuntimeError):
@@ -2450,7 +2463,7 @@ class LiveAzureCollector:
             subscription_id.lower()
             for subscription_id in subscription_ids
         }
-        linked_dependencies = self._linked_dependency_ids()
+        linked_dependencies = linked_dependency_ids(self.snapshot)
         targets = {
             str(item.get("id"))
             for item in self.snapshot.get("resources", [])
@@ -3377,6 +3390,31 @@ class LiveAzureCollector:
         )
         if policy_states:
             self.snapshot["policy"]["states"] = policy_states.items
+        self._collect_enablement_states(list(assignments.values()), definitions)
+
+    def _collect_enablement_states(
+        self,
+        assignments: list[dict[str, Any]],
+        definitions: dict[str, dict[str, Any]],
+    ) -> None:
+        """Compliance of the assigned Defender plan and Sentinel definitions, for subscriptions and workspaces.
+
+        Its own read under its own component, so the AI-only states read never stands in for it (or the reverse);
+        nothing is read when no such definition is assigned.
+        """
+        definition_ids = enablement_definition_ids(definitions, assignments)
+        if not definition_ids:
+            return
+        result = self._resource_graph(
+            "Azure Policy Enablement States",
+            [item["subscriptionId"] for item in self.snapshot["subscriptions"]],
+            ENABLEMENT_STATES_QUERY.replace(
+                "{definition_ids}",
+                ", ".join(_kql_string(item) for item in definition_ids),
+            ),
+        )
+        if result:
+            self.snapshot["policy"]["enablement_states"] = result.items
 
     def _collect_policy_enrollments(
         self,
@@ -3501,7 +3539,7 @@ class LiveAzureCollector:
             )
             and item.get("id")
         ]
-        dependency_ids = sorted(self._linked_dependency_ids())
+        dependency_ids = sorted(linked_dependency_ids(self.snapshot))
         diagnostic_targets = sorted(set(ai_resource_ids).union(dependency_ids))
 
         endpoint_jobs: list[tuple[str, str, str, str, str]] = []
@@ -6343,7 +6381,7 @@ class LiveAzureCollector:
             for item in self.snapshot.get("resources", [])
             if self._is_primary_ai_resource(item) and item.get("id")
         )
-        scopes.update(self._linked_dependency_ids())
+        scopes.update(linked_dependency_ids(self.snapshot))
         return sorted(scopes, key=str.lower)
 
     def _policy_scopes(self) -> list[str]:
@@ -6377,28 +6415,6 @@ class LiveAzureCollector:
             match is None
             or match.group(1).lower() in self.selected_subscription_ids
         )
-
-    def _linked_dependency_ids(self) -> set[str]:
-        dependency_ids = {
-            str(item.get("id", "")).lower(): str(item.get("id"))
-            for item in self.snapshot.get("dependencies", [])
-            if item.get("id")
-        }
-        linked: set[str] = set()
-        for resource in self.snapshot.get("resources", []):
-            if not self._is_primary_ai_resource(resource):
-                continue
-            properties = resource.get("properties", {}) or {}
-            for key in (
-                "storageAccount",
-                "keyVault",
-                "containerRegistry",
-                "applicationInsights",
-            ):
-                value = properties.get(key)
-                if isinstance(value, str) and value.lower() in dependency_ids:
-                    linked.add(dependency_ids[value.lower()])
-        return linked
 
     def _is_privileged_assignment(self, assignment: dict[str, Any]) -> bool:
         role_id = str(

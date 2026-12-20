@@ -3796,6 +3796,79 @@ class CollectorScopeTests(unittest.TestCase):
             {scope for component, scope, kwargs in definition_reads},
         )
 
+    def test_enablement_states_are_read_apart_and_only_for_assigned_plan_or_sentinel_policies(
+        self,
+    ) -> None:
+        subscription = "/subscriptions/11111111-1111-1111-1111-111111111111"
+        ai_plan = "/providers/Microsoft.Authorization/policyDefinitions/c2c0c6d8-007b-4a48-8d9b-3539bddd8e87"
+        initiative = "/providers/Microsoft.Authorization/policySetDefinitions/synthetic-security"
+        custom = f"{subscription}/providers/Microsoft.Authorization/policyDefinitions/select-plan"
+
+        def run(definition_id, selected=None):
+            graphs = []
+
+            class Collector(LiveAzureCollector):
+                def _paged(self, component, scope, url, **kwargs):
+                    items = []
+                    if component == "Azure Policy Assignments" and scope.lower() == subscription:
+                        items = [{
+                            "id": f"{subscription}/providers/Microsoft.Authorization/policyAssignments/a1",
+                            "properties": {"scope": subscription, "policyDefinitionId": definition_id, "enforcementMode": "Default",
+                                           "parameters": {"selected": {"value": selected}} if selected else {}},
+                        }]
+                    return PagedResult(items=items, pages=1, complete=True)
+
+                def _get(self, component, scope, url, **kwargs):
+                    if scope.lower() == initiative.lower():
+                        member = {"policyDefinitionId": custom, "policyDefinitionReferenceId": "one",
+                                  "parameters": {"plan": {"value": "[parameters('selected')]"}}} if selected else {"policyDefinitionId": ai_plan}
+                        return {"id": initiative, "type": "Microsoft.Authorization/policySetDefinitions", "properties": {"policyDefinitions": [member]}}
+                    if scope.lower() == custom.lower():
+                        return {"id": custom, "type": "Microsoft.Authorization/policyDefinitions", "properties": {
+                            "mode": "All", "parameters": {"plan": {"type": "String", "defaultValue": "AI"}},
+                            "policyRule": {"if": {"field": "type", "equals": "Microsoft.Resources/subscriptions"},
+                                           "then": {"effect": "AuditIfNotExists", "details": {
+                                               "type": "Microsoft.Security/pricings", "name": "[parameters('plan')]",
+                                               "existenceScope": "subscription", "existenceCondition": {
+                                                   "field": "Microsoft.Security/pricings/pricingTier", "equals": "Standard",
+                                               },
+                                           }}},
+                        }}
+                    return None
+
+                def _resource_graph(self, component, subscriptions, query):
+                    graphs.append((component, query))
+                    return PagedResult(items=[{"resourceId": subscription}] if "Enablement" in component else [], pages=1, complete=True)
+
+            collector = Collector(progress=ProgressReporter(stream=io.StringIO()), include_graph=False)
+            collector.tenant_id = "tenant"
+            collector.client = SimpleNamespace(profile=SimpleNamespace(resource_manager="https://management.azure.com"))
+            collector.snapshot = collector._new_snapshot(
+                active_tenant="tenant",
+                cloud_name="AzureCloud",
+                generated_at="2026-12-17T00:00:00Z",
+                subscriptions=[{"subscriptionId": subscription.rsplit("/", 1)[-1], "displayName": "Synthetic", "state": "Enabled", "tenantId": "tenant"}],
+                selectors=[],
+                cli_candidates=[],
+            )
+            collector._collect_policy()
+            return collector.snapshot["policy"], graphs
+
+        policy, graphs = run("/providers/Microsoft.Authorization/policyDefinitions/unrelated")
+        self.assertEqual(["Azure Policy States"], [component for component, _ in graphs])
+        self.assertNotIn("enablement_states", policy)
+        for assigned in (ai_plan, initiative):
+            policy, graphs = run(assigned)
+            self.assertEqual(["Azure Policy States", "Azure Policy Enablement States"], [component for component, _ in graphs])
+            query = graphs[1][1]
+            self.assertIn(f"'{ai_plan.lower()}'", query)
+            self.assertNotIn("{definition_ids}", query)
+            self.assertEqual([{"resourceId": subscription}], policy["enablement_states"])
+            # The AI-only read keeps its own records.
+            self.assertEqual([], policy.get("states", []))
+        self.assertIn(f"'{custom.lower()}'", run(initiative, "CloudPosture")[1][1][1])
+        self.assertEqual([component for component, _ in run(initiative, "StorageAccounts")[1]], ["Azure Policy States"])
+
     def test_policy_enrollments_are_read_only_for_enroll_mode_assignments(
         self,
     ) -> None:

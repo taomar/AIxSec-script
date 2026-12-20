@@ -1185,8 +1185,8 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   const POL_FILTER = new Map(POL_FILTERS.map(([k, label, fn]) => [k, { label, fn }]));
   // The control families (bands) in the register's order, and each policy's impact as the register states it.
   const POL_FAMS = uniq(POL.gaps.map((r) => r.family));
-  const POL_IMPACT = [['affected', 'Named impacted resources', ''], ['none', 'No impacted resources', ''],
-    ['unknown', 'Impact not fully known', 'None named; not every resource could be checked']];
+  const POL_IMPACT = [['affected', 'Named impacted resources or subscriptions', ''], ['none', 'No impacted resources or subscriptions', ''],
+    ['unknown', 'Impact not fully known', 'None named; not every target could be checked']];
   const impactOf = (r) => ((r.gap || {}).impact || {}).status || 'unknown';
   // The same filters on the Overview tab and the Policies page: gap kind (tabs) plus these facets, all applied together.
   FILTERS.policies = { noun: 'policies with gaps', all: () => POL.gaps, facets: [
@@ -1402,7 +1402,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     else if (s.v === 'overview') ctx = (tenantName ? '<span class="tenant">Tenant: ' + esc(tenantName) + '</span>' : '') +
       kv('Findings', FINDINGS.length) + ' ' + kv('Subjects', subjects.size);
     else if (s.v === 'scope') ctx = kv('Coverage gaps', (R.coverage_gaps || []).length);
-    else if (s.v === 'policies') { const g = (POL.reg.counts || {}).gaps || {}; ctx = kv('Policies with gaps', POL.gaps.length) + ' ' + kv('Impacted resources', g.impacted_resources || 0) + ' ' + kv('Subscriptions', (POL.reg.counts || {}).subscriptions || 0); }
+    else if (s.v === 'policies') { const g = (POL.reg.counts || {}).gaps || {}; ctx = kv('Policies with gaps', POL.gaps.length) + ' ' + kv('Impacted resources', g.impacted_resources || 0) + (g.impacted_subscriptions ? ' ' + kv('Impacted subscriptions', g.impacted_subscriptions) : '') + ' ' + kv('Subscriptions', (POL.reg.counts || {}).subscriptions || 0); }
     else if (s.v === 'access') ctx = (OA.groups || []).filter((g) => g.count).map((g) => kv(g.label, g.count)).join(' ') || kv('Permissions to request', 0);
     const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset')
       : s.v === 'policies' && polActive(s) ? '<button type="button" class="btn ghost" data-fclear="policies" id="reset">Clear filters</button>' : '';
@@ -2070,13 +2070,15 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   function targetsKnown(r) {
     const cov = r.coverage || {};
     const dep = deploymentRow(r);
-    const noun = dep ? 'model deployments' : 'resources';
+    const noun = dep ? 'model deployments' : r.target_noun || 'resources';
     const unread = cov.unread_accounts || [];
     const unlisted = cov.unlisted_subscriptions || [];
     if (dep && POL.reg.evidence === 'saved-decisions') return 'Not known: model deployments weren\u2019t kept in this saved report';
     const tally = ((cov.tally || {}).resources || []).map((e) => e.label + ' ' + e.count).join(' \u00b7 ');
     const gaps = (dep && unread.length) || unlisted.length;
-    const parts = (cov.resources || []).length ? [cap(noun) + ': ' + tally] : gaps ? [] : ['No ' + noun + ' of the types it selects are in scope'];
+    // Enablement checks target subscriptions with AI resources or workspaces configured for their logs.
+    const none = r.enablement ? r.outcome : 'No ' + noun + ' of the types it selects are in scope';
+    const parts = (cov.resources || []).length ? [cap(noun) + ': ' + tally] : gaps ? [] : [none];
     if (dep && unread.length) parts.push('Deployment list incomplete for ' + unread.map((a) => a.name).join(', '));
     if (unlisted.length) parts.push('AI resource inventory incomplete for ' + unlisted.map((s) => s.name).join(', '));
     return parts.join('; ');
@@ -2094,11 +2096,13 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       entries(g.items.map((i) => ({ label: g.kinds.length > 1 ? GAP_KIND[i.kind] || i.kind : '', text: i.text }))) +
       (g.uncertain && g.uncertain.length ? '<p class="gunc"><span class="lead">Not confirmed</span>' + x(g.uncertain.join('; ')) + '</p>' : '');
   }
-  const typeText = (t) => String(t || '').replace(/^microsoft\./i, '');
+  const isSubType = (t) => /^microsoft\.resources\/subscriptions$/i.test(String(t || ''));
+  const typeText = (t) => isSubType(t) ? 'Subscription' : String(t || '').replace(/^microsoft\./i, '');
+  const idLabel = (id) => /^\/subscriptions\/[^/]+$/i.test(String(id || '')) ? 'Subscription ID' : 'Resource ID';
   function impactCell(r) {
     const m = r.gap.impact || { status: 'unknown', label: 'Impact not known', resources: [], unknown: [] };
     const list = (m.resources || []).map((t) => '<li><span class="nm x">' + esc(t.name) + '</span><span class="why x">' + esc(t.reasons.map((e) => e.text).join('; ')) + '</span>' +
-      '<span class="mt x">' + esc(uniq([typeText(t.type), t.resource_group, t.subscription]).join(' \u00b7 ')) + '</span>' + identifier({ id: t.id, id_label: 'Resource ID', name: t.name }) + '</li>').join('');
+      '<span class="mt x">' + esc(isSubType(t.type) ? typeText(t.type) : uniq([typeText(t.type), t.resource_group, t.subscription]).join(' \u00b7 ')) + '</span>' + identifier({ id: t.id, id_label: idLabel(t.id), name: t.name }) + '</li>').join('');
     const unk = (m.unknown || []).length ? '<details class="punk"><summary>Couldn\u2019t be checked <b>' + m.unknown.length + '</b></summary>' + pwl(m.unknown) + '</details>' : '';
     return '<span class="ih ' + esc(m.status) + '">' + esc(m.label) + '</span>' + (list ? '<ul class="imp">' + list + '</ul>' : '') +
       (m.note ? '<p class="inote">' + x(m.note) + '</p>' : '') + unk;
@@ -2118,7 +2122,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       identifier({ id: r.definition_id, id_label: 'Definition ID', name: r.name }) +
       '<span class="pacts"><button type="button" class="lnk" data-pexp="' + esc(r.key) + '" aria-expanded="' + open + '" aria-controls="' + did + '">Assignments and coverage</button>' +
       (fs.length ? '<button type="button" class="lnk"' + fAttr(idsOf(fs), r.name) + '>Findings <b>' + fs.length + '</b></button>' : '') + '</span></th>' +
-      '<td class="ms" data-label="Gap">' + gapCell(r) + '</td><td class="imc" data-label="Impacted resources">' + impactCell(r) + '</td>' +
+      '<td class="ms" data-label="Gap">' + gapCell(r) + '</td><td class="imc" data-label="Impact">' + impactCell(r) + '</td>' +
       '<td class="nx" data-label="Fix">' + fixCell(r) + '</td></tr>' +
       '<tr class="pdr" id="' + did + '"' + (open ? '' : ' hidden') + '><td colspan="4">' + (open ? polDetail(r) : '') + '</td></tr>';
   }
@@ -2127,7 +2131,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   function policyTable(rows, where, s) {
     const shut = new Set(s.c || []);
     let h = '<table class="reg pol"><caption class="sr">Policies with a confirmed gap, by control family</caption><colgroup><col class="c-sj"><col class="c-gap"><col class="c-imp"><col></colgroup>' +
-      '<thead><tr><th scope="col">Policy</th><th scope="col">Gap</th><th scope="col">Impacted resources</th><th scope="col">Fix</th></tr></thead>';
+      '<thead><tr><th scope="col">Policy</th><th scope="col">Gap</th><th scope="col">Impact</th><th scope="col">Fix</th></tr></thead>';
     uniq(rows.map((r) => r.family)).forEach((fam) => {
       const gr = rows.filter((r) => r.family === fam);
       const all = POL.gaps.filter((r) => r.family === fam).length;
@@ -2149,7 +2153,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const k = g.by_kind || {};
     const im = g.by_impact || {};
     return '<p class="pintro">' + kv('Policies with gaps', POL.gaps.length) + ' ' + Object.keys(GAP_KIND).map((key) => kv(GAP_KIND[key], k[key] || 0)).join(' ') + ' ' +
-      kv('Impacted resources', g.impacted_resources || 0) + ' ' + kv('Gaps with no impacted resources', im.none || 0) +
+      kv('Impacted resources', g.impacted_resources || 0) + (g.impacted_subscriptions ? ' ' + kv('Impacted subscriptions', g.impacted_subscriptions) : '') + ' ' + kv('Gaps with zero impact', im.none || 0) +
       (im.unknown ? ' ' + kv('Impact not fully known', im.unknown) : '') + link + '</p>';
   }
   // The Overview's link to the Policies page carries the same gap kind, filters and closed bands.
@@ -2204,12 +2208,12 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   }
   function targetRows(items) {
     return items.map((t) => {
-      const isSub = !t.type;
+      const isSub = !t.type || isSubType(t.type);
       const meta = isSub ? [] : uniq([t.kind, t.model, t.resource_group, subName(t.subscription_id)]);
       const why = uniq([...(t.reasons || []), ...(t.notes || []), ...(t.layers || []).filter((l) => !l.whole || (t.layers || []).length > 1)
         .map((l) => l.label + ' via ' + l.by + ' \u2014 ' + l.where + (l.via ? ' (' + l.via + ')' : '')), ...(t.unverified || [])]);
       return ['<span class="nm x">' + esc(t.name) + '</span>' + (meta.length ? '<span class="mt x">' + esc(meta.join(' \u00b7 ')) + '</span>' : '') +
-        identifier({ id: isSub ? '/subscriptions/' + t.id : t.id, id_label: isSub ? 'Subscription ID' : 'Resource ID', name: t.name }), x(t.label), pwl(why)];
+        identifier({ id: isSub && !/^\//.test(String(t.id)) ? '/subscriptions/' + t.id : t.id, id_label: t.id_label || (isSub ? 'Subscription ID' : 'Resource ID'), name: t.name }), x(t.label), pwl(why)];
     });
   }
   function polDetail(r) {
@@ -2224,21 +2228,23 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       '<span class="nm x">' + esc(a.assignment_name) + '</span><span class="mt x">' + esc(a.initiative_name ? 'Initiative ' + a.initiative_name + (a.reference_id ? ' \u00b7 member ' + a.reference_id : '') : 'Direct assignment') + '</span>' +
         identifier({ id: a.assignment_id, id_label: 'Assignment ID', name: a.assignment_name }),
       x(a.scope_name) + ((a.read_at || []).length ? '<span class="mt x">Read at ' + esc(a.read_at.join(', ')) + '</span>' : ''),
-      x(a.effect_label) + '<span class="mt">Enforcement mode ' + esc(a.enforcement_mode) + '</span>',
+      x(a.effect_label) + '<span class="mt">Enforcement mode ' + esc(a.enforcement_mode) + '</span>' +
+        (a.plans ? '<span class="mt">Plans: ' + esc(a.plans.join(', ')) + '</span>' : ''),
       limitsHtml(a),
     ])) : '<p class="pnone">' + esc(r.assigned_status === 'NOT_ASSIGNED' ? 'No assignment of this policy reaches any assessed scope.' : 'No assignment of this policy was found, but not every scope\u2019s assignments were verified.') + '</p>';
     const subs = (cov.subscriptions || []).length ? ptab(['Subscription', 'Effective result', 'Why'], targetRows(cov.subscriptions)) : '';
-    const res = (cov.resources || []).length ? ptab([deploymentRow(r) ? 'Model deployment' : 'Resource', 'Effective result', 'Why'], targetRows(cov.resources)) : '';
+    const head = deploymentRow(r) ? 'Model deployment' : r.enablement ? (r.enablement.level === 'subscription' ? 'Subscription' : 'Workspace') : 'Resource';
+    const res = (cov.resources || []).length ? ptab([head, 'Effective result', 'Why'], targetRows(cov.resources)) : '';
     const known = '<p class="pnone">' + esc(targetsKnown(r)) + '.</p>';
     const reads = (cov.unread_accounts || []).map((a) => [x(a.name) + identifier({ id: a.id, id_label: 'Resource ID', name: a.name }), esc('Model deployments: the read ' + a.detail + (a.listed ? '; ' + a.listed + ' listed before it stopped are shown above' : ''))])
       .concat((cov.unlisted_subscriptions || []).map((s) => [x(s.name) + identifier({ id: '/subscriptions/' + s.id, id_label: 'Subscription ID', name: s.name }), esc('AI resource inventory: the read ' + s.detail)]));
     const unread = reads.length ? ptab(['Scope', 'What wasn\u2019t read in full'], reads) : '';
     const st = r.states || {};
-    const recs = (st.records || []).length ? ptab(['Resource', 'State', 'Assignment', 'Evaluated'], st.records.map((v) => [
-      x(v.resource_name) + identifier({ id: v.resource_id, id_label: 'Resource ID', name: v.resource_name }), esc(stateWord(v.state)),
+    const recs = (st.records || []).length ? ptab([r.enablement ? head : 'Resource', 'State', 'Assignment', 'Evaluated'], st.records.map((v) => [
+      x(v.resource_name) + identifier({ id: v.resource_id, id_label: idLabel(v.resource_id), name: v.resource_name }), esc(stateWord(v.state)),
       x(lastSeg(v.assignment_id)) + (v.reference_id ? '<span class="mt x">Member ' + esc(v.reference_id) + (v.members ? '; matches members ' + esc(v.members.join(', ')) + ' when case is ignored' : '') + '</span>' : ''),
       esc(when(v.timestamp)),
-    ])) : '<p class="pnone">' + esc(st.note || 'No compliance records.') + '</p>';
+    ])) + (st.note ? '<p class="pnone">' + esc(st.note) + '</p>' : '') : '<p class="pnone">' + esc(st.note || 'No compliance records.') + '</p>';
     return '<div class="pdet">' + blk('About this policy', about) + blk('Assignments', asg) + blk('Where it applies', subs + res + known + unread) + blk('Compliance records', recs) + '</div>';
   }
   function policiesHtml(s) {
@@ -2261,14 +2267,21 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
         x(displayName(a.assignment_scope) || a.assignment_scope || ''),
         x(lastSeg(a.initiative_id || a.definition_id)) + identifier({ id: a.initiative_id || a.definition_id, id_label: a.initiative_id ? 'Initiative ID' : 'Definition ID', name: lastSeg(a.initiative_id || a.definition_id) }),
       ])) + '</section>' : '';
-    const readNote = { partial: 'The compliance read didn\u2019t complete, so records for other resources may be missing.', failed: 'The compliance read failed, so no compliance results are shown.', absent: 'This report has no record of a compliance read.' }[c.states_read] || '';
-    const keptNote = !c.states_kept ? (c.states_returned ? 'Azure Policy returned ' + c.states_returned + ' compliance records, but none were kept in this report.' : 'No compliance records were kept in this report.')
-      : un.length ? '' : 'Every kept compliance record is attached to one policy (see policy-checks.csv for policies not listed above).';
-    const states = c.states_returned != null || c.states_kept || un.length || c.states_read ? '<section class="sec"><div class="sech"><h2 id="pst-h">Compliance records</h2>' +
-      (c.states_returned != null ? kv(c.states_read === 'partial' ? 'Returned before the read stopped' : 'Returned', c.states_returned) + ' ' : '') + kv('Kept', c.states_kept || 0) + ' ' + kv('Attached to a policy', c.states_linked || 0) + ' ' + kv('Not attached', un.length) + '</div>' +
-      [readNote, keptNote].filter(Boolean).map((t) => '<p class="pnone">' + esc(t) + '</p>').join('') +
-      (un.length ? ptab(['Resource', 'State', 'Assignment', 'Why it isn\u2019t attached'], un.map((v) => [
-        x(v.resource_name) + identifier({ id: v.resource_id, id_label: 'Resource ID', name: v.resource_name }), esc(stateWord(v.state)),
+    function stream(name, prefix) {
+      const value = (field) => c[prefix + 'states_' + field];
+      const status = { complete: 'Complete', partial: 'Partial', failed: 'Failed', absent: 'Not recorded' }[value('read')];
+      if (!status) return '';
+      const counts = value('kept') || value('returned') != null ? [
+        ['Returned', 'returned'], ['Kept', 'kept'], ['Counted', 'linked'], ['Excluded', 'excluded'], ['Not attached', 'unlinked'],
+      ].map(([label, field]) => value(field) == null ? '' : kv(label, value(field))).join(' ') : '';
+      return '<div class="sech"><h3>' + name + ' &middot; ' + status + '</h3>' + counts + '</div>';
+    }
+    const states = c.states_read || c.enablement_states_read || un.length ? '<section class="sec"><div class="sech"><h2 id="pst-h">Compliance records</h2></div>' +
+      stream('AI resources', '') + stream('Defender and Sentinel', 'enablement_') +
+      '<p class="pnone">Counts are per read. Excluded records lack a verified active assignment and target pair. Missing records do not prove compliance.</p>' +
+      (un.length ? ptab(['Read', 'Target', 'State', 'Assignment', 'Why it isn\u2019t attached'], un.map((v) => [
+        x(v.stream || 'Not recorded'),
+        x(v.resource_name) + identifier({ id: v.resource_id, id_label: idLabel(v.resource_id), name: v.resource_name }), esc(stateWord(v.state)),
         x(lastSeg(v.assignment_id)) + (v.reference_id ? '<span class="mt x">Member ' + esc(v.reference_id) + '</span>' : ''), x(v.reason),
       ])) : '') + '</section>' : '';
     return notice + polList(s, 'pv', lim) + notListed() + hidden + states;

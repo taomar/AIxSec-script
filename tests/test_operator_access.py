@@ -330,6 +330,7 @@ class OperatorAccessTests(unittest.TestCase):
                 gap("Azure Policy States", SPARE[15:], "AuthorizationFailed", 403, denial("Microsoft.PolicyInsights/policyStates/read", SPARE)),
                 # A Resource Graph read recorded at a full subscription path, with a denial for a read its name resembles.
                 gap("Azure Policy States", SUB, "AuthorizationFailed", 403, denial("Microsoft.Authorization/policyAssignments/read", SUB)),
+                gap("Azure Policy Enablement States", SUB, "AuthorizationFailed", 403, denial("Microsoft.Authorization/policyAssignments/read", SUB)),
             ],
             sources=[{"component": "AI Resource Inventory", "scope": both, "method": "POST", "url": arg, "complete": False, "error": "denied"}],
             names={SUB: "Research", SPARE: "Production", f"/tenants/{SIGNED}": "Contoso"},
@@ -338,6 +339,9 @@ class OperatorAccessTests(unittest.TestCase):
         self.assertEqual(result["missing_permission_count"], 0)
         by_component = {it["component"]: it for it in result["items"]}
         inventory = by_component["AI Resource Inventory"]
+        enablement = by_component["Azure Policy Enablement States"]
+        self.assertEqual(enablement["group"], "UNCONFIRMED")
+        self.assertIn("Microsoft.ResourceGraph/resources/read", enablement["permission"])
         self.assertEqual((inventory["group"], inventory["scope_type"], inventory["scope_name"]), ("UNCONFIRMED", "Subscriptions", "Research, Production"))
         self.assertEqual(inventory["scope_id"], f"{SUB[15:]}, {SPARE[15:]}")
         self.assertIn("across 2 subscriptions", inventory["reason"])

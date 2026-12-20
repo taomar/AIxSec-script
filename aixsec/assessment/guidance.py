@@ -10956,6 +10956,7 @@ _RESOURCE_GRAPH_READS = {
     "foundry app insights connections": "Foundry connection metadata",
     "application insights components": "Microsoft.Insights/components",
     "azure policy states": "Azure Policy compliance states",
+    "azure policy enablement states": "Defender and Sentinel Azure Policy compliance states",
     "api management safe backend metadata": (
         "server-side projected Microsoft.ApiManagement/service/backends route fields"
     ),

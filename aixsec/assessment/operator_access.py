@@ -109,6 +109,7 @@ _LOG_DATA = ("aggregate ingestion", "log analytics query", "sentinel health")
 _RESOURCE_GRAPH = frozenset({
     "subscription container inventory", "ai resource inventory", "resource group inventory", "ai dependency inventory",
     "foundry app insights connections", "application insights components", "azure policy states",
+    "azure policy enablement states",
     "api management safe backend metadata", "managed identity resource links",
 })
 # Fixed codes the collector writes with its own wording, which never quotes a provider error. Any other recorded
@@ -131,6 +132,7 @@ _UNVERIFIED = (
     ("linked subscription visibility", "Whether this subscription is readable and in the scan's tenant, so log routes into its workspaces were not checked."),
     ("defender for cloud assessments", "Defender for Cloud recommendations for this scope."),
     ("azure policy states", "Azure Policy compliance results for this scope."),
+    ("azure policy enablement states", "Azure Policy compliance results for Defender plan and Sentinel onboarding policies."),
     ("graph group membership", "Group memberships used to resolve who holds access."),
     ("api management api relationships", "Which APIs in this API Management instance front AI backends."),
 )

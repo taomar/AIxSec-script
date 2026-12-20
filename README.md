@@ -459,12 +459,14 @@ navigation open each family of checks with its Fix now count.
 **Policies** lists only the assigned AI policies that have a confirmed gap,
 from Azure Policy's point of view, in bands by control family: **Network
 access & private connectivity**, **Authentication & identity**, **Encryption &
-customer-managed keys**, **Diagnostic logging & monitoring**, **Model
-deployment & capacity governance** and **Other AI policy rules**. AIxSec checks
-the built-in policies it knows for Azure AI Services, Azure AI Search and Azure
-Machine Learning, plus any other assigned policy whose rule selects those
-resource types. Each row shows **Policy** (its exact display name, definition
-and configured effect), **Gap**, **Impacted resources** and **Fix** (ordered
+customer-managed keys**, **Diagnostic logging & monitoring**, **Threat
+protection & security monitoring**, **Model deployment & capacity governance**
+and **Other AI policy rules**. AIxSec checks the built-in policies it knows for
+Azure AI Services, Azure AI Search and Azure Machine Learning, plus any other
+assigned policy whose rule selects those resource types, and the policies that
+turn on Microsoft Defender for Cloud and Microsoft Sentinel where the AI
+workloads are (described below). Each row shows **Policy** (its exact display name, definition
+and configured effect), **Gap**, **Impact** and **Fix** (ordered
 steps, each saying when it's closed). A gap is shown by evidence, never inferred
 from silence, and is one or more of:
 
@@ -484,13 +486,13 @@ from silence, and is one or more of:
   leaves nothing eligible out isn't one, and a selector the scan can't evaluate
   leaves the policy unconfirmed rather than uncovered. A Mitigated exemption
   isn't a gap.
-- **Compliance**: resources Azure Policy reports NonCompliant for it.
+- **Compliance**: resources or subscriptions Azure Policy reports NonCompliant for it.
 
 A definition that can only audit, a rule condition that may leave resources
 out, a read that didn't complete, and an unassigned alternative aren't gaps on
 their own. Where a subscription as a whole isn't settled, a resource whose own
 result is settled can still show a gap, named for that resource only.
-**Impacted resources** is separate from the gap: **No impacted resources**
+**Impact** is separate from the gap: **No impacted resources**
 when every resource the policy selects is compliant, isn't selected by its
 rule, or there are none; named resources when they're reported NonCompliant or
 the policy doesn't cover them; otherwise **Impact not fully known**, with what
@@ -501,8 +503,8 @@ parameter, or, when the member doesn't take its effect from one, a
 which work together: the gap kind (**All gaps**, **Enforcement**, **Coverage**,
 **Compliance**), **Policy** (search by name or paste a full definition ID to
 find exactly that policy), **Policy type** (the control family bands) and
-**Impact** (**Named impacted resources**, **No impacted resources**, **Impact
-not fully known**). Each choice shows how many policies match with the other
+**Impact** (**Named impacted resources or subscriptions**, **No impacted
+resources or subscriptions**, **Impact not fully known**). Each choice shows how many policies match with the other
 filters, a choice that would match none can't be picked, the bar shows matched
 of total, and a band head reads, for example, **Policies 2 of 3** when filters
 hide some of its policies. **Clear filters** removes every filter; a link whose
@@ -555,8 +557,68 @@ When the compliance read, a subscription's AI resource inventory or an
 account's model deployment list stopped partway, was refused or wasn't
 recorded, the policy names that subscription or account and says which, and
 nothing there is shown as compliant, absent, or "none in scope".
+
+**Threat protection & security monitoring** holds the policies that turn on
+Defender for Cloud plans and Microsoft Sentinel. They're judged on each
+subscription or workspace itself, never on the AI resources inside it:
+
+- **Defender for AI Services** (pricing `AI`) and **Defender CSPM** (pricing
+  `CloudPosture`): the six Security Center built-ins (for each plan, its
+  AuditIfNotExists check, its DeployIfNotExists and its full-feature
+  DeployIfNotExists), and any custom definition whose rule is the same check:
+  it evaluates `Microsoft.Resources/subscriptions` (mode All), its
+  `then.details` specifies `AI` or `CloudPosture` at subscription scope,
+  and its existence condition requires pricing tier Standard. A deployment
+  must target the same plan at Standard. Direct and initiative parameters
+  are resolved per assignment. The [Microsoft batch policy](https://github.com/Azure/azure-policy/blob/f00a11fea9d0ed9db48f9eed7d1fa04ff7a9810e/built-in-policies/policyDefinitions/Security%20Center/MDC_All_Plans_Batch_DINE.json)
+  (v1.0.0) selects these plans with `enableAi` and `enableCloudPosture`.
+  False leaves a plan unchanged. One batch result does not identify which
+  plan or managed extension failed. Targets are subscriptions holding AI resources;
+  one with none isn't a target, and one whose AI inventory read didn't
+  complete is named as not confirmed.
+- **Microsoft Sentinel onboarding**: AIxSec knows no built-in for this, so it
+  recognizes a custom definition whose rule evaluates
+  `Microsoft.OperationalInsights/workspaces` and checks the workspace's
+  `Microsoft.SecurityInsights/onboardingStates` (named `default`), or a
+  `Microsoft.OperationsManagement/solutions` resource with product
+  `OMSGallery/SecurityInsights` whose `workspaceResourceId` is `[field('id')]`,
+  so a solution for some other workspace doesn't count. DeployIfNotExists
+  must bind the template to that workspace, not merely deploy a matching
+  resource type. Targets are configured destinations for AI diagnostic logs,
+  linked gateways or dependencies, or Application Insights. Configuration
+  does not prove delivery. Subscription Activity Log and Entra-only routes
+  do not establish relevance. An unresolved gateway link does not remove
+  a workspace independently confirmed by another AI route.
+
+Names, categories and keywords never decide this; only the rule does. A
+Disabled assignment, or a DeployIfNotExists one in DoNotEnforce mode, is an
+enforcement gap; AuditIfNotExists is the strongest effect the check-only
+definitions offer, so it isn't one. A target no assignment reaches is a
+coverage gap: assignments on a subscription's resource groups, and their
+notScopes and exemptions, can't reach or remove the subscription itself,
+while a subscription-scope exclusion or waiver does, and a
+`resourceWithoutLocation` selector decides it. A rule's `id` field matches
+the full ARM ID, not the subscription or workspace display name. Compliance comes from its own
+Azure Policy read of these definitions for subscriptions and workspaces, never
+from the AI resources' read. Each read has separate counts for records
+returned, retained, counted and set aside. Missing records do not prove
+compliance. A **NonCompliant** result is the last evaluation, not proof
+that the plan is off or a particular extension failed. Compare its timestamp
+with current configuration. For an enforcement or coverage gap, verified
+onboarding or Standard pricing can show zero impact for the basic check;
+an incomplete read or an unchecked extra requirement cannot. DeployIfNotExists
+is not proof of deployment: review costs, extensions and data sharing, check
+the managed identity's permissions and remediate approved existing targets.
+Impacted subscriptions are counted apart
+from impacted resources. An unassigned policy, a subscription without AI
+resources and another SIEM in use are never gaps, and the operational
+**Defender for Cloud** and **Microsoft Sentinel** findings stay separate. A
+report saved before these checks shows them as **Not verified**.
+
 `policy-checks.csv` exports every policy checked, listed or not, with its
-`family`, `gap`, `gap_details`, `impact` and `fix`.
+`family`, `gap`, `gap_details`, `impact`, `fix` and, for the Defender plan and
+Sentinel policies, `actual_state` (each subscription's plan or workspace's
+onboarding as read).
 
 **Missing permissions**, always the last item, is for the person running
 AIxSec: the reads this scan could not complete, grouped as **Permissions to

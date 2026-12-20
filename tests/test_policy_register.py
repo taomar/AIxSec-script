@@ -1,4 +1,5 @@
 import unittest
+from copy import deepcopy
 
 from aixsec.assessment.policy import POLICY_IDS, build_policy_evidence
 from aixsec.assessment.policy_register import build_policy_register, policy_register_rows_csv
@@ -134,7 +135,7 @@ def _sources(subscriptions, skip=()):
     return result
 
 
-def _register(assignments, definitions, inventory, *, subscriptions=(SUB_A, SUB_B), exemptions=(), states=(), enrollments=(), instances=None, deployments=None, skip=(), gaps=(), extra_sources=()):
+def _register(assignments, definitions, inventory, *, subscriptions=(SUB_A, SUB_B), exemptions=(), states=(), enrollments=(), instances=None, deployments=None, skip=(), gaps=(), extra_sources=(), snapshot_extra=None, drop_enablement=False):
     subs = [
         {
             "subscriptionId": subscription,
@@ -146,6 +147,7 @@ def _register(assignments, definitions, inventory, *, subscriptions=(SUB_A, SUB_
     snapshot = {
         "metadata": {"generated_at": "2026-12-16T00:00:00Z"},
         "subscriptions": subs,
+        "resources": list(inventory),
         "policy": {
             "assignments": list(assignments),
             "definitions": {item["id"].lower(): item for item in definitions},
@@ -166,8 +168,14 @@ def _register(assignments, definitions, inventory, *, subscriptions=(SUB_A, SUB_
         "coverage_gaps": list(gaps),
         "policy_decisions": [],
         "findings": [],
-        "policy_evidence": build_policy_evidence(snapshot),
     }
+    if snapshot_extra is not None:
+        # Defender plans, Sentinel workspaces and enablement compliance, judged from the same recorded reads.
+        policy = {**snapshot["policy"], **snapshot_extra.get("policy", {})}
+        snapshot.update({**snapshot_extra, "policy": policy, "sources": payload["sources"], "coverage_gaps": payload["coverage_gaps"]})
+    payload["policy_evidence"] = build_policy_evidence(snapshot)
+    if drop_enablement:
+        payload["policy_evidence"].pop("enablement")
     return build_policy_register(payload)
 
 
@@ -1245,6 +1253,564 @@ class PolicyGapTests(unittest.TestCase):
         unknown = gap([{"kind": "resourceKind", "in": ["AIServices"]}])
         self.assertEqual("UNCERTAIN", unknown["status"])
         self.assertTrue(unknown["uncertain"])
+
+
+AI_PLAN_AUDIT = "c2c0c6d8-007b-4a48-8d9b-3539bddd8e87"
+CSPM_DEPLOY = "689f7782-ef2c-4270-a6d0-7664869076bd"
+SENTINEL_CUSTOM = "a1b2c3d4-0000-4000-8000-000000000001"
+WORKSPACE = f"/subscriptions/{SUB_A}/resourceGroups/rg-logs/providers/Microsoft.OperationalInsights/workspaces/law-ai"
+WORKSPACE_ENTRA = f"/subscriptions/{SUB_A}/resourceGroups/rg-logs/providers/Microsoft.OperationalInsights/workspaces/law-entra"
+
+
+def _plan_definition(guid, plan, effects, default, *, deploy=False, extra=None, scope="", policy_type="BuiltIn"):
+    """A Defender for Cloud plan definition shaped like the Security Center built-ins."""
+    condition = {"field": "Microsoft.Security/pricings/pricingTier", "equals": "Standard"}
+    details = {
+        "type": "Microsoft.Security/pricings",
+        "name": plan,
+        "existenceScope": "subscription",
+        "existenceCondition": {"allOf": [condition, extra]} if extra else condition,
+    }
+    if deploy:
+        details.update({
+            "deploymentScope": "subscription",
+            "roleDefinitionIds": ["/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635"],
+            "deployment": {"location": "westeurope", "properties": {"mode": "incremental", "template": {"resources": [
+                {"type": "Microsoft.Security/pricings", "apiVersion": "2023-01-01", "name": plan, "properties": {"pricingTier": "Standard"}},
+            ]}}},
+        })
+    return {
+        "id": _definition_id(guid, scope),
+        "name": guid,
+        "type": "Microsoft.Authorization/policyDefinitions",
+        "properties": {
+            "displayName": f"Synthetic {plan} plan",
+            "policyType": policy_type,
+            "mode": "All",
+            "version": "1.0.0",
+            "parameters": {"effect": {"type": "String", "allowedValues": list(effects), "defaultValue": default}},
+            "policyRule": {
+                "if": {"field": "type", "equals": "Microsoft.Resources/subscriptions"},
+                "then": {"effect": "[parameters('effect')]", "details": details},
+            },
+        },
+    }
+
+
+AI_PLAN_DEFINITION = _plan_definition(AI_PLAN_AUDIT, "AI", ("AuditIfNotExists", "Disabled"), "AuditIfNotExists")
+CSPM_DEFINITION = _plan_definition(CSPM_DEPLOY, "CloudPosture", ("DeployIfNotExists", "Disabled"), "DeployIfNotExists", deploy=True)
+SENTINEL_DEFINITION = {
+    "id": _definition_id(SENTINEL_CUSTOM, ROOT),
+    "name": SENTINEL_CUSTOM,
+    "type": "Microsoft.Authorization/policyDefinitions",
+    "properties": {
+        "displayName": "Workspaces should be onboarded to Microsoft Sentinel",
+        "policyType": "Custom",
+        "mode": "Indexed",
+        "parameters": {"effect": {"type": "String", "allowedValues": ["AuditIfNotExists", "Disabled"], "defaultValue": "AuditIfNotExists"}},
+        "policyRule": {
+            "if": {"field": "type", "equals": "Microsoft.OperationalInsights/workspaces"},
+            "then": {
+                "effect": "[parameters('effect')]",
+                "details": {"type": "Microsoft.SecurityInsights/onboardingStates", "name": "default"},
+            },
+        },
+    },
+}
+
+
+def _pricing(subscription, plan, tier):
+    return {
+        "id": f"/subscriptions/{subscription}/providers/Microsoft.Security/pricings/{plan}",
+        "name": plan,
+        "type": "Microsoft.Security/pricings",
+        "properties": {"pricingTier": tier},
+    }
+
+
+def _enablement(pricings=None, *, states=None, sentinel=None, diagnostics=None):
+    """Snapshot sections the enablement checks read: pricings per subscription, Sentinel and their compliance."""
+    extra = {"defender": {"pricings": pricings or {}}, "policy": {}}
+    if states is not None:
+        extra["policy"]["enablement_states"] = states
+    if sentinel is not None:
+        extra["sentinel"] = sentinel
+    if diagnostics is not None:
+        extra["monitor"] = {"diagnostic_settings": diagnostics}
+    return extra
+
+
+def _plan_sources(subscriptions=(SUB_A, SUB_B), states=True):
+    result = [
+        {"component": "Defender for Cloud Plans", "scope": f"/subscriptions/{sub}", "complete": True, "item_count": 2}
+        for sub in subscriptions
+    ]
+    if states:
+        result.append({"component": "Azure Policy Enablement States", "scope": ",".join(subscriptions), "complete": True, "item_count": 0})
+    return result
+
+
+ACCOUNT_A = _resource("aoai-a", ACCOUNTS, SUB_A, kind="OpenAI")
+ROOT_OBSERVED = [f"/subscriptions/{SUB_A}", f"/subscriptions/{SUB_B}"]
+
+
+class EnablementPolicyTests(unittest.TestCase):
+    """Defender for Cloud plan and Microsoft Sentinel onboarding policies, judged per subscription or workspace."""
+
+    def test_direct_and_initiative_plan_parameters_are_resolved_per_member_not_per_definition(self):
+        custom = _plan_definition("select-plan", "[parameters('plan')]", ("AuditIfNotExists", "Disabled"),
+                                  "AuditIfNotExists", scope=ROOT, policy_type="Custom")
+        custom["properties"]["parameters"]["plan"] = {"type": "String", "defaultValue": "CloudPosture"}
+        initiative = {
+            "id": ROOT + "/providers/Microsoft.Authorization/policySetDefinitions/i",
+            "type": "Microsoft.Authorization/policySetDefinitions",
+            "properties": {"policyDefinitions": [{
+                "policyDefinitionId": custom["id"], "policyDefinitionReferenceId": "one",
+                "parameters": {"plan": {"value": "[parameters('chosen')]"}, "effect": {"value": "Disabled"}},
+            }]},
+        }
+        ai = _assignment("base", initiative, ROOT, parameters={"chosen": {"value": "AI"}})
+        cspm = _assignment("audit", custom, "/", "AuditIfNotExists")
+        other = _assignment("other", custom, ROOT, "AuditIfNotExists", parameters={"plan": {"value": "StorageAccounts"}})
+        unresolved = _assignment("unresolved", initiative, ROOT)
+        prices = {SUB_A: [_pricing(SUB_A, "AI", "Free"), _pricing(SUB_A, "CloudPosture", "Standard")]}
+        register = _register([ai, cspm, other, unresolved], [custom, initiative], [ACCOUNT_A],
+                             snapshot_extra=_enablement(prices), extra_sources=_plan_sources())
+        row = _row(register, "select-plan", ROOT)
+        self.assertEqual(len(row["assignments"]), 2)
+        self.assertEqual(len(row["coverage"]["resources"]), 1)
+        plans = row["coverage"]["resources"][0]["plans"]
+        self.assertEqual({r["plan"]: r["effect"] for r in plans}, {"CloudPosture": "auditifnotexists", "AI": "disabled"})
+        self.assertIn("Defender for AI Services", row["gap"]["items"][0]["text"])
+        self.assertEqual(row["gap"]["impact"]["label"], "1 impacted subscription")
+        self.assertTrue(any("Enablement not verified" in note for note in register["limitations"]))
+        self.assertNotIn("subscriptions and subscriptions", row["verify"])
+        csv = next(r for r in policy_register_rows_csv(register) if r["definition_id"] == row["definition_id"])
+        self.assertIn("AI: Disabled", csv["subscriptions"])
+        self.assertEqual(csv["resources"], "")
+        unknown = _assignment("unknown", custom, ROOT, "AuditIfNotExists", parameters={"plan": {"value": "[unresolved()]"}})
+        register = _register([ai, unknown], [custom, initiative], [ACCOUNT_A],
+                             snapshot_extra=_enablement(prices), extra_sources=_plan_sources())
+        self.assertEqual(_row(register, "select-plan", ROOT)["gap"]["status"], "UNCERTAIN")
+
+    def test_an_audit_record_does_not_prove_another_plan_compliant_or_require_deployment(self):
+        definition = _plan_definition("mixed", "[parameters('plan')]", ("AuditIfNotExists", "DeployIfNotExists"),
+                                      "AuditIfNotExists", deploy=True, scope=ROOT, policy_type="Custom")
+        definition["properties"]["parameters"]["plan"] = {"type": "String"}
+        deploy = definition["properties"]["policyRule"]["then"]["details"]["deployment"]["properties"]
+        deploy["parameters"] = {"plan": {"value": "[parameters('plan')]"}}
+        audit = _assignment("observe", definition, ROOT, "AuditIfNotExists", parameters={"plan": {"value": "AI"}})
+        configure = _assignment("configure", definition, ROOT, "DeployIfNotExists", parameters={"plan": {"value": "CloudPosture"}})
+        prices = {SUB_A: [_pricing(SUB_A, "AI", "Standard"), _pricing(SUB_A, "CloudPosture", "Free")]}
+        record = _state(audit, definition, f"/subscriptions/{SUB_A}")
+        register = _register([audit, configure], [definition], [ACCOUNT_A], extra_sources=_plan_sources(),
+                             snapshot_extra=_enablement(prices, states=[record]))
+        row = _row(register, "mixed", ROOT)
+        self.assertEqual(row["gap"]["kinds"], ["compliance"])
+        self.assertNotIn("remediation task", row["gap"]["items"][0]["action"])
+        reasons = row["gap"]["impact"]["resources"][0]["reasons"]
+        self.assertIn("plan is on (Standard)", reasons[0]["text"])
+        self.assertNotIn("CSPM", reasons[0]["text"])
+        self.assertIn("CSPM plan is off (Free); no matching compliance result", reasons[1]["text"])
+        outside = _assignment("elsewhere", definition, f"/subscriptions/{SUB_B}", "Disabled", parameters={"plan": {"value": "AI"}})
+        row = _row(_register([outside], [definition], [ACCOUNT_A], snapshot_extra=_enablement(prices)), "mixed", ROOT)
+        self.assertEqual(row["gap"]["status"], "NONE")
+        self.assertIn("No plan selected", row["outcome"])
+
+    def test_microsoft_batch_selects_only_true_switches_and_keeps_one_aggregate_record(self):
+        guid = "27ac9ca0-9bc7-4f82-be36-a9023a132e01"
+        batch = _plan_definition(guid, "global", ("DeployIfNotExists", "Disabled"), "DeployIfNotExists", deploy=True)
+        switches = ("enableAi", "enableCloudPosture", "enableContainers")
+        props = batch["properties"]
+        props["parameters"].update({k: {"type": "Boolean", "defaultValue": False} for k in switches})
+        rule = props["policyRule"]
+        rule["if"] = {"allOf": [rule["if"], {"anyOf": [{"value": f"[parameters('{k}')]", "equals": True} for k in switches]}]}
+        details = rule["then"]["details"]
+        details.update(type="Microsoft.Security/batchPricings", existenceCondition={
+            "count": {"field": "Microsoft.Security/batchPricings/plansConfigurations[*]"}, "equals": 2,
+        })
+        deploy = details["deployment"]["properties"]
+        deploy["parameters"] = {k: {"value": f"[parameters('{k}')]"} for k in switches}
+        deploy["template"]["variables"] = {"plansConfigurations": [
+            {"planName": name, "properties": {"pricingTier": "Standard"}} for name in ("AI", "CloudPosture")
+        ]}
+        deploy["template"]["resources"] = [{
+            "type": details["type"], "name": "global", "properties": {"plansConfigurations": "[variables('plansConfigurations')]"},
+        }]
+
+        def run(**values):
+            assignment = _assignment("plans", batch, ROOT, "DeployIfNotExists", parameters={k: {"value": v} for k, v in values.items()})
+            record = _state(assignment, batch, f"/subscriptions/{SUB_A}")
+            prices = {SUB_A: [_pricing(SUB_A, p, "Standard") for p in ("AI", "CloudPosture")]}
+            result = _register([assignment], [batch], [ACCOUNT_A], snapshot_extra=_enablement(prices, states=[record]), extra_sources=_plan_sources())
+            return [row for row in result["rows"] if row["definition_id"] == batch["id"].lower()]
+
+        self.assertEqual(run(), [])
+        self.assertEqual(run(enableContainers=True, enableAi="true"), [])
+        self.assertEqual(run(enableCloudPosture=True)[0]["enablement"]["plan"], "CloudPosture")
+        row, = run(enableAi=True, enableCloudPosture=True, enableContainers=True)
+        self.assertEqual(row["states"]["counts"], {"NonCompliant": 1})
+        self.assertEqual(len(row["coverage"]["resources"]), 1)
+        self.assertEqual(row["gap"]["impact"]["label"], "1 impacted subscription")
+        self.assertIn("failed condition isn't established", row["gap"]["impact"]["resources"][0]["reasons"][0]["text"])
+        self.assertIn("managed identity", row["gap"]["items"][0]["action"])
+        self.assertIn("data sharing", row["gap"]["items"][0]["action"])
+        initiative = {
+            "id": ROOT + "/providers/Microsoft.Authorization/policySetDefinitions/batch",
+            "type": "Microsoft.Authorization/policySetDefinitions",
+            "properties": {"policyDefinitions": [{
+                "policyDefinitionId": batch["id"], "policyDefinitionReferenceId": "plans",
+                "parameters": {"enableAi": {"value": "[parameters('aiOn')]"}},
+            }]},
+        }
+        selected = _assignment("selected", initiative, ROOT, parameters={"aiOn": {"value": True}})
+        ignored = _assignment("ignored", initiative, ROOT, parameters={"aiOn": {"value": False}})
+        register = _register([selected, ignored], [batch, initiative], [ACCOUNT_A], snapshot_extra=_enablement())
+        member, = _row(register, guid)["assignments"]
+        self.assertEqual((member["reference_id"], member["plans"]), ("plans", ["AI"]))
+        props["version"] = "2.0.0"
+        self.assertEqual(run(enableAi=True), [])
+
+    def test_subscription_name_uses_the_arm_id_and_an_ineligible_target_cannot_be_a_coverage_gap(self):
+        definition = deepcopy(AI_PLAN_DEFINITION)
+        rule = definition["properties"]["policyRule"]
+        rule["if"] = {"allOf": [rule["if"], {"field": "name", "equals": SUB_A}]}
+        assignment = _assignment("limit", definition, f"/subscriptions/{SUB_A}", "AuditIfNotExists")
+        inventory = [ACCOUNT_A, _resource("aoai-b", ACCOUNTS, SUB_B)]
+        register = _register([assignment], [definition], inventory, snapshot_extra=_enablement({}), extra_sources=_plan_sources())
+        row = _row(register, AI_PLAN_AUDIT)
+        self.assertEqual([r["result"] for r in row["coverage"]["resources"]], ["APPLIED", "RULE_OUT"])
+        self.assertEqual(row["gap"]["status"], "NONE")
+        wrong_version = _assignment("version", definition, ROOT, "Disabled", version="2.*.*", not_scopes=[f"/subscriptions/{SUB_A}"])
+        result = _register([wrong_version], [definition], [ACCOUNT_A], snapshot_extra=_enablement({}), extra_sources=_plan_sources())
+        self.assertEqual(_row(result, AI_PLAN_AUDIT)["gap"]["status"], "UNCERTAIN")
+        disabled = _assignment("disabled", definition, ROOT, "Disabled")
+        result = _register([disabled], [definition], [ACCOUNT_A], snapshot_extra=_enablement(),
+                           skip={("Azure Policy Exemptions", SUB_A)}, extra_sources=_plan_sources())
+        self.assertEqual(_row(result, AI_PLAN_AUDIT)["gap"]["status"], "UNCERTAIN")
+
+    def test_the_two_queries_never_cross_link_and_count_excluded_records_separately(self):
+        plan = _assignment("plan", AI_PLAN_DEFINITION, ROOT, "AuditIfNotExists")
+        ai = _assignment("network", NETWORK_DEFINITION, ROOT)
+        sub_state = _state(plan, AI_PLAN_DEFINITION, f"/subscriptions/{SUB_A}")
+        outside = _state(plan, AI_PLAN_DEFINITION, f"/subscriptions/{SUB_B}", subscription=SUB_B)
+        wrong = _state(ai, NETWORK_DEFINITION, ACCOUNT_A["id"])
+        result = _register([plan, ai], [AI_PLAN_DEFINITION, NETWORK_DEFINITION], [ACCOUNT_A], states=[sub_state],
+                           snapshot_extra=_enablement({}, states=[wrong, outside]), extra_sources=_plan_sources())
+        counts = result["counts"]
+        self.assertEqual((counts["states_linked"], counts["states_unlinked"]), (0, 1))
+        self.assertEqual((counts["enablement_states_linked"], counts["enablement_states_excluded"], counts["enablement_states_unlinked"]), (0, 1, 1))
+        self.assertEqual(_row(result, AI_PLAN_AUDIT)["gap"]["status"], "NONE")
+        self.assertEqual(_row(result, NETWORK)["states"]["counts"], {})
+        for component in ("Azure Policy States", "Azure Policy Enablement States"):
+            sources = _plan_sources(states=False) + [{"component": component, "scope": SUB_A, "complete": False}]
+            if component == "Azure Policy States":
+                sources.append({"component": "Azure Policy Enablement States", "complete": True, "item_count": 1})
+            result = _register([plan], [AI_PLAN_DEFINITION], [ACCOUNT_A], subscriptions=(SUB_A,),
+                               skip={(component, SUB_A)}, extra_sources=sources,
+                               snapshot_extra=_enablement({}, states=[sub_state] if component == "Azure Policy States" else []))
+            counts = result["counts"]
+            prefix = "" if component == "Azure Policy States" else "enablement_"
+            self.assertEqual(counts[prefix + "states_read"], "failed")
+            self.assertIsNone(counts[prefix + "states_returned"])
+            self.assertEqual(counts["enablement_states_linked"], int(not prefix))
+            self.assertNotIn("no compliance results are shown", " ".join(result["limitations"]))
+
+    def test_arm_id_conditions_match_only_the_evaluated_subscription_or_workspace(self):
+        definition = deepcopy(AI_PLAN_DEFINITION)
+        props = definition["properties"]
+        props["parameters"]["target"] = {"type": "String"}
+        rule = props["policyRule"]
+        rule["if"] = {"allOf": [rule["if"], {"field": "id", "equals": "[parameters('target')]"}]}
+        sid = f"/subscriptions/{SUB_A}"
+        inventory = [ACCOUNT_A, _resource("other", ACCOUNTS, SUB_B)]
+        for version, expected, linked in ((None, ["APPLIED", "RULE_OUT"], 1), ("2.*.*", ["UNVERIFIED", "UNVERIFIED"], 0)):
+            assignment = _assignment("id", definition, ROOT, "AuditIfNotExists", version=version,
+                                     parameters={"target": {"value": sid.upper()}})
+            state = _state(assignment, definition, sid)
+            register = _register([assignment], [definition], inventory, extra_sources=_plan_sources(),
+                                 snapshot_extra=_enablement(states=[state]))
+            row = _row(register, AI_PLAN_AUDIT)
+            self.assertEqual([t["result"] for t in row["coverage"]["resources"]], expected)
+            self.assertEqual(len(row["states"]["records"]), linked)
+            self.assertEqual(row["gap"]["kinds"], ["compliance"] if linked else [])
+        sentinel = deepcopy(SENTINEL_DEFINITION)
+        rule = sentinel["properties"]["policyRule"]
+        rule["if"] = {"allOf": [rule["if"], {"field": "id", "in": [WORKSPACE]}]}
+        assignment = _assignment("logs", sentinel, ROOT, "AuditIfNotExists")
+        workspaces = [WORKSPACE, WORKSPACE.replace("law-ai", "law- ai")]
+        data = {
+            "workspaces": {wid: {"id": wid} for wid in workspaces},
+            "routes": [{"source_id": ACCOUNT_A["id"], "workspace_id": wid, "destination_status": "INCLUDED"} for wid in workspaces],
+        }
+        register = _register([assignment], [sentinel], inventory, extra_sources=_plan_sources(),
+                             snapshot_extra=_enablement(sentinel=data, states=[_state(assignment, sentinel, WORKSPACE)]))
+        row = _row(register, SENTINEL_CUSTOM, ROOT)
+        self.assertEqual({t["id"]: t["result"] for t in row["coverage"]["resources"]}, {WORKSPACE: "APPLIED", workspaces[1]: "RULE_OUT"})
+        self.assertEqual(row["states"]["counts"], {"NonCompliant": 1})
+
+    def test_partial_pricing_and_conflicting_tiers_cannot_prove_zero_impact(self):
+        assignment = _assignment("disabled", AI_PLAN_DEFINITION, ROOT, "Disabled")
+        for complete in (False, True):
+            prices = [_pricing(SUB_A, "AI", "Standard")]
+            if complete:
+                prices.append(_pricing(SUB_A, "AI", "Free"))
+            sources = _plan_sources()
+            sources[0]["complete"] = complete
+            result = _register([assignment], [AI_PLAN_DEFINITION], [ACCOUNT_A], snapshot_extra=_enablement({SUB_A: prices}), extra_sources=sources)
+            self.assertEqual(_row(result, AI_PLAN_AUDIT)["gap"]["impact"]["status"], "unknown")
+
+    def test_configured_destinations_use_only_ai_linked_sources_including_cross_subscription(self):
+        other = WORKSPACE.replace(SUB_A, SUB_B)
+        gateway = _resource("gateway", "Microsoft.ApiManagement/service", SUB_A)
+        vault = _resource("vault", "Microsoft.KeyVault/vaults", SUB_A)
+        ids = [ACCOUNT_A["id"], gateway["id"], vault["id"]]
+        evidence = build_policy_evidence({
+            "subscriptions": [{"subscriptionId": SUB_A}, {"subscriptionId": SUB_B}],
+            "resources": [{**ACCOUNT_A, "properties": {"keyVault": vault["id"]}}, gateway],
+            "dependencies": [vault],
+            "apim": {"relationships": {gateway["id"]: {"matched_resource_ids": [ACCOUNT_A["id"]]}}},
+            "sentinel": {
+                "workspaces": {other: {"id": other}, WORKSPACE_ENTRA: {"id": WORKSPACE_ENTRA}},
+                "routes": [{"source_id": source, "workspace_id": other, "destination_status": "INCLUDED"} for source in ids] + [
+                    {"source_id": f"/subscriptions/{SUB_A}", "workspace_id": WORKSPACE_ENTRA, "destination_status": "INCLUDED"},
+                    {"source_id": f"/subscriptions/{SUB_B}", "workspace_id": "/subscriptions/out", "destination_status": "UNREADABLE"},
+                ],
+                "onboarding": {other: [{"id": WORKSPACE + "/providers/Microsoft.SecurityInsights/onboardingStates/default"}]},
+            },
+        })["enablement"]
+        target, = evidence["workspaces"]
+        self.assertEqual((target["id"], target["log_sources"], target["linked_sources"]), (other, 1, 2))
+        self.assertEqual((target["onboarding"], evidence["workspaces_outside_scope"]), ("unknown", 0))
+
+    def test_unresolved_gateway_is_not_a_missing_destination_when_an_ai_link_proves_the_same_workspace(self):
+        gateway = _resource("gateway", "Microsoft.ApiManagement/service", SUB_A)
+        for destination in (WORKSPACE, WORKSPACE_ENTRA):
+            evidence = build_policy_evidence({
+                "subscriptions": [{"subscriptionId": SUB_A}],
+                "resources": [ACCOUNT_A, gateway],
+                "apim": {"relationships": {gateway["id"]: {"matched_resource_ids": []}}},
+                "ai_details": {"app_insights_links": [{
+                    "account_id": ACCOUNT_A["id"], "workspace_id": WORKSPACE, "workspace_status": "INCLUDED",
+                }]},
+                "sentinel": {
+                    "workspaces": {wid: {"id": wid} for wid in (WORKSPACE, WORKSPACE_ENTRA)},
+                    "routes": [{"source_id": gateway["id"], "workspace_id": destination, "destination_status": "INCLUDED"}],
+                },
+            })["enablement"]
+            workspace, = evidence["workspaces"]
+            self.assertEqual((workspace["id"], workspace["linked_sources"], workspace["app_insights"]), (WORKSPACE, 0, 1))
+            self.assertEqual(evidence["unverified_source_links"], 1)
+            self.assertEqual(evidence["discovery_incomplete"], destination != WORKSPACE)
+
+    def test_a_plan_policy_is_about_subscriptions_holding_ai_resources_and_its_records_for_them(self):
+        assignment = _assignment("root-ai-plan", AI_PLAN_DEFINITION, ROOT, "AuditIfNotExists", observed=ROOT_OBSERVED)
+        states = [
+            _state(assignment, AI_PLAN_DEFINITION, f"/subscriptions/{SUB_A}"),
+            _state(assignment, AI_PLAN_DEFINITION, f"/subscriptions/{SUB_B}", subscription=SUB_B),
+        ]
+        register = _register(
+            [assignment], [AI_PLAN_DEFINITION], [ACCOUNT_A],
+            snapshot_extra=_enablement({SUB_A: [_pricing(SUB_A, "AI", "Free")], SUB_B: [_pricing(SUB_B, "AI", "Free")]}, states=states),
+            extra_sources=_plan_sources(),
+        )
+        row = _row(register, AI_PLAN_AUDIT)
+        self.assertEqual(row["enablement"]["control"], "defender-ai")
+        self.assertEqual(row["family"], "threat")
+        # Sub B holds no AI resources and its inventory read completed: not a target, and its record isn't counted.
+        self.assertEqual([item["name"] for item in row["coverage"]["resources"]], ["Sub 1"])
+        self.assertEqual(row["coverage"]["resources"][0]["effect"], "auditifnotexists")
+        self.assertEqual(row["states"]["counts"], {"NonCompliant": 1})
+        self.assertEqual(len(row["states"]["records_not_counted"]), 1)
+        gap = row["gap"]
+        self.assertEqual((gap["status"], gap["kinds"]), ("GAP", ["compliance"]))
+        self.assertIn("1 subscription non-compliant", gap["items"][0]["text"])
+        impact = gap["impact"]
+        self.assertEqual((impact["status"], impact["label"]), ("affected", "1 impacted subscription"))
+        self.assertIn("plan is off (Free)", impact["resources"][0]["reasons"][0]["text"])
+        counts = register["counts"]["gaps"]
+        self.assertEqual((counts["impacted_subscriptions"], counts["impacted_resources"]), (1, 0))
+        self.assertIn("Sub 1: Defender for AI Services plan is off (Free)", policy_register_rows_csv(register)[
+            [r["definition_id"] for r in register["rows"]].index(row["definition_id"])]["actual_state"])
+
+    def test_disabled_or_not_enforced_plan_policies_are_gaps_only_where_they_switch_something_off(self):
+        pricings = {SUB_A: [_pricing(SUB_A, "AI", "Standard"), _pricing(SUB_A, "CloudPosture", "Free")]}
+        sources = _plan_sources(states=False)
+
+        def gap(definition, effect, mode="Default"):
+            assignment = _assignment("root", definition, ROOT, effect, mode=mode, observed=ROOT_OBSERVED)
+            register = _register([assignment], [definition], [ACCOUNT_A], snapshot_extra=_enablement(pricings), extra_sources=sources)
+            return _row(register, definition["name"])["gap"]
+
+        disabled = gap(CSPM_DEFINITION, "Disabled")
+        self.assertEqual((disabled["status"], [item["code"] for item in disabled["items"]]), ("GAP", ["disabled"]))
+        self.assertIn("in Sub 1", disabled["items"][0]["text"])
+        # Disabled leaves the plan unmanaged; with it off, the subscription is exposed.
+        self.assertEqual(disabled["impact"]["status"], "affected")
+        self.assertIn("plan is off (Free)", disabled["impact"]["resources"][0]["reasons"][0]["text"])
+        self.assertEqual([item["code"] for item in gap(CSPM_DEFINITION, "DeployIfNotExists", "DoNotEnforce")["items"]], ["donotenforce"])
+        # AuditIfNotExists still reports in DoNotEnforce, and it's the strongest effect the definition offers.
+        self.assertEqual(gap(AI_PLAN_DEFINITION, "AuditIfNotExists", "DoNotEnforce")["status"], "NONE")
+        self.assertEqual(gap(AI_PLAN_DEFINITION, "AuditIfNotExists")["status"], "NONE")
+        disabled_on = gap(AI_PLAN_DEFINITION, "Disabled")
+        self.assertEqual((disabled_on["status"], disabled_on["impact"]["status"]), ("GAP", "none"))
+        self.assertEqual(disabled_on["impact"]["note"], "Not impacted: 1 already with the plan on.")
+
+    def test_resource_group_carve_outs_never_remove_a_subscription_but_its_own_exclusion_does(self):
+        pricings = {SUB_A: [_pricing(SUB_A, "AI", "Free")]}
+        sources = _plan_sources(states=False)
+        rg_excluded = _assignment(
+            "root", AI_PLAN_DEFINITION, ROOT, "AuditIfNotExists", observed=ROOT_OBSERVED,
+            not_scopes=[f"/subscriptions/{SUB_A}/resourceGroups/rg-ai"],
+        )
+        row = _row(_register([rg_excluded], [AI_PLAN_DEFINITION], [ACCOUNT_A], snapshot_extra=_enablement(pricings), extra_sources=sources), AI_PLAN_AUDIT)
+        self.assertEqual(row["coverage"]["resources"][0]["result"], "APPLIED")
+        # Only a resource group is assigned: an assignment there can't evaluate the subscription itself.
+        group = _assignment("rg-only", AI_PLAN_DEFINITION, f"/subscriptions/{SUB_A}/resourceGroups/rg-ai", "AuditIfNotExists")
+        row = _row(_register([group], [AI_PLAN_DEFINITION], [ACCOUNT_A], snapshot_extra=_enablement(pricings), extra_sources=sources), AI_PLAN_AUDIT)
+        self.assertEqual(row["coverage"]["resources"][0]["result"], "NOT_APPLIED")
+        self.assertEqual([item["code"] for item in row["gap"]["items"]], ["not_applied"])
+        sub_excluded = _assignment("root", AI_PLAN_DEFINITION, ROOT, "AuditIfNotExists", observed=ROOT_OBSERVED, not_scopes=[f"/subscriptions/{SUB_A}"])
+        row = _row(_register([sub_excluded], [AI_PLAN_DEFINITION], [ACCOUNT_A], snapshot_extra=_enablement(pricings), extra_sources=sources), AI_PLAN_AUDIT)
+        self.assertEqual([item["code"] for item in row["gap"]["items"]], ["excluded"])
+        self.assertEqual(row["gap"]["impact"]["status"], "affected")
+
+    def test_a_location_selector_settles_the_subscription_level_resource(self):
+        def target(kind):
+            selectors = [{"name": "s", "selectors": [{"kind": "resourceWithoutLocation", kind: ["subscriptionLevelResources"]}]}]
+            assignment = _assignment("root", AI_PLAN_DEFINITION, ROOT, "AuditIfNotExists", observed=ROOT_OBSERVED, selectors=selectors)
+            register = _register([assignment], [AI_PLAN_DEFINITION], [ACCOUNT_A], snapshot_extra=_enablement({}), extra_sources=_plan_sources(states=False))
+            return _row(register, AI_PLAN_AUDIT)["coverage"]["resources"][0]
+
+        self.assertEqual(target("in")["result"], "APPLIED")
+        self.assertEqual(target("notIn")["result"], "OUT_OF_ROLLOUT")
+
+    def test_unread_relevance_plan_state_or_old_evidence_is_never_a_confirmed_gap_or_zero(self):
+        # Sub B's inventory read failed: whether it holds AI resources (and needs the plan) isn't known.
+        assignment = _assignment("sub-a", AI_PLAN_DEFINITION, f"/subscriptions/{SUB_A}", "Disabled")
+        register = _register(
+            [assignment], [AI_PLAN_DEFINITION], [ACCOUNT_A], skip={("AI Resource Inventory", f"{SUB_A},{SUB_B}")},
+            snapshot_extra=_enablement({}), extra_sources=_plan_sources(states=False),
+        )
+        gap = _row(register, AI_PLAN_AUDIT)["gap"]
+        self.assertEqual([item["code"] for item in gap["items"]], ["disabled"])
+        self.assertTrue(any("Sub 2: whether it holds AI resources isn't known" in item for item in gap["uncertain"]))
+        # The plan's state wasn't read: impact stays unknown, never "no impacted subscriptions".
+        self.assertEqual(gap["impact"]["status"], "unknown")
+        legacy = _register([assignment], [AI_PLAN_DEFINITION], [ACCOUNT_A], snapshot_extra=_enablement({}), drop_enablement=True)
+        row = _row(legacy, AI_PLAN_AUDIT)
+        self.assertEqual((row["outcome"], row["gap"]["status"]), ("Not verified", "UNCERTAIN"))
+        self.assertTrue(any("saved before AIxSec checked" in item for item in legacy["limitations"]))
+
+    def test_unassigned_plan_and_sentinel_policies_are_never_gaps(self):
+        register = _register([], [AI_PLAN_DEFINITION, CSPM_DEFINITION], [ACCOUNT_A], snapshot_extra=_enablement({}), extra_sources=_plan_sources(states=False))
+        rows = [row for row in register["rows"] if row.get("enablement")]
+        self.assertEqual({row["enablement"]["control"] for row in rows}, {"defender-ai", "defender-cspm"})
+        self.assertEqual({row["gap"]["status"] for row in rows}, {"NOT_ASSIGNED"})
+        self.assertEqual(register["counts"]["gaps"]["by_family"]["threat"], 0)
+
+    def test_the_ai_compliance_read_never_stands_in_for_the_enablement_read(self):
+        assignment = _assignment("root", AI_PLAN_DEFINITION, ROOT, "AuditIfNotExists", observed=ROOT_OBSERVED)
+        register = _register([assignment], [AI_PLAN_DEFINITION], [ACCOUNT_A], snapshot_extra=_enablement({}), extra_sources=_plan_sources(states=False))
+        row = _row(register, AI_PLAN_AUDIT)
+        self.assertEqual(register["counts"]["states_read"], "complete")
+        self.assertEqual(register["counts"]["enablement_states_read"], "absent")
+        self.assertEqual(row["states"]["status"], "not-read")
+        self.assertTrue(any("Defender for Cloud plan and Microsoft Sentinel" in item and "compliance" in item.lower() for item in register["limitations"]))
+
+    def test_sentinel_onboarding_is_judged_on_workspaces_receiving_ai_logs_only(self):
+        sentinel = {
+            "workspaces": {WORKSPACE: {"id": WORKSPACE, "name": "law-ai", "location": "eastus"}, WORKSPACE_ENTRA: {"id": WORKSPACE_ENTRA, "name": "law-entra"}},
+            "routes": [{"source_id": ACCOUNT_A["id"], "workspace_id": WORKSPACE, "destination_status": "INCLUDED"}],
+            "onboarding": {WORKSPACE: [], WORKSPACE_ENTRA: []},
+        }
+        sources = [
+            {"component": "Microsoft Sentinel Onboarding", "scope": workspace, "complete": True, "item_count": 0}
+            for workspace in (WORKSPACE, WORKSPACE_ENTRA)
+        ]
+        assignment = _assignment("sentinel", SENTINEL_DEFINITION, f"/subscriptions/{SUB_A}", "Disabled")
+        register = _register(
+            [assignment], [SENTINEL_DEFINITION], [ACCOUNT_A],
+            snapshot_extra=_enablement({}, sentinel=sentinel, diagnostics={ACCOUNT_A["id"].lower(): []}), extra_sources=sources,
+        )
+        row = _row(register, SENTINEL_CUSTOM, ROOT)
+        self.assertEqual((row["enablement"]["control"], row["enablement"]["mechanism"], row["source"]), ("sentinel", "onboarding-state", "Custom"))
+        self.assertEqual([item["name"] for item in row["coverage"]["resources"]], ["law-ai"])
+        gap = row["gap"]
+        self.assertEqual([item["code"] for item in gap["items"]], ["disabled"])
+        self.assertIn("Disabled for workspace law-ai in Sub 1", gap["items"][0]["text"])
+        self.assertEqual((gap["impact"]["label"], gap["impact"]["resources"][0]["id"]), ("1 impacted workspace", WORKSPACE))
+        self.assertIn("Not onboarded to Microsoft Sentinel", gap["impact"]["resources"][0]["reasons"][0]["text"])
+        sentinel["onboarding"][WORKSPACE] = [{"id": WORKSPACE + "/providers/Microsoft.SecurityInsights/onboardingStates/default"}]
+        sources[0]["item_count"] = 1
+        for complete, expected in ((False, "unknown"), (True, "none")):
+            diagnostic = {"component": "AI Resource Diagnostic Settings", "scope": ACCOUNT_A["id"], "complete": complete}
+            register = _register(
+                [assignment], [SENTINEL_DEFINITION], [ACCOUNT_A], extra_sources=[*sources, diagnostic],
+                snapshot_extra=_enablement(sentinel=sentinel, diagnostics={ACCOUNT_A["id"]: []}),
+            )
+            self.assertEqual(_row(register, SENTINEL_CUSTOM, ROOT)["gap"]["impact"]["status"], expected)
+
+    def test_a_non_compliant_full_feature_plan_policy_with_the_plan_on_points_at_its_other_conditions(self):
+        extension = {
+            "count": {
+                "field": "Microsoft.Security/pricings/extensions[*]",
+                "where": {"allOf": [
+                    {"field": "Microsoft.Security/pricings/extensions[*].name", "equals": "AIPromptEvidence"},
+                    {"field": "Microsoft.Security/pricings/extensions[*].isEnabled", "equals": "True"},
+                ]},
+            },
+            "equals": 1,
+        }
+        full = _plan_definition("b1b2b3b4-0000-4000-8000-000000000002", "AI", ("DeployIfNotExists", "Disabled"), "DeployIfNotExists", deploy=True, extra=extension, scope=ROOT, policy_type="Custom")
+        assignment = _assignment("root-full", full, ROOT, "DeployIfNotExists", observed=ROOT_OBSERVED)
+        register = _register(
+            [assignment], [full], [ACCOUNT_A],
+            snapshot_extra=_enablement({SUB_A: [_pricing(SUB_A, "AI", "Standard")]}, states=[
+                {**_state(assignment, full, f"/subscriptions/{SUB_A}"), "timestamp": "2026-12-15T10:00:00Z"}
+            ]),
+            extra_sources=_plan_sources(),
+        )
+        row = _row(register, full["name"], ROOT)
+        self.assertEqual(row["enablement"]["extra"], ["extension settings for AIPromptEvidence"])
+        gap = row["gap"]
+        self.assertEqual(gap["kinds"], ["compliance"])
+        self.assertIn("doesn't by itself show the plan is off", gap["items"][0]["text"])
+        reason = gap["impact"]["resources"][0]["reasons"][0]["text"]
+        self.assertIn("2026-12-15T10:00:00Z", reason)
+        self.assertIn("plan is on (Standard)", reason)
+        self.assertIn("may predate changes", reason)
+        self.assertNotIn("aren't met", reason)
+        self.assertEqual(row["action"][0]["text"], gap["items"][0]["action"])
+        self.assertNotIn("Turn on", row["action"][0]["text"])
+
+    def test_a_resource_group_exemption_never_exempts_the_subscription_but_its_own_waiver_does(self):
+        pricings = {SUB_A: [_pricing(SUB_A, "AI", "Free")]}
+        assignment = _assignment("root", AI_PLAN_DEFINITION, ROOT, "AuditIfNotExists", observed=ROOT_OBSERVED)
+
+        def result(scope, category="Waiver"):
+            exemption = {
+                "id": f"{scope}/providers/Microsoft.Authorization/policyExemptions/x",
+                "properties": {"policyAssignmentId": assignment["id"], "exemptionCategory": category},
+                "observedAtScopes": [f"/subscriptions/{SUB_A}"],
+            }
+            register = _register([assignment], [AI_PLAN_DEFINITION], [ACCOUNT_A], exemptions=[exemption], snapshot_extra=_enablement(pricings), extra_sources=_plan_sources(states=False))
+            return _row(register, AI_PLAN_AUDIT)
+
+        self.assertEqual(result(f"/subscriptions/{SUB_A}/resourceGroups/rg-ai")["coverage"]["resources"][0]["result"], "APPLIED")
+        waived = result(f"/subscriptions/{SUB_A}")
+        self.assertEqual([item["code"] for item in waived["gap"]["items"]], ["exempt"])
+        self.assertEqual(waived["gap"]["impact"]["status"], "affected")
+        self.assertEqual(result(f"/subscriptions/{SUB_A}", "Mitigated")["gap"]["status"], "NONE")
+
+    def test_enablement_records_never_admit_an_unrelated_subscription_policy(self):
+        locations = _definition("e56962a6-4747-49cd-b67b-bf8b01975c4c", "2.0.0", {"field": "location", "notIn": "[parameters('listOfAllowedLocations')]"}, effects=("Deny",), default="Deny")
+        assignment = _assignment("allowed-locations", locations, ROOT, "Deny", observed=ROOT_OBSERVED)
+        register = _register(
+            [assignment], [locations], [ACCOUNT_A],
+            snapshot_extra=_enablement({}, states=[_state(assignment, locations, f"/subscriptions/{SUB_A}")]), extra_sources=_plan_sources(),
+        )
+        self.assertNotIn(_definition_id(locations["name"]).lower(), [row["definition_id"] for row in register["rows"]])
 
 
 if __name__ == "__main__":

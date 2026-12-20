@@ -385,17 +385,17 @@ for its named subject and check.
   only the assigned AI policies with a confirmed gap, from one shared
   classification, in bands by control family (network access and private
   connectivity, authentication and identity, encryption and customer-managed
-  keys, diagnostic logging and monitoring, model deployment and capacity
-  governance, other), each by its exact name with **Gap**, **Impacted
-  resources** and **Fix**. A gap is **Enforcement** (Disabled, restricts
+  keys, diagnostic logging and monitoring, threat protection and security
+  monitoring, model deployment and capacity governance, other), each by its
+  exact name with **Gap**, **Impact** and **Fix**. A gap is **Enforcement** (Disabled, restricts
   nothing, Audit where a preventive control offers Deny, or DoNotEnforce or
   not enrolled where the effect would act), **Coverage** (a subscription, or
   a notScope, waiver or resource-selector area of one, that no assignment
   reaches after overlapping assignments are combined) or **Compliance**
   (NonCompliant records). Unsettled reads, conditions a rule may leave out,
   Audit-only definitions and unassigned alternatives aren't gaps. Impact is
-  separate and never assumed zero: **No impacted resources**, the named
-  resources, or **Impact not fully known**. Both views filter the same way:
+  separate and never assumed zero: **No impacted resources or subscriptions**,
+  **Named impacted resources or subscriptions**, or **Impact not fully known**. Both views filter the same way:
   gap kind, **Policy** (name, or a full definition ID for exactly that
   policy), **Policy type** (the bands) and **Impact**, combined, with matching
   counts and one **Clear filters**; filters that match nothing say so, which
@@ -413,7 +413,38 @@ for its named subject and check.
   checked, listed or not: definition, assignments and configured effects, the
   effective result per subscription and per resource or model deployment
   (Deny, Audit, Disabled, DoNotEnforce and Enroll kept separate), compliance,
-  and its family, gap, impact and fix.
+  and its family, gap, impact and fix, plus `actual_state` for the Defender
+  plan and Sentinel policies.
+- **Threat protection and security monitoring** judges the policies that turn
+  on Defender for AI Services (pricing `AI`), Defender CSPM (pricing
+  `CloudPosture`) and Microsoft Sentinel on each subscription or workspace
+  itself. Checks include the six dedicated Security Center built-ins and the
+  [batch definition](https://github.com/Azure/azure-policy/blob/f00a11fea9d0ed9db48f9eed7d1fa04ff7a9810e/built-in-policies/policyDefinitions/Security%20Center/MDC_All_Plans_Batch_DINE.json)
+  (v1.0.0, `enableAi` and `enableCloudPosture` must be true for the respective
+  plan; false leaves it unchanged). A custom rule must evaluate the subscription
+  and require the exact Standard plan resolved from its rule, direct assignment
+  or initiative member, or evaluate the workspace and require its
+  `Microsoft.SecurityInsights/onboardingStates`
+  or an `OMSGallery/SecurityInsights` solution for that same workspace
+  (`workspaceResourceId` = `[field('id')]`). Deployment parameters must
+  bind to that same plan or workspace. Targets are the assessed subscriptions
+  holding AI resources and configured workspace destinations for AI logs,
+  linked gateways/dependencies and Application Insights, not subscription-only
+  or Entra-only destinations. Configuration does not prove delivery.
+  Incomplete inventory or diagnostic reads limit what can be confirmed.
+  Disabled or DoNotEnforce on DeployIfNotExists can create an enforcement
+  gap; AuditIfNotExists alone does not. Resource-group assignments,
+  exclusions and waivers don't reach a subscription itself. Compliance has its own read for
+  subscriptions and workspaces with separate counts. A prior NonCompliant
+  result does not establish what failed or which batch plan was affected.
+  Check the timestamp and current state; incomplete evidence cannot establish
+  zero impact. DeployIfNotExists is not proof of success. Review costs,
+  extension and data-sharing settings and the managed identity's roles before
+  remediating approved existing targets. Impacted
+  subscriptions are counted apart from resources. Unassigned policies,
+  subscriptions without AI resources and another SIEM aren't gaps; the
+  operational Defender and Sentinel findings stay separate; a report saved
+  before these checks reads **Not verified**.
 - Network findings name each resource's service hostname from its own
   management properties. A hostname names the service; it does not show the
   endpoint is reachable. A report saved before hostnames were recorded says

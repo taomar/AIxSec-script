@@ -7,6 +7,7 @@ from aixsec.assessment.policy import (
     build_policy_decisions,
     build_policy_evidence,
     effect_at_location,
+    enablement_semantics,
     policy_rule_profile,
     rule_applicability,
 )
@@ -1522,6 +1523,133 @@ class PolicyPrecisionTests(unittest.TestCase):
         effect, why = effect_at_location(trace, "westeurope")
         self.assertIsNone(effect)
         self.assertIn("different effects", why)
+
+
+def _enablement_definition(rule_if, details, *, effects=("AuditIfNotExists", "Disabled"), mode="All"):
+    return {
+        "id": "/providers/Microsoft.Management/managementGroups/root/providers/Microsoft.Authorization/policyDefinitions/x",
+        "properties": {
+            "policyType": "Custom",
+            "mode": mode,
+            "parameters": {"effect": {"type": "String", "allowedValues": list(effects), "defaultValue": effects[0]}},
+            "policyRule": {"if": rule_if, "then": {"effect": "[parameters('effect')]", "details": details}},
+        },
+    }
+
+
+SUBSCRIPTIONS = {"field": "type", "equals": "Microsoft.Resources/subscriptions"}
+WORKSPACES = {"field": "type", "equals": "Microsoft.OperationalInsights/workspaces"}
+STANDARD = {"field": "Microsoft.Security/pricings/pricingTier", "equals": "Standard"}
+
+
+def _pricing_details(name="AI", **extra):
+    return {"type": "Microsoft.Security/pricings", "name": name, "existenceScope": "subscription", "existenceCondition": STANDARD, **extra}
+
+
+def _solution_details(workspace="[field('id')]"):
+    return {
+        "type": "Microsoft.OperationsManagement/solutions",
+        "existenceCondition": {"allOf": [
+            {"field": "Microsoft.OperationsManagement/solutions/plan.product", "equals": "OMSGallery/SecurityInsights"},
+            {"field": "Microsoft.OperationsManagement/solutions/workspaceResourceId", "equals": workspace},
+        ]},
+    }
+
+
+class EnablementSemanticsTests(unittest.TestCase):
+    """Defender plan and Sentinel requirements are recognized from the rule itself, never from names."""
+
+    def test_a_defender_plan_rule_requires_a_resolved_plan_standard_tier_and_subscription_scope(self):
+        self.assertEqual(
+            enablement_semantics(_enablement_definition(SUBSCRIPTIONS, _pricing_details("CloudPosture"))),
+            {"control": "defender-cspm", "plan": "CloudPosture", "level": "subscription", "mechanism": "pricing", "extra": [], "effects": ["auditifnotexists", "disabled"]},
+        )
+        for definition in (
+            _enablement_definition(SUBSCRIPTIONS, _pricing_details("[parameters('planName')]")),
+            _enablement_definition(SUBSCRIPTIONS, _pricing_details("VirtualMachines")),
+            _enablement_definition(SUBSCRIPTIONS, _pricing_details("A I")),
+            _enablement_definition({"anyOf": [SUBSCRIPTIONS, {"field": "name", "equals": "test"}]}, _pricing_details()),
+            _enablement_definition({"field": "type", "equals": "Microsoft.Resources/subscriptions/resourceGroups"}, _pricing_details()),
+            _enablement_definition(SUBSCRIPTIONS, {**_pricing_details(), "existenceCondition": {"field": "Microsoft.Security/pricings/pricingTier", "equals": "Free"}}),
+            _enablement_definition(SUBSCRIPTIONS, _pricing_details(), mode="Indexed"),
+            _enablement_definition(SUBSCRIPTIONS, _pricing_details(), effects=("Audit", "Deny")),
+            # A DeployIfNotExists template must deploy that same plan at Standard.
+            _enablement_definition(SUBSCRIPTIONS, _pricing_details(deployment={"properties": {"template": {"resources": [
+                {"type": "Microsoft.Security/pricings", "name": "CloudPosture", "properties": {"pricingTier": "Standard"}},
+            ]}}}), effects=("DeployIfNotExists", "Disabled")),
+        ):
+            self.assertIsNone(enablement_semantics(definition))
+
+    def test_pricing_template_parameters_are_distinct_from_assignment_parameters(self):
+        def check(value):
+            deployment = {"location": "westeurope", "properties": {
+                "parameters": {"target": {"value": value}},
+                "template": {"resources": [{
+                    "type": "Microsoft.Security/pricings", "name": "[parameters('target')]",
+                    "properties": {"pricingTier": "Standard"},
+                }]},
+            }}
+            details = _pricing_details("[parameters('plan')]", deploymentScope="subscription", deployment=deployment)
+            definition = _enablement_definition(SUBSCRIPTIONS, details, effects=("DeployIfNotExists",))
+            return enablement_semantics(definition, {"plan": "AI", "target": "AI"})
+
+        self.assertEqual(check("[parameters('plan')]")["plan"], "AI")
+        for value in ("CloudPosture", "[parameters('missing')]", None):
+            self.assertIsNone(check(value))
+
+    def test_sentinel_deployment_must_bind_to_the_evaluated_workspace(self):
+        def check(resource, binding="[field('id')]", **overrides):
+            details = _solution_details() if resource["type"].endswith("/solutions") else {
+                "type": "Microsoft.SecurityInsights/onboardingStates", "name": "default",
+            }
+            details["deployment"] = {"properties": {
+                "parameters": {
+                    "workspace": {"value": binding},
+                    "wsName": {"value": "[field('name')]"},
+                },
+                "template": {"resources": [resource]},
+            }}
+            details.update(overrides)
+            return enablement_semantics(_enablement_definition(WORKSPACES, details, effects=("DeployIfNotExists",)))
+
+        onboard = {"type": "Microsoft.SecurityInsights/onboardingStates", "name": "default", "scope": "[parameters('workspace')]"}
+        solution = {
+            "type": "Microsoft.OperationsManagement/solutions", "plan": {"product": "OMSGallery/SecurityInsights"},
+            "name": "[concat('SecurityInsights(', parameters('wsName'), ')')]",
+            "properties": {"workspaceResourceId": "[parameters('workspace')]"},
+        }
+        for resource in (onboard, solution):
+            self.assertEqual(check(resource)["control"], "sentinel")
+            self.assertIsNone(check(resource, "/subscriptions/other/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/other"))
+            self.assertIsNone(check(resource, "[parameters('workspace')]"))
+            self.assertIsNone(check({**resource, "condition": False}))
+            self.assertIsNone(check(resource, resourceGroupName="other"))
+        self.assertIsNone(check({**solution, "properties": {}}))
+        self.assertIsNone(check({**solution, "name": "SecurityInsights(other)"}))
+        self.assertIsNone(check({**onboard, "name": "other"}))
+        self.assertIsNone(check({**onboard, "scope": None}))
+        by_name = "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspace'))]"
+        self.assertEqual(check({**onboard, "scope": by_name}, "[field('name')]")["control"], "sentinel")
+        self.assertIsNone(check({**onboard, "scope": by_name}, "other"))
+        relative = "[concat('Microsoft.OperationalInsights/workspaces/', parameters('workspace'))]"
+        self.assertEqual(check({**onboard, "scope": relative}, "[field('name')]")["control"], "sentinel")
+        self.assertIsNone(check({**solution, "properties": {"workspaceResourceId": relative}}, "[field('name')]"))
+        self.assertIsNone(check({**solution, "plan": {"product": "omsgallery/securityinsights"}}))
+        self.assertIsNone(check({**onboard, "scope": "[field('id')]"}))
+
+    def test_sentinel_is_recognized_from_the_workspace_onboarding_state_or_a_solution_for_that_same_workspace(self):
+        onboarding = enablement_semantics(_enablement_definition(WORKSPACES, {"type": "Microsoft.SecurityInsights/onboardingStates", "name": "default"}))
+        self.assertEqual((onboarding["control"], onboarding["mechanism"], onboarding["extra"]), ("sentinel", "onboarding-state", []))
+        solution = enablement_semantics(_enablement_definition(WORKSPACES, _solution_details()))
+        self.assertEqual((solution["control"], solution["mechanism"]), ("sentinel", "sentinel-solution"))
+        for definition in (
+            _enablement_definition(WORKSPACES, {"type": "Microsoft.SecurityInsights/onboardingStates", "name": "other"}),
+            # A solution for some other workspace doesn't onboard the evaluated one.
+            _enablement_definition(WORKSPACES, _solution_details("[parameters('workspaceId')]")),
+            _enablement_definition(WORKSPACES, {**_solution_details(), "existenceCondition": _solution_details()["existenceCondition"]["allOf"][0]}),
+            _enablement_definition(WORKSPACES, {"type": "Microsoft.Insights/diagnosticSettings"}),
+        ):
+            self.assertIsNone(enablement_semantics(definition))
 
 
 if __name__ == "__main__":
