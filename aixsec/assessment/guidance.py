@@ -10363,6 +10363,9 @@ def enrich_customer_action_payload(
                 safe_next_step=derived["safe_next_step"],
             )
     payload["operator_access"] = build_operator_access(payload)
+    from .policy_register import build_policy_register
+
+    payload["policy_register"] = build_policy_register(payload)
     _apply_coverage_records(payload)
     return payload
 

@@ -1,7 +1,15 @@
 import copy
 import unittest
 
-from aixsec.assessment.policy import POLICY_IDS, build_policy_decisions
+from aixsec.assessment.policy import (
+    POLICY_IDS,
+    POTENTIAL,
+    build_policy_decisions,
+    build_policy_evidence,
+    effect_at_location,
+    policy_rule_profile,
+    rule_applicability,
+)
 
 
 SUBSCRIPTION_ID = "11111111-1111-1111-1111-111111111111"
@@ -57,6 +65,17 @@ def _assignment(
 
 
 def _snapshot(assignments, definitions, *, exemptions=None, states=None, resources=None):
+    # A scan reads assignments and exemptions at each subscription; atScope() reads (the older collector's shape)
+    # leave gaps at other scopes to decide whether exemptions were read completely.
+    reads = [
+        {
+            "component": component,
+            "scope": SUBSCRIPTION_SCOPE,
+            "url": f"https://management.azure.com{SUBSCRIPTION_SCOPE}/providers/Microsoft.Authorization/{kind}?$filter=atScope()",
+            "complete": True,
+        }
+        for component, kind in (("Azure Policy Assignments", "policyAssignments"), ("Azure Policy Exemptions", "policyExemptions"))
+    ]
     return {
         "metadata": {"generated_at": "2026-12-16T00:00:00Z"},
         "subscriptions": [
@@ -66,6 +85,7 @@ def _snapshot(assignments, definitions, *, exemptions=None, states=None, resourc
             }
         ],
         "resources": resources or [],
+        "sources": reads,
         "coverage_gaps": [],
         "policy": {
             "assignments": assignments,
@@ -1249,6 +1269,259 @@ class PolicyDecisionTests(unittest.TestCase):
             "CONFIGURED_SCOPED_OR_CONDITIONAL_EFFECT",
             model["decision_state"],
         )
+
+
+ACCOUNT_TYPE = "Microsoft.CognitiveServices/accounts"
+SEARCH_TYPE = "Microsoft.Search/searchServices"
+
+
+def _resource(name, resource_type, *, kind=None, location="eastus", group="rg-ai", subscription=SUBSCRIPTION_ID):
+    return {
+        "id": f"/subscriptions/{subscription}/resourceGroups/{group}/providers/{resource_type}/{name}",
+        "name": name,
+        "type": resource_type,
+        "kind": kind,
+        "location": location,
+        "subscriptionId": subscription,
+        "properties": {"publicNetworkAccess": "Enabled"},
+    }
+
+
+def _state(assignment, definition_id, resource_id, state="NonCompliant"):
+    return {
+        "subscriptionId": SUBSCRIPTION_ID,
+        "resourceId": resource_id,
+        "policyAssignmentId": assignment["id"],
+        "policyDefinitionId": definition_id,
+        "policyDefinitionReferenceId": "",
+        "complianceState": state,
+    }
+
+
+class PolicyPrecisionTests(unittest.TestCase):
+    def test_records_from_a_rule_covering_accounts_and_search_count_once_per_service(self):
+        policy_id = POLICY_IDS["network_restrict"]
+        definition_id = f"/providers/Microsoft.Authorization/policyDefinitions/{policy_id}"
+        assignment = _assignment("network-audit", definition_id, parameters={"effect": {"value": "Audit"}})
+        resources = [
+            _resource("foundry-a", ACCOUNT_TYPE, kind="AIServices"),
+            _resource("foundry-b", ACCOUNT_TYPE, kind="AIServices"),
+            _resource("foundry-c", ACCOUNT_TYPE, kind="AIServices"),
+            _resource("search-a", SEARCH_TYPE),
+        ]
+        unknown_kind = f"{SUBSCRIPTION_SCOPE}/resourceGroups/rg-ai/providers/{ACCOUNT_TYPE}/not-in-inventory"
+        states = [_state(assignment, definition_id, item["id"]) for item in resources]
+        states.append(_state(assignment, definition_id, unknown_kind))
+        # Child resources, look-alike types and records whose subscription disagrees with the resource are not counted.
+        states.append(_state(assignment, definition_id, resources[0]["id"] + "/projects/proj"))
+        states.append(_state(assignment, definition_id, resources[0]["id"].replace("/accounts/", "/accountsPreview/")))
+        states.append({**_state(assignment, definition_id, resources[1]["id"]), "subscriptionId": "22222222-2222-2222-2222-222222222222"})
+        decisions = build_policy_decisions(
+            _snapshot(
+                [assignment],
+                {definition_id: _builtin_definition(policy_id, "3.3.0")},
+                states=states,
+                resources=resources,
+            )
+        )
+
+        def records(scenario):
+            return sorted(item["resourceId"].rsplit("/", 1)[-1] for item in _decision(decisions, scenario)["policy_state_evidence"])
+
+        self.assertEqual(["foundry-a", "foundry-b", "foundry-c"], records("aiservices-unrestricted-public"))
+        self.assertEqual([], records("openai-unrestricted-public"))
+        self.assertEqual(["search-a"], records("search-unrestricted-public"))
+
+    def test_lowercased_member_reference_counts_only_when_one_member_has_those_letters(self):
+        policy_id = POLICY_IDS["network_restrict"]
+        definition_id = f"/providers/Microsoft.Authorization/policyDefinitions/{policy_id}"
+
+        def evidence(references):
+            initiative_id = f"{SUBSCRIPTION_SCOPE}/providers/Microsoft.Authorization/policySetDefinitions/baseline"
+            initiative = {
+                "id": initiative_id,
+                "type": "Microsoft.Authorization/policySetDefinitions",
+                "properties": {
+                    "policyDefinitions": [
+                        {"policyDefinitionId": definition_id, "policyDefinitionReferenceId": reference}
+                        for reference in references
+                    ]
+                },
+            }
+            assignment = _assignment("baseline", initiative_id, parameters={"effect": {"value": "Audit"}})
+            foundry = _resource("foundry-a", ACCOUNT_TYPE, kind="AIServices")
+            state = {
+                **_state(assignment, definition_id, foundry["id"]),
+                "policySetDefinitionId": initiative_id,
+                "policyDefinitionReferenceId": references[0].lower(),
+            }
+            decisions = build_policy_decisions(
+                _snapshot(
+                    [assignment],
+                    {definition_id: _builtin_definition(policy_id, "3.3.0"), initiative_id: initiative},
+                    states=[state],
+                    resources=[foundry],
+                )
+            )
+            return _decision(decisions, "aiservices-unrestricted-public")["policy_state_evidence"]
+
+        self.assertEqual(1, len(evidence(["NetworkAccess"])))
+        self.assertEqual([], evidence(["Network", "NETWORK"]))
+
+    def test_enroll_mode_deny_is_not_a_universal_block(self):
+        policy_id = POLICY_IDS["network_restrict"]
+        definition_id = f"/providers/Microsoft.Authorization/policyDefinitions/{policy_id}"
+        assignment = _assignment("network-enroll", definition_id)
+        assignment["properties"]["enforcementMode"] = "Enroll"
+        decision = _decision(
+            build_policy_decisions(
+                _snapshot([assignment], {definition_id: _builtin_definition(policy_id, "3.3.0")})
+            ),
+            "aiservices-unrestricted-public",
+        )
+        self.assertNotEqual("CONFIGURED_UNIVERSAL_DENY", decision["decision_state"])
+        self.assertIsNot(True, decision["would_deny"])
+
+    def test_management_group_assignment_seen_from_an_upper_case_subscription_scope_still_counts(self):
+        policy_id = POLICY_IDS["network_restrict"]
+        definition_id = f"/providers/Microsoft.Authorization/policyDefinitions/{policy_id}"
+        subscription = "abcdef12-3456-7890-abcd-ef1234567890"
+        assignment = _assignment(
+            "root-deny",
+            definition_id,
+            scope="/providers/Microsoft.Management/managementGroups/corp-root",
+        )
+        assignment["observedAtScopes"] = [f"/subscriptions/{subscription.upper()}"]
+        snapshot = _snapshot([assignment], {definition_id: _builtin_definition(policy_id, "3.3.0")})
+        snapshot["subscriptions"] = [{"subscriptionId": subscription, "displayName": "Mixed case"}]
+        for read in snapshot["sources"]:
+            read["scope"] = f"/subscriptions/{subscription.upper()}"
+        decision = _decision(build_policy_decisions(snapshot), "aiservices-unrestricted-public")
+        self.assertEqual("CONFIGURED_UNIVERSAL_DENY", decision["decision_state"])
+
+    def test_deny_is_not_called_universal_when_no_exemption_read_was_recorded(self):
+        policy_id = POLICY_IDS["network_restrict"]
+        definition_id = f"/providers/Microsoft.Authorization/policyDefinitions/{policy_id}"
+        snapshot = _snapshot([_assignment("network-deny", definition_id)], {definition_id: _builtin_definition(policy_id, "3.3.0")})
+        snapshot["sources"] = [item for item in snapshot["sources"] if item["component"] != "Azure Policy Exemptions"]
+        decision = _decision(build_policy_decisions(snapshot), "aiservices-unrestricted-public")
+        self.assertEqual("CONFIGURED_DENY_EXEMPTIONS_UNREADABLE", decision["decision_state"])
+        self.assertEqual("UNKNOWN", decision["status"])
+
+    def test_if_not_exists_rule_with_a_property_condition_is_only_potentially_applicable(self):
+        rule = {
+            "allOf": [
+                {"field": "type", "equals": ACCOUNT_TYPE},
+                {"field": "Microsoft.CognitiveServices/accounts/publicNetworkAccess", "notEquals": "Disabled"},
+            ]
+        }
+        account = {"type": ACCOUNT_TYPE, "name": "foundry-a", "kind": "AIServices", "location": "eastus"}
+        search = {"type": SEARCH_TYPE, "name": "search-a", "location": "eastus"}
+        self.assertEqual(POTENTIAL, rule_applicability(rule, "AuditIfNotExists", account, {}))
+        self.assertIs(True, rule_applicability(rule, "Audit", account, {}))
+        self.assertIs(False, rule_applicability(rule, "AuditIfNotExists", search, {}))
+        # With the effect not settled, both of Microsoft's applicability modes must agree.
+        self.assertEqual(POTENTIAL, rule_applicability(rule, "scoped", account, {}))
+        self.assertIs(False, rule_applicability(rule, "", search, {}))
+
+    def test_location_list_parameter_decides_which_accounts_a_deploy_rule_selects(self):
+        rule = {
+            "allOf": [
+                {"field": "type", "equals": ACCOUNT_TYPE},
+                {
+                    "anyOf": [
+                        {"value": "[first(parameters('resourceLocationList'))]", "equals": "*"},
+                        {"field": "location", "in": "[parameters('resourceLocationList')]"},
+                    ]
+                },
+            ]
+        }
+        west = {"type": ACCOUNT_TYPE, "name": "a", "location": "West Europe"}
+        east = {"type": ACCOUNT_TYPE, "name": "b", "location": "eastus"}
+        unknown = {"type": ACCOUNT_TYPE, "name": "c"}
+        listed = {"resourceLocationList": ["westeurope"]}
+        self.assertIs(True, rule_applicability(rule, "DeployIfNotExists", west, listed))
+        self.assertIs(False, rule_applicability(rule, "DeployIfNotExists", east, listed))
+        self.assertIsNone(rule_applicability(rule, "DeployIfNotExists", unknown, listed))
+        self.assertIs(True, rule_applicability(rule, "DeployIfNotExists", east, {"resourceLocationList": ["*"]}))
+        self.assertIsNone(rule_applicability(rule, "DeployIfNotExists", east, {}))
+
+    def test_rule_keywords_are_read_in_any_case(self):
+        rule = {
+            "AllOf": [
+                {"Field": "type", "EQUALS": ACCOUNT_TYPE},
+                {"AnyOf": [{"field": "kind", "equals": "OpenAI"}, {"field": "kind", "equals": "AIServices"}]},
+                {"field": "Microsoft.CognitiveServices/accounts/disableLocalAuth", "notequals": True},
+            ]
+        }
+        foundry = {"type": ACCOUNT_TYPE, "name": "foundry-a", "kind": "AIServices", "location": "eastus"}
+        speech = {"type": ACCOUNT_TYPE, "name": "speech-a", "kind": "SpeechServices", "location": "eastus"}
+        search = {"type": SEARCH_TYPE, "name": "search-a", "location": "eastus"}
+        self.assertIs(True, rule_applicability(rule, "Modify", foundry, {}))
+        self.assertIs(False, rule_applicability(rule, "Modify", speech, {}))
+        self.assertIs(False, rule_applicability(rule, "Modify", search, {}))
+        definition = {
+            "id": "/subscriptions/x/providers/Microsoft.Authorization/policyDefinitions/custom-keys",
+            "properties": {"policyType": "Custom", "policyRule": {"if": rule, "then": {"effect": "modify"}}},
+        }
+        self.assertEqual([ACCOUNT_TYPE.lower()], policy_rule_profile(definition)["resource_types"])
+
+    def test_a_negated_condition_azure_does_not_consider_never_takes_a_resource_out_of_scope(self):
+        # Microsoft: other conditions are treated as true, or false when negated, so a not around a tag or
+        # resource group condition leaves the resource applicable; only an IfNotExists effect reads them.
+        rule = {
+            "allOf": [
+                {"field": "type", "equals": ACCOUNT_TYPE},
+                {"field": "Microsoft.CognitiveServices/accounts/disableLocalAuth", "notEquals": True},
+                {
+                    "not": {
+                        "AnyOf": [
+                            {"field": "[concat('tags[', parameters('tagName'), ']')]", "equals": "true"},
+                            {"value": "[resourceGroup().tags[parameters('tagName')]]", "equals": "true"},
+                        ]
+                    }
+                },
+                {"not": {"not": {"field": "tags['owner']", "exists": "true"}}},
+            ]
+        }
+        account = {"type": ACCOUNT_TYPE, "name": "foundry-a", "kind": "AIServices", "location": "eastus"}
+        search = {"type": SEARCH_TYPE, "name": "search-a", "location": "eastus"}
+        for effect in ("Modify", "Deny", "Audit"):
+            self.assertIs(True, rule_applicability(rule, effect, account, {"tagName": "skip"}), effect)
+            self.assertIs(False, rule_applicability(rule, effect, search, {"tagName": "skip"}), effect)
+        self.assertEqual(POTENTIAL, rule_applicability(rule, "DeployIfNotExists", account, {"tagName": "skip"}))
+
+    def test_a_condition_with_the_same_keyword_twice_is_left_unknown(self):
+        rule = {"allOf": [{"field": "type", "equals": ACCOUNT_TYPE}, {"field": "kind", "equals": "OpenAI", "Equals": "AIServices"}]}
+        account = {"type": ACCOUNT_TYPE, "name": "foundry-a", "kind": "AIServices", "location": "eastus"}
+        self.assertIsNone(rule_applicability(rule, "DeployIfNotExists", account, {}))
+
+    def test_location_override_effect_is_settled_only_where_overrides_agree(self):
+        policy_id = POLICY_IDS["network_restrict"]
+        definition_id = f"/providers/Microsoft.Authorization/policyDefinitions/{policy_id}"
+        assignment = _assignment("network-by-region", definition_id, parameters={"effect": {"value": "Audit"}})
+        assignment["properties"]["overrides"] = [
+            {"kind": "policyEffect", "value": "Deny", "selectors": [{"kind": "resourceLocation", "in": ["westeurope"]}]},
+            {"kind": "policyEffect", "value": "Disabled", "selectors": [{"kind": "resourceLocation", "notIn": ["eastus", "westeurope"]}]},
+        ]
+        trace = build_policy_evidence(
+            _snapshot([assignment], {definition_id: _builtin_definition(policy_id, "3.3.0")})
+        )["traces"][0]
+        self.assertEqual("scoped", trace["effect"])
+        self.assertEqual(("Deny", None), effect_at_location(trace, "West Europe"))
+        self.assertEqual(("Audit", None), effect_at_location(trace, "eastus"))
+        self.assertEqual(("Disabled", None), effect_at_location(trace, "northeurope"))
+        self.assertIsNone(effect_at_location(trace, None)[0])
+
+        assignment["properties"]["overrides"].append(
+            {"kind": "policyEffect", "value": "Audit", "selectors": [{"kind": "resourceLocation", "in": ["westeurope"]}]}
+        )
+        trace = build_policy_evidence(
+            _snapshot([assignment], {definition_id: _builtin_definition(policy_id, "3.3.0")})
+        )["traces"][0]
+        effect, why = effect_at_location(trace, "westeurope")
+        self.assertIsNone(effect)
+        self.assertIn("different effects", why)
 
 
 if __name__ == "__main__":

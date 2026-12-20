@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import re
 from datetime import datetime, timezone
@@ -64,6 +65,109 @@ REFERENCES = {
     "ml_policy": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
 }
 
+AI_PROVIDER_NAMESPACES = (
+    "microsoft.cognitiveservices",
+    "microsoft.search",
+    "microsoft.machinelearningservices",
+)
+POLICY_SERVICES = {
+    "ai-services": "Azure AI Services and Foundry",
+    "search": "Azure AI Search",
+    "ml": "Azure Machine Learning",
+    "multiple": "Several AI services",
+}
+POLICY_GUARDRAILS = {
+    "network": "Network access",
+    "local-auth": "Key and local authentication",
+    "cmk": "Customer-managed key encryption",
+    "private-link": "Private Link",
+    "managed-identity": "Managed identity",
+    "diagnostics": "Diagnostic logs",
+    "model": "Model deployments",
+    "capacity": "Capacity and SKU",
+    "other": "Other AI rule",
+}
+_AI_NETWORK = tuple(
+    f"{kind}-{posture}"
+    for kind in ("aiservices", "openai")
+    for posture in ("unrestricted-public", "any-public")
+)
+_SEARCH_NETWORK = ("search-unrestricted-public", "search-any-public")
+_ML_NETWORK = ("machinelearning-unrestricted-public", "machinelearning-any-public")
+
+
+def _check(
+    guid: str,
+    services: str,
+    guardrail: str,
+    name: str,
+    effects: str,
+    requirement: str,
+    scenarios: tuple[str, ...] = (),
+    legacy: bool = False,
+    service_versions: dict[str, tuple[str, ...]] | None = None,
+    types: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    return {
+        "guid": guid,
+        "definition_id": f"/providers/microsoft.authorization/policydefinitions/{guid}",
+        "services": services.split("+"),
+        "guardrail": guardrail,
+        "name": name,
+        "effects": effects.split(","),
+        "requirement": requirement,
+        "scenarios": list(scenarios),
+        "legacy": legacy,
+        # Versions whose rule is known to select a service; used only when a report has no rule to read.
+        "service_versions": {key: list(value) for key, value in (service_versions or {}).items()},
+        # Exact resource types the rule selects, when they aren't the service's main type (deployments, computes).
+        "types": list(types),
+        "reference": {
+            "ai-services": REFERENCES["policy_catalog"],
+            "search": REFERENCES["search_policy"],
+            "ml": REFERENCES["ml_policy"],
+        }[services.split("+")[0]],
+    }
+
+
+# The AI built-in definitions every report checks for, named as in Microsoft Learn's policy references.
+POLICY_CHECKS = (
+    _check(POLICY_IDS["network_restrict"], "ai-services+search", "network", "Azure AI Services resources should restrict network access", "Audit,Deny,Disabled", "AI Services accounts must disable public network access or default their network rules to Deny. Search services must disable public network access or have at least one IP rule (version 3.3.0; version 3.2.0 flags any public Search access). Private endpoints stay allowed.", _AI_NETWORK, service_versions={"search": ("3.2.0", "3.3.0")}),
+    _check(POLICY_IDS["public_disable_modify"], "ai-services", "network", "Configure Cognitive Services accounts to disable public network access", "Disabled,Modify", "Sets public network access to Disabled on accounts when they're created or updated.", _AI_NETWORK),
+    _check(POLICY_IDS["public_disable_legacy"], "ai-services", "network", "Cognitive Services accounts should disable public network access (deprecated)", "Audit,Deny,Disabled", "Deprecated definition: accounts must disable public network access.", _AI_NETWORK, legacy=True),
+    _check(POLICY_IDS["local_auth"], "ai-services+search", "local-auth", "Azure AI Services resources should have key access disabled (disable local authentication)", "Audit,Deny,Disabled", "AI Services accounts and Search services must have key (local) authentication disabled, so callers sign in with Microsoft Entra ID.", ("local-auth",), service_versions={"search": ("1.1.0",)}),
+    _check("14de9e63-1b31-492e-a5a3-c3f7fd57f555", "ai-services", "local-auth", "Configure Cognitive Services accounts to disable local authentication methods", "Modify,Disabled", "Turns key access off on accounts when they're created or updated.", ("local-auth",)),
+    _check("55eff01b-f2bd-4c32-9203-db285f709d30", "ai-services", "local-auth", "Configure Azure AI Services resources to disable local key access (disable local authentication)", "DeployIfNotExists,Disabled", "Deploys the setting that turns key access off on accounts that still allow it.", ("local-auth",)),
+    _check("67121cc7-ff39-4ab8-b7e3-95b84dab487d", "ai-services", "cmk", "Azure AI Services resources should encrypt data at rest with a customer-managed key (CMK)", "Audit,Deny,Disabled", "Accounts must encrypt data at rest with a customer-managed key."),
+    _check(POLICY_IDS["private_endpoint_audit"], "ai-services+search", "private-link", "Azure AI Services resources should use Azure Private Link", "Audit,Disabled", "AI Services accounts and Search services must have at least one approved private endpoint connection.", ("private-endpoint",), service_versions={"search": ("1.0.0",)}),
+    _check(POLICY_IDS["private_endpoint"], "ai-services", "private-link", "Configure Cognitive Services accounts with private endpoints", "DeployIfNotExists,Disabled", "Deploys a private endpoint for accounts that don't have one.", ("private-endpoint",)),
+    _check(POLICY_IDS["managed_identity"], "ai-services", "managed-identity", "Cognitive Services accounts should use a managed identity", "Audit,Deny,Disabled", "Accounts must use a managed identity.", ("managed-identity",)),
+    _check(POLICY_IDS["diagnostics_audit"], "ai-services+search", "diagnostics", "Diagnostic logs in Azure AI services resources should be enabled", "AuditIfNotExists,Disabled", "AI Services accounts and Search services must have a diagnostic setting that sends logs.", ("diagnostics",), service_versions={"search": ("1.0.0",)}),
+    _check(POLICY_IDS["diagnostics"], "ai-services", "diagnostics", "Enable logging by category group for Cognitive Services to Log Analytics", "DeployIfNotExists,AuditIfNotExists,Disabled", "Deploys a diagnostic setting that sends log category groups to Log Analytics.", ("diagnostics",)),
+    _check(POLICY_IDS["model_eligibility"], "ai-services", "model", "Foundry model deployments should meet eligibility requirements", "Audit,Deny,Disabled", "Model deployments must meet the eligibility rules set in the assignment.", ("model-eligibility",), types=("microsoft.cognitiveservices/accounts/deployments",)),
+    _check(POLICY_IDS["approved_models"], "ai-services", "model", "Foundry model deployments should only use approved models", "Audit,Deny,Disabled", "Model deployments may use only the models or publishers approved in the assignment.", ("approved-models",), types=("microsoft.cognitiveservices/accounts/deployments",)),
+    _check(POLICY_IDS["search_public_disable"], "search", "network", "Azure AI Search services should disable public network access", "Audit,Deny,Disabled", "Search services must have public network access disabled.", _SEARCH_NETWORK),
+    _check(POLICY_IDS["search_public_modify"], "search", "network", "Configure Azure AI Search services to disable public network access", "Modify,Disabled", "Sets public network access to Disabled on search services when they're created or updated.", _SEARCH_NETWORK),
+    _check(POLICY_IDS["search_local_auth"], "search", "local-auth", "Azure AI Search services should have local authentication methods disabled", "Audit,Deny,Disabled", "Search services must have API key (local) authentication disabled.", ("local-auth",)),
+    _check(POLICY_IDS["search_local_auth_modify"], "search", "local-auth", "Configure Azure AI Search services to disable local authentication", "Modify,Disabled", "Turns API key authentication off on search services when they're created or updated.", ("local-auth",)),
+    _check("76a56461-9dc0-40f0-82f5-2453283afa2f", "search", "cmk", "Azure AI Search services should use customer-managed keys to encrypt data at rest", "AuditIfNotExists,Disabled", "Search services must encrypt data at rest with customer-managed keys."),
+    _check("356da939-f20a-4bb9-86f8-5db445b0e354", "search", "cmk", "Configure Azure AI Search services to enforce customer-managed keys to encrypt data at rest", "Deny,Disabled", "Blocks search services that don't enforce customer-managed key encryption."),
+    _check("d45520cb-31ca-44ba-8da2-fcf914608544", "search", "local-auth", "Configure Azure AI Services resources to disable local key access (disable local authentication)", "DeployIfNotExists,Disabled", "Deploys the setting that turns API key authentication off on search services that still allow it. Same name as 55eff01b, which targets AI Services accounts.", ("local-auth",)),
+    _check(POLICY_IDS["search_private_link_sku"], "search", "private-link", "Azure AI Search service should use a SKU that supports private link", "Audit,Deny,Disabled", "Search services must use a SKU that supports Private Link.", ("private-link-sku",)),
+    _check(POLICY_IDS["search_private_endpoint"], "search", "private-link", "Configure Azure AI Search services with private endpoints", "DeployIfNotExists,Disabled", "Deploys a private endpoint for search services that don't have one.", ("private-endpoint",)),
+    _check(POLICY_IDS["search_diagnostics"], "search", "diagnostics", "Resource logs in Search services should be enabled", "AuditIfNotExists,Disabled", "Search services must have resource logs enabled.", ("diagnostics",)),
+    _check(POLICY_IDS["ml_public_disable"], "ml", "network", "Azure Machine Learning Workspaces should disable public network access", "Audit,Deny,Disabled", "Workspaces must have public network access disabled.", _ML_NETWORK),
+    _check(POLICY_IDS["ml_public_modify"], "ml", "network", "Configure Azure Machine Learning Workspaces to disable public network access", "Modify,Disabled", "Sets public network access to Disabled on workspaces when they're created or updated.", _ML_NETWORK),
+    _check("45e05259-1eb5-4f70-9574-baf73e9d219b", "ml", "private-link", "Azure Machine Learning workspaces should use private link", "Audit,Disabled", "Workspaces must use Private Link."),
+    _check("7804b5c7-01dc-4723-969b-ae300cc07ff1", "ml", "network", "Azure Machine Learning Computes should be in a virtual network", "Audit,Disabled", "Machine Learning computes must be in a virtual network.", types=("microsoft.machinelearningservices/workspaces/computes",)),
+    _check("e96a9a5f-07ca-471b-9bc5-6a0f33cbd68f", "ml", "local-auth", "Azure Machine Learning Computes should have local authentication methods disabled", "Audit,Deny,Disabled", "Machine Learning computes must have local authentication methods disabled.", types=("microsoft.machinelearningservices/workspaces/computes",)),
+    _check("a6f9a2d0-cff7-4855-83ad-4cd750666512", "ml", "local-auth", "Configure Azure Machine Learning Computes to disable local authentication methods", "Modify,Disabled", "Turns local authentication off on computes when they're created or updated.", types=("microsoft.machinelearningservices/workspaces/computes",)),
+    _check("ba769a63-b8cc-4b2d-abf6-ac33c7204be8", "ml", "cmk", "Azure Machine Learning workspaces should be encrypted with a customer-managed key", "Audit,Deny,Disabled", "Workspaces must be encrypted with a customer-managed key."),
+    _check("7f40cee6-e933-4d0f-a782-b96615e0f4a6", "ml", "cmk", "Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key", "AuditIfNotExists,Disabled", "Workspaces must use a customer-managed key, checked after deployment."),
+    _check("afe0c3be-ba3b-4544-ba52-0c99672a8ad6", "ml", "diagnostics", "Resource logs in Azure Machine Learning Workspaces should be enabled", "AuditIfNotExists,Disabled", "Workspaces must have resource logs enabled."),
+)
+POLICY_CHECK_BY_ID = {item["definition_id"]: item for item in POLICY_CHECKS}
+
 
 def build_policy_decisions(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     traces = _policy_traces(snapshot)
@@ -74,17 +178,23 @@ def build_policy_decisions(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         scoped_traces = [
             trace
             for trace in traces
-            if subscription_id in trace["observed_subscription_ids"]
+            if subscription_id.casefold()
+            in {
+                str(item).casefold()
+                for item in trace["observed_subscription_ids"]
+            }
         ]
         resources = [
             resource
             for resource in snapshot.get("resources", []) or []
-            if str(resource.get("subscriptionId")) == subscription_id
+            if str(resource.get("subscriptionId") or "").casefold()
+            == subscription_id.casefold()
         ]
         states = [
             state
             for state in snapshot.get("policy", {}).get("states", []) or []
-            if str(state.get("subscriptionId")) == subscription_id
+            if str(state.get("subscriptionId") or "").casefold()
+            == subscription_id.casefold()
         ]
         for kind, label in (
             ("AIServices", "Microsoft Foundry / AIServices"),
@@ -282,7 +392,73 @@ def _policy_traces(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     effect_metadata=effect_metadata,
                 )
             )
+    # Policy Insights lowercases member reference IDs; a lowercase match is trusted only when it names one member.
+    reference_groups: dict[tuple[str, str, str, str], set[str]] = {}
+    for trace in traces:
+        reference = trace.get("policy_definition_reference_id")
+        if reference is None:
+            continue
+        reference_groups.setdefault(_reference_group(trace), set()).add(str(reference))
+    for trace in traces:
+        if trace.get("policy_definition_reference_id") is not None:
+            trace["reference_id_casefold_unique"] = (
+                len(reference_groups[_reference_group(trace)]) == 1
+            )
+    enrollments = [item for item in policy.get("enrollments", []) or [] if isinstance(item, dict)]
+    instances = policy.get("assignment_instances") or {}
+    for trace in traces:
+        if str(trace.get("enforcement_mode") or "").lower() != "enroll":
+            continue
+        instance_id = instances.get(str(trace.get("assignment_id") or "").lower())
+        trace["assignment_instance_id"] = instance_id
+        trace["enrollments"] = _matching_enrollments(enrollments, trace, instance_id)
     return traces
+
+
+def _matching_enrollments(
+    enrollments: list[dict[str, Any]],
+    trace: dict[str, Any],
+    instance_id: Any,
+) -> list[dict[str, Any]]:
+    """Enrollments made for this assignment that include this initiative member, with whether they belong to its
+    current instance: an enrollment created for an assignment that was later deleted and recreated doesn't count."""
+    assignment_id = str(trace.get("assignment_id") or "").lower().rstrip("/")
+    reference = str(trace.get("policy_definition_reference_id") or "").casefold()
+    result = []
+    for enrollment in enrollments:
+        properties = enrollment.get("properties", {}) or {}
+        if str(properties.get("policyAssignmentId") or "").lower().rstrip("/") != assignment_id:
+            continue
+        references = [str(item) for item in properties.get("policyDefinitionReferenceIds", []) or []]
+        if trace.get("initiative_id") and references and reference not in {item.casefold() for item in references}:
+            continue
+        enrolled_instance = properties.get("policyAssignmentInstanceId")
+        result.append(
+            {
+                "id": enrollment.get("id"),
+                "name": properties.get("displayName") or enrollment.get("name"),
+                "scope": _parent_scope(str(enrollment.get("id", ""))),
+                "reference_ids": references,
+                "resource_selectors": properties.get("resourceSelectors", []) or [],
+                "instance_id": enrolled_instance,
+                "instance_match": (
+                    None
+                    if not instance_id or not enrolled_instance
+                    else str(enrolled_instance).lower() == str(instance_id).lower()
+                ),
+                "observed_at_scopes": enrollment.get("observedAtScopes", []) or [],
+            }
+        )
+    return result
+
+
+def _reference_group(trace: dict[str, Any]) -> tuple[str, str, str, str]:
+    return (
+        str(trace.get("assignment_id") or "").lower(),
+        str(trace.get("definition_id") or "").lower(),
+        str(trace.get("initiative_id") or "").lower(),
+        str(trace.get("policy_definition_reference_id") or "").casefold(),
+    )
 
 
 def _trace(
@@ -327,6 +503,12 @@ def _trace(
         sorted({field for field, _, _ in predicates}) if predicates else []
     )
     trace["target_resource_types"] = _target_resource_types(predicates or [])
+    rule_if = definition.get("properties", {}).get("policyRule", {}).get("if")
+    trace["rule_resource_types"] = _rule_type_values(rule_if)
+    trace["service_semantics"] = _service_network_semantics(
+        rule_if,
+        semantics,
+    )
     version_consistent, version_limit = _assignment_version_consistency(
         assignment,
         initiative_definition or definition,
@@ -338,6 +520,8 @@ def _trace(
         )
     )
     version_consistent = version_consistent and member_version_consistent
+    # Before overrides: a location-scoped definitionVersion override changes only the locations it selects.
+    trace["base_definition_version_consistent"] = version_consistent
     version_consistent = (
         version_consistent
         and (effect_metadata or {}).get(
@@ -571,7 +755,38 @@ def _definition_semantics(
     )
 
 
+_RULE_KEYWORDS = {
+    name.lower(): name
+    for name in (
+        "allOf", "anyOf", "not", "field", "value", "count", "where", "name",
+        "equals", "notEquals", "like", "notLike", "match", "notMatch", "matchInsensitively", "notMatchInsensitively",
+        "contains", "notContains", "in", "notIn", "containsKey", "notContainsKey",
+        "less", "lessOrEquals", "greater", "greaterOrEquals", "exists",
+    )
+}
+_AMBIGUOUS = "__ambiguous__"
+
+
+def _rule_node(node: Any) -> Any:
+    """A policy rule condition with its keywords in one spelling; Azure Policy reads them without case.
+
+    allOf, AllOf and allof are the same operator, as are notEquals and notequals. Only the keys are normalised; field
+    names, values and parameter references stay as written. A condition naming the same keyword twice in different
+    case is ambiguous and is returned as a node no reader interprets.
+    """
+    if not isinstance(node, dict):
+        return node
+    result: dict[Any, Any] = {}
+    for key, value in node.items():
+        canonical = _RULE_KEYWORDS.get(key.lower(), key) if isinstance(key, str) else key
+        if canonical in result:
+            return {_AMBIGUOUS: True}
+        result[canonical] = value
+    return result
+
+
 def _conjunctive_predicates(node: Any) -> list[tuple[str, str, Any]] | None:
+    node = _rule_node(node)
     if not isinstance(node, dict):
         return None
     if "allOf" in node:
@@ -679,6 +894,172 @@ def _target_kinds(
         if operator == "equals":
             kinds.add(str(value))
     return sorted(kinds)
+
+
+_KIND_TYPES = {
+    "search": "microsoft.search/searchservices",
+    "machinelearning": "microsoft.machinelearningservices/workspaces",
+    "aiservices": "microsoft.cognitiveservices/accounts",
+    "openai": "microsoft.cognitiveservices/accounts",
+}
+_NETWORK_SEMANTICS = {
+    "network-restrict",
+    "public-disable-custom",
+    "public-disable-builtin",
+    "public-disable-legacy",
+    "public-disable-modify",
+}
+
+
+def _rule_type_values(node: Any) -> list[str]:
+    """Every resource type a rule positively selects with type equals/in/like, anywhere in its condition tree."""
+    values: set[str] = set()
+
+    def walk(item: Any, negated: bool) -> None:
+        if isinstance(item, list):
+            for child in item:
+                walk(child, negated)
+            return
+        item = _rule_node(item)
+        if not isinstance(item, dict):
+            return
+        field = item.get("field")
+        if isinstance(field, str) and field.lower() == "type" and not negated:
+            for operator in ("equals", "in", "like"):
+                value = item.get(operator)
+                for entry in value if isinstance(value, list) else [value]:
+                    if isinstance(entry, str) and entry.strip():
+                        values.add(entry.strip().lower())
+        for key in ("allOf", "anyOf"):
+            walk(item.get(key), negated)
+        if "not" in item:
+            walk(item.get("not"), not negated)
+
+    walk(node, False)
+    return sorted(values)
+
+
+def _rule_type_branches(node: Any) -> dict[str, list[tuple[str, str, Any]]] | None:
+    """One conjunctive branch per selected type, for rules shaped as a type filter or an anyOf of them."""
+    predicates = _conjunctive_predicates(node)
+    if predicates is not None:
+        types = [
+            str(value).lower()
+            for field, operator, value in predicates
+            if field.lower() == "type" and operator == "equals"
+        ]
+        return {types[0]: predicates} if len(types) == 1 else None
+    node = _rule_node(node)
+    if not isinstance(node, dict) or not isinstance(node.get("anyOf"), list):
+        return None
+    branches: dict[str, list[tuple[str, str, Any]]] = {}
+    for child in node["anyOf"]:
+        child_branches = _rule_type_branches(child)
+        if child_branches is None:
+            return None
+        for resource_type, child_predicates in child_branches.items():
+            if resource_type in branches:
+                return None
+            branches[resource_type] = child_predicates
+    return branches
+
+
+def _service_network_semantics(node: Any, semantics: str) -> dict[str, str]:
+    """The network meaning of a public-access rule for each service type it selects, read from that type's branch.
+
+    A definition can test one service for unrestricted access and another for any public access, so the
+    definition-level meaning alone is not applied to every type it names.
+    """
+    if semantics not in _NETWORK_SEMANTICS:
+        return {}
+    branches = _rule_type_branches(node)
+    if not branches:
+        return {}
+    if len(branches) == 1 or semantics == "public-disable-modify":
+        return {resource_type: semantics for resource_type in branches}
+    result: dict[str, str] = {}
+    for resource_type, predicates in branches.items():
+        others = [
+            (field, operator, value)
+            for field, operator, value in predicates
+            if field.lower() not in {"type", "kind"}
+        ]
+        public = [
+            item for item in others if item[0].lower().endswith("publicnetworkaccess")
+        ]
+        restrictions = [item for item in others if item not in public]
+        if len(public) != 1 or not _predicate_public_enabled(public):
+            result[resource_type] = "unsupported"
+        elif not restrictions:
+            result[resource_type] = (
+                semantics
+                if semantics in {"public-disable-legacy", "public-disable-custom"}
+                else "public-disable-builtin"
+            )
+        elif all(
+            (
+                field.lower().endswith("networkacls.defaultaction")
+                and operator == "notEquals"
+                and str(value).lower() == "deny"
+            )
+            or (
+                field.lower().endswith(".iprules[*].value")
+                and operator == "exists"
+                and str(value).lower() == "false"
+            )
+            for field, operator, value in restrictions
+        ):
+            result[resource_type] = "network-restrict"
+        else:
+            result[resource_type] = "unsupported"
+    return result
+
+
+def _readable_rule_types(trace: dict[str, Any]) -> list[str]:
+    """Resource types the definition's own rule selects; empty when the rule wasn't read or names no ARM type."""
+    if trace.get("semantics") == "unreadable":
+        return []
+    return [
+        str(item)
+        for item in trace.get("rule_resource_types", []) or []
+        if "/" in str(item).strip("/")
+    ]
+
+
+def _kind_semantics(trace: dict[str, Any], kind: str) -> str:
+    service = trace.get("service_semantics")
+    if isinstance(service, dict) and service and _readable_rule_types(trace):
+        return service.get(_KIND_TYPES.get(kind.lower(), ""), "unsupported")
+    return str(trace.get("semantics") or "")
+
+
+def _type_selects(rule_type: str, resource_type: str) -> bool:
+    rule_type = _plane_type(rule_type)
+    if "*" in rule_type:
+        return fnmatch.fnmatchcase(resource_type.lower(), rule_type)
+    return rule_type == resource_type.lower()
+
+
+def _plane_type(resource_type: str) -> str:
+    namespace, _, rest = resource_type.strip().lower().partition("/")
+    return namespace.removesuffix(".data") + ("/" + rest if rest else "")
+
+
+def _resource_id_type(resource_id: str) -> str:
+    """The exact resource type of an ARM ID: accounts and accounts/projects are different types."""
+    lowered = resource_id.strip().lower().rstrip("/")
+    index = lowered.rfind("/providers/")
+    if index < 0:
+        return ""
+    parts = lowered[index + len("/providers/"):].split("/")
+    if len(parts) < 3 or len(parts) % 2 == 0 or not all(parts):
+        return ""
+    return "/".join([parts[0], *parts[1::2]])
+
+
+def _resource_id_has_type(resource_id: str, resource_type: str) -> bool:
+    actual = _resource_id_type(resource_id)
+    return bool(actual) and _type_selects(resource_type, actual)
 
 
 def _assignment_version_consistency(
@@ -918,6 +1299,7 @@ def _effective_effect(
                 observed_version,
             )
         )
+        evidence["version_matches"] = version_matches
         if selector_state == "GLOBAL":
             definition_version_override_state = "GLOBAL"
             scoped_version_overrides = []
@@ -1063,7 +1445,10 @@ def _matching_exemptions(
             continue
         expires = _parse_datetime(properties.get("expiresOn"))
         reference_ids = {str(item) for item in properties.get("policyDefinitionReferenceIds", []) or []}
-        applies_to_member = not reference_ids or str(reference_id) in reference_ids
+        # Compared without case: an exemption that might name this member is treated as applying to it.
+        applies_to_member = not reference_ids or str(reference_id).casefold() in {
+            item.casefold() for item in reference_ids
+        }
         result.append(
             {
                 "id": exemption.get("id"),
@@ -1095,14 +1480,10 @@ def _network_decision(
         trace
         for trace in traces
         if _trace_may_have_semantics(
-            trace,
-            {
-                "network-restrict",
-                "public-disable-custom",
-                "public-disable-builtin",
-                "public-disable-legacy",
-                "public-disable-modify",
-            },
+            {**trace, "semantics": _kind_semantics(trace, kind)}
+            if trace.get("semantics") != "unreadable"
+            else trace,
+            _NETWORK_SEMANTICS,
         )
         and _trace_targets_kind(trace, kind)
     ]
@@ -1113,7 +1494,7 @@ def _network_decision(
         and str(trace["enforcement_mode"]).lower() != "donotenforce"
         and (
             posture == "unrestricted-public"
-            or trace["semantics"]
+            or _kind_semantics(trace, kind)
             in {
                 "public-disable-custom",
                 "public-disable-builtin",
@@ -1126,7 +1507,7 @@ def _network_decision(
     modify_traces = [
         trace
         for trace in relevant
-        if trace["semantics"] == "public-disable-modify"
+        if _kind_semantics(trace, kind) == "public-disable-modify"
         and trace["effect"].lower() == "modify"
         and str(trace["enforcement_mode"]).lower() != "donotenforce"
     ]
@@ -1275,7 +1656,11 @@ def _network_decision(
             "prove that creation is allowed or that no other Azure control exists."
         )
     current = _current_network_posture(resources, kind)
-    existing_states = _policy_states_for_traces(states, relevant)
+    existing_states = [
+        state
+        for state in _policy_states_for_traces(states, relevant)
+        if _state_matches_kind(state, kind, resources)
+    ]
     if universal and current["unrestricted_public"] > 0:
         conclusion += (
             " Existing unrestricted public resources are observed despite Deny configuration; "
@@ -1625,6 +2010,38 @@ def _supporting_decision(
     }
 
 
+def model_restriction(trace: dict[str, Any], semantics: str) -> tuple[str, str | None]:
+    """Whether a model policy's parameters restrict anything: restrictive, nonrestrictive or uncertain.
+
+    A model-eligibility Deny with onlyAllowDirectFromAzure and denyPreviewModels both false allows every model.
+    """
+    parameters = trace.get("parameters") or {}
+    if semantics == "model-eligibility":
+        direct_only = _policy_bool(parameters.get("onlyAllowDirectFromAzure"))
+        deny_preview = _policy_bool(parameters.get("denyPreviewModels"))
+        if direct_only is None or deny_preview is None:
+            return "uncertain", "onlyAllowDirectFromAzure or denyPreviewModels couldn't be resolved."
+        if direct_only or deny_preview:
+            return "restrictive", ", ".join(
+                text
+                for flag, text in (
+                    (direct_only, "only models sold directly by Azure"),
+                    (deny_preview, "no preview models"),
+                )
+                if flag
+            ).capitalize() + "."
+        return "nonrestrictive", "onlyAllowDirectFromAzure and denyPreviewModels are both false, so every model is allowed."
+    publishers = parameters.get("allowedPublishers")
+    assets = parameters.get("allowedAssetIds")
+    if not isinstance(publishers, list) or not isinstance(assets, list):
+        return "uncertain", "allowedPublishers or allowedAssetIds couldn't be resolved."
+    return "restrictive", (
+        "Deny all models because both allowlists are empty."
+        if not publishers and not assets
+        else f"{len(publishers)} publisher(s), {len(assets)} asset prefix(es)."
+    )
+
+
 def _model_decision(
     subscription_id: str,
     subscription_name: str | None,
@@ -1688,31 +2105,15 @@ def _model_decision(
     nonrestrictive = []
     uncertain = []
     for trace in effective:
-        if semantics == "model-eligibility":
-            direct_only = _policy_bool(
-                trace["parameters"].get("onlyAllowDirectFromAzure")
-            )
-            deny_preview = _policy_bool(
-                trace["parameters"].get("denyPreviewModels")
-            )
-            if direct_only is None or deny_preview is None:
-                uncertain.append(trace)
-            elif direct_only or deny_preview:
-                restrictive.append(trace)
-            else:
-                nonrestrictive.append(trace)
-        else:
-            publishers = trace["parameters"].get("allowedPublishers")
-            assets = trace["parameters"].get("allowedAssetIds")
-            if not isinstance(publishers, list) or not isinstance(assets, list):
-                uncertain.append(trace)
-                continue
+        restriction, summary = model_restriction(trace, semantics)
+        if restriction == "restrictive":
             restrictive.append(trace)
-            trace["restriction_summary"] = (
-                "Deny all models because both allowlists are empty."
-                if not publishers and not assets
-                else f"{len(publishers)} publisher(s), {len(assets)} asset prefix(es)."
-            )
+            if summary and semantics != "model-eligibility":
+                trace["restriction_summary"] = summary
+        elif restriction == "nonrestrictive":
+            nonrestrictive.append(trace)
+        else:
+            uncertain.append(trace)
     exemptions_incomplete = _policy_exemptions_incomplete(
         snapshot,
         subscription_id,
@@ -1850,51 +2251,60 @@ def _model_decision(
 
 
 def _trace_targets_kind(trace: dict[str, Any], kind: str) -> bool:
-    definition_id = str(trace.get("definition_id", "")).lower()
-    definition_guid = definition_id.rstrip("/").rsplit("/", 1)[-1]
-    search_ids = {
-        POLICY_IDS["search_public_disable"],
-        POLICY_IDS["search_public_modify"],
-        POLICY_IDS["search_local_auth"],
-        POLICY_IDS["search_local_auth_modify"],
-        POLICY_IDS["search_private_link_sku"],
-        POLICY_IDS["search_private_endpoint"],
-        POLICY_IDS["search_diagnostics"],
-    }
-    ml_ids = {
-        POLICY_IDS["ml_public_disable"],
-        POLICY_IDS["ml_public_modify"],
-    }
-    cognitive_ids = {
-        POLICY_IDS["network_restrict"],
-        POLICY_IDS["public_disable_modify"],
-        POLICY_IDS["public_disable_legacy"],
-        POLICY_IDS["local_auth"],
-        POLICY_IDS["managed_identity"],
-        POLICY_IDS["private_endpoint"],
-        POLICY_IDS["private_endpoint_audit"],
-        POLICY_IDS["diagnostics"],
-        POLICY_IDS["diagnostics_audit"],
-    }
     lowered_kind = kind.lower()
-    if definition_guid in search_ids:
-        return lowered_kind == "search"
-    if definition_guid in ml_ids:
-        return lowered_kind == "machinelearning"
-    if definition_guid in cognitive_ids:
-        return lowered_kind in {"aiservices", "openai"}
+    expected_type = _KIND_TYPES.get(lowered_kind)
+    rule_types = _readable_rule_types(trace)
+    # A readable rule names the services it selects; a built-in can cover several (accounts and Search).
+    if rule_types:
+        if not expected_type or not any(
+            _type_selects(item, expected_type) for item in rule_types
+        ):
+            return False
+        return _trace_kind_filter(trace, kind)
+    catalog_types = _catalog_types(trace)
+    if catalog_types is not None:
+        if not expected_type or expected_type not in catalog_types:
+            return False
+        return _trace_kind_filter(trace, kind)
     target_types = {
         str(item).lower()
         for item in trace.get("target_resource_types", []) or []
+        if "/" in str(item)
     }
-    expected_type = {
-        "search": "microsoft.search/searchservices",
-        "machinelearning": "microsoft.machinelearningservices/workspaces",
-        "aiservices": "microsoft.cognitiveservices/accounts",
-        "openai": "microsoft.cognitiveservices/accounts",
-    }.get(lowered_kind)
     if target_types and expected_type not in target_types:
         return False
+    return _trace_kind_filter(trace, kind)
+
+
+_SERVICE_TYPES = {
+    "ai-services": "microsoft.cognitiveservices/accounts",
+    "search": "microsoft.search/searchservices",
+    "ml": "microsoft.machinelearningservices/workspaces",
+}
+
+
+def _catalog_types(trace: dict[str, Any]) -> set[str] | None:
+    """The exact resource types a catalog built-in selects at the version read, when its rule isn't readable.
+
+    A service the catalog lists for only some versions counts only at those versions; None when the definition
+    isn't in the catalog.
+    """
+    check = POLICY_CHECK_BY_ID.get(str(trace.get("definition_id") or "").lower().rstrip("/"))
+    if check is None:
+        return None
+    if check.get("types"):
+        return {str(item).lower() for item in check["types"]}
+    version = str(trace.get("definition_version") or "")
+    result = set()
+    for service in check["services"]:
+        versions = (check.get("service_versions") or {}).get(service)
+        if versions and version not in versions:
+            continue
+        result.add(_SERVICE_TYPES[service])
+    return result
+
+
+def _trace_kind_filter(trace: dict[str, Any], kind: str) -> bool:
     target_kinds = {
         str(item).lower() for item in trace.get("target_kinds", []) or []
     }
@@ -1958,7 +2368,9 @@ def _trace_scope_is_universal(
     trace: dict[str, Any],
     subscription_id: str,
 ) -> bool:
-    if str(trace.get("enforcement_mode", "")).lower() == "donotenforce":
+    # Only Default enforces everywhere it reaches; DoNotEnforce doesn't apply the effect, and Enroll applies it
+    # only to enrolled resources, which AIxSec doesn't read.
+    if str(trace.get("enforcement_mode") or "Default").lower() != "default":
         return False
     if trace.get("resource_selectors"):
         return False
@@ -2102,13 +2514,49 @@ def _policy_states_for_traces(
                 continue
             trace_reference = trace.get("policy_definition_reference_id")
             state_reference = state.get("policyDefinitionReferenceId")
-            if str(state_reference or "") != str(trace_reference or ""):
+            # Policy Insights returns reference IDs lowercased, so a lowercase record can come from any member whose
+            # reference has the same letters. It's attributed to this member only when no other member of the same
+            # assignment, initiative and definition shares those letters, or when the record kept its own casing.
+            state_text, trace_text = str(state_reference or ""), str(trace_reference or "")
+            if state_text.casefold() != trace_text.casefold():
+                continue
+            if trace.get("reference_id_casefold_unique") is False and (
+                state_text != trace_text or state_text == state_text.lower()
+            ):
+                continue
+            state_set = str(state.get("policySetDefinitionId") or "").casefold()
+            trace_set = str(trace.get("initiative_id") or "").casefold()
+            if state_set and state_set != trace_set:
                 continue
             if not _state_relevant_to_trace(state, trace):
                 continue
             result.append(state)
             break
     return result
+
+
+def _state_matches_kind(
+    state: dict[str, Any],
+    kind: str,
+    resources: list[dict[str, Any]],
+) -> bool:
+    """Whether a compliance record is about a resource of this scenario's kind, from same-scan inventory.
+
+    A rule that covers accounts and Search returns records for both; each scenario keeps only its own. An account
+    whose kind isn't in the inventory isn't attributed to AIServices or OpenAI.
+    """
+    resource_id = str(state.get("resourceId") or "").strip().rstrip("/").lower()
+    expected = _KIND_TYPES.get(kind.lower())
+    if not resource_id or not expected or _resource_id_type(resource_id) != expected:
+        return False
+    if kind.lower() not in {"aiservices", "openai"}:
+        return True
+    observed = {
+        str(item.get("kind") or "").lower()
+        for item in resources
+        if str(item.get("id") or "").strip().rstrip("/").lower() == resource_id
+    }
+    return observed == {kind.lower()}
 
 
 def _state_relevant_to_trace(
@@ -2118,33 +2566,25 @@ def _state_relevant_to_trace(
     resource_id = str(state.get("resourceId", "")).lower()
     if not resource_id:
         return False
-    definition_guid = (
-        str(trace.get("definition_id", "")).lower().rstrip("/").rsplit("/", 1)[-1]
-    )
-    if definition_guid in {
-        POLICY_IDS["search_public_disable"],
-        POLICY_IDS["search_public_modify"],
-        POLICY_IDS["search_local_auth"],
-        POLICY_IDS["search_local_auth_modify"],
-        POLICY_IDS["search_private_link_sku"],
-        POLICY_IDS["search_private_endpoint"],
-        POLICY_IDS["search_diagnostics"],
-    }:
-        return "/providers/microsoft.search/" in resource_id
-    if definition_guid in {
-        POLICY_IDS["ml_public_disable"],
-        POLICY_IDS["ml_public_modify"],
-    }:
-        return "/providers/microsoft.machinelearningservices/" in resource_id
+    state_subscription = str(state.get("subscriptionId") or "").lower()
+    resource_subscription = str(_subscription_id(resource_id) or "").lower()
+    if state_subscription and resource_subscription and state_subscription != resource_subscription:
+        return False
+    rule_types = _readable_rule_types(trace)
+    if rule_types:
+        return any(_resource_id_has_type(resource_id, item) for item in rule_types)
+    catalog_types = _catalog_types(trace)
+    if catalog_types is not None:
+        return any(_resource_id_has_type(resource_id, item) for item in catalog_types)
     target_types = {
         str(item).lower()
         for item in trace.get("target_resource_types", []) or []
+        if "/" in str(item)
     }
     if target_types:
         return any(
-            f"/providers/{resource_type}/" in resource_id
+            _resource_id_has_type(resource_id, resource_type)
             for resource_type in target_types
-            if "/" in resource_type
         )
     return "/providers/microsoft.cognitiveservices/" in resource_id
 
@@ -2185,8 +2625,12 @@ def _policy_exemptions_incomplete(
     subscription_scope = (
         f"/subscriptions/{subscription_id}".lower()
     )
-    complete_subscription_source = any(
-        str(source.get("component") or "").lower()
+    # Exemptions count as read only where a read at the subscription completed; with no such read, nothing shows
+    # whether an exemption removes an assignment's effect there.
+    subscription_sources = [
+        source
+        for source in snapshot.get("sources", []) or []
+        if str(source.get("component") or "").lower()
         == "azure policy exemptions"
         and str(source.get("scope") or "")
         .strip()
@@ -2194,13 +2638,17 @@ def _policy_exemptions_incomplete(
         .lower()
         == subscription_scope
         and source.get("complete") is True
-        and "filter=atscope" not in str(
+    ]
+    complete_subscription_source = any(
+        "filter=atscope" not in str(
             source.get("url") or ""
         ).lower()
-        for source in snapshot.get("sources", []) or []
+        for source in subscription_sources
     )
     if complete_subscription_source:
         return False
+    if not subscription_sources:
+        return True
     return _policy_component_incomplete(
         snapshot,
         subscription_id,
@@ -2333,3 +2781,463 @@ def _parse_datetime(value: Any) -> datetime | None:
 
 def _decision_id(*parts: str) -> str:
     return "policy-" + hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:12]
+
+
+def policy_rule_profile(definition: dict[str, Any] | None) -> dict[str, Any]:
+    """What a readable definition selects and governs, read from its rule rather than its name."""
+    properties = (definition or {}).get("properties", {}) or {}
+    rule = properties.get("policyRule", {}) or {}
+    fields: set[str] = set()
+    related: set[str] = set()
+
+    def walk(item: Any) -> None:
+        if isinstance(item, list):
+            for child in item:
+                walk(child)
+        elif isinstance(item, dict):
+            field = _rule_node(item).get("field")
+            if isinstance(field, str):
+                fields.add(field.lower())
+            for key, child in item.items():
+                if str(key).lower() == "type" and isinstance(child, str) and "/" in child:
+                    related.add(child.lower())
+                walk(child)
+
+    walk(_key(rule, "if"))
+    walk(_key(_key(rule, "then"), "details"))
+    types = _rule_type_values(_key(rule, "if"))
+    category = str((properties.get("metadata") or {}).get("category") or "")
+    ai_types = [
+        item
+        for item in types
+        if item.split("/", 1)[0].removesuffix(".data") in AI_PROVIDER_NAMESPACES
+    ]
+    ai_fields = sorted(
+        item
+        for item in fields
+        if item.split("/", 1)[0].removesuffix(".data") in AI_PROVIDER_NAMESPACES
+    )
+    joined = " ".join(sorted(fields))
+    if "microsoft.insights/diagnosticsettings" in related:
+        guardrail = "diagnostics"
+    elif any(token in joined for token in ("disablelocalauth", "localauth", "authoptions", "apikeyonly")):
+        guardrail = "local-auth"
+    elif any(token in joined for token in ("publicnetworkaccess", "networkacls", "iprules", "networkruleset", "virtualnetworkrules", "subnet")):
+        guardrail = "network"
+    elif any(token in joined for token in ("encryption", "keyvaultproperties", "customermanagedkey", "cmk")):
+        guardrail = "cmk"
+    elif "privateendpointconnections" in joined or "microsoft.network/privateendpoints" in related:
+        guardrail = "private-link"
+    elif "identity.type" in joined:
+        guardrail = "managed-identity"
+    elif any(token in joined for token in ("model.name", "model.format", "model.publisher", "model.version")):
+        # Model restrictions are read from the model fields a rule tests, not from the deployment type it selects.
+        guardrail = "model"
+    elif any(token in joined for token in ("sku.name", "sku.capacity", "sku.tier", "capacity")):
+        guardrail = "capacity"
+    else:
+        guardrail = "other"
+    allowed, default, fixed = _rule_effects(properties)
+    return {
+        "resource_types": types,
+        "ai_resource_types": ai_types,
+        "ai_fields": ai_fields,
+        "related_types": sorted(related),
+        "category": category,
+        "guardrail": guardrail,
+        "ai": bool(ai_types or ai_fields),
+        "effect_allowed": allowed,
+        "effect_default": default,
+        "effect_fixed": fixed,
+    }
+
+
+def _key(mapping: Any, name: str) -> Any:
+    """A JSON property read without case, as Azure Resource Manager reads it."""
+    if not isinstance(mapping, dict):
+        return None
+    if name in mapping:
+        return mapping[name]
+    return next((value for key, value in mapping.items() if isinstance(key, str) and key.lower() == name.lower()), None)
+
+
+def _rule_effects(properties: dict[str, Any]) -> tuple[list[str], Any, str | None]:
+    """The effects a definition can apply, from its rule's then.effect: a literal, or the parameter it names."""
+    raw = _key(_key(properties.get("policyRule"), "then"), "effect")
+    parameters = properties.get("parameters") or {}
+    if isinstance(raw, str) and raw.strip() and not raw.strip().startswith("["):
+        return [raw.strip()], raw.strip(), raw.strip()
+    match = re.fullmatch(r"\[\s*parameters\('([^']+)'\)\s*\]", raw.strip(), re.IGNORECASE) if isinstance(raw, str) else None
+    parameter = _key(parameters, match.group(1)) if match else (_key(parameters, "effect") if raw is None else None)
+    parameter = parameter if isinstance(parameter, dict) else {}
+    return list(parameter.get("allowedValues") or []), parameter.get("defaultValue"), None
+
+
+def _definition_summary(definition: dict[str, Any], definition_id: str) -> dict[str, Any]:
+    properties = definition.get("properties", {}) or {}
+    profile = policy_rule_profile(definition)
+    return {
+        "id": definition_id,
+        "display_name": properties.get("displayName"),
+        "version": properties.get("version")
+        or (properties.get("metadata") or {}).get("version"),
+        "policy_type": properties.get("policyType"),
+        "mode": properties.get("mode"),
+        "category": profile["category"],
+        "resource_types": profile["resource_types"],
+        "ai_resource_types": profile["ai_resource_types"],
+        "guardrail": profile["guardrail"],
+        "effect_allowed": profile["effect_allowed"],
+        "effect_fixed": profile["effect_fixed"],
+        "effect_default": profile["effect_default"],
+        "rule_if": (properties.get("policyRule") or {}).get("if"),
+    }
+
+
+_IF_NOT_EXISTS = {"auditifnotexists", "deployifnotexists"}
+_SCOPING_FIELDS = {"type", "name", "kind"}
+
+
+def _condition_categories(node: Any) -> set[str]:
+    found: set[str] = set()
+    node = _rule_node(node)
+    if isinstance(node, list):
+        for child in node:
+            found |= _condition_categories(child)
+    elif isinstance(node, dict):
+        for key in ("allOf", "anyOf"):
+            if key in node:
+                found |= _condition_categories(node[key])
+        if "not" in node:
+            found |= _condition_categories(node["not"])
+        if "field" in node or "value" in node or "count" in node:
+            field = str(node.get("field") or "").lower()
+            found.add(field if field in _SCOPING_FIELDS else "other")
+    return found
+
+
+def _rule_value(value: Any, parameters: dict[str, Any]) -> tuple[bool, Any]:
+    """Resolve a literal or a parameters('x') / first(parameters('x')) expression; (False, None) otherwise."""
+    if not isinstance(value, str) or not value.startswith("[") or value.startswith("[["):
+        return True, value
+    match = re.fullmatch(r"\[\s*(first\()?\s*parameters\('([^']+)'\)\s*(\))?\s*\]", value.strip(), re.IGNORECASE)
+    if not match or bool(match.group(1)) != bool(match.group(3)) or match.group(2) not in parameters:
+        return False, None
+    resolved = parameters[match.group(2)]
+    if match.group(1):
+        if not isinstance(resolved, list):
+            return False, None
+        return True, resolved[0] if resolved else None
+    return True, resolved
+
+
+def _compare(actual: Any, node: dict[str, Any], parameters: dict[str, Any]) -> bool | None:
+    def text(item: Any) -> str:
+        return str(item).strip().lower().replace(" ", "") if item is not None else ""
+
+    for operator in ("equals", "notEquals", "in", "notIn", "like", "notLike", "contains", "notContains", "exists"):
+        if operator not in node:
+            continue
+        known, expected = _rule_value(node[operator], parameters)
+        if not known:
+            return None
+        if operator == "exists":
+            return (actual not in (None, "")) == (str(expected).lower() == "true")
+        if operator in {"in", "notIn"}:
+            if not isinstance(expected, list):
+                return None
+            hit = text(actual) in {text(item) for item in expected}
+            return hit if operator == "in" else not hit
+        if operator in {"like", "notLike"}:
+            hit = fnmatch.fnmatchcase(text(actual), text(expected))
+            return hit if operator == "like" else not hit
+        if operator in {"contains", "notContains"}:
+            hit = text(expected) in text(actual)
+            return hit if operator == "contains" else not hit
+        hit = text(actual) == text(expected)
+        return hit if operator == "equals" else not hit
+    return None
+
+
+_MAYBE = "maybe"
+POTENTIAL = "potential"
+
+
+def _applies(node: Any, considered: set[str] | None, resource: dict[str, Any], parameters: dict[str, Any], negated: bool = False) -> bool | str | None:
+    """Three-valued rule evaluation plus "maybe": a condition on the resource's own properties, decided at evaluation.
+
+    When only some conditions are considered, Azure "treats other conditions as true (or false when negated)": they
+    never take a resource out of scope, however many nots enclose them. A node that isn't a condition AIxSec can
+    read leaves the result unknown.
+    """
+    node = _rule_node(node)
+    if not isinstance(node, dict):
+        return None
+    if "allOf" in node or "anyOf" in node:
+        children = node["allOf"] if "allOf" in node else node["anyOf"]
+        if not isinstance(children, list):
+            return None
+        values = [_applies(child, considered, resource, parameters, negated) for child in children]
+        if "allOf" in node:
+            if False in values:
+                return False
+            return None if None in values else (_MAYBE if _MAYBE in values else True)
+        if True in values:
+            return True
+        return _MAYBE if _MAYBE in values else (None if None in values else False)
+    if "not" in node:
+        value = _applies(node["not"], considered, resource, parameters, not negated)
+        return value if value in (None, _MAYBE) else not value
+    if not any(key in node for key in ("field", "value", "count")):
+        return None
+    field = str(node.get("field") or "").lower()
+    category = field if field in _SCOPING_FIELDS else "other"
+    if considered is not None and category not in considered:
+        return not negated
+    if "value" in node:
+        known, actual = _rule_value(node["value"], parameters)
+        return _compare(actual, node, parameters) if known else None
+    if field == "type":
+        actual = _plane_type(str(resource.get("type") or "")) if resource.get("type") else None
+        if actual is None:
+            return None
+        known, expected = _rule_value(node.get("equals", node.get("notEquals")), parameters)
+        if ("equals" in node or "notEquals" in node) and known and isinstance(expected, str):
+            hit = _plane_type(expected) == actual
+            return hit if "equals" in node else not hit
+        return _compare(actual, node, parameters)
+    if field in {"name", "kind", "location"}:
+        # Azure Policy's name field is a child resource's own name; policy_name carries it when name is for display.
+        actual = resource.get("policy_name", resource.get("name")) if field == "name" else resource.get(field)
+        return None if actual is None else _compare(actual, node, parameters)
+    return _MAYBE
+
+
+def effect_at_location(
+    trace: dict[str, Any],
+    location: Any,
+) -> tuple[str | None, str | None]:
+    """The effect an assignment applies at one known location when its overrides set effects by location.
+
+    Every override that selects this member and location must agree: when two set different effects here, which one
+    wins isn't assumed. A definitionVersion override selecting this location must name the version that was read.
+    Returns the effect, or None with why it can't be settled.
+    """
+    if str(trace.get("effect") or "").lower() != "scoped":
+        return trace.get("effect"), None
+    place = str(location or "").strip().lower().replace(" ", "")
+    if not place:
+        return None, "its overrides set a different effect for some locations, and this resource's location isn't known"
+    overrides = trace.get("overrides") or []
+    base = str(trace.get("base_effect") or "")
+    if not base or base.lower() == "unresolved" or not isinstance(overrides, list):
+        return None, "its effect couldn't be resolved"
+    values: list[str] = []
+    for evidence in trace.get("override_evidence") or []:
+        index = evidence.get("index")
+        override = overrides[index] if isinstance(index, int) and 0 <= index < len(overrides) else None
+        if not isinstance(override, dict):
+            return None, "an override couldn't be matched to the assignment"
+        if evidence.get("selector_state") == "SCOPED":
+            selected = None
+            for selector in override.get("selectors") or []:
+                if str(selector.get("kind") or "").lower() != "resourcelocation":
+                    continue
+                listed = {str(item).strip().lower().replace(" ", "") for item in selector.get("in") or selector.get("notIn") or []}
+                selected = place in listed if selector.get("in") is not None else place not in listed
+            if selected is None:
+                return None, f"override {index} couldn't be evaluated for location {location}"
+            if not selected:
+                continue
+        elif evidence.get("selector_state") != "GLOBAL":
+            return None, f"override {index} couldn't be resolved"
+        if evidence.get("kind") == "definitionversion":
+            if evidence.get("version_matches") is False:
+                return None, f"override {index} uses definition version {evidence.get('value')} at {location}, which wasn't read"
+            continue
+        values.append(str(evidence.get("value") or ""))
+    distinct = sorted({item.lower() for item in values})
+    if len(distinct) > 1:
+        return None, f"overrides set different effects at {location} ({', '.join(values)})"
+    return (values[0] if values else base), None
+
+
+_CONCRETE_EFFECTS = {
+    "deny", "denyaction", "modify", "append", "audit", "manual", "disabled",
+    "auditifnotexists", "deployifnotexists",
+}
+
+
+def rule_applicability(
+    rule_if: Any,
+    effect: str,
+    resource: dict[str, Any],
+    parameters: dict[str, Any],
+) -> bool | str | None:
+    """Whether Azure Policy treats a resource as applicable to a rule, following Microsoft's applicability logic.
+
+    AuditIfNotExists and DeployIfNotExists use the whole if condition. Other effects use only type, name and kind
+    conditions, treat the rest as true, and apply Microsoft's special cases: a rule of only kind or only name
+    conditions applies to all resources; type with kind, or type with name, considers only type; type and kind
+    (or type and name) with other conditions considers both. True and False are proven from the attributes known
+    (type, name, kind, location) and the assignment's parameters; POTENTIAL means only an IfNotExists condition on
+    the resource's own properties is left, which Azure decides at evaluation; None means a deciding condition
+    couldn't be evaluated.
+    """
+    if not isinstance(rule_if, dict):
+        return None
+    effect = str(effect or "").lower()
+    if effect not in _CONCRETE_EFFECTS:
+        # The effect isn't settled, so both of Microsoft's applicability modes are checked; they must agree.
+        whole = rule_applicability(rule_if, "auditifnotexists", resource, parameters)
+        partial = rule_applicability(rule_if, "audit", resource, parameters)
+        if whole == partial:
+            return whole
+        if None in (whole, partial) or False in (whole, partial):
+            return None
+        return POTENTIAL
+    if effect in _IF_NOT_EXISTS:
+        considered = None
+    else:
+        present = _condition_categories(rule_if)
+        if present <= {"kind"} or present <= {"name"}:
+            return True
+        if present in ({"type", "kind"}, {"type", "name"}):
+            considered = {"type"}
+        elif present == {"type", "kind", "other"}:
+            considered = {"type", "kind"}
+        elif present == {"type", "name", "other"}:
+            considered = {"type", "name"}
+        else:
+            considered = set(_SCOPING_FIELDS)
+    result = _applies(rule_if, considered, resource, parameters or {})
+    # A condition on the resource's own properties (an alias or a count) is decided when Azure evaluates it, so a
+    # resource that passes every other condition is in the rule's potential scope, not proven applicable.
+    return POTENTIAL if result == _MAYBE else result
+
+
+def build_policy_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """The policy evidence a report keeps so its policy checks can be answered later without a new scan.
+
+    Kept: every assignment trace whose definition is an AI check from the catalog, has engine semantics, selects an
+    AI resource type or alias in its rule, or produced an AI Policy States row; the catalog definitions that were
+    read (assigned or not); and every returned AI Policy States row. Assignment traces whose definition could not
+    be read are listed separately because whether they govern AI resources is unknown.
+    """
+    policy = snapshot.get("policy", {}) or {}
+    definitions = policy.get("definitions", {}) or {}
+    states = [dict(item) for item in policy.get("states", []) or [] if isinstance(item, dict)]
+    state_pairs = {
+        (
+            str(item.get("policyAssignmentId") or "").lower(),
+            str(item.get("policyDefinitionId") or "").lower(),
+        )
+        for item in states
+    }
+    traces: list[dict[str, Any]] = []
+    unreadable: list[dict[str, Any]] = []
+    kept_definitions: dict[str, dict[str, Any]] = {}
+    for trace in _policy_traces(snapshot):
+        definition_id = str(trace.get("definition_id") or "").lower()
+        definition = definitions.get(definition_id)
+        catalog = POLICY_CHECK_BY_ID.get(definition_id)
+        profile = policy_rule_profile(definition) if isinstance(definition, dict) else None
+        readable = profile is not None and trace.get("semantics") != "unreadable"
+        relevant = (
+            catalog is not None
+            or (readable and profile["ai"])
+            or trace.get("semantics") not in {"unsupported", "unreadable", None}
+            or (str(trace.get("assignment_id") or "").lower(), definition_id) in state_pairs
+        )
+        if not readable and not relevant:
+            unreadable.append(
+                {
+                    key: trace.get(key)
+                    for key in (
+                        "assignment_id",
+                        "assignment_name",
+                        "assignment_display_name",
+                        "assignment_scope",
+                        "observed_subscription_ids",
+                        "definition_id",
+                        "initiative_id",
+                        "policy_definition_reference_id",
+                        "limitations",
+                    )
+                }
+            )
+            continue
+        if not relevant:
+            continue
+        kept = dict(trace)
+        kept["catalog_check"] = bool(catalog)
+        if readable:
+            kept["ai_resource_types"] = profile["ai_resource_types"]
+            kept["guardrail"] = catalog["guardrail"] if catalog else profile["guardrail"]
+            kept["guardrail_basis"] = "catalog" if catalog else "rule"
+            kept_definitions.setdefault(definition_id, _definition_summary(definition, definition_id))
+        else:
+            kept["guardrail"] = catalog["guardrail"] if catalog else "other"
+            kept["guardrail_basis"] = "catalog" if catalog else "unknown"
+        traces.append(kept)
+    for check in POLICY_CHECKS:
+        definition = definitions.get(check["definition_id"])
+        if isinstance(definition, dict):
+            kept_definitions.setdefault(
+                check["definition_id"],
+                _definition_summary(definition, check["definition_id"]),
+            )
+    for initiative_id in {str(item.get("initiative_id") or "").lower() for item in traces}:
+        initiative = definitions.get(initiative_id)
+        if initiative_id and isinstance(initiative, dict):
+            properties = initiative.get("properties", {}) or {}
+            kept_definitions.setdefault(
+                initiative_id,
+                {
+                    "id": initiative_id,
+                    "display_name": properties.get("displayName"),
+                    "version": properties.get("version")
+                    or (properties.get("metadata") or {}).get("version"),
+                    "policy_type": properties.get("policyType"),
+                    "initiative": True,
+                },
+            )
+    return {
+        "version": 1,
+        "assignment_count": len(policy.get("assignments", []) or []),
+        "definitions": kept_definitions,
+        "traces": traces,
+        "unreadable_traces": unreadable,
+        "states": states,
+        "state_query": "Azure Policy States for Microsoft.CognitiveServices, Microsoft.Search and Microsoft.MachineLearningServices resources",
+        "deployments": _deployment_targets(snapshot),
+    }
+
+
+def _deployment_targets(snapshot: dict[str, Any]) -> dict[str, list[dict[str, Any]] | None]:
+    """Model deployments per AI account, kept as policy targets; None where no page of the account's list was read.
+
+    A list can be partial when a later page failed; whether it is complete comes from the read's source record.
+    """
+    result: dict[str, list[dict[str, Any]] | None] = {}
+    for account_id, items in ((snapshot.get("ai_details") or {}).get("deployments") or {}).items():
+        if items is None:
+            result[str(account_id).lower()] = None
+            continue
+        kept = []
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            model = ((item.get("properties") or {}).get("model") or {})
+            kept.append(
+                {
+                    "id": item.get("id"),
+                    "name": item.get("name"),
+                    "model_format": model.get("format"),
+                    "model_name": model.get("name"),
+                    "model_version": model.get("version"),
+                    "sku": (item.get("sku") or {}).get("name"),
+                }
+            )
+        result[str(account_id).lower()] = kept
+    return result

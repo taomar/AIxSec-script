@@ -13,7 +13,7 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Managed identity resources and attachments | Resource Graph and resource read access to the identity and its consumers in assessed subscriptions; missing links outside readable scope cannot be ruled out |
 | Grant-specific management operations | `Microsoft.Insights/eventtypes/values/read` for the subscription Activity Log; only successful events with matching assignment and principal evidence are attributed |
 | Azure resource PIM | `roleEligibilityScheduleInstances/read`, `roleAssignmentScheduleInstances/read`, `roleManagementPolicyAssignments/read` |
-| Policy | policy assignments/definitions/set definitions/exemptions read |
+| Policy | policy assignments/definitions/set definitions/exemptions read; `Microsoft.Authorization/policyEnrollments/read` only when an Enroll-mode assignment reaches an assessed subscription |
 | Cost | budgets, Cost Management alerts, scheduled actions, and referenced action-group read |
 | Monitor | resource diagnostic settings/categories, subscription Activity Log diagnostic settings, activity log alerts, scheduled query rules, action groups, Activity Log read |
 | Defender | `Microsoft.Security/assessments/read`, `Microsoft.Security/pricings/read` |

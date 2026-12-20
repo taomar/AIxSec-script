@@ -349,7 +349,7 @@ alerts are not treated as an anomaly-event feed, and delivery is not inferred.
 (**Fix now**, **Gain access or evidence**, **Verify or decide**, **Information
 only**, **Already configured**, **Not applicable**) and, when present, **Scan
 coverage summary** (an `UNKNOWN` roll-up of read and access records, not
-another failure), **Log paths**, **Cost**,
+another failure), **Log paths**, **Cost**, **Policies**,
 **Evidence**, **Review areas**, **Scope and coverage**, and **Classic report**,
 with **Missing permissions** pinned last and, below it, the AIxSec version that
 collected the data (or **Collector version not recorded**). **Evidence** is unavailable until you
@@ -381,6 +381,18 @@ for its named subject and check.
 - **Cost** groups budgets and anomaly notification rules by subscription:
   what exists, what is missing, what could not be verified and why, and the
   next action.
+- **Policies**, and the **Policies** tab before **Tenant** in Overview, list
+  each AI policy with its name first, from one shared data set: whether the
+  definition exists, whether and where it is assigned, each assignment's
+  configured effect, the effective result per assessed subscription and per
+  resource or model deployment it selects (Deny, Audit, Disabled,
+  DoNotEnforce and Enroll kept separate), compliance records, what is missing
+  and the next action. **Not assigned** needs a completed unfiltered
+  assignment list for every assessed subscription; otherwise the row reads
+  **Not verified** and the effect is not known. A subscription inventory,
+  account deployment list or compliance read that stopped partway, was
+  refused or wasn't recorded is named, never shown as "none in scope".
+  `policy-checks.csv` exports the same rows.
 - Network findings name each resource's service hostname from its own
   management properties. A hostname names the service; it does not show the
   endpoint is reachable. A report saved before hostnames were recorded says

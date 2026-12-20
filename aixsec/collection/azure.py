@@ -10,6 +10,7 @@ from typing import Any, Callable, Iterable, TypeVar
 from urllib.parse import quote, urlencode, urlsplit
 
 from ..assessment.models import ControlStatus, __version__, utc_now
+from ..assessment.policy import POLICY_CHECKS
 from ..identity import (
     canonical_principal_type,
     directory_id,
@@ -47,6 +48,9 @@ AUTHORIZATION_API = "2022-04-01"
 PIM_API = "2020-10-01"
 POLICY_API = "2023-04-01"
 POLICY_EXEMPTION_API = "2022-07-01-preview"
+# Enrollments exist only in this preview; the assignment instanceId that enrollments record is read with 2026-07-01.
+POLICY_ENROLLMENT_API = "2026-01-01-preview"
+POLICY_ASSIGNMENT_INSTANCE_API = "2026-07-01"
 COGNITIVE_API = "2024-10-01"
 FOUNDRY_API = "2025-06-01"
 SEARCH_API = "2025-05-01"
@@ -1080,6 +1084,8 @@ class LiveAzureCollector:
             "policy": {
                 "assignments": [],
                 "exemptions": [],
+                "enrollments": [],
+                "assignment_instances": {},
                 "definitions": {},
                 "states": [],
             },
@@ -3208,22 +3214,27 @@ class LiveAzureCollector:
         exemptions: dict[str, dict[str, Any]] = {}
         scope_jobs: list[tuple[str, str, str, str]] = []
         for scope in scopes:
+            subscription_scope = re.fullmatch(
+                r"/subscriptions/[^/]+",
+                scope,
+                flags=re.IGNORECASE,
+            )
+            # The unfiltered subscription list adds assignments made on its resource groups and resources, which
+            # atScope() leaves out; each keeps its own scope, so a child-only assignment stays targeted.
+            assignment_parameters = {
+                "api-version": POLICY_API,
+                "$expand": "LatestDefinitionVersion,EffectiveDefinitionVersion",
+            }
+            if not subscription_scope:
+                assignment_parameters["$filter"] = "atScope()"
             assignment_url = self._arm_url(
                 f"{scope}/providers/Microsoft.Authorization/policyAssignments",
-                {
-                    "api-version": POLICY_API,
-                    "$filter": "atScope()",
-                    "$expand": "LatestDefinitionVersion,EffectiveDefinitionVersion",
-                },
+                assignment_parameters,
             )
             exemption_parameters = {
                 "api-version": POLICY_EXEMPTION_API,
             }
-            if not re.fullmatch(
-                r"/subscriptions/[^/]+",
-                scope,
-                flags=re.IGNORECASE,
-            ):
+            if not subscription_scope:
                 exemption_parameters["$filter"] = "atScope()"
             exemption_url = self._arm_url(
                 f"{scope}/providers/Microsoft.Authorization/policyExemptions",
@@ -3284,6 +3295,7 @@ class LiveAzureCollector:
 
         self.snapshot["policy"]["assignments"] = list(assignments.values())
         self.snapshot["policy"]["exemptions"] = list(exemptions.values())
+        self._collect_policy_enrollments(list(assignments.values()))
 
         definitions: dict[str, dict[str, Any]] = {}
         definition_ids = _casefold_unique({
@@ -3328,6 +3340,35 @@ class LiveAzureCollector:
         ):
             if isinstance(member, dict):
                 definitions[member_id.lower()] = member
+        catalog_ids = [
+            check["definition_id"]
+            for check in POLICY_CHECKS
+            if check["definition_id"] not in definitions
+        ]
+
+        def read_catalog_definition(
+            definition_id: str,
+        ) -> tuple[str, dict[str, Any] | None]:
+            # Existence only: a 404 is a complete read with no definition, not a missing permission.
+            payload = self._get(
+                "Azure Policy Definitions",
+                definition_id,
+                self._arm_url(definition_id, {"api-version": POLICY_API}),
+                not_found_is_empty=True,
+            )
+            return (
+                definition_id,
+                payload if isinstance(payload, dict) else None,
+            )
+
+        for definition_id, payload in self._parallel_map(
+            "AI policy catalog definition reads",
+            catalog_ids,
+            read_catalog_definition,
+            succeeded=lambda item: item[1] is not None,
+        ):
+            if isinstance(payload, dict) and payload:
+                definitions[definition_id.lower()] = payload
         self.snapshot["policy"]["definitions"] = definitions
         policy_states = self._resource_graph(
             "Azure Policy States",
@@ -3336,6 +3377,109 @@ class LiveAzureCollector:
         )
         if policy_states:
             self.snapshot["policy"]["states"] = policy_states.items
+
+    def _collect_policy_enrollments(
+        self,
+        assignments: list[dict[str, Any]],
+    ) -> None:
+        """Read where Enroll-mode assignments enforce; nothing is read when no assignment uses Enroll mode.
+
+        An Enroll assignment enforces only on resources an enrollment adds, so for each assessed subscription it
+        reaches, the unfiltered enrollment list (direct, inherited and child-scope enrollments) is read once, and
+        each such assignment's current instance ID is read so an enrollment made for a deleted and recreated
+        assignment isn't counted.
+        """
+        self.snapshot["policy"]["enrollments"] = []
+        self.snapshot["policy"]["assignment_instances"] = {}
+        enroll = [
+            item
+            for item in assignments
+            if str(
+                (item.get("properties") or {}).get("enforcementMode") or ""
+            ).lower()
+            == "enroll"
+        ]
+        if not enroll:
+            return
+        assessed = {
+            str(item.get("subscriptionId") or "").lower()
+            for item in self.snapshot["subscriptions"]
+        }
+        subscriptions: set[str] = set()
+        for item in enroll:
+            for scope in [
+                *(item.get("observedAtScopes") or []),
+                (item.get("properties") or {}).get("scope") or "",
+            ]:
+                match = re.match(
+                    r"/subscriptions/([^/]+)",
+                    str(scope),
+                    flags=re.IGNORECASE,
+                )
+                if match and match.group(1).lower() in assessed:
+                    subscriptions.add(match.group(1).lower())
+        self.progress.emit(
+            f"Reading policy enrollments for {len(enroll)} Enroll-mode assignment(s) "
+            f"in {len(subscriptions)} subscription(s)"
+        )
+        enrollments: dict[str, dict[str, Any]] = {}
+
+        def read_enrollments(
+            subscription_id: str,
+        ) -> tuple[str, PagedResult | None]:
+            scope = f"/subscriptions/{subscription_id}"
+            url = self._arm_url(
+                f"{scope}/providers/Microsoft.Authorization/policyEnrollments",
+                {"api-version": POLICY_ENROLLMENT_API},
+            )
+            return scope, self._paged("Azure Policy Enrollments", scope, url)
+
+        for scope, result in self._parallel_map(
+            "Azure Policy enrollment reads",
+            sorted(subscriptions),
+            read_enrollments,
+            succeeded=lambda item: item[1] is not None and item[1].complete,
+        ):
+            for item in (result.items if result else []):
+                item_id = str(item.get("id", "")).lower()
+                if not item_id:
+                    continue
+                existing = enrollments.setdefault(
+                    item_id,
+                    {**item, "observedAtScopes": []},
+                )
+                if scope not in existing["observedAtScopes"]:
+                    existing["observedAtScopes"].append(scope)
+
+        def read_instance(
+            assignment: dict[str, Any],
+        ) -> tuple[str, Any]:
+            assignment_id = str(assignment.get("id") or "")
+            payload = self._get(
+                "Azure Policy Assignment Instances",
+                assignment_id,
+                self._arm_url(
+                    assignment_id,
+                    {"api-version": POLICY_ASSIGNMENT_INSTANCE_API},
+                ),
+            )
+            instance = (
+                (payload.get("properties") or {}).get("instanceId")
+                if isinstance(payload, dict)
+                else None
+            )
+            return assignment_id.lower(), instance
+
+        instances: dict[str, Any] = {}
+        for assignment_id, instance in self._parallel_map(
+            "Azure Policy assignment instance reads",
+            enroll,
+            read_instance,
+            succeeded=lambda item: bool(item[1]),
+        ):
+            instances[assignment_id] = instance or None
+        self.snapshot["policy"]["enrollments"] = list(enrollments.values())
+        self.snapshot["policy"]["assignment_instances"] = instances
 
     def _collect_cost_monitor_defender(self) -> None:
         now = datetime.now(timezone.utc)

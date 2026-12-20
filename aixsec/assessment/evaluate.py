@@ -62,7 +62,7 @@ from .models import (
     SourceRecord,
     utc_now,
 )
-from .policy import build_policy_decisions
+from .policy import build_policy_decisions, build_policy_evidence
 
 DIAGNOSTIC_CATEGORY_TABLES = {
     category: table.lower()
@@ -260,6 +260,9 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
     policy_decisions = (
         [] if coverage_only else build_policy_decisions(snapshot)
     )
+    policy_evidence = (
+        {} if coverage_only else build_policy_evidence(snapshot)
+    )
 
     findings: list[Finding] = []
     findings.extend(_evaluate_scan_coverage(snapshot))
@@ -311,6 +314,7 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
         access_reviews=access_reviews,
         access_events=access_events,
         policy_decisions=policy_decisions,
+        policy_evidence=policy_evidence,
         landing_zone_alignment=landing_zone_alignment,
         coverage_matrix=coverage_matrix,
         references=REFERENCES,

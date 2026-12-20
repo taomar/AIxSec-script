@@ -11,6 +11,7 @@ from ..assessment.guidance import (
     enrich_customer_action_payload,
 )
 from ..assessment.models import ScanReport
+from ..assessment.policy_register import policy_register_rows_csv
 from .html import render_html, render_review_html
 
 
@@ -148,6 +149,7 @@ def write_payload_bundle(
         "access_csv": output_directory / "access-reviews.csv",
         "access_events_csv": output_directory / "blocked-access.csv",
         "policies_csv": output_directory / "policy-decisions.csv",
+        "policy_checks_csv": output_directory / "policy-checks.csv",
         "coverage_csv": output_directory / "coverage.csv",
         "landing_zone_csv": output_directory / "landing-zone.csv",
     }
@@ -318,6 +320,12 @@ def write_payload_bundle(
             "verify",
             "references",
         ],
+    )
+    policy_checks = policy_register_rows_csv(payload.get("policy_register") or {})
+    _write_rows_csv(
+        paths["policy_checks_csv"],
+        policy_checks,
+        list(policy_checks[0]) if policy_checks else ["policy", "definition_id"],
     )
     _write_rows_csv(
         paths["coverage_csv"],

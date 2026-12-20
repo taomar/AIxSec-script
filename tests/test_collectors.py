@@ -942,7 +942,7 @@ class _LinkedCollector(LiveAzureCollector):
                 }
             )
 
-    def _get(self, component, scope, url):
+    def _get(self, component, scope, url, **_kwargs):
         if component != "Linked Subscription Visibility":
             raise AssertionError(component)
         subscription_id = scope.rsplit("/", 1)[-1]
@@ -1068,7 +1068,7 @@ class _SentinelCollector(LiveAzureCollector):
             return PagedResult(items=[], pages=1, complete=True)
         raise AssertionError(component)
 
-    def _get(self, component, scope, url):
+    def _get(self, component, scope, url, **_kwargs):
         if component == "Log Analytics Data Export Metrics":
             return {
                 "value": [
@@ -1378,7 +1378,7 @@ class _DelayedGovernanceCollector(LiveAzureCollector):
                 )
             raise AssertionError(component)
 
-    def _get(self, component, scope, url):
+    def _get(self, component, scope, url, **_kwargs):
         with self._enter_read():
             time.sleep(self.delay)
             self.definition_requests.append((component, scope))
@@ -3472,7 +3472,7 @@ class CollectorScopeTests(unittest.TestCase):
                     complete=True,
                 )
 
-            def _get(self, component, scope, url):
+            def _get(self, component, scope, url, **_kwargs):
                 return {
                     "id": role_id,
                     "properties": {
@@ -3579,7 +3579,7 @@ class CollectorScopeTests(unittest.TestCase):
                     complete=True,
                 )
 
-            def _get(self, component, scope, url):
+            def _get(self, component, scope, url, **_kwargs):
                 return {
                     "id": role_id,
                     "properties": {
@@ -3668,6 +3668,7 @@ class CollectorScopeTests(unittest.TestCase):
 
     def test_policy_exemption_reads_use_supported_scope_filter(self) -> None:
         calls = []
+        definition_reads = []
 
         class Collector(LiveAzureCollector):
             def _paged(self, component, scope, url, **kwargs):
@@ -3677,6 +3678,10 @@ class CollectorScopeTests(unittest.TestCase):
                     pages=1,
                     complete=True,
                 )
+
+            def _get(self, component, scope, url, **kwargs):
+                definition_reads.append((component, scope, kwargs))
+                return {}
 
             def _resource_graph(self, component, subscriptions, query):
                 return PagedResult(
@@ -3761,6 +3766,128 @@ class CollectorScopeTests(unittest.TestCase):
                 )
             )
         )
+        assignment_calls = [
+            (scope.lower(), url)
+            for component, scope, url in calls
+            if component == "Azure Policy Assignments"
+        ]
+        self.assertEqual(3, len(assignment_calls))
+        for scope, url in assignment_calls:
+            if scope == (
+                "/subscriptions/11111111-1111-1111-1111-111111111111"
+            ):
+                # Unfiltered, so assignments on resource groups and
+                # resources below the subscription are listed too.
+                self.assertNotIn("%24filter=", url)
+            else:
+                self.assertIn("%24filter=atScope%28%29", url)
+            self.assertIn("EffectiveDefinitionVersion", url)
+        self.assertTrue(definition_reads)
+        self.assertTrue(
+            all(
+                component == "Azure Policy Definitions"
+                and kwargs.get("not_found_is_empty") is True
+                for component, scope, kwargs in definition_reads
+            )
+        )
+        self.assertIn(
+            "/providers/microsoft.authorization/policydefinitions/"
+            "037eea7a-bd0a-46c5-9a66-03aea78705d3",
+            {scope for component, scope, kwargs in definition_reads},
+        )
+
+    def test_policy_enrollments_are_read_only_for_enroll_mode_assignments(
+        self,
+    ) -> None:
+        subscription = "/subscriptions/11111111-1111-1111-1111-111111111111"
+
+        def run(modes):
+            calls = []
+            gets = []
+            assignments = [
+                {
+                    "id": f"{subscription}/providers/Microsoft.Authorization/policyAssignments/a{index}",
+                    "properties": {
+                        "scope": subscription,
+                        "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/x",
+                        "enforcementMode": mode,
+                    },
+                }
+                for index, mode in enumerate(modes)
+            ]
+            enrollment = {
+                "id": f"{subscription}/resourceGroups/rg/providers/Microsoft.Authorization/policyEnrollments/e1",
+                "properties": {
+                    "policyAssignmentId": assignments[-1]["id"],
+                    "policyAssignmentInstanceId": "instance-1",
+                },
+            }
+
+            class Collector(LiveAzureCollector):
+                def _paged(self, component, scope, url, **kwargs):
+                    calls.append((component, scope, url))
+                    items = []
+                    if component == "Azure Policy Assignments" and scope.lower() == subscription:
+                        items = assignments
+                    elif component == "Azure Policy Enrollments":
+                        items = [enrollment]
+                    return PagedResult(items=items, pages=1, complete=True)
+
+                def _get(self, component, scope, url, **kwargs):
+                    gets.append((component, scope, url))
+                    if component == "Azure Policy Assignment Instances":
+                        return {"properties": {"instanceId": "instance-1"}}
+                    return None
+
+                def _resource_graph(self, component, subscriptions, query):
+                    return PagedResult(items=[], pages=1, complete=True)
+
+            collector = Collector(
+                progress=ProgressReporter(stream=io.StringIO()),
+                include_graph=False,
+            )
+            collector.tenant_id = "tenant"
+            collector.client = SimpleNamespace(
+                profile=SimpleNamespace(resource_manager="https://management.azure.com")
+            )
+            collector.snapshot = collector._new_snapshot(
+                active_tenant="tenant",
+                cloud_name="AzureCloud",
+                generated_at="2026-12-17T00:00:00Z",
+                subscriptions=[
+                    {
+                        "subscriptionId": "11111111-1111-1111-1111-111111111111",
+                        "displayName": "Synthetic",
+                        "state": "Enabled",
+                        "tenantId": "tenant",
+                    }
+                ],
+                selectors=[],
+                cli_candidates=[],
+            )
+            collector._collect_policy()
+            return collector.snapshot["policy"], calls, gets
+
+        policy, calls, gets = run(["Default", "DoNotEnforce"])
+        self.assertFalse([call for call in calls if call[0] == "Azure Policy Enrollments"])
+        self.assertFalse([call for call in gets if call[0] == "Azure Policy Assignment Instances"])
+        self.assertEqual([], policy["enrollments"])
+
+        policy, calls, gets = run(["Default", "Enroll"])
+        enrollment_calls = [call for call in calls if call[0] == "Azure Policy Enrollments"]
+        self.assertEqual(1, len(enrollment_calls))
+        self.assertEqual(subscription, enrollment_calls[0][1])
+        self.assertIn("api-version=2026-01-01-preview", enrollment_calls[0][2])
+        self.assertNotIn("%24filter=", enrollment_calls[0][2])
+        instance_calls = [call for call in gets if call[0] == "Azure Policy Assignment Instances"]
+        self.assertEqual(1, len(instance_calls))
+        self.assertTrue(instance_calls[0][1].endswith("/a1"))
+        self.assertIn("api-version=2026-07-01", instance_calls[0][2])
+        self.assertEqual([subscription], policy["enrollments"][0]["observedAtScopes"])
+        self.assertEqual(
+            {f"{subscription}/providers/microsoft.authorization/policyassignments/a1": "instance-1"},
+            policy["assignment_instances"],
+        )
 
     def test_exact_ai_network_configuration_fills_projected_fields(
         self,
@@ -3773,7 +3900,7 @@ class CollectorScopeTests(unittest.TestCase):
         calls = []
 
         class Collector(LiveAzureCollector):
-            def _get(self, component, scope, url):
+            def _get(self, component, scope, url, **_kwargs):
                 calls.append((component, scope, url))
                 return {
                     "id": resource_id,
@@ -3861,7 +3988,7 @@ class CollectorScopeTests(unittest.TestCase):
         calls = []
 
         class Collector(LiveAzureCollector):
-            def _get(self, component, scope, url):
+            def _get(self, component, scope, url, **_kwargs):
                 calls.append((component, scope))
                 if scope == search:
                     return None
@@ -3922,7 +4049,7 @@ class CollectorScopeTests(unittest.TestCase):
         calls = []
 
         class Collector(LiveAzureCollector):
-            def _get(self, component, scope, url):
+            def _get(self, component, scope, url, **_kwargs):
                 calls.append((component, scope, url))
                 return {
                     "id": resource_id,
@@ -3990,7 +4117,7 @@ class CollectorScopeTests(unittest.TestCase):
         )
 
         class Collector(LiveAzureCollector):
-            def _get(self, component, scope, url):
+            def _get(self, component, scope, url, **_kwargs):
                 return {
                     "id": resource_id + "-other",
                     "properties": {
@@ -4051,7 +4178,7 @@ class CollectorScopeTests(unittest.TestCase):
         calls = []
 
         class Collector(LiveAzureCollector):
-            def _get(self, component, scope, url):
+            def _get(self, component, scope, url, **_kwargs):
                 calls.append((component, scope, url))
                 return {
                     "id": vault_id,
@@ -4139,7 +4266,7 @@ class CollectorScopeTests(unittest.TestCase):
         )
 
         class Collector(LiveAzureCollector):
-            def _get(self, component, scope, url):
+            def _get(self, component, scope, url, **_kwargs):
                 return {
                     "id": vault_id,
                     "properties": {
@@ -5432,7 +5559,7 @@ class CollectorScopeTests(unittest.TestCase):
             stream = _SignalStream()
 
             class Collector(_LinkedCollector):
-                def _get(inner_self, component, scope, url):
+                def _get(inner_self, component, scope, url, **_kwargs):
                     if enabled and not stream.heartbeat.wait(timeout=1):
                         raise TimeoutError(
                             "linked confirmation heartbeat missing"

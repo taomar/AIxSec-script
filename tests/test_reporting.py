@@ -4138,6 +4138,7 @@ class ReportingTests(unittest.TestCase):
                         "access-reviews.csv",
                         "blocked-access.csv",
                         "policy-decisions.csv",
+                        "policy-checks.csv",
                         "coverage.csv",
                         "landing-zone.csv",
                     },

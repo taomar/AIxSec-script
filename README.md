@@ -374,7 +374,7 @@ AIxSec creates a new timestamped `aixsec-output-...` directory for each run and 
 | `classic.html` | Standalone offline classic investigation report |
 | `aixsec-report-bundle.zip` | Portable bundle of all report outputs |
 | `report.json` | Complete machine-readable evaluated report |
-| `findings.csv`, `inventory.csv`, and other CSV files | Local analysis exports |
+| `findings.csv`, `inventory.csv`, `policy-checks.csv`, and other CSV files | Local analysis exports |
 
 AIxSec does not upload or serve these files.
 
@@ -384,7 +384,7 @@ decision band that has findings (**Fix now**, **Gain access or evidence**,
 **Verify or decide**, **Information only**, **Already configured**, **Not
 applicable**) and, when present, **Scan coverage summary**: an `UNKNOWN`
 roll-up of the scan's read and access records, not another failure or a
-seventh status. Then **Log paths**, **Cost**, **Evidence**, the **Review
+seventh status. Then **Log paths**, **Cost**, **Policies**, **Evidence**, the **Review
 areas** list, **Scope and coverage**, and **Classic report**, with exact counts
 from `report.json`. **Missing permissions** is pinned last, above the scan time
 and scan facts (scan state, coverage gaps, subscriptions). **Evidence** is
@@ -394,7 +394,9 @@ collected the data, such as **Collected by AIxSec v0.4.4**, or **Collector
 version not recorded** when the saved report has none; `classic.html` shows the
 same line at the end of its left rail.
 **Overview** maps affected resources, subscriptions, identities, and tenant
-subjects against checks. Expand or collapse any **Priority N** in Overview or
+subjects against checks. Its **Policies** tab, just before **Tenant**, lists
+the same policy checks as **Policies**, from the policy's side rather than
+mapped to resources. Expand or collapse any **Priority N** in Overview or
 **Priorities**; leave several open to compare them. A priority groups work.
 **Finding N** opens one specific record, including its role and assignment
 scope when applicable. **Open N findings** opens the group's list.
@@ -452,6 +454,54 @@ the filters hide reads "Hidden by the current filters", never "Not in this
 report", and a rule whose state Azure did not report is never shown as
 disabled. **Review areas** in the left
 navigation open each family of checks with its Fix now count.
+
+**Policies** lists each AI policy from Azure Policy's point of view: the
+built-in policies AIxSec knows for Azure AI Services, Azure AI Search and Azure
+Machine Learning, whether or not they are assigned, plus any other assigned
+policy whose rule selects those resource types. Each row leads with the policy
+name, then **What exists** (whether the definition exists, whether and where it
+is assigned, each assignment's configured effect, the effective result in each
+assessed subscription and for the resources or model deployments it selects,
+and its compliance records), **What's missing** and **Next action**. Filter by
+**All**, **Gap**, **Assigned**, **Not assigned** and **Not verified**; expand a
+row for its assignments (scope, initiative member, enforcement mode,
+exclusions, exemptions, resource selectors, overrides and, for Enroll mode,
+enrollments), where it applies and why, and its compliance records. The
+effective result combines every assignment that reaches a target: an enforced
+assignment at a management group covers every assessed subscription and
+resource below it unless an exclusion, exemption, resource selector or the rule
+itself leaves one out, and a narrower Audit, Disabled or exempted assignment
+doesn't cancel a different applicable Deny. An assignment on a resource group
+or resource whose own exclusion or exemption takes in its whole scope applies
+nothing there: it's listed with that exemption, but it isn't partial coverage
+and doesn't fill another assignment's gap. Deny, Audit, Disabled,
+DoNotEnforce and Enroll stay separate: a policy that can only audit never reads
+as enforced, and an Enroll-mode assignment enforces only on resources in a
+current enrollment for it. **Not assigned** needs a completed, unfiltered
+assignment list for every assessed subscription; otherwise the row says **Not
+verified**, names the missing read, and shows the effect as not known. Rule
+keywords are read without case (`allOf`, `AllOf` and `allof` are the same), and,
+as in Azure Policy, only type, name and kind conditions decide which resources a
+non-IfNotExists rule applies to; a condition on tags, properties or the resource
+group never takes a resource out of scope, even inside `not`. A
+resource whose rule conditions the scan couldn't evaluate reads "where its
+conditions match", unless Azure Policy already returned a Compliant or
+NonCompliant record for it from the assignment that decides its effect, which
+shows the rule applies there; one the policy may not cover at all reads "Not applied,
+if the policy covers it". A policy that reaches all of scope but whose rule
+depends on such conditions says it "applies only where its conditions match",
+not that it's in effect everywhere. The strongest effect shown is the one the
+definition actually names (a fixed `then.effect`, or the allowed values of the
+parameter it uses); tied effects such as Modify and DeployIfNotExists are never
+substituted for each other, and an effect the scan couldn't read is shown as not
+known. A compliance record is attached to a policy only when
+its assignment, definition, initiative member, resource type, assignment scope
+and the scan's inventory agree; any other record is listed with the reason.
+When the compliance read, a subscription's AI resource inventory or an
+account's model deployment list stopped partway, was refused or wasn't
+recorded, the row names that subscription or account and says which, and
+nothing there is shown as compliant, absent, or "none in scope".
+`policy-checks.csv` exports the same rows.
 
 **Missing permissions**, always the last item, is for the person running
 AIxSec: the reads this scan could not complete, grouped as **Permissions to

@@ -1,0 +1,1854 @@
+"""Policy checks: one policy-first assessment of the AI policy definitions a report can answer for.
+
+Each row is one policy definition: whether it exists, which assignments carry it, how far each assignment reaches
+across the assessed subscriptions, AI resources and model deployments, the effect that actually applies to each
+target, what Azure Policy reported about compliance, and what is missing. An effect is claimed for a target only
+where every read that could remove or change it completed; compliance records never stand in for assignments; and a
+missing assignment is claimed only when the saved reads prove it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Any
+
+from ..collection.azure import AI_PRIMARY_TYPES
+from .policy import (
+    POLICY_CHECK_BY_ID,
+    POLICY_CHECKS,
+    POLICY_GUARDRAILS,
+    POLICY_IDS,
+    POLICY_SERVICES,
+    _policy_exemptions_incomplete,
+    _policy_gap_applies_to_subscription,
+    _resource_id_type,
+    _state_relevant_to_trace,
+    POTENTIAL,
+    effect_at_location,
+    model_restriction,
+    rule_applicability,
+)
+
+SERVICE_TYPES = {
+    "ai-services": ["microsoft.cognitiveservices/accounts"],
+    "search": ["microsoft.search/searchservices"],
+    "ml": ["microsoft.machinelearningservices/workspaces"],
+}
+NAMESPACE_SERVICE = {
+    "microsoft.cognitiveservices": "ai-services",
+    "microsoft.search": "search",
+    "microsoft.machinelearningservices": "ml",
+}
+DEPLOYMENT_TYPE = "microsoft.cognitiveservices/accounts/deployments"
+MODEL_SEMANTICS = {
+    POLICY_IDS["model_eligibility"]: "model-eligibility",
+    POLICY_IDS["approved_models"]: "approved-models",
+}
+GUARDRAIL_ORDER = list(POLICY_GUARDRAILS)
+# The strongest applicable effect decides what happens to a target; a weaker assignment never cancels a stronger one.
+EFFECT_RANK = {
+    "deny": 6,
+    "denyaction": 5,
+    "modify": 4,
+    "deployifnotexists": 4,
+    "append": 4,
+    "audit": 3,
+    "auditifnotexists": 3,
+    "manual": 2,
+    "unrestricted": 1,
+    "unenrolled": 1,
+    "donotenforce": 1,
+    "disabled": 0,
+}
+EFFECT_LABEL = {
+    "deny": "Deny",
+    "denyaction": "DenyAction",
+    "modify": "Modify",
+    "deployifnotexists": "DeployIfNotExists",
+    "append": "Append",
+    "audit": "Audit",
+    "auditifnotexists": "AuditIfNotExists",
+    "manual": "Manual",
+    "unrestricted": "Assigned, restricts nothing",
+    "unenrolled": "Not enforced (not enrolled)",
+    "donotenforce": "Not enforced (DoNotEnforce)",
+    "disabled": "Disabled",
+}
+EFFECT_MEANING = {
+    "deny": "blocks non-compliant creates and updates; existing resources aren't changed",
+    "denyaction": "blocks the named action",
+    "modify": "changes the setting on create or update; existing resources need a remediation task",
+    "deployifnotexists": "deploys the missing setting after create or update; existing resources need a remediation task",
+    "append": "adds the setting on create or update",
+    "audit": "reports non-compliance only; doesn't block or fix",
+    "auditifnotexists": "reports non-compliance only; doesn't block or fix",
+    "manual": "needs a manual attestation",
+    "unrestricted": "its parameters allow everything, so it restricts nothing",
+    "unenrolled": "evaluates compliance, but its Enroll-mode assignment applies the effect only to enrolled resources",
+    "donotenforce": "evaluates compliance but doesn't apply the effect",
+    "disabled": "isn't evaluated",
+}
+WHY = {
+    "network": "A reachable public endpoint lets anyone on the internet try the service's data plane with a leaked key or token.",
+    "local-auth": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
+    "cmk": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
+    "private-link": "Private endpoints keep traffic to the service on your network instead of the internet.",
+    "managed-identity": "A managed identity removes stored credentials from the service's own calls.",
+    "diagnostics": "Without resource logs there's no record to investigate misuse of the service.",
+    "model": "Unapproved or preview models can bypass your model risk review.",
+    "capacity": "Unbounded capacity commitments can create unplanned spend.",
+    "other": "Your organization's rule governs this AI resource type.",
+}
+WHO = "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)"
+RESULT_LABEL = {
+    "PARTIAL": "Partly covered",
+    "EXCLUDED": "Excluded",
+    "EXEMPT": "Exempt",
+    "OUT_OF_ROLLOUT": "Outside its selectors",
+    "RULE_OUT": "Not selected by its rule",
+    "NOT_APPLIED": "Not applied",
+    "UNVERIFIED": "Not verified",
+}
+HINT_ACTION = {
+    "exemptions": "Grant Microsoft.Authorization/policyExemptions/read on the subscriptions named under What's missing, then run AIxSec again.",
+    "assignments": "Grant Microsoft.Authorization/policyAssignments/read at the scopes named under What's missing, then run AIxSec again.",
+    "descendants": "Run AIxSec again: this report didn't list assignments made on resource groups and resources.",
+    "saved": "Run AIxSec again: this saved report kept only the assignments linked to a scenario finding.",
+    "definition": "Grant Microsoft.Authorization/policyDefinitions/read where the assignment's definition is stored, then run AIxSec again.",
+    "enrollments": "Grant Microsoft.Authorization/policyEnrollments/read and policyAssignments/read on the subscriptions named under What's missing, then run AIxSec again.",
+    "mode": "Open the assignment in the Azure portal and confirm its enforcement mode.",
+    "ancestry": "Grant read on the management groups above the subscription (Microsoft.Management/managementGroups/read), then run AIxSec again.",
+    "selectors": "Open the assignment or exemption in the Azure portal and confirm which resources its resource selectors include.",
+    "rule": "Open the definition and assignment in the Azure portal and confirm which resources the rule selects with its parameters.",
+    "parameters": "Open the assignment in the Azure portal and confirm the parameter values named under What's missing.",
+    "version": "Open the assignment in the Azure portal and confirm which definition version it uses.",
+    "override": "Open the assignment in the Azure portal and confirm the effect its overrides set for these resources.",
+    "deployments": "Grant Microsoft.CognitiveServices/accounts/deployments/read on the accounts named, then run AIxSec again.",
+    "deployments-retry": "Run AIxSec again so the model deployment lists named under What's missing are read in full.",
+    "inventory": "Grant Reader on the subscriptions named under What's missing, so Azure Resource Graph can list their AI resources, then run AIxSec again.",
+    "inventory-retry": "Run AIxSec again so the AI resource inventory for the subscriptions named under What's missing is read in full.",
+}
+
+
+def _lower(value: Any) -> str:
+    return str(value or "").strip().rstrip("/").lower()
+
+
+def _last(value: Any) -> str:
+    return str(value or "").strip().rstrip("/").rsplit("/", 1)[-1]
+
+
+def _line(text: str, label: str = "", ident: str = "", id_label: str = "") -> dict[str, str]:
+    line = {"text": text}
+    if label:
+        line["label"] = label
+    if ident:
+        line["id"] = ident
+        line["id_label"] = id_label or "ID"
+    return line
+
+
+def _service_of_type(resource_type: str) -> str | None:
+    namespace = resource_type.split("/", 1)[0].removesuffix(".data")
+    return NAMESPACE_SERVICE.get(namespace)
+
+
+def _inventory_type(resource_type: str) -> str:
+    namespace, _, rest = resource_type.strip().lower().partition("/")
+    return namespace.removesuffix(".data") + ("/" + rest if rest else "")
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}" + ("" if count == 1 else "s")
+
+
+def _names(items: list[str], limit: int = 4) -> str:
+    items = list(dict.fromkeys(items))
+    shown = ", ".join(items[:limit])
+    return shown + (f" and {len(items) - limit} more" if len(items) > limit else "")
+
+
+class _Context:
+    def __init__(self, payload: dict[str, Any], evidence: dict[str, Any] | None) -> None:
+        self.payload = payload
+        self.full = evidence is not None
+        meta = payload.get("metadata") or {}
+        self.names = {
+            _lower(key): value
+            for key, value in {
+                **(meta.get("scope_names") or {}),
+                **(payload.get("resolved_scope_names") or {}),
+            }.items()
+            if isinstance(value, str) and value.strip()
+        }
+        self.subscriptions = []
+        self.chains: dict[str, list[str] | None] = {}
+        for item in payload.get("subscriptions") or []:
+            sid = _lower(item.get("subscriptionId"))
+            if not sid:
+                continue
+            self.subscriptions.append(
+                {"id": sid, "name": item.get("displayName") or self.names.get("/subscriptions/" + sid) or sid}
+            )
+            chain = item.get("managementGroupAncestorsChain")
+            self.chains[sid] = (
+                [_lower(entry.get("name") or entry.get("id")).rsplit("/", 1)[-1] for entry in chain if isinstance(entry, dict)]
+                if isinstance(chain, list) and chain
+                else None
+            )
+            for entry in chain or []:
+                if isinstance(entry, dict) and entry.get("name") and entry.get("displayName"):
+                    self.names.setdefault(
+                        "/providers/microsoft.management/managementgroups/" + _lower(entry["name"]),
+                        entry["displayName"],
+                    )
+        self.sub_ids = {item["id"] for item in self.subscriptions}
+        self.sub_names = {item["id"]: item["name"] for item in self.subscriptions}
+        self.inventory = [
+            item
+            for item in payload.get("inventory") or []
+            if isinstance(item, dict) and item.get("id")
+            and _lower(item.get("subscription_id") or _sub_of(item.get("id"))) in self.sub_ids
+        ]
+        self.by_id = {_lower(item["id"]): item for item in self.inventory}
+        for item in self.inventory:
+            if item.get("name"):
+                self.names.setdefault(_lower(item["id"]), item["name"])
+        deployments = (evidence or {}).get("deployments")
+        self.deployments = deployments if isinstance(deployments, dict) else None
+        self.sources = [item for item in payload.get("sources") or [] if isinstance(item, dict)]
+        self.gaps = [item for item in payload.get("coverage_gaps") or [] if isinstance(item, dict)]
+        self._exemption_gaps: dict[str, bool] = {}
+
+    def enrollments_read(self, sid: str) -> bool:
+        return any(
+            _lower(item.get("component")) == "azure policy enrollments"
+            and _lower(item.get("scope")) == "/subscriptions/" + sid
+            and item.get("complete") is True
+            for item in self.sources
+        )
+
+    def scope_name(self, scope: Any) -> str:
+        key = _lower(scope)
+        if not key:
+            return "Unknown scope"
+        if key in self.names:
+            kind = _scope_kind(key)
+            return f"{self.names[key]} ({kind})" if kind else self.names[key]
+        sid = _sub_of(key)
+        if sid and key == "/subscriptions/" + sid:
+            return f"{self.sub_names[sid]} (subscription)" if sid in self.sub_names else f"Subscription {sid}"
+        kind = _scope_kind(key)
+        return f"{_last(scope)} ({kind})" if kind else _last(scope)
+
+    def exemptions_incomplete(self, sid: str) -> bool:
+        if sid not in self._exemption_gaps:
+            self._exemption_gaps[sid] = _policy_exemptions_incomplete(self.payload, sid)
+        return self._exemption_gaps[sid]
+
+    def assignments_read(self, sid: str) -> bool:
+        """A completed assignment list at the subscription, which includes the assignments it inherits from above."""
+        return any(
+            _lower(item.get("component")) == "azure policy assignments"
+            and _lower(item.get("scope")) == "/subscriptions/" + sid
+            and item.get("complete") is True
+            for item in self.sources
+        )
+
+    def assignments_complete(self, sid: str, resource_id: str | None = None) -> bool:
+        if not self.assignments_read(sid):
+            return False
+        for gap in self.gaps:
+            if _lower(gap.get("component")) != "azure policy assignments":
+                continue
+            scope = _lower(gap.get("scope"))
+            if resource_id and scope.startswith("/subscriptions/" + sid + "/") and (
+                _lower(resource_id) == scope or _lower(resource_id).startswith(scope + "/")
+            ):
+                return False
+            if _policy_gap_applies_to_subscription(self.payload, scope, sid):
+                return False
+        return True
+
+    def descendants_listed(self, sid: str) -> bool:
+        return any(
+            _lower(item.get("component")) == "azure policy assignments"
+            and _lower(item.get("scope")) == "/subscriptions/" + sid
+            and item.get("complete") is True
+            and "filter=atscope" not in str(item.get("url") or "").lower()
+            for item in self.sources
+        )
+
+    def definition_read(self, definition_id: str) -> str | None:
+        status = None
+        for item in self.sources:
+            if _lower(item.get("component")) != "azure policy definitions" or _lower(item.get("scope")) != definition_id:
+                continue
+            if item.get("complete") is True:
+                return "FOUND" if int(item.get("item_count") or 0) > 0 else "NOT_FOUND"
+            status = "UNREADABLE"
+        return status
+
+    def _read(self, component: str, covers: Any) -> tuple[str, str]:
+        """How completely one listing was read for one scope: complete, partial, denied, incomplete or unknown.
+
+        Only a recorded, completed read with no gap counts as complete; silence is unknown. A listing that kept items
+        before a later page failed is partial; one refused with 401 or 403 before any page is denied.
+        """
+        sources = [item for item in self.sources if _lower(item.get("component")) == component and covers(_lower(item.get("scope")))]
+        gaps = [item for item in self.gaps if _lower(item.get("component")) == component and covers(_lower(item.get("scope")))]
+        if not sources and not gaps:
+            return "unknown", "isn't recorded in this report"
+        failed = [item for item in sources if item.get("complete") is not True]
+        if sources and not failed and not gaps:
+            return "complete", ""
+        kept = sum(item["item_count"] for item in failed if isinstance(item.get("item_count"), int) and item["item_count"] > 0)
+        status = next((gap["http_status"] for gap in gaps if isinstance(gap.get("http_status"), int)), None)
+        if kept:
+            return "partial", f"stopped partway, after {_plural(kept, 'item')}"
+        if status in (401, 403):
+            return "denied", f"was refused (HTTP {status}), so the account running the scan couldn't list them"
+        return "incomplete", "didn't complete" + (f" (HTTP {status})" if status else "")
+
+    def inventory_read(self, sid: str) -> tuple[str, str]:
+        """The AI resource inventory for one subscription; Resource Graph reads batch several subscriptions per scope."""
+        return self._read("ai resource inventory", lambda scope: sid in {part.strip() for part in scope.split(",")})
+
+    def deployments_read(self, account_id: str) -> tuple[str, str]:
+        return self._read("ai model deployments", lambda scope: scope == _lower(account_id))
+
+
+def _scope_kind(scope: str) -> str:
+    if "/providers/microsoft.management/managementgroups/" in scope:
+        return "management group"
+    parts = scope.strip("/").split("/")
+    if len(parts) == 2 and parts[0] == "subscriptions":
+        return "subscription"
+    if len(parts) == 4 and parts[2] == "resourcegroups":
+        return "resource group"
+    if "/providers/" in scope:
+        return "resource"
+    return ""
+
+
+def _sub_of(scope: Any) -> str:
+    parts = _lower(scope).split("/")
+    return parts[2] if len(parts) > 2 and parts[1] == "subscriptions" else ""
+
+
+def _within(inner: str, outer: str) -> bool:
+    inner, outer = _lower(inner), _lower(outer)
+    return bool(outer) and (inner == outer or inner.startswith(outer + "/"))
+
+
+def _contains(ctx: _Context, scope: Any, target: str, sid: str, observed: set[str]) -> bool | None:
+    """Whether an assignment, exclusion or exemption scope contains a target; None when ancestry is unknown."""
+    scope = _lower(scope)
+    if not scope:
+        return None
+    if "/providers/microsoft.management/managementgroups/" in scope:
+        if sid in observed:
+            return True
+        chain = ctx.chains.get(sid)
+        if chain is None:
+            return None
+        return scope.rsplit("/", 1)[-1] in chain
+    return _within(target, scope)
+
+
+def _active_exemptions(trace: dict[str, Any]) -> list[dict[str, Any]]:
+    """Unexpired exemptions of this assignment that name this member; reference IDs compared without case."""
+    reference = str(trace.get("policy_definition_reference_id") or "").casefold()
+    result = []
+    for item in trace.get("exemptions") or []:
+        if not isinstance(item, dict) or item.get("expired"):
+            continue
+        references = {str(ref).casefold() for ref in item.get("reference_ids") or []}
+        applies = (not references or reference in references) if "reference_ids" in item else bool(item.get("applies_to_member"))
+        if applies:
+            result.append(item)
+    return result
+
+
+def _selector_group(group: dict[str, Any], resource: dict[str, Any]) -> bool | None:
+    """One resource selector: the resource must meet every selector in it."""
+    results = []
+    for selector in group.get("selectors") or []:
+        if not isinstance(selector, dict):
+            return None
+        kind = _lower(selector.get("kind"))
+        inside = [str(item).strip().lower().replace(" ", "") for item in selector.get("in") or []]
+        outside = [str(item).strip().lower().replace(" ", "") for item in selector.get("notIn") or []]
+        if kind == "resourcewithoutlocation":
+            # It selects subscription-level resources without a location; anything in a resource group isn't one.
+            if "/resourcegroups/" not in _lower(resource.get("id")):
+                return None
+            if inside == ["subscriptionlevelresources"]:
+                results.append(False)
+            elif outside == ["subscriptionlevelresources"]:
+                results.append(True)
+            else:
+                return None
+            continue
+        value = {
+            "resourcelocation": resource.get("location"),
+            "resourcetype": resource.get("type"),
+        }.get(kind)
+        if value is None or not str(value).strip():
+            return None
+        value = str(value).strip().lower().replace(" ", "")
+        if kind == "resourcetype":
+            value = _inventory_type(value)
+            inside = [_inventory_type(item) for item in inside]
+            outside = [_inventory_type(item) for item in outside]
+        if inside:
+            results.append(value in inside)
+        elif outside:
+            results.append(value not in outside)
+        else:
+            return None
+    return False if False in results else (None if None in results else True)
+
+
+def _selectors_match(groups: list[Any], resource: dict[str, Any]) -> bool | None:
+    """Resource selectors: a resource is in when it meets any one selector (all of that selector's conditions)."""
+    if not groups:
+        return True
+    results = []
+    for group in groups:
+        if not isinstance(group, dict):
+            return None
+        results.append(_selector_group(group, resource))
+    return True if True in results else (None if None in results else False)
+
+
+def _selector_text(groups: list[Any]) -> str:
+    parts = []
+    for group in groups or []:
+        terms = []
+        for selector in (group or {}).get("selectors") or []:
+            values = selector.get("in") or selector.get("notIn") or []
+            verb = "in" if selector.get("in") else "not in"
+            terms.append(f"{selector.get('kind')} {verb} {', '.join(str(v) for v in values)}")
+        parts.append(" and ".join(terms) or "any resource")
+    return " or ".join(f"({part})" if len(parts) > 1 else part for part in parts)
+
+
+def _assignment_ref(ctx: _Context, trace: dict[str, Any]) -> str:
+    name = trace.get("assignment_display_name") or trace.get("assignment_name") or _last(trace.get("assignment_id"))
+    return f"{name} at {ctx.scope_name(trace.get('assignment_scope'))}"
+
+
+def _effect_class(trace: dict[str, Any], resource: dict[str, Any] | None) -> tuple[str, str | None]:
+    """The effect an assignment applies: a known effect, DoNotEnforce, mode:<other mode>, or unknown with why.
+
+    An effect that overrides set by location is settled for a resource whose location is known.
+    """
+    mode = _lower(trace.get("enforcement_mode") or "default")
+    effect = _lower(trace.get("effect"))
+    if trace.get("semantics") == "unreadable" or effect in {"", "unreadable"}:
+        return "unknown", "its definition couldn't be read, so its effect isn't known"
+    if effect == "unresolved":
+        return "unknown", "its effect parameter couldn't be resolved"
+    if effect == "scoped":
+        if resource is None:
+            return "unknown", "its overrides set a different effect for some locations"
+        resolved, why = effect_at_location(trace, resource.get("location"))
+        if resolved is None:
+            return "unknown", why
+        effect = _lower(resolved)
+    if mode not in {"default", "donotenforce", "enroll"}:
+        return "mode:" + mode, None
+    if effect not in EFFECT_RANK or effect in {"unrestricted", "unenrolled", "donotenforce"}:
+        return "unknown", f"its effect {trace.get('effect')} isn't one AIxSec recognizes"
+    if mode == "donotenforce" and effect != "disabled":
+        return "donotenforce", None
+    return effect, None
+
+
+def _unresolved_parameters(trace: dict[str, Any]) -> list[str]:
+    names = set((trace.get("parameters") or {}).get("__unresolved_parameters") or [])
+    if trace.get("effect_parameter_overridden_globally"):
+        names.discard(trace.get("effect_parameter_name"))
+    return sorted(str(item) for item in names)
+
+
+def _validity(ctx: _Context, trace: dict[str, Any], sid: str, model_sem: str | None, resource: dict[str, Any] | None) -> tuple[str | None, str | None, str | None]:
+    """The effect this assignment can be shown to apply, or None with why and the read that would settle it."""
+    who = _assignment_ref(ctx, trace)
+    effect, why = _effect_class(trace, resource)
+    if effect == "unknown":
+        hint = "definition" if "couldn't be read" in str(why) else (
+            "version" if "definition version" in str(why) else ("override" if "override" in str(why) else "parameters")
+        )
+        return None, f"{who}: {why}", hint
+    if effect.startswith("mode:"):
+        return None, f"{who} uses enforcement mode {trace.get('enforcement_mode')}, which AIxSec can't interpret", "mode"
+    consistent = trace.get("definition_version_consistent")
+    if _lower(trace.get("effect")) == "scoped" and "base_definition_version_consistent" in trace:
+        consistent = trace.get("base_definition_version_consistent")
+    if consistent is False:
+        return None, f"{who}: the definition version it uses doesn't match the version AIxSec read", "version"
+    unresolved = _unresolved_parameters(trace)
+    if unresolved:
+        return None, f"{who}: parameters {', '.join(unresolved)} couldn't be resolved", "parameters"
+    note = None
+    if model_sem and effect in {"deny", "audit"}:
+        if trace.get("semantics") != model_sem:
+            return None, (
+                f"{who}: AIxSec can't interpret version {trace.get('definition_version') or 'unresolved'} of this model "
+                "policy, so what its parameters allow isn't known"
+            ), "version"
+        restriction, summary = model_restriction(trace, model_sem)
+        if restriction == "uncertain":
+            return None, f"{who}: {summary}", "parameters"
+        if restriction == "nonrestrictive":
+            return "unrestricted", summary, None
+        note = summary
+    if effect not in {"disabled", "donotenforce"} and ctx.exemptions_incomplete(sid):
+        return None, (
+            f"{who}: exemptions for {ctx.sub_names.get(sid, sid)} weren't read completely, so an exemption could remove it"
+        ), "exemptions"
+    return effect, note, None
+
+
+def _enrollment_reach(ctx: _Context, trace: dict[str, Any], target: str, sid: str, resource: dict[str, Any] | None, effect: str, note: str | None, carve: list[dict[str, Any]], base: dict[str, Any], applicability: str) -> list[dict[str, Any]]:
+    """Where an Enroll-mode assignment applies its effect: only on resources its current enrollments add.
+
+    Resources it reaches but doesn't enroll are evaluated without enforcement. An enrollment made for an earlier
+    instance of the assignment (deleted and recreated since) doesn't count.
+    """
+    who = base["who"]
+    if "enrollments" not in trace:
+        return [{**base, "reach": "unknown", "hint": "enrollments", "why": f"{who} is in Enroll mode, so it enforces only on enrolled resources, and this report didn't read enrollments"}]
+    if not ctx.enrollments_read(sid):
+        return [{**base, "reach": "unknown", "hint": "enrollments", "why": f"{who} is in Enroll mode, and enrollment reads for {ctx.sub_names.get(sid, sid)} didn't complete"}]
+    whole = False
+    parts: list[dict[str, Any]] = []
+    unknown: list[str] = []
+    for enrollment in trace.get("enrollments") or []:
+        if enrollment.get("instance_match") is False:
+            continue
+        scope = enrollment.get("scope")
+        label = f"enrollment {enrollment.get('name') or _last(enrollment.get('id'))} at {ctx.scope_name(scope)}"
+        observed = {_sub_of(item) for item in enrollment.get("observed_at_scopes") or []}
+        selectors = enrollment.get("resource_selectors") or []
+        inside = _contains(ctx, scope, target, sid, observed)
+        stale_unknown = enrollment.get("instance_match") is None
+        if inside is None:
+            unknown.append(f"{who}: whether its {label} contains this target isn't known")
+            continue
+        if resource is None:
+            if inside and not selectors:
+                if stale_unknown:
+                    unknown.append(f"{who}: its {label} couldn't be tied to the assignment's current instance")
+                else:
+                    whole = True
+            elif inside or _within(_lower(scope), target):
+                where = (
+                    f"resources matching {_selector_text(selectors)}"
+                    + ("" if inside else f" in {ctx.scope_name(scope)}")
+                ) if selectors else None
+                parts.append({
+                    **base,
+                    "reach": "part",
+                    "part": _lower(target) if inside else _lower(scope),
+                    "part_text": where,
+                    "effect": None if stale_unknown else effect,
+                    "why": f"{who}: its {label} couldn't be tied to the assignment's current instance" if stale_unknown else None,
+                    "note": note,
+                    "limited": bool(selectors or carve),
+                    "via": label,
+                    "applicability": applicability,
+                })
+            continue
+        if not inside:
+            continue
+        matched = _selectors_match(selectors, resource) if selectors else True
+        if matched is None:
+            unknown.append(f"{who}: its {label} uses resource selectors ({_selector_text(selectors)}) that can't be evaluated for this resource")
+        elif matched and stale_unknown:
+            unknown.append(f"{who}: its {label} couldn't be tied to the assignment's current instance")
+        elif matched:
+            whole = True
+    if whole:
+        return [{**base, "reach": "applies", "effect": effect, "note": note, "carve": carve, "applicability": applicability, "enrolled": True}]
+    if unknown and resource is not None:
+        return [{**base, "reach": "unknown", "hint": "enrollments", "why": "; ".join(unknown)}]
+    results = [{**base, "reach": "applies", "effect": "unenrolled", "note": None, "carve": carve, "applicability": applicability}]
+    results += parts
+    results += [{**base, "reach": "unknown", "hint": "enrollments", "why": why} for why in unknown]
+    return results
+
+
+def _rule_parameters(rule_if: Any, parameters: dict[str, Any]) -> str:
+    names = sorted(set(re.findall(r"parameters\('([^']+)'\)", str(rule_if))))
+    shown = [f"{name} = {parameters[name]}" for name in names if name in parameters]
+    return "; ".join(shown)
+
+
+def _rank(item: dict[str, Any]) -> int:
+    return EFFECT_RANK.get(item.get("effect") or "", -1)
+
+
+def _rule_effect(trace: dict[str, Any], resource: dict[str, Any] | None) -> str:
+    """The effect that decides how the rule's applicability is read; DoNotEnforce keeps the underlying effect."""
+    effect = _lower(trace.get("effect"))
+    if effect == "scoped" and resource is not None:
+        resolved, _ = effect_at_location(trace, resource.get("location"))
+        effect = _lower(resolved) if resolved else effect
+    return effect
+
+
+def _part_removals(ctx: _Context, trace: dict[str, Any], scope: str, sid: str, who: str, base: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+    """For an assignment below the subscription: whether its own exclusions or exemptions take in its whole scope.
+
+    Returns the excluded, exempt or unknown result when nothing of its scope is left for it to apply to (other
+    assignments are judged on their own); otherwise None and the narrower carve-outs left inside its scope.
+    """
+    inside: list[str] = []
+    for item in trace.get("not_scopes") or []:
+        covers = _contains(ctx, item, scope, sid, set())
+        if covers is None:
+            return {**base, "reach": "unknown", "hint": "ancestry", "why": f"{who} excludes {ctx.scope_name(item)}; whether that contains its whole scope isn't known"}, inside
+        if covers:
+            return {**base, "reach": "excluded", "part": scope, "at": item, "why": f"Excluded from {who} across its whole scope by its notScope {ctx.scope_name(item)}"}, inside
+        if _within(item, scope):
+            inside.append(f"its notScope {ctx.scope_name(item)}")
+    for exemption in _active_exemptions(trace):
+        at = exemption.get("scope")
+        category = exemption.get("category") or "Exemption"
+        selectors = exemption.get("resource_selectors") or []
+        label = f"{category} exemption {_last(exemption.get('id')) or ''} at {ctx.scope_name(at)}".replace("  ", " ")
+        covers = _contains(ctx, at, scope, sid, {_sub_of(item) for item in exemption.get("observed_at_scopes") or []})
+        if covers is None:
+            return {**base, "reach": "unknown", "hint": "ancestry", "why": f"{who} has a {label}; whether it contains its whole scope isn't known"}, inside
+        if covers and not selectors:
+            return {
+                **base, "reach": "exempt", "part": scope, "at": at, "category": category, "expires_on": exemption.get("expires_on"),
+                "exemption_id": exemption.get("id"),
+                "why": f"Exempt from {who} across its whole scope: {label}" + (f", expires {exemption.get('expires_on')}" if exemption.get("expires_on") else ""),
+            }, inside
+        if covers or _within(at, scope):
+            inside.append(label + (f" for resources matching {_selector_text(selectors)}" if selectors else ""))
+    if trace.get("resource_selectors"):
+        inside.append(f"resources outside its resource selectors ({_selector_text(trace['resource_selectors'])})")
+    return None, inside
+
+
+def _evaluate(ctx: _Context, trace: dict[str, Any], target: str, sid: str, resource: dict[str, Any] | None, rule_if: Any, model_sem: str | None, row_types: list[str]) -> list[dict[str, Any]]:
+    """One assignment against one target: whether it reaches it, the effect it applies there, and why not.
+
+    Usually one result; an Enroll-mode assignment over a subscription adds one result per enrollment inside it.
+    """
+    who = _assignment_ref(ctx, trace)
+    base = {
+        "who": who, "assignment_id": trace.get("assignment_id"), "scope": trace.get("assignment_scope"),
+        "reference_id": trace.get("policy_definition_reference_id"),
+    }
+    observed = {_lower(item) for item in trace.get("observed_subscription_ids") or []}
+    is_sub = resource is None
+    reach = _contains(ctx, trace.get("assignment_scope"), target, sid, observed)
+    if reach is None:
+        return [{**base, "reach": "unknown", "hint": "ancestry", "why": (
+            f"{who}: whether {ctx.scope_name(trace.get('assignment_scope'))} contains this "
+            + ("subscription" if is_sub else "resource") + " isn't known; its management group chain wasn't read"
+        )}]
+    if not reach:
+        scope = _lower(trace.get("assignment_scope"))
+        if is_sub and _within(scope, target) and scope != _lower(target):
+            removed, inside = _part_removals(ctx, trace, scope, sid, who, base)
+            if removed is not None:
+                return [removed]
+            effect, why, hint = _validity(ctx, trace, sid, model_sem, None)
+            limited = bool(inside)
+            part = {
+                **base, "reach": "part", "part": scope, "effect": effect, "why": why if effect is None else None,
+                "note": why if effect else None, "hint": hint, "limited": limited,
+                "part_text": (ctx.scope_name(scope) + " except " + "; ".join(inside)) if inside else None,
+            }
+            if effect is None or _lower(trace.get("enforcement_mode")) != "enroll" or effect in {"disabled", "unrestricted"}:
+                return [part]
+            results = []
+            for item in _enrollment_reach(ctx, trace, scope, sid, None, effect, part["note"], [], base, "proven"):
+                if item["reach"] == "applies":
+                    item = {**part, "effect": item["effect"], "via": "enrollment" if item.get("enrolled") else None}
+                elif item["reach"] == "part":
+                    item = {**item, "limited": True}
+                results.append(item)
+            return results
+        return [{**base, "reach": "no"}]
+    carve: list[dict[str, Any]] = []
+    for scope in trace.get("not_scopes") or []:
+        inside = _contains(ctx, scope, target, sid, set())
+        if inside:
+            return [{**base, "reach": "excluded", "at": scope, "why": f"Excluded from {who} by its notScope {ctx.scope_name(scope)}"}]
+        if inside is None:
+            return [{**base, "reach": "unknown", "hint": "ancestry", "why": f"{who} excludes {ctx.scope_name(scope)}; whether that contains this target isn't known"}]
+        if is_sub and _within(scope, target):
+            carve.append({"scope": _lower(scope), "text": f"its notScope {ctx.scope_name(scope)}"})
+    for exemption in _active_exemptions(trace):
+        scope = exemption.get("scope")
+        category = exemption.get("category") or "Exemption"
+        observed_at = {_sub_of(item) for item in exemption.get("observed_at_scopes") or []}
+        inside = _contains(ctx, scope, target, sid, observed_at)
+        selectors = exemption.get("resource_selectors") or []
+        label = f"{category} exemption {_last(exemption.get('id')) or ''} at {ctx.scope_name(scope)}".replace("  ", " ")
+        if inside is None:
+            return [{**base, "reach": "unknown", "hint": "ancestry", "why": f"{who} has a {label}; whether it contains this target isn't known"}]
+        if inside:
+            if is_sub:
+                if selectors:
+                    carve.append({"scope": None, "text": f"{label} for resources matching {_selector_text(selectors)}"})
+                    continue
+                return [{**base, "reach": "exempt", "at": scope, "category": category, "expires_on": exemption.get("expires_on"), "exemption_id": exemption.get("id"), "why": f"Exempt from {who}: {label}" + (f", expires {exemption.get('expires_on')}" if exemption.get("expires_on") else "")}]
+            matched = _selectors_match(selectors, resource) if selectors else True
+            if matched is None:
+                return [{**base, "reach": "unknown", "hint": "selectors", "why": f"{who} has a {label} whose resource selectors ({_selector_text(selectors)}) can't be evaluated for this resource"}]
+            if matched:
+                return [{**base, "reach": "exempt", "at": scope, "category": category, "expires_on": exemption.get("expires_on"), "exemption_id": exemption.get("id"), "why": f"Exempt from {who}: {label}" + (f", expires {exemption.get('expires_on')}" if exemption.get("expires_on") else "")}]
+        elif is_sub and _within(scope, target):
+            carve.append({"scope": _lower(scope), "text": label + (f" for resources matching {_selector_text(selectors)}" if selectors else "")})
+    selectors = trace.get("resource_selectors") or []
+    if selectors:
+        if is_sub:
+            carve.append({"scope": None, "text": f"resources outside its resource selectors ({_selector_text(selectors)})"})
+        else:
+            matched = _selectors_match(selectors, resource)
+            if matched is False:
+                return [{**base, "reach": "selected-out", "why": f"Outside the resource selectors of {who} ({_selector_text(selectors)})"}]
+            if matched is None:
+                return [{**base, "reach": "unknown", "hint": "selectors", "why": f"{who} uses resource selectors ({_selector_text(selectors)}) that can't be evaluated for this resource"}]
+    parameters = trace.get("parameters") or {}
+    applicability = "proven"
+    if rule_if is not None:
+        candidates = [resource] if resource is not None else [{"type": item} for item in row_types]
+        verdicts = [rule_applicability(rule_if, _rule_effect(trace, resource), item, parameters) for item in candidates]
+        detail = _rule_parameters(rule_if, parameters)
+        if POTENTIAL in verdicts and True not in verdicts:
+            applicability = "potential"
+        if verdicts and all(item is False for item in verdicts):
+            return [{**base, "reach": "rule-out", "why": f"{who}: its rule doesn't select " + ("this resource" if resource else "these resource types") + (f" with {detail}" if detail else "")}]
+        if resource is not None and None in verdicts:
+            return [{**base, "reach": "unknown", "hint": "rule", "why": f"{who}: whether its rule selects this resource can't be evaluated" + (f" ({detail})" if detail else "")}]
+        if resource is None and None in verdicts:
+            carve.append({"scope": None, "text": "resources its rule's conditions may leave out" + (f" ({detail})" if detail else "")})
+    elif resource is not None and not ctx.full and [name for name in parameters if not name.startswith("__") and name != trace.get("effect_parameter_name") and name.lower() != "effect"]:
+        return [{**base, "reach": "unknown", "hint": "saved", "why": f"{who} sets parameters that may limit which resources its rule selects, and this saved report didn't keep the rule"}]
+    effect, note, hint = _validity(ctx, trace, sid, model_sem, resource)
+    if effect is None:
+        return [{**base, "reach": "unknown", "hint": hint, "why": note}]
+    if _lower(trace.get("enforcement_mode")) == "enroll" and effect not in {"disabled", "unrestricted"}:
+        return _enrollment_reach(ctx, trace, target, sid, resource, effect, note, carve, base, applicability)
+    return [{**base, "reach": "applies", "effect": effect, "note": note, "carve": carve, "applicability": applicability}]
+
+
+def _covers(other: dict[str, Any], scope: str) -> bool:
+    """Whether another assignment's coverage contains a carved-out scope inside the subscription."""
+    if other.get("effect") is None:
+        return False
+    if other["reach"] == "part":
+        return not other.get("limited") and _within(scope, other["part"])
+    return all(item["scope"] and not _within(scope, item["scope"]) and not _within(item["scope"], scope) for item in other.get("carve") or [])
+
+
+def _layer(ctx: _Context, item: dict[str, Any], whole: bool) -> dict[str, Any]:
+    if item["reach"] == "part":
+        where = item.get("part_text") or ctx.scope_name(item["part"])
+    elif whole:
+        where = "all of it"
+    else:
+        where = "all of it except " + "; ".join(entry["text"] for entry in item.get("open") or item.get("carve") or [])
+    return {
+        "effect": item.get("effect"),
+        "label": EFFECT_LABEL.get(item.get("effect") or "", "Not verified"),
+        "by": item["who"],
+        "assignment_id": item.get("assignment_id"),
+        "reference_id": item.get("reference_id"),
+        "where": where,
+        "whole": whole,
+        "note": item.get("note"),
+        "via": item.get("via"),
+        "applicability": item.get("applicability"),
+    }
+
+
+def _combine(ctx: _Context, traces: list[dict[str, Any]], target: str, sid: str, resource: dict[str, Any] | None, rule_if: Any, model_sem: str | None, absent: tuple[bool, str, str], row_types: list[str]) -> dict[str, Any]:
+    """Every assignment that could reach a target, combined: the strongest applying effect decides, all stay listed."""
+    results = [item for trace in traces for item in _evaluate(ctx, trace, target, sid, resource, rule_if, model_sem, row_types)]
+    applies = [item for item in results if item["reach"] == "applies"]
+    parts = [item for item in results if item["reach"] == "part" and item.get("effect")]
+    unknown = [item for item in results if item["reach"] == "unknown"] + [
+        {**item, "why": item["why"]} for item in results if item["reach"] == "part" and not item.get("effect")
+    ]
+    blocked = [item for item in results if item["reach"] in {"excluded", "exempt", "selected-out", "rule-out"} and not item.get("part")]
+    # An assignment below the subscription whose own exclusion or exemption takes in its whole scope: it applies
+    # nothing here, but it's listed, and it says nothing about the subscription as a whole.
+    within = [item for item in results if item["reach"] in {"excluded", "exempt"} and item.get("part")]
+    within_why = [item["why"] for item in within]
+    hints = sorted({item["hint"] for item in unknown if item.get("hint")})
+    if resource is None:
+        for item in applies:
+            item["open"] = [
+                entry for entry in item["carve"]
+                if not (entry["scope"] and any(other is not item and _rank(other) >= _rank(item) and _covers(other, entry["scope"]) for other in applies + parts))
+            ]
+        whole = [item for item in applies if not item["open"]]
+    else:
+        whole = applies
+    layers = [_layer(ctx, item, item in whole) for item in sorted(applies + parts, key=lambda item: -_rank(item))]
+    blocked_out = [
+        {
+            "reach": item["reach"], "why": item["why"], "at": item.get("at"), "category": item.get("category"),
+            "expires_on": item.get("expires_on"), "exemption_id": item.get("exemption_id"),
+            **({"part": item["part"], "assignment_id": item.get("assignment_id")} if item.get("part") else {}),
+        }
+        for item in blocked + within
+    ]
+    common = {"layers": layers, "blocked": blocked_out, "unverified": [item["why"] for item in unknown], "hints": hints}
+    if whole:
+        top = max(whole, key=_rank)
+        proven = [item for item in whole if _rank(item) == _rank(top) and item.get("applicability") != "potential"]
+        common["applicability"] = "proven" if proven else "potential"
+        notes = [
+            f"{EFFECT_LABEL[item['effect']]} applies to {layer['where']} via {item['who']}"
+            + (f" ({item['via']})" if item.get("via") else "")
+            for item, layer in ((item, _layer(ctx, item, False)) for item in applies + parts)
+            if item not in whole and _rank(item) > _rank(top)
+        ] + within_why
+        # Another assignment whose reach or effect isn't settled could apply something stronger here.
+        common["at_least"] = bool(unknown) and _rank(top) < EFFECT_RANK["deny"]
+        return {"result": "APPLIED", "effect": top["effect"], "by": top["who"], "assignment_id": top.get("assignment_id"), "note": top.get("note"), "reasons": [], "notes": notes, **common}
+    if applies or parts:
+        top = max(applies + parts, key=_rank)
+        reasons = [
+            f"{EFFECT_LABEL[item['effect']]} via {item['who']} " + (
+                f"covers only {item.get('part_text') or ctx.scope_name(item['part'])}" if item["reach"] == "part"
+                else "doesn't reach " + "; ".join(entry["text"] for entry in item["open"])
+            )
+            for item in sorted(applies + parts, key=lambda item: -_rank(item))
+        ]
+        reasons += [item["why"] for item in blocked] + within_why + [item["why"] for item in unknown]
+        return {"result": "PARTIAL", "effect": top["effect"], "by": top["who"], "assignment_id": top.get("assignment_id"), "note": top.get("note"), "reasons": reasons, "notes": [], **common}
+    if unknown:
+        return {"result": "UNVERIFIED", "effect": None, "reasons": [item["why"] for item in unknown] + [item["why"] for item in blocked] + within_why, "notes": [], **common}
+    if blocked:
+        kinds = {item["reach"] for item in blocked}
+        result = (
+            "EXEMPT" if kinds == {"exempt"}
+            else "OUT_OF_ROLLOUT" if kinds == {"selected-out"}
+            else "RULE_OUT" if kinds == {"rule-out"}
+            else "EXCLUDED"
+        )
+        return {"result": result, "effect": None, "reasons": [item["why"] for item in blocked] + within_why, "notes": [], **common}
+    sure, note, hint = absent
+    if sure:
+        return {
+            "result": "NOT_APPLIED",
+            "effect": None,
+            "reasons": [note or ("No assignment of this policy applies an effect anywhere in it" if within else "No assignment of this policy reaches it")] + within_why,
+            "notes": [],
+            **{**common, "hints": sorted(set(hints) | ({hint} if hint else set()))},
+        }
+    return {"result": "UNVERIFIED", "effect": None, "reasons": [note] + within_why, "notes": [], **{**common, "hints": sorted(set(hints) | {hint})}}
+
+
+def target_label(item: dict[str, Any]) -> str:
+    if item.get("result") == "APPLIED":
+        label = EFFECT_LABEL.get(item.get("effect") or "", "Applied")
+        if item.get("at_least"):
+            label = "At least " + label
+        if item.get("applicability") == "potential":
+            label += " where its conditions match"
+        return label
+    if item.get("result") == "NOT_APPLIED" and item.get("applicability") == "potential":
+        return "Not applied, if the policy covers it"
+    if item.get("result") == "PARTIAL":
+        return "Partly: " + EFFECT_LABEL.get(item.get("effect") or "", "")
+    return RESULT_LABEL.get(item.get("result") or "", str(item.get("result")))
+
+
+def _tally(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    counts: dict[str, dict[str, Any]] = {}
+    for item in items:
+        label = target_label(item)
+        entry = counts.setdefault(label, {"label": label, "count": 0, "result": item["result"], "effect": item.get("effect")})
+        entry["count"] += 1
+    return sorted(counts.values(), key=lambda entry: (-EFFECT_RANK.get(entry["effect"] or "", -1) if entry["result"] == "APPLIED" else 10, entry["label"]))
+
+
+def _row_key(definition_id: str) -> str:
+    return "p" + hashlib.sha1(definition_id.encode("utf-8")).hexdigest()[:10]
+
+
+def _trace_key(trace: dict[str, Any]) -> tuple[str, str, str]:
+    return (
+        _lower(trace.get("assignment_id")),
+        _lower(trace.get("definition_id")),
+        str(trace.get("policy_definition_reference_id") or ""),
+    )
+
+
+def _known_resource(ctx: _Context, resource_id: str) -> bool | None:
+    """Whether a record's resource is in this report's reads; None unless the read for its own scope completed."""
+    if resource_id in ctx.by_id:
+        return True
+    resource_type = _resource_id_type(resource_id)
+    if resource_type == DEPLOYMENT_TYPE:
+        account = resource_id.rsplit("/deployments/", 1)[0]
+        items = (ctx.deployments or {}).get(account)
+        if items is None:
+            return None
+        if any(_lower(item.get("id")) == resource_id for item in items):
+            return True
+        return False if ctx.deployments_read(account)[0] == "complete" else None
+    if resource_type not in AI_PRIMARY_TYPES:
+        return None
+    return False if ctx.inventory_read(_sub_of(resource_id))[0] == "complete" else None
+
+
+def _assignment_reaches(ctx: _Context, trace: dict[str, Any], resource_id: str, sid: str) -> tuple[bool | None, str | None]:
+    """Whether a record's resource sits inside the assignment's scope and outside its exclusions."""
+    observed = {_lower(item) for item in trace.get("observed_subscription_ids") or []}
+    inside = _contains(ctx, trace.get("assignment_scope"), resource_id, sid, observed)
+    if inside is False:
+        return False, "Its resource is outside its assignment's scope."
+    if any(_contains(ctx, item, resource_id, sid, set()) for item in trace.get("not_scopes") or []):
+        return False, "Its resource is excluded from its assignment (not scopes)."
+    return inside, None
+
+
+def _link_states(ctx: _Context, traces: list[dict[str, Any]], states: list[dict[str, Any]]) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Attach each compliance record to the one policy it reports on, or say exactly why it can't be attached.
+
+    A record is attached only when its subscription, assignment, definition and member match a kept assignment, and,
+    where this report has the full evidence, when its resource is of a type the policy targets, sits inside the
+    assignment's scope and isn't missing from this report's reads. Policy Insights lowercases member reference IDs,
+    so references are compared without case; when several members of the same assignment, initiative and definition
+    share those letters, the record lists them all.
+    """
+    linked: dict[str, list[dict[str, Any]]] = {}
+    unlinked: list[dict[str, Any]] = []
+    assignments = {_lower(trace.get("assignment_id")) for trace in traces}
+    for state in states:
+        record = _state_record(ctx, state)
+        assignment = _lower(state.get("policyAssignmentId"))
+        definition = _lower(state.get("policyDefinitionId"))
+        reference = str(state.get("policyDefinitionReferenceId") or "")
+        initiative = _lower(state.get("policySetDefinitionId"))
+        resource_id = _lower(state.get("resourceId"))
+        resource_sub = _sub_of(resource_id)
+        reason = None
+        if not resource_id:
+            reason = "It has no resource ID."
+        elif _lower(state.get("subscriptionId")) and resource_sub and _lower(state.get("subscriptionId")) != resource_sub:
+            reason = "Its subscription ID doesn't match the subscription in its resource ID."
+        elif resource_sub not in ctx.sub_ids:
+            reason = "Its resource is in a subscription this report didn't assess."
+        candidates = [
+            trace
+            for trace in traces
+            if _lower(trace.get("assignment_id")) == assignment
+            and _lower(trace.get("definition_id")) == definition
+            and str(trace.get("policy_definition_reference_id") or "").casefold() == reference.casefold()
+            and (not initiative or _lower(trace.get("initiative_id")) == initiative)
+        ]
+        if reason is None and not candidates:
+            reason = (
+                "Its assignment is kept, but not this definition and member."
+                if assignment in assignments
+                else "Its assignment isn't among the assignments this report kept."
+            )
+        if reason is None and ctx.full:
+            # The same checks the scenario decisions apply: exact resource type, assignment scope, and presence.
+            typed = [trace for trace in candidates if _state_relevant_to_trace(state, trace)]
+            if not typed:
+                reason = f"Its resource type ({_resource_id_type(resource_id) or 'unknown'}) isn't one this policy targets."
+            else:
+                reach = [_assignment_reaches(ctx, trace, resource_id, resource_sub) for trace in typed]
+                if all(inside is False for inside, _ in reach):
+                    reason = next(why for _, why in reach if why)
+                else:
+                    candidates = [trace for trace, (inside, _) in zip(typed, reach) if inside is not False]
+                    if _known_resource(ctx, resource_id) is False:
+                        reason = "Its resource isn't in this report's inventory; it may have been deleted or moved since."
+        if reason:
+            unlinked.append({**record, "definition_id": state.get("policyDefinitionId"), "reason": reason})
+            continue
+        exact = {str(trace.get("policy_definition_reference_id") or "") for trace in candidates}
+        # Every candidate shares this definition, so the record belongs to this policy either way; which member it
+        # came from stays open when several members' references differ only in case (Policy Insights lowercases them).
+        if len(exact) > 1 and (reference not in exact or reference == reference.lower()):
+            record["members"] = sorted(exact)
+        linked.setdefault(definition, []).append(record)
+    return linked, unlinked
+
+
+def _state_record(ctx: _Context, state: dict[str, Any]) -> dict[str, Any]:
+    resource_id = state.get("resourceId") or ""
+    return {
+        "resource_id": resource_id,
+        "resource_name": ctx.names.get(_lower(resource_id)) or _last(resource_id),
+        "subscription_id": _lower(state.get("subscriptionId")) or _sub_of(resource_id),
+        "state": state.get("complianceState") or "Unknown",
+        "assignment_id": state.get("policyAssignmentId"),
+        "initiative_id": state.get("policySetDefinitionId") or None,
+        "reference_id": state.get("policyDefinitionReferenceId") or None,
+        "timestamp": state.get("timestamp"),
+    }
+
+
+def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
+    evidence = payload.get("policy_evidence")
+    full = isinstance(evidence, dict) and evidence.get("version") == 1
+    ctx = _Context(payload, evidence if full else None)
+    decisions = [item for item in payload.get("policy_decisions") or [] if isinstance(item, dict)]
+    findings = {item.get("finding_id") for item in payload.get("findings") or [] if isinstance(item, dict)}
+    if full:
+        traces = [item for item in evidence.get("traces") or [] if isinstance(item, dict)]
+        definitions = {_lower(key): value for key, value in (evidence.get("definitions") or {}).items() if isinstance(value, dict)}
+        states = [item for item in evidence.get("states") or [] if isinstance(item, dict)]
+        unreadable = [item for item in evidence.get("unreadable_traces") or [] if isinstance(item, dict)]
+    else:
+        seen: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for decision in decisions:
+            for trace in decision.get("traces") or []:
+                if isinstance(trace, dict):
+                    seen.setdefault(_trace_key(trace), trace)
+        traces = list(seen.values())
+        definitions = {}
+        kept: dict[str, dict[str, Any]] = {}
+        for decision in decisions:
+            for state in decision.get("policy_state_evidence") or []:
+                if isinstance(state, dict):
+                    key = "|".join(
+                        str(state.get(name) or "").lower()
+                        for name in ("resourceId", "policyAssignmentId", "policyDefinitionId", "policyDefinitionReferenceId")
+                    )
+                    kept.setdefault(key, state)
+        states = list(kept.values())
+        unreadable = []
+    state_source = [item for item in ctx.sources if _lower(item.get("component")) == "azure policy states"]
+    # Records from a read that stopped early are kept and counted, but the read isn't treated as complete: a policy
+    # with no non-compliant record is then not known to be clean.
+    states_returned = sum(int(item.get("item_count") or 0) for item in state_source)
+    states_gap = any(_lower(gap.get("component")) == "azure policy states" for gap in ctx.gaps)
+    if not state_source:
+        states_read = "partial" if states and states_gap else "absent"
+    elif all(item.get("complete") is True for item in state_source) and not states_gap:
+        states_read = "complete"
+    else:
+        states_read = "partial" if states_returned or states else "failed"
+    decisions_by_trace: dict[tuple[str, str, str], set[str]] = {}
+    decisions_by_scenario: dict[str, set[str]] = {}
+    for decision in decisions:
+        fid = decision.get("decision_id")
+        if fid not in findings:
+            continue
+        decisions_by_scenario.setdefault(str(decision.get("scenario") or ""), set()).add(fid)
+        for trace in decision.get("traces") or []:
+            if isinstance(trace, dict):
+                decisions_by_trace.setdefault(_trace_key(trace), set()).add(fid)
+
+    by_definition: dict[str, list[dict[str, Any]]] = {}
+    for trace in traces:
+        by_definition.setdefault(_lower(trace.get("definition_id")), []).append(trace)
+    ids = [check["definition_id"] for check in POLICY_CHECKS]
+    ids += sorted(key for key in by_definition if key not in POLICY_CHECK_BY_ID)
+    linked_states, unlinked = _link_states(ctx, traces, states)
+    rows = []
+    for definition_id in ids:
+        check = POLICY_CHECK_BY_ID.get(definition_id)
+        row_traces = by_definition.get(definition_id, [])
+        summary = definitions.get(definition_id) or {}
+        if check and check["legacy"] and not row_traces and not summary:
+            continue
+        row = _row(
+            ctx,
+            definition_id,
+            check,
+            row_traces,
+            summary,
+            definitions,
+            linked_states.get(definition_id, []),
+            bool(states),
+            unreadable,
+            states_read,
+            states_returned,
+        )
+        links = set()
+        for trace in row_traces:
+            links |= decisions_by_trace.get(_trace_key(trace), set())
+        for scenario in (check or {}).get("scenarios", []):
+            links |= decisions_by_scenario.get(scenario, set())
+        row["finding_ids"] = sorted(links)
+        rows.append(row)
+    rows.sort(
+        key=lambda row: (
+            GUARDRAIL_ORDER.index(row["guardrail"]) if row["guardrail"] in GUARDRAIL_ORDER else 99,
+            row["assigned_status"] != "ASSIGNED",
+            row["name"].lower(),
+        )
+    )
+
+    kept_traces = [trace for row in rows for trace in by_definition.get(row["definition_id"], [])]
+    limitations = []
+    if not full:
+        limitations.append(
+            "This report was saved before AIxSec kept every AI policy assignment, so only assignments linked to a "
+            "scenario finding are shown, and policy rules and model deployments weren't kept. Whether other policies "
+            "are assigned isn't verified; run AIxSec again to check."
+        )
+    if states_returned and not states:
+        limitations.append(
+            f"Azure Policy returned {states_returned} compliance records for AI resources, but this saved report didn't keep them."
+        )
+    if states_read == "partial":
+        limitations.append(
+            "The Azure Policy compliance read didn't complete"
+            + (f" ({_plural(states_returned, 'record')} returned before it stopped)" if states_returned else "")
+            + ", so a policy without a non-compliant record here isn't shown as compliant."
+        )
+    elif states_read == "failed":
+        limitations.append("The Azure Policy compliance read failed, so no compliance results are shown.")
+    if unreadable:
+        limitations.append(
+            f"{_plural(len(unreadable), 'assigned definition')} couldn't be read, so whether they govern AI resources is unknown."
+        )
+    for sub in ctx.subscriptions:
+        if full and not ctx.assignments_read(sub["id"]):
+            limitations.append(
+                f"Policy assignments for {sub['name']} weren't read completely, so whether any policy is assigned there isn't verified."
+            )
+        elif full and not ctx.descendants_listed(sub["id"]):
+            limitations.append(
+                f"Assignments made directly on resource groups or resources in {sub['name']} weren't listed; "
+                "resources there can't be confirmed as not covered."
+            )
+        state, detail = ctx.inventory_read(sub["id"])
+        if full and state != "complete":
+            limitations.append(
+                f"The AI resource inventory read for {sub['name']} {detail}, so AI resources there may be missing from every policy below."
+            )
+    partly_read = {_lower(item["id"]): item["name"] for row in rows for item in row["coverage"]["unread_accounts"]}
+    if partly_read:
+        limitations.append(
+            f"Model deployment reads didn't complete for {_names(sorted(partly_read.values()))}, so deployments there may be "
+            "missing from the policies that select model deployments."
+        )
+    enroll = [trace for trace in kept_traces if _lower(trace.get("enforcement_mode")) == "enroll"]
+    if any("enrollments" not in trace for trace in enroll):
+        limitations.append(
+            "This report didn't read policy enrollments, so where its Enroll-mode assignments enforce isn't verified."
+        )
+    elif enroll:
+        unread_subs = [
+            sub["name"]
+            for sub in ctx.subscriptions
+            if not ctx.enrollments_read(sub["id"])
+            and any(sub["id"] in {_lower(item) for item in trace.get("observed_subscription_ids") or []} for trace in enroll)
+        ]
+        if unread_subs:
+            limitations.append(
+                f"Policy enrollment reads didn't complete for {_names(unread_subs)}, so where Enroll-mode assignments enforce there isn't verified."
+            )
+    counts = {
+        "policies": len(rows),
+        "catalog_policies": sum(1 for row in rows if row["catalog"]),
+        "other_ai_policies": sum(1 for row in rows if not row["catalog"]),
+        "definitions_found": sum(1 for row in rows if row["definition_status"] == "FOUND"),
+        "assigned_policies": sum(1 for row in rows if row["assigned_status"] == "ASSIGNED"),
+        "assignments": len({_lower(trace.get("assignment_id")) for trace in kept_traces}),
+        "initiatives": len({_lower(trace.get("initiative_id")) for trace in kept_traces if trace.get("initiative_id")}),
+        "states_returned": states_returned if state_source else None,
+        "states_read": states_read,
+        "states_kept": len(states),
+        "states_linked": sum(len(items) for items in linked_states.values()),
+        "states_unlinked": len(unlinked),
+        "subscriptions": len(ctx.subscriptions),
+        "by_band": {
+            band: sum(1 for row in rows if row["band"] == band)
+            for band in ("GET_EVIDENCE", "VERIFY_DECIDE", "CONFIGURED", "INFORMATION")
+        },
+    }
+    return {
+        "version": 1,
+        "evidence": "full" if full else "saved-decisions",
+        "subscriptions": ctx.subscriptions,
+        "counts": counts,
+        "rows": rows,
+        "unlinked_states": unlinked,
+        "unreadable_assignments": unreadable,
+        "limitations": limitations,
+    }
+
+
+def _row_types(check: dict[str, Any] | None, summary: dict[str, Any], traces: list[dict[str, Any]]) -> tuple[list[str], str]:
+    rule_types = summary.get("ai_resource_types") or sorted(
+        {
+            item
+            for trace in traces
+            if trace.get("semantics") != "unreadable"
+            for item in trace.get("rule_resource_types") or []
+            if "/" in str(item).strip("/") and _service_of_type(str(item))
+        }
+    )
+    if rule_types:
+        return sorted({_inventory_type(item) for item in rule_types}), "rule"
+    if check:
+        return sorted(check.get("types") or {item for service in check["services"] for item in SERVICE_TYPES[service]}), "catalog"
+    custom = sorted(
+        {_inventory_type(str(item)) for trace in traces for item in trace.get("target_resource_types") or [] if "/" in str(item)}
+    )
+    return custom, ("rule" if custom else "unknown")
+
+
+def _unverified_types(check: dict[str, Any] | None, basis: str, version: str | None, full: bool) -> dict[str, str]:
+    """Types a definition's version isn't known to select, when its rule wasn't available to read them from."""
+    if basis != "catalog" or not check:
+        return {}
+    why = "this scan didn't read its definition" if full else "this report didn't keep its rule"
+    result = {}
+    for service, versions in (check.get("service_versions") or {}).items():
+        if version not in versions:
+            for resource_type in SERVICE_TYPES.get(service, []):
+                result[resource_type] = (
+                    f"Whether version {version or 'unknown'} of this definition covers "
+                    f"{POLICY_SERVICES.get(service, service)} isn't known, and {why}"
+                )
+    return result
+
+
+def _targets(
+    ctx: _Context,
+    target_types: list[str],
+    rule_if: Any,
+    kinds: set[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The resources and model deployments in scope that this definition's rule can select, plus unread accounts."""
+
+    def selectable(resource: dict[str, Any]) -> bool:
+        # An assignment can set any allowed effect and its own parameters, so a resource is left out only when the
+        # rule can't select it under either applicability mode, whatever those parameters are.
+        if rule_if is not None and rule_applicability(rule_if, "", resource, {}) is False:
+            return False
+        return not (kinds and resource.get("kind") and str(resource["kind"]).lower() not in kinds)
+
+    eligible = []
+    wanted = set(target_types)
+    for item in ctx.inventory:
+        if _inventory_type(str(item.get("type") or "")) not in wanted:
+            continue
+        resource = {
+            "id": item["id"],
+            "name": item.get("name") or _last(item["id"]),
+            "type": item.get("type"),
+            "kind": item.get("kind"),
+            "location": item.get("location"),
+            "resource_group": item.get("resource_group"),
+            "subscription_id": _lower(item.get("subscription_id")) or _sub_of(item["id"]),
+        }
+        if selectable(resource):
+            eligible.append(resource)
+    unread = []
+    if DEPLOYMENT_TYPE in wanted and ctx.deployments is not None:
+        accounts = {_lower(key): value for key, value in ctx.deployments.items()}
+        # Accounts the collector lists deployments for, even when this report has no entry for them.
+        for item in ctx.inventory:
+            if _lower(item.get("type")) == "microsoft.cognitiveservices/accounts" and _lower(item.get("kind")) in {"openai", "aiservices"}:
+                accounts.setdefault(_lower(item["id"]), None)
+        for account_id, items in sorted(accounts.items()):
+            sid = _sub_of(account_id)
+            if sid not in ctx.sub_ids:
+                continue
+            account = ctx.by_id.get(account_id) or {}
+            account_name = account.get("name") or _last(account_id)
+            state, detail = ctx.deployments_read(account_id)
+            if items is None and state == "complete":
+                state, detail = "unknown", "isn't recorded in this report"
+            if state != "complete":
+                # A partial list still names real deployments; they stay targets, and the account is flagged as incomplete.
+                unread.append(
+                    {
+                        "id": account.get("id") or account_id,
+                        "name": account_name,
+                        "subscription_id": sid,
+                        "state": state,
+                        "detail": detail,
+                        "listed": len(items or []),
+                    }
+                )
+            for item in items or []:
+                resource = {
+                    "id": item.get("id"),
+                    "name": f"{account_name}/{item.get('name') or _last(item.get('id'))}",
+                    "policy_name": item.get("name") or _last(item.get("id")),
+                    "type": "Microsoft.CognitiveServices/accounts/deployments",
+                    "kind": None,
+                    "location": None,
+                    "resource_group": account.get("resource_group"),
+                    "subscription_id": sid,
+                    "model": " ".join(str(part) for part in (item.get("model_name"), item.get("model_version")) if part) or None,
+                }
+                if resource["id"] and selectable(resource):
+                    eligible.append(resource)
+    return eligible, unread
+
+
+def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_kept, unreadable, states_read, states_returned):
+    readable = [trace for trace in traces if trace.get("semantics") != "unreadable"]
+    guid = _last(definition_id)
+    name = (
+        summary.get("display_name")
+        or next((trace.get("definition_display_name") for trace in readable if trace.get("definition_display_name")), None)
+        or (check or {}).get("name")
+        or guid
+    )
+    version = summary.get("version") or next((t.get("definition_version") for t in readable if t.get("definition_version")), None)
+    target_types, basis = _row_types(check, summary, traces)
+    unverified_types = _unverified_types(check, basis, version, ctx.full)
+    services = sorted(
+        {_service_of_type(item) for item in target_types if _service_of_type(item)},
+        key=list(POLICY_SERVICES).index,
+    ) or list((check or {}).get("services") or [])
+    rule_if = summary.get("rule_if") if ctx.full else None
+    policy_type = summary.get("policy_type") or ("BuiltIn" if check else None)
+    # Model parameters mean something only for the built-in definition itself; a custom definition that reuses its
+    # GUID under another scope is judged by its own rule.
+    canonical = definition_id == "/providers/microsoft.authorization/policydefinitions/" + guid
+    model_sem = MODEL_SEMANTICS.get(guid) if canonical and _lower(policy_type) in {"", "builtin"} else None
+    guardrail = (
+        (check or {}).get("guardrail")
+        or summary.get("guardrail")
+        or next((trace.get("guardrail") for trace in traces if trace.get("guardrail")), "other")
+    )
+    effects = list((check or {}).get("effects") or summary.get("effect_allowed") or [])
+    # The strongest effect is named only from effects this definition, or a resolved assignment of it, actually has;
+    # effects of equal rank stay distinct (Audit isn't AuditIfNotExists), and an effect nobody read stays unknown.
+    named = [item.lower() for item in effects if EFFECT_RANK.get(item.lower(), -1) >= 2] or [
+        value
+        for trace in traces
+        for value in (_lower(trace.get("effect")), _lower(trace.get("base_effect")))
+        if EFFECT_RANK.get(value, -1) >= 2 and value in EFFECT_MEANING
+    ]
+    best = max((EFFECT_RANK[item] for item in named), default=EFFECT_RANK["audit"])
+    best_names = list(dict.fromkeys(item for item in named if EFFECT_RANK[item] == best))
+    best_label = " or ".join(EFFECT_LABEL[item] for item in best_names) if best_names else None
+    kinds = set() if rule_if is not None else {str(k).lower() for t in traces for k in t.get("target_kinds") or []}
+
+    if readable or summary:
+        definition_status = "FOUND"
+    else:
+        definition_status = ctx.definition_read(definition_id) or ("UNREADABLE" if traces else "NOT_CHECKED")
+    definition_note = {
+        "FOUND": "Read from Azure" + (f", version {version}" if version else ""),
+        "NOT_FOUND": "Azure returned no definition with this ID",
+        "UNREADABLE": "The definition read didn't complete",
+        "NOT_CHECKED": "This scan didn't read the definition",
+    }[definition_status]
+
+    assignments = []
+    for trace in traces:
+        initiative = definitions.get(_lower(trace.get("initiative_id"))) or {}
+        effect, _ = _effect_class(trace, None)
+        enroll = _lower(trace.get("enforcement_mode")) == "enroll"
+        label = EFFECT_LABEL.get(effect) or (
+            f"{trace.get('effect')} in {trace.get('enforcement_mode')} mode (not verified)" if effect.startswith("mode:") else "Not verified"
+        )
+        if enroll and effect in EFFECT_RANK and effect not in {"disabled", "unrestricted"}:
+            label += " on enrolled resources only"
+        assignments.append(
+            {
+                "assignment_id": trace.get("assignment_id"),
+                "assignment_name": trace.get("assignment_display_name") or trace.get("assignment_name") or _last(trace.get("assignment_id")),
+                "assignment_scope": trace.get("assignment_scope"),
+                "scope_name": ctx.scope_name(trace.get("assignment_scope")),
+                "read_at": [ctx.scope_name(item) for item in trace.get("observed_at_scopes") or []],
+                "via": "Initiative" if trace.get("initiative_id") else "Direct",
+                "initiative_id": trace.get("initiative_id"),
+                "initiative_name": initiative.get("display_name") or (_last(trace.get("initiative_id")) if trace.get("initiative_id") else None),
+                "reference_id": trace.get("policy_definition_reference_id"),
+                "effect": trace.get("effect"),
+                "effect_class": effect,
+                "effect_label": label,
+                "enforcement_mode": trace.get("enforcement_mode") or "Default",
+                "enrollments": None if not enroll or "enrollments" not in trace else [
+                    {
+                        "id": item.get("id"),
+                        "name": item.get("name") or _last(item.get("id")),
+                        "scope_name": ctx.scope_name(item.get("scope")),
+                        "selectors": _selector_text(item.get("resource_selectors") or []) or None,
+                        "members": item.get("reference_ids") or [],
+                        "current": item.get("instance_match"),
+                    }
+                    for item in trace.get("enrollments") or []
+                ],
+                "parameters": {key: value for key, value in (trace.get("parameters") or {}).items() if not str(key).startswith("__")},
+                "not_scopes": [{"id": item, "name": ctx.scope_name(item)} for item in trace.get("not_scopes") or []],
+                "exemptions": [
+                    {
+                        "id": item.get("id"),
+                        "scope": item.get("scope"),
+                        "scope_name": ctx.scope_name(item.get("scope")),
+                        "category": item.get("category"),
+                        "expires_on": item.get("expires_on"),
+                        "selectors": _selector_text(item.get("resource_selectors") or []) or None,
+                    }
+                    for item in _active_exemptions(trace)
+                ],
+                "resource_selectors": _selector_text(trace.get("resource_selectors") or []) or None,
+                "overrides": trace.get("overrides") or [],
+                "definition_version": trace.get("definition_version"),
+                "limitations": [str(item) for item in trace.get("limitations") or []],
+            }
+        )
+    assignments.sort(key=lambda item: (-EFFECT_RANK.get(item["effect_class"], -1), item["scope_name"]))
+
+    hidden = [item for item in unreadable if not item.get("initiative_id") or _lower(item.get("definition_id")) == definition_id]
+
+    def absent(sid: str, resource_id: str | None) -> tuple[bool, str, str]:
+        if not ctx.full:
+            return False, "Not verified: this saved report kept only assignments linked to a scenario finding", "saved"
+        if not ctx.assignments_read(sid):
+            return False, "Not verified: this report has no completed policy assignment list for this subscription", "assignments"
+        if not ctx.assignments_complete(sid, resource_id):
+            return False, "Not verified: the policy assignment read for this scope didn't complete", "assignments"
+        target = resource_id or "/subscriptions/" + sid
+        if any(
+            _contains(ctx, item.get("assignment_scope"), target, sid, {_lower(v) for v in item.get("observed_subscription_ids") or []}) is not False
+            for item in hidden
+        ):
+            return False, "Not verified: an assignment here has a definition that couldn't be read", "definition"
+        if not ctx.descendants_listed(sid):
+            if resource_id:
+                return False, "Not verified: assignments on resource groups and resources weren't listed", "descendants"
+            return True, (
+                "No assignment at or above this subscription reaches it; assignments on its resource groups and "
+                "resources weren't listed"
+            ), "descendants"
+        return True, "", ""
+
+    subs = []
+    for sub in ctx.subscriptions:
+        result = _combine(ctx, traces, "/subscriptions/" + sub["id"], sub["id"], None, rule_if, model_sem, absent(sub["id"], None), target_types)
+        subs.append({"id": sub["id"], "name": sub["name"], **result})
+    eligible, unread = _targets(ctx, target_types, rule_if, kinds)
+    unlisted = [
+        {"id": sub["id"], "name": sub["name"], "state": state, "detail": detail}
+        for sub in ctx.subscriptions
+        for state, detail in [ctx.inventory_read(sub["id"])]
+        if ctx.full and state != "complete"
+    ]
+    resources = []
+    for item in eligible:
+        sid = item["subscription_id"]
+        reason = unverified_types.get(_inventory_type(str(item.get("type") or "")))
+        result = _combine(ctx, traces, item["id"], sid, item, rule_if, model_sem, absent(sid, item["id"]), target_types)
+        if reason and result["result"] == "NOT_APPLIED":
+            # No assignment reaches it either way; only whether the policy would select this type at all is open.
+            result = {**result, "applicability": "potential", "reasons": [f"{result['reasons'][0]}; whether it would apply is open: {reason[0].lower()}{reason[1:]}"]}
+        elif reason:
+            result = {
+                "result": "UNVERIFIED",
+                "effect": None,
+                "reasons": [reason],
+                "notes": [],
+                "layers": [],
+                "blocked": [],
+                "unverified": [reason],
+                "hints": ["rule" if ctx.full else "saved"],
+            }
+        resources.append({**item, **result})
+    # Azure Policy keeps a compliance result only for resources a rule applies to, so a Compliant or NonCompliant
+    # result from the same assignment and initiative member that decides a resource proves the rule applies there.
+    evaluated = {
+        (_lower(record.get("resource_id")), _lower(record.get("assignment_id")), _lower(record.get("reference_id")))
+        for record in matched
+        if record.get("state") in {"Compliant", "NonCompliant"}
+    }
+    for item in resources:
+        if item["result"] != "APPLIED" or item.get("applicability") != "potential":
+            continue
+        deciding = [layer for layer in item["layers"] if layer["whole"] and _rank(layer) == _rank(item)]
+        if any((_lower(item["id"]), _lower(layer["assignment_id"]), _lower(layer.get("reference_id"))) in evaluated for layer in deciding):
+            item["applicability"] = "proven"
+            item["notes"] = [*item["notes"], "Azure Policy holds a compliance result for it from this assignment, so its rule applies here"]
+    for item in subs + resources:
+        item["label"] = target_label(item)
+
+    if traces:
+        assigned_status = "ASSIGNED"
+    elif (
+        subs
+        and all(s["result"] == "NOT_APPLIED" for s in subs)
+        and all(r["result"] == "NOT_APPLIED" for r in resources)
+        # Targets this report couldn't list are known unassigned only where every assignment below the subscription was listed.
+        and all(absent(item["subscription_id"], item["id"])[0] for item in unread)
+        and all(ctx.descendants_listed(item["id"]) for item in unlisted)
+    ):
+        assigned_status = "NOT_ASSIGNED"
+    else:
+        assigned_status = "NOT_VERIFIED"
+    initiative_count = len({_lower(t.get("initiative_id")) for t in traces if t.get("initiative_id")})
+    if traces:
+        assigned_note = _plural(len({_lower(t.get("assignment_id")) for t in traces}), "assignment") + (
+            f" through {_plural(initiative_count, 'initiative')}" if initiative_count else ""
+        )
+    elif assigned_status == "NOT_ASSIGNED":
+        assigned_note = "No assignment reaches any assessed scope"
+    else:
+        assigned_note = next((s["reasons"][0] for s in subs if s.get("reasons")), "Not verified")
+
+    counts: dict[str, int] = {}
+    for record in matched:
+        counts[record["state"]] = counts.get(record["state"], 0) + 1
+    if matched and states_read == "complete":
+        state_status, state_note = "kept", None
+    elif matched or states_read == "partial":
+        state_status, state_note = "partial", (
+            "This report has no record that the compliance read completed, so records for other resources may be missing"
+            if states_read == "absent"
+            else "The compliance read didn't complete, so records for other resources may be missing"
+            if matched
+            else "The compliance read didn't complete, so no record here doesn't show compliance"
+        )
+    elif states_read != "complete":
+        state_status, state_note = "not-read", (
+            "The compliance read failed for this report" if states_read == "failed" else "Compliance records weren't read for this report"
+        )
+    elif not ctx.full and states_returned and not any_kept:
+        state_status, state_note = "not-kept", f"Not kept in this saved report ({states_returned} AI compliance records were returned overall)"
+    elif traces:
+        state_status, state_note = (
+            "none",
+            "Azure Policy returned no compliance record for AI resources from these assignments; that doesn't show whether they apply",
+        )
+    else:
+        state_status, state_note = "none", "No compliance record: nothing evaluates this policy without an assignment"
+    noncompliant = [record for record in matched if record["state"] == "NonCompliant"]
+
+    targets = subs + resources
+    results = {item["result"] for item in targets}
+    meets = [item for item in targets if item["result"] == "APPLIED" and _rank(item) >= best]
+    labels = {target_label(item) for item in targets}
+    if definition_status == "NOT_FOUND":
+        band, outcome = "INFORMATION", "Definition not found"
+    elif not targets:
+        band, outcome = "INFORMATION", "No subscriptions assessed"
+    elif results == {"APPLIED"} and len(labels) == 1:
+        effect = targets[0]["effect"]
+        potential = any(item.get("applicability") == "potential" for item in targets)
+        none_now = ctx.full and bool(target_types) and not resources and not unread and not unlisted
+        if effect == "unrestricted":
+            outcome = "Assigned everywhere, restricts nothing"
+        elif potential:
+            # Reach is proven; where the rule applies depends on conditions only Azure evaluates.
+            outcome = f"{EFFECT_LABEL.get(effect, effect)} reaches all of scope; applies only where its conditions match"
+        else:
+            outcome = f"{target_label(targets[0])} everywhere in scope"
+        if none_now:
+            outcome += "; no matching resources now"
+        # A definition that can only report is configured only when its compliance results are known to be clean.
+        reports_only = best < EFFECT_RANK["modify"]
+        band = (
+            "CONFIGURED"
+            if len(meets) == len(targets) and not noncompliant and not unread and not unlisted and not potential
+            and best_label and (not reports_only or state_status == "kept")
+            else "VERIFY_DECIDE"
+        )
+    elif results == {"NOT_APPLIED"}:
+        band, outcome = "VERIFY_DECIDE", "Not assigned" if not traces else "Not applied in scope"
+    elif results == {"UNVERIFIED"}:
+        band, outcome = "GET_EVIDENCE", "Not verified"
+    else:
+        band = "GET_EVIDENCE" if "UNVERIFIED" in results and not meets else "VERIFY_DECIDE"
+        outcome = " · ".join(dict.fromkeys(entry["label"] for entry in _tally(targets)))
+    missing, action = _guidance(
+        ctx, name, guardrail, subs, resources, unread, best, best_label, definition_status, noncompliant, traces, target_types,
+        state_status, unlisted,
+    )
+    where = (
+        "Azure portal › Policy › Assignments › " + ", ".join(sorted({a["assignment_name"] for a in assignments}))
+        if assignments
+        else f"Azure portal › Policy › Definitions › search “{name}”"
+    )
+    verify = (
+        f"Azure portal › Policy › Compliance › {name}: confirm the subscriptions and resources named under What's missing, "
+        f"then run AIxSec again; each should show "
+        + (best_label or "the effect your baseline requires")
+        + "."
+    )
+    return {
+        "key": _row_key(definition_id),
+        "name": name,
+        "definition_id": definition_id,
+        "catalog": bool(check),
+        "legacy": bool((check or {}).get("legacy")),
+        "source": (
+            "Custom"
+            if str(policy_type or "").lower() == "custom"
+            or (not check and not definition_id.startswith("/providers/microsoft.authorization/"))
+            else "Built-in"
+        ),
+        "services": [POLICY_SERVICES.get(item, item) for item in services],
+        "service_keys": list(services),
+        "services_basis": basis,
+        "target_types": target_types,
+        "guardrail": guardrail,
+        "guardrail_label": POLICY_GUARDRAILS.get(guardrail, guardrail),
+        "guardrail_basis": "catalog" if check else (traces[0].get("guardrail_basis") if traces else "unknown"),
+        "requirement": (check or {}).get("requirement") or "Defined by this policy's rule; review the rule for its exact condition.",
+        "effects_allowed": effects,
+        "strongest_effect": best_label or "Not known: the definition's effect wasn't read",
+        "version": version,
+        "reference": (check or {}).get("reference"),
+        "definition_status": definition_status,
+        "definition_note": definition_note,
+        "assigned_status": assigned_status,
+        "assigned_note": assigned_note,
+        "assignments": assignments,
+        "coverage": {
+            "subscriptions": subs,
+            "resources": resources,
+            "unread_accounts": unread,
+            "unlisted_subscriptions": unlisted,
+            "tally": {"subscriptions": _tally(subs), "resources": _tally(resources)},
+            "resource_types_in_inventory": bool(eligible),
+            "rule_evaluated": rule_if is not None,
+        },
+        "states": {"status": state_status, "note": state_note, "counts": counts, "records": matched},
+        "band": band,
+        "outcome": outcome,
+        "missing": missing,
+        "action": action,
+        "why": WHY.get(guardrail, WHY["other"]),
+        "who": WHO,
+        "where": where,
+        "verify": verify,
+    }
+
+
+def _target_gap(item: dict[str, Any], best: int) -> str | None:
+    result = item["result"]
+    if result == "APPLIED":
+        effect = item["effect"]
+        if effect == "unrestricted":
+            return f"Assigned via {item['by']}, but {item.get('note') or EFFECT_MEANING['unrestricted']}"
+        open_question = "; not verified: " + "; ".join(item["unverified"]) if item.get("at_least") and item.get("unverified") else ""
+        if EFFECT_RANK.get(effect, -1) >= best:
+            return None
+        return f"{target_label(item)} via {item['by']}: {EFFECT_MEANING[effect]}{open_question}"
+    return "; ".join(item.get("reasons") or [RESULT_LABEL.get(result, result)])
+
+
+def _guidance(ctx, name, guardrail, subs, resources, unread, best, best_known, definition_status, noncompliant, traces, target_types, state_status, unlisted=()):
+    missing: list[dict[str, str]] = []
+    action: list[dict[str, str]] = []
+    best_label = best_known or "the effect your baseline requires"
+    if definition_status == "NOT_FOUND":
+        missing.append(_line("This built-in definition ID doesn't exist in this cloud.", "Definition"))
+        action.append(_line("Use the equivalent definition available in this cloud before relying on this check."))
+        return missing, action
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for kind, item in [("subscription", s) for s in subs] + [("resource", r) for r in resources]:
+        text = _target_gap(item, best)
+        if text:
+            groups.setdefault((kind, text), []).append(item)
+    for (kind, text), items in groups.items():
+        names = [item["name"] for item in items]
+        if len(items) == 1:
+            ident = "/subscriptions/" + items[0]["id"] if kind == "subscription" else items[0]["id"]
+            missing.append(_line(text + ".", names[0], ident, "Subscription ID" if kind == "subscription" else "Resource ID"))
+        else:
+            missing.append(_line(text + ".", f"{_plural(len(items), kind)}: {_names(names)}"))
+    for item in unlisted:
+        missing.append(
+            _line(
+                f"The AI resource inventory read for this subscription {item['detail']}, so its resources may be missing from this list.",
+                item["name"], "/subscriptions/" + item["id"], "Subscription ID",
+            )
+        )
+    for item in unread:
+        missing.append(
+            _line(
+                f"The model deployment read for this account {item['detail']}, so "
+                + ("whether this policy reaches its deployments isn't known." if not item.get("listed") else "only the deployments listed before it stopped are assessed."),
+                item["name"], item["id"], "Resource ID",
+            )
+        )
+    if DEPLOYMENT_TYPE in target_types and not ctx.full:
+        missing.append(_line("Model deployments weren't kept in this saved report, so they aren't assessed.", "Deployments"))
+    if noncompliant:
+        missing.append(
+            _line(
+                f"Azure Policy reports {_plural(len(noncompliant), 'non-compliant record')}: "
+                f"{_names([record['resource_name'] for record in noncompliant])}.",
+                "Compliance",
+            )
+        )
+
+    targets = subs + resources
+    results = {item["result"] for item in targets}
+    effects_present = {item.get("effect") for item in targets if item["result"] in {"APPLIED", "PARTIAL"}}
+    if "NOT_APPLIED" in results and not traces:
+        action.append(
+            _line(
+                f"Decide whether your baseline needs “{name}”. If it does, assign it at the management group above your "
+                "AI subscriptions" + (f" with effect {best_known}." if best_known else ".")
+            )
+        )
+    elif "NOT_APPLIED" in results:
+        action.append(_line("Extend an existing assignment, or add one, so it reaches each target listed as not applied."))
+    weaker = sorted(
+        {
+            item["by"]
+            for item in targets
+            if item["result"] == "APPLIED"
+            and item.get("effect") not in {"unrestricted", "disabled", "donotenforce", "unenrolled"}
+            and _rank(item) < best
+        }
+    ) if best_known else []
+    if weaker:
+        action.append(_line(f"After reviewing current non-compliant resources, change the effect to {best_label} on {_names(weaker)}."))
+    if best_known and best < EFFECT_RANK["modify"] and traces and not noncompliant and state_status != "kept":
+        action.append(
+            _line(
+                f"Open this policy's compliance results in Azure Policy: {best_label} only reports non-compliant "
+                "resources, and "
+                + (
+                    "this report's compliance read didn't complete."
+                    if state_status == "partial"
+                    else "this report has no compliance records for it."
+                )
+            )
+        )
+    if best_known and best < EFFECT_RANK["modify"] and noncompliant:
+        action.append(
+            _line(
+                f"Fix the non-compliant resources listed. This definition can only report ({best_label}); preventing new ones "
+                f"needs an enforcing policy for the same requirement (see the other {POLICY_GUARDRAILS.get(guardrail, guardrail)} checks)."
+            )
+        )
+    fixers = {"modify", "deployifnotexists"}
+    if noncompliant and (not best_known or best >= EFFECT_RANK["modify"]) and (not effects_present & fixers or effects_present - fixers):
+        # Deny, Audit and the rest leave resources that already break the rule as they are; their owners change them.
+        names = _names([record["resource_name"] for record in noncompliant])
+        action.append(
+            _line(
+                f"Correct {names}, which Azure Policy reports as non-compliant: Deny blocks only new creates and "
+                "updates and Audit only reports, so existing resources stay as they are until their owners change them."
+            )
+        )
+    for effect, text in (
+        ("disabled", "Set the effect to {best} on {who}; Disabled means it isn't evaluated."),
+        ("donotenforce", "Set the enforcement mode to Default on {who} once its impact is reviewed."),
+        ("unenrolled", "Enroll the subscriptions and resources listed in {who}, or set its enforcement mode to Default, once its impact is reviewed; in Enroll mode it enforces only on enrolled resources."),
+        ("unrestricted", "Set the model restriction parameters on {who}; as assigned it allows every model."),
+    ):
+        who = sorted({item["by"] for item in targets if item.get("effect") == effect and item["result"] in {"APPLIED", "PARTIAL"}})
+        if who:
+            action.append(_line(text.format(best=best_label, who=_names(who))))
+    if results & {"EXCLUDED", "EXEMPT", "PARTIAL", "OUT_OF_ROLLOUT", "RULE_OUT"} or any(entry.get("part") for item in targets for entry in item.get("blocked") or []):
+        action.append(
+            _line(
+                "Review each exclusion, exemption, selector and partial scope listed; remove those no longer justified, "
+                "or cover the gap with another assignment."
+            )
+        )
+    hints = sorted({hint for item in targets for hint in item.get("hints") or [] if item["result"] in {"UNVERIFIED", "PARTIAL"}})
+    # A refused read needs access; one that stopped or wasn't recorded needs another run.
+    if any(item.get("state") == "denied" for item in unread):
+        hints.append("deployments")
+    if any(item.get("state") != "denied" for item in unread):
+        hints.append("deployments-retry")
+    if any(item["state"] == "denied" for item in unlisted):
+        hints.append("inventory")
+    if any(item["state"] != "denied" for item in unlisted):
+        hints.append("inventory-retry")
+    for hint in hints:
+        if hint in HINT_ACTION:
+            action.append(_line(HINT_ACTION[hint]))
+    if noncompliant and effects_present & {"modify", "deployifnotexists"}:
+        action.append(
+            _line(
+                f"Run a remediation task for the {_plural(len(noncompliant), 'non-compliant record')}; Modify and "
+                "DeployIfNotExists don't change existing resources on their own."
+            )
+        )
+    potential = [item for item in targets if item["result"] == "APPLIED" and item.get("applicability") == "potential"]
+    # An assignment that reaches a target isn't proof the rule applies there: these depend on conditions Azure decides.
+    none_now = ctx.full and bool(target_types) and not resources and not unread and not unlisted
+    if potential:
+        missing.append(
+            _line(
+                "Where it applies isn't verified: its rule selects only resources that meet conditions this scan "
+                f"couldn't evaluate, in {_names([item['name'] for item in potential])}"
+                + ("; none of the resources it selects are in scope now." if none_now else "."),
+                "Applicability",
+            )
+        )
+        action.append(
+            _line(
+                "Confirm that the rule's conditions, with the assignment's parameters, select the resources you intend, "
+                "then check which resources Azure Policy › Compliance shows it evaluating."
+            )
+        )
+    if not missing:
+        label = next((target_label(item) for item in subs if item.get("effect")), best_label)
+        scope = " and ".join(
+            part
+            for part in (
+                _plural(len(subs), "subscription") if subs else "",
+                _plural(len(resources), "resource") if resources else "",
+            )
+            if part
+        )
+        missing.append(
+            _line(
+                f"None: {label} applies to all {scope} in scope"
+                + ("; none of the resources it selects are in scope now, so no resource result confirms it." if none_now else "."),
+                "No gap",
+            )
+        )
+    if not action:
+        action.append(_line("Keep the assignments as they are and recheck after policy changes."))
+    seen: set[str] = set()
+    unique = []
+    for line in action:
+        if line["text"] not in seen:
+            seen.add(line["text"])
+            unique.append(line)
+    return missing, unique
+
+
+def policy_register_rows_csv(register: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = []
+    for row in register.get("rows") or []:
+        coverage = row.get("coverage") or {}
+        rows.append(
+            {
+                "policy": row.get("name"),
+                "definition_id": row.get("definition_id"),
+                "source": row.get("source"),
+                "services": "; ".join(row.get("services") or []),
+                "guardrail": row.get("guardrail_label"),
+                "definition": row.get("definition_status"),
+                "assigned": row.get("assigned_status"),
+                "assignments": "; ".join(
+                    f"{item['assignment_name']} at {item['scope_name']} ({item['effect_label']}, {item['enforcement_mode']})"
+                    for item in row.get("assignments") or []
+                ),
+                "subscriptions": "; ".join(f"{item['name']}: {target_label(item)}" for item in coverage.get("subscriptions") or []),
+                "resources": "; ".join(f"{item['name']}: {target_label(item)}" for item in coverage.get("resources") or []),
+                "compliance": "; ".join(f"{key} {value}" for key, value in (row.get("states") or {}).get("counts", {}).items())
+                or (row.get("states") or {}).get("note"),
+                "outcome": row.get("outcome"),
+                "whats_missing": " | ".join(
+                    (line.get("label") + ": " if line.get("label") else "") + line.get("text", "") for line in row.get("missing") or []
+                ),
+                "next_action": " | ".join(line.get("text", "") for line in row.get("action") or []),
+                "finding_ids": "; ".join(row.get("finding_ids") or []),
+            }
+        )
+    return rows

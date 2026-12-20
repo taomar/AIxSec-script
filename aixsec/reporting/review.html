@@ -227,6 +227,30 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 .open{display:inline-block;margin-bottom:.375rem;font:600 .9375rem/1.35 var(--num);font-variant-numeric:tabular-nums;color:var(--act);text-underline-offset:.1875rem}
 .frank{display:inline-block;font:500 .875rem/1.3 var(--num);color:var(--ink-3)}
 .sj .check{display:block;margin-top:.75rem;font-size:.875rem;font-weight:600}
+.reg tr.pr{scroll-margin-top:calc(var(--top,0px) + 2.75rem)}
+.pacts{display:flex;flex-wrap:wrap;gap:.25rem 1rem;margin-top:.625rem}
+.pacts .lnk{font-size:.875rem}
+.reg tr.pdr > td{padding:0 0 1.5rem;border-bottom:1px solid var(--rule-2)}
+.reg tr.pdr[hidden]{display:none}
+.pdet{display:grid;gap:1.25rem;padding:1rem 1.25rem;border-left:3px solid var(--act);background:var(--paper-2)}
+.pdet .blk + .blk{margin-top:0}
+.ptw{overflow-x:auto}
+.ptab{width:100%;border-collapse:collapse;font-size:.875rem;line-height:1.4}
+.ptab th{padding:.375rem .875rem .375rem 0;text-align:left;border-bottom:1px solid var(--rule-2);font:600 .75rem/1.3 var(--num);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.ptab td{padding:.5rem .875rem .5rem 0;vertical-align:top;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+.ptab .nm{display:block;font-weight:600}
+.ptab .mt{display:block;color:var(--ink-3)}
+.pwl{margin:0;padding-left:1.125rem}
+.pwl li + li{margin-top:.25rem}
+.pwhy{margin-top:.75rem;font-size:.875rem}
+.pwhy summary{cursor:pointer;color:var(--act-2);font-weight:600}
+.pwhy .evd{margin-top:.5rem;grid-template-columns:6.5rem minmax(0,1fr);font-size:.875rem}
+.plim{max-width:90ch;margin:0 0 1rem;padding-left:1.125rem;color:var(--ink-2);font-size:.9375rem}
+.plim li + li{margin-top:.25rem}
+.pnone{margin:0;color:var(--ink-2)}
+.pref{margin:.625rem 0 0}
+.pbar .tabs{flex-wrap:wrap}
+.pintro{display:flex;flex-wrap:wrap;align-items:baseline;gap:.5rem 1.25rem;margin:0 0 .875rem}
 .sj .st{margin-top:.1875rem;font-size:.875rem}
 .sj .lnk{font-size:.875rem;flex-wrap:wrap}
 .sj .nm{display:block;font-weight:600;overflow-wrap:anywhere}
@@ -472,6 +496,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   :root{--pad:1rem}.top{position:static;flex-wrap:wrap}.fbar.stk{top:0}.tools{flex-wrap:wrap;max-width:100%}.btn .lbl{max-width:12rem}
   .pdh{display:block}.pqr{width:100%;grid-template-columns:6.75rem minmax(0,1fr);gap:.5rem}.pqr > :nth-child(n+3){grid-column:2}
   .reg,.reg tbody,.reg tr,.reg td,.reg th{display:block;width:100%}.reg thead{display:none}
+  .reg tr.pdr[hidden]{display:none}.pdet{padding:.75rem}
   .reg tbody th.sj,.reg td,.reg td.nx,.reg td.ms{padding:.625rem 0;border:0}.reg td:last-child{padding-bottom:1rem;border-bottom:1px solid var(--rule-2)}
   .reg td::before{display:block;content:attr(data-label);font:600 .875rem/1.4 var(--ui);margin-bottom:.25rem}
   .evd,.facts{grid-template-columns:minmax(0,1fr)}.evbar{gap:1rem}.pn{flex-wrap:wrap}.mini{grid-template-columns:repeat(2,minmax(0,1fr))}.mini .nd{grid-row:auto;display:block}.mini .node::after{display:none}
@@ -545,11 +570,12 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     return '<details class="identifier"' + (visible ? ' open' : '') + '><summary>' + esc(item.id_label) +
       '</summary><code class="x">' + esc(item.id) + '</code></details>';
   }
-  function entries(items) {
+  // `asIs` keeps labels that are subject names (resources, subscriptions) exactly as Azure names them.
+  function entries(items, asIs) {
     return '<div class="entries">' + (items || []).map((line, i) => {
       const same = line.label && i && items[i - 1].label === line.label;
       return '<div class="entry' + (same ? ' cont' : '') + '">' +
-        (line.label && !same ? '<span class="lead x">' + esc(cap(line.label)) + '</span>' : '') +
+        (line.label && !same ? '<span class="lead x">' + esc(asIs ? line.label : cap(line.label)) + '</span>' : '') +
         '<span class="value x">' + pathText(pluralize(line.text)) + '</span>' + identifier(line) + '</div>';
     }).join('') + '</div>';
   }
@@ -1098,9 +1124,25 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   const clearBtn = (bar) => '<button type="button" class="btn" data-fclear="' + bar + '">Clear filters</button>';
   const noMatch = (bar, label, m) => '<div class="empty" role="status"><p class="t">' + esc(label) + ' <b>0</b> of <b>' + m.total + '</b></p><p>No ' + esc(FILTERS[bar].noun) + ' match these filters.</p><div class="acts">' + clearBtn(bar) + '</div></div>';
   // Routing: one view at a time, each a hash route, so Back, Forward and reload restore the exact scope.
-  const VIEWS = ['overview', 'priorities', 'findings', 'evidence', 'logs', 'cost', 'scope', 'access'];
-  const VIEW_LABEL = { overview: 'Overview', priorities: 'Priorities', findings: 'Findings', evidence: 'Evidence', logs: 'Log paths', cost: 'Cost', scope: 'Scope and coverage', access: 'Missing permissions' };
-  const DEF = { v: 'overview', b: 'FIX_NOW', q: '', f: null, id: null, p: null, t: null, x: null };
+  // Policy checks: one policy-first register from the report, shared by the Policies view and the Overview tab.
+  // Every answer (exists, assigned, applies, effect, compliance) comes from the report; nothing is derived here.
+  const POL = (function () {
+    const reg = R.policy_register && Array.isArray(R.policy_register.rows) ? R.policy_register : null;
+    const rows = reg ? reg.rows.filter((r) => r && r.key) : [];
+    return { reg: reg || {}, rows, byKey: new Map(rows.map((r) => [r.key, r])) };
+  })();
+  const POL_FILTERS = [
+    ['all', 'All', () => true],
+    ['gap', 'Gap or decision', (r) => r.band === 'GET_EVIDENCE' || r.band === 'VERIFY_DECIDE'],
+    ['assigned', 'Assigned', (r) => r.assigned_status === 'ASSIGNED'],
+    ['unassigned', 'Not assigned', (r) => r.assigned_status === 'NOT_ASSIGNED'],
+    ['unverified', 'Assignment not verified', (r) => r.assigned_status === 'NOT_VERIFIED'],
+  ];
+  const POL_FILTER = new Map(POL_FILTERS.map(([k, label, fn]) => [k, { label, fn }]));
+
+  const VIEWS = ['overview', 'priorities', 'findings', 'evidence', 'logs', 'cost', 'policies', 'scope', 'access'];
+  const VIEW_LABEL = { overview: 'Overview', priorities: 'Priorities', findings: 'Findings', evidence: 'Evidence', logs: 'Log paths', cost: 'Cost', policies: 'Policies', scope: 'Scope and coverage', access: 'Missing permissions' };
+  const DEF = { v: 'overview', b: 'FIX_NOW', q: '', f: null, id: null, p: null, t: null, x: null, k: null, pol: null };
   const fresh = (o) => Object.assign({}, DEF, o);
   let state = fresh({});
   let lastEvidence = null;
@@ -1119,7 +1161,13 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const pr = Number(p.get('p'));
     if (PRIO.byRank.has(pr)) s.p = pr;
     const t = p.get('t');
-    if (t && MAPS[t] && MAPS[t].rows.length) s.t = t;
+    if (t && (t === 'policy' ? POL.rows.length : MAPS[t] && MAPS[t].rows.length)) s.t = t;
+    if (s.v === 'policies') {
+      const k = p.get('k');
+      if (k && k !== 'all' && POL_FILTER.has(k)) s.k = k;
+      const pol = p.get('pol');
+      if (pol && POL.byKey.has(pol)) s.pol = pol;
+    }
     // Links from before the Resource and Identity pickers used one mixed Subject list.
     p.getAll('sj').forEach((v) => { const k = /^res:/.test(v) ? 'rn' : /^idn:/.test(v) ? 'ip' : ''; if (k) p.append(k, v); });
     const x = {};
@@ -1136,6 +1184,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       if (s.f) { p.set('f', s.f.ids.join(',')); p.set('l', s.f.label); } else { if (s.b !== DEF.b) p.set('b', s.b); if (s.q) p.set('q', s.q); }
       if (s.v === 'evidence') p.set('id', s.id);
     } else if (s.v === 'priorities' && s.p) p.set('p', String(s.p));
+    else if (s.v === 'policies') { if (s.k) p.set('k', s.k); if (s.pol) p.set('pol', s.pol); }
     else if (s.v === 'overview' && s.t && s.t !== DEFAULT_TAB) p.set('t', s.t);
     (BARS[s.v] || []).forEach((bar) => FILTERS[bar].facets.forEach((d) => (X(s)[d.k] || []).forEach((v) => p.append(d.k, v))));
     const qs = p.toString();
@@ -1205,6 +1254,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       '<li>' + link('findings', 'Findings', FINDINGS.length, '#/findings?b=ALL') + (bands ? '<ul class="bands" aria-label="Findings by decision">' + bands + '</ul>' : '') + '</li>' +
       '<li>' + link('logs', 'Log paths', ROUTES.length) + '</li>' +
       '<li>' + link('cost', 'Cost', COST_ITEMS.length, null, fxMark(costFs)) + '</li>' +
+      (POL.rows.length ? '<li>' + link('policies', 'Policies', POL.rows.length) + '</li>' : '') +
       '<li><a id="nav-ev" class="off" aria-disabled="true" data-view="evidence"><span>Evidence</span> <span class="n" id="nav-ev-n"></span></a></li>' +
       (areas ? '<li class="grp"><span class="nh" id="nav-areas">Review areas</span><ul class="areas" aria-labelledby="nav-areas">' + areas + '</ul></li>' : '') +
       '<li>' + link('scope', 'Scope and coverage') + '</li><li class="ext"><a href="classic.html">Classic report</a></li></ul>' +
@@ -1256,14 +1306,16 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     else if (s.v === 'overview') ctx = (tenantName ? '<span class="tenant">Tenant: ' + esc(tenantName) + '</span>' : '') +
       kv('Findings', FINDINGS.length) + ' ' + kv('Subjects', subjects.size);
     else if (s.v === 'scope') ctx = kv('Coverage gaps', (R.coverage_gaps || []).length);
+    else if (s.v === 'policies') { const c = POL.reg.counts || {}; ctx = kv('Policies', POL.rows.length) + ' ' + kv('Assigned', c.assigned_policies || 0) + ' ' + kv('Subscriptions', c.subscriptions || 0); }
     else if (s.v === 'access') ctx = (OA.groups || []).filter((g) => g.count).map((g) => kv(g.label, g.count)).join(' ') || kv('Permissions to request', 0);
-    const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset') : '';
+    const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset')
+      : s.v === 'policies' && s.k ? '<button type="button" class="btn ghost" data-pk="all" id="reset">Show all policies</button>' : '';
     return '<div class="loc"><h1 id="vh" tabindex="-1">' + esc(VIEW_LABEL[s.v]) + '</h1> ' + ctx + '</div><div class="tools">' + backBtn('prev') + reset + '</div>';
   }
 
   // Overview and the filtered list share the same inline priority disclosures.
   function overviewHtml(s) {
-    const tab = s.t && MAPS[s.t] && MAPS[s.t].rows.length ? s.t : DEFAULT_TAB;
+    const tab = s.t === 'policy' ? (POL.rows.length ? 'policy' : DEFAULT_TAB) : s.t && MAPS[s.t] && MAPS[s.t].rows.length ? s.t : DEFAULT_TAB;
     return mapSection(tab) + overviewPriorities();
   }
   const legend = () => '<ul class="legend" aria-label="Legend">' + BANDS.filter((b) => FINDINGS.some((f) => bandOf(f) === b.key)).map((b) => '<li>' + gl(b.key) + esc(b.label) + '</li>').join('') +
@@ -1271,14 +1323,20 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   const allFindingsBtn = () => '<a class="btn ghost" href="#/findings?b=ALL">All findings <b>' + FINDINGS.length + '</b></a>';
   const noneAction = () => '<div class="empty" role="status"><p class="t">No high or critical priority groups.</p><div class="acts">' + allFindingsBtn() + '</div></div>';
   function mapSection(tab) {
-    const tabs = KINDS.map((k) => {
-      const n = MAPS[k.key].rows.length;
+    // Policies sit before Tenant: they list every policy check and its state, whether or not it produced a finding.
+    const tabs = KINDS.flatMap((k) => k.key === 'tenant' ? [{ key: 'policy', label: 'Policies' }, k] : [k]).map((k) => {
+      const n = k.key === 'policy' ? POL.rows.length : MAPS[k.key].rows.length;
       return '<button type="button" class="tab" data-tab="' + k.key + '" aria-pressed="' + (k.key === tab) + '"' + (n ? '' : ' disabled') + '>' + esc(k.label) + ' <span class="n">' + n + '</span></button>';
     }).join('');
-    const m = MAPS[tab];
-    const picks = [['rn', 'resource', RESALL], ['ip', 'identity', byKind.identity]].filter(([, , list]) => list.length)
+    const picks = tab === 'policy' ? '' : [['rn', 'resource', RESALL], ['ip', 'identity', byKind.identity]].filter(([, , list]) => list.length)
       .map(([f, k]) => '<button type="button" class="btn ghost" data-pick="' + f + '">Filter findings by ' + k + '</button>').join('');
     const head = '<div class="sech"><h2 id="map-h">Action map</h2><div class="tabs" role="group" aria-label="Subject type">' + tabs + '</div>' + (picks ? '<span class="picks">' + picks + '</span>' : '') + '</div>';
+    if (tab === 'policy') {
+      const c = POL.reg.counts || {};
+      return '<section class="sec" aria-labelledby="map-h">' + head + '<p class="pintro">' + kv('Policies', POL.rows.length) + ' ' + kv('Assigned', c.assigned_policies || 0) + ' ' +
+        kv('Gap or decision', POL.rows.filter(POL_FILTER.get('gap').fn).length) + ' <a class="lnk" href="#/policies">Open Policies</a></p>' + policyTable(POL.rows, 'ov', null) + '</section>';
+    }
+    const m = MAPS[tab];
     if (!m.rows.length) return '<section class="sec" aria-labelledby="map-h">' + head + noneAction() + '</section>';
     const cols = m.cols.map((c) => {
       const fs = m.rows.flatMap((sj) => sj.findings.filter((f) => f.control === c));
@@ -1900,7 +1958,162 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     }
     return intro + groups + hist;
   }
-  const VIEW = { overview: overviewHtml, priorities: prioritiesHtml, findings: findingsHtml, evidence: evidenceHtml, logs: logsHtml, cost: costHtml, scope: scopeHtml, access: accessHtml };
+  const DEF_STATUS = { FOUND: 'Exists', NOT_FOUND: 'Not found', UNREADABLE: 'Not verified', NOT_CHECKED: 'Not checked' };
+  const ASG_STATUS = { ASSIGNED: 'Assigned', NOT_ASSIGNED: 'Not assigned', NOT_VERIFIED: 'Not verified' };
+  const STATE_WORD = { NonCompliant: 'Non-compliant', Compliant: 'Compliant', Exempt: 'Exempt', Conflict: 'Conflict', Unknown: 'Unknown' };
+  const stateWord = (v) => STATE_WORD[v] || String(v || 'Unknown').replace(/([a-z])([A-Z])/g, '$1 $2');
+  const subName = (sid) => ((POL.reg.subscriptions || []).find((s) => s.id === armKey(sid)) || {}).name || sid;
+  const deploymentRow = (r) => (r.target_types || []).length > 0 && r.target_types.every((t) => /\/deployments$/i.test(t));
+  function ptab(head, rows) {
+    return '<div class="ptw"><table class="ptab"><thead><tr>' + head.map((h) => '<th scope="col">' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.map((r) => '<tr>' + r.map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+  }
+  const pwl = (items) => items.length ? '<ul class="pwl">' + items.map((i) => '<li>' + x(pluralize(i)) + '</li>').join('') + '</ul>' : '<span class="mt">None</span>';
+  // What the report knows about the resources or deployments a policy selects; targets that weren't read are never
+  // shown as "none in scope".
+  function targetsKnown(r) {
+    const cov = r.coverage || {};
+    const dep = deploymentRow(r);
+    const noun = dep ? 'model deployments' : 'resources';
+    const unread = cov.unread_accounts || [];
+    const unlisted = cov.unlisted_subscriptions || [];
+    if (dep && POL.reg.evidence === 'saved-decisions') return 'Not known: model deployments weren\u2019t kept in this saved report';
+    const tally = ((cov.tally || {}).resources || []).map((e) => e.label + ' ' + e.count).join(' \u00b7 ');
+    const gaps = (dep && unread.length) || unlisted.length;
+    const parts = (cov.resources || []).length ? [cap(noun) + ': ' + tally] : gaps ? [] : ['No ' + noun + ' of the types it selects are in scope'];
+    if (dep && unread.length) parts.push('Deployment list incomplete for ' + unread.map((a) => a.name).join(', '));
+    if (unlisted.length) parts.push('AI resource inventory incomplete for ' + unlisted.map((s) => s.name).join(', '));
+    return parts.join('; ');
+  }
+  function configuredEffect(r) {
+    const asg = r.assignments || [];
+    if (asg.length) return uniq(asg.map((a) => a.effect_label + ' at ' + a.scope_name)).join('; ');
+    if (r.assigned_status === 'NOT_ASSIGNED') return 'None: not assigned (strongest available ' + r.strongest_effect + ')';
+    return 'Not known: assignments weren\u2019t verified for every scope';
+  }
+  function polExisting(r) {
+    const cov = r.coverage || {};
+    const st = r.states || {};
+    const counts = Object.entries(st.counts || {}).map(([k, n]) => stateWord(k) + ' ' + n).join(' \u00b7 ');
+    const lines = [
+      { label: 'Definition exists?', text: (DEF_STATUS[r.definition_status] || r.definition_status) + ': ' + r.definition_note },
+      { label: 'Assigned?', text: (ASG_STATUS[r.assigned_status] || r.assigned_status) + ': ' + r.assigned_note },
+      { label: 'Configured effect', text: configuredEffect(r) },
+    ];
+    (cov.subscriptions || []).forEach((t) => lines.push({ label: 'Applies here? Effective result', text: t.name + ': ' + t.label }));
+    lines.push({ label: 'Applies here? Effective result', text: targetsKnown(r) });
+    lines.push({ label: 'Compliance', text: st.status === 'kept' ? counts : st.status === 'partial' && counts ? counts + ' (read incomplete; others may be missing)' : st.note || 'Not read' });
+    return entries(lines);
+  }
+  function polRow(r, where, open) {
+    const did = where + '-' + r.key;
+    const meta = [r.source, (r.services || []).join(', '), r.version ? 'Version ' + r.version : ''].filter(Boolean).join(' \u00b7 ');
+    const fs = (r.finding_ids || []).map((id) => FBYID.get(id)).filter(Boolean);
+    const band = BAND[r.band] ? r.band : 'VERIFY_DECIDE';
+    return '<tr class="r pr" data-pol="' + esc(r.key) + '"><th scope="row" class="sj"><span class="nm x">' + esc(r.name) + '</span><span class="mt x">' + esc(meta) + '</span>' +
+      identifier({ id: r.definition_id, id_label: 'Definition ID', name: r.name }) +
+      '<span class="st ' + band + '">' + gl(band) + esc(BAND[band].label) + '</span><span class="mt x">' + esc(r.outcome) + '</span>' +
+      '<span class="pacts"><button type="button" class="lnk" data-pexp="' + esc(r.key) + '" aria-expanded="' + open + '" aria-controls="' + did + '">Assignments and coverage</button>' +
+      (fs.length ? '<button type="button" class="lnk"' + fAttr(idsOf(fs), r.name) + '>Findings <b>' + fs.length + '</b></button>' : '') + '</span></th>' +
+      '<td class="now" data-label="What exists">' + polExisting(r) + '</td><td class="ms" data-label="What\u2019s missing">' + entries(r.missing, true) + '</td>' +
+      '<td class="nx" data-label="Next action">' + entries(r.action) + '<details class="pwhy"><summary>Why, who, where, how to verify</summary>' +
+      dl([['Why it matters', r.why], ['Who acts', r.who], ['Where', r.where], ['Verify', r.verify]]) + '</details></td></tr>' +
+      '<tr class="pdr" id="' + did + '"' + (open ? '' : ' hidden') + '><td colspan="4">' + (open ? polDetail(r) : '') + '</td></tr>';
+  }
+  function policyTable(rows, where, openKey) {
+    let h = '<table class="reg pol"><caption class="sr">Policy checks</caption><colgroup><col class="c-sj"><col class="c-now"><col class="c-gap"><col></colgroup>' +
+      '<thead><tr><th scope="col">Policy</th><th scope="col">What exists</th><th scope="col">What\u2019s missing</th><th scope="col">Next action</th></tr></thead>';
+    uniq(rows.map((r) => r.guardrail_label)).forEach((g) => {
+      const gr = rows.filter((r) => r.guardrail_label === g);
+      h += '<tbody><tr class="bandrow"><th colspan="4" scope="rowgroup"><span class="bh"><span class="bt">' + esc(g) + '</span> ' + kv('Policies', gr.length) + ' ' +
+        kv('Assigned', gr.filter((r) => r.assigned_status === 'ASSIGNED').length) + '</span></th></tr>' + gr.map((r) => polRow(r, where, openKey === r.key)).join('') + '</tbody>';
+    });
+    return h + '</table>';
+  }
+  function limitsHtml(a) {
+    const items = [];
+    (a.not_scopes || []).forEach((n) => items.push('Excludes ' + n.name));
+    (a.exemptions || []).forEach((e) => items.push((e.category || 'Exemption') + ' exemption at ' + e.scope_name + (e.selectors ? ' for ' + e.selectors : '') + (e.expires_on ? ', expires ' + when(e.expires_on) : '')));
+    if (a.resource_selectors) items.push('Reaches only resources matching ' + a.resource_selectors);
+    (a.overrides || []).forEach((o) => items.push('Override sets ' + (o.kind || 'value') + ' to ' + (o.value || '') + ((o.selectors || []).length ? ' where ' +
+      o.selectors.map((v) => v.kind + (v.in ? ' in ' + v.in.join(', ') : ' not in ' + (v.notIn || []).join(', '))).join(' and ') : '')));
+    Object.entries(a.parameters || {}).forEach(([k, v]) => { if (!/^effect$/i.test(k)) items.push(k + ' = ' + (typeof v === 'string' ? v : JSON.stringify(v))); });
+    if (a.enrollments) {
+      if (!a.enrollments.length) items.push('Enroll mode: no enrollment of this assignment was found');
+      a.enrollments.forEach((e) => items.push('Enrolls ' + (e.selectors ? 'resources matching ' + e.selectors + ' in ' : '') + e.scope_name +
+        (e.current === false ? ' (made for an earlier instance of this assignment, so not counted)' : e.current == null ? ' (not confirmed as this assignment\u2019s current instance)' : '')));
+    } else if (/^enroll$/i.test(a.enforcement_mode || '')) items.push('Enroll mode: enrollments weren\u2019t read');
+    (a.limitations || []).forEach((l) => items.push(l));
+    return pwl(items);
+  }
+  function targetRows(items) {
+    return items.map((t) => {
+      const isSub = !t.type;
+      const meta = isSub ? [] : uniq([t.kind, t.model, t.resource_group, subName(t.subscription_id)]);
+      const why = uniq([...(t.reasons || []), ...(t.notes || []), ...(t.layers || []).filter((l) => !l.whole || (t.layers || []).length > 1)
+        .map((l) => l.label + ' via ' + l.by + ' \u2014 ' + l.where + (l.via ? ' (' + l.via + ')' : '')), ...(t.unverified || [])]);
+      return ['<span class="nm x">' + esc(t.name) + '</span>' + (meta.length ? '<span class="mt x">' + esc(meta.join(' \u00b7 ')) + '</span>' : '') +
+        identifier({ id: isSub ? '/subscriptions/' + t.id : t.id, id_label: isSub ? 'Subscription ID' : 'Resource ID', name: t.name }), x(t.label), pwl(why)];
+    });
+  }
+  function polDetail(r) {
+    if (!r) return '';
+    const cov = r.coverage || {};
+    const about = dl([['Requirement', r.requirement], ['Allowed effects', (r.effects_allowed || []).join(', ')], ['Strongest effect the definition allows', r.strongest_effect],
+      ['Services', (r.services || []).join(', ')], ['Guardrail', r.guardrail_label]]) +
+      (r.reference ? '<p class="pref"><a class="lnk" href="' + esc(r.reference) + '" target="_blank" rel="noopener noreferrer">Microsoft Learn policy reference</a></p>' : '');
+    const asg = (r.assignments || []).length ? ptab(['Assignment', 'Assigned at', 'Configured effect', 'Limits and conditions'], r.assignments.map((a) => [
+      '<span class="nm x">' + esc(a.assignment_name) + '</span><span class="mt x">' + esc(a.initiative_name ? 'Initiative ' + a.initiative_name + (a.reference_id ? ' \u00b7 member ' + a.reference_id : '') : 'Direct assignment') + '</span>' +
+        identifier({ id: a.assignment_id, id_label: 'Assignment ID', name: a.assignment_name }),
+      x(a.scope_name) + ((a.read_at || []).length ? '<span class="mt x">Read at ' + esc(a.read_at.join(', ')) + '</span>' : ''),
+      x(a.effect_label) + '<span class="mt">Enforcement mode ' + esc(a.enforcement_mode) + '</span>',
+      limitsHtml(a),
+    ])) : '<p class="pnone">' + esc(r.assigned_status === 'NOT_ASSIGNED' ? 'No assignment of this policy reaches any assessed scope.' : 'No assignment of this policy was found, but not every scope\u2019s assignments were verified.') + '</p>';
+    const subs = (cov.subscriptions || []).length ? ptab(['Subscription', 'Effective result', 'Why'], targetRows(cov.subscriptions)) : '';
+    const res = (cov.resources || []).length ? ptab([deploymentRow(r) ? 'Model deployment' : 'Resource', 'Effective result', 'Why'], targetRows(cov.resources)) : '';
+    const known = '<p class="pnone">' + esc(targetsKnown(r)) + '.</p>';
+    const reads = (cov.unread_accounts || []).map((a) => [x(a.name) + identifier({ id: a.id, id_label: 'Resource ID', name: a.name }), esc('Model deployments: the read ' + a.detail + (a.listed ? '; ' + a.listed + ' listed before it stopped are shown above' : ''))])
+      .concat((cov.unlisted_subscriptions || []).map((s) => [x(s.name) + identifier({ id: '/subscriptions/' + s.id, id_label: 'Subscription ID', name: s.name }), esc('AI resource inventory: the read ' + s.detail)]));
+    const unread = reads.length ? ptab(['Scope', 'What wasn\u2019t read in full'], reads) : '';
+    const st = r.states || {};
+    const recs = (st.records || []).length ? ptab(['Resource', 'State', 'Assignment', 'Evaluated'], st.records.map((v) => [
+      x(v.resource_name) + identifier({ id: v.resource_id, id_label: 'Resource ID', name: v.resource_name }), esc(stateWord(v.state)),
+      x(lastSeg(v.assignment_id)) + (v.reference_id ? '<span class="mt x">Member ' + esc(v.reference_id) + (v.members ? '; matches members ' + esc(v.members.join(', ')) + ' when case is ignored' : '') + '</span>' : ''),
+      esc(when(v.timestamp)),
+    ])) : '<p class="pnone">' + esc(st.note || 'No compliance records.') + '</p>';
+    return '<div class="pdet">' + blk('About this policy', about) + blk('Assignments', asg) + blk('Where it applies', subs + res + known + unread) + blk('Compliance records', recs) + '</div>';
+  }
+  function policiesHtml(s) {
+    if (!POL.rows.length) return '<div class="empty" role="status"><p class="t">Policies <b>0</b></p><p>This report has no policy checks.</p></div>';
+    const cur = s.k || 'all';
+    const bar = '<div class="fbar pbar"><div class="tabs" role="group" aria-label="Show policies">' + POL_FILTERS.map(([k, label, fn]) =>
+      '<button type="button" class="tab" data-pk="' + k + '" aria-pressed="' + (k === cur) + '">' + esc(label) + ' <span class="n">' + POL.rows.filter(fn).length + '</span></button>').join('') + '</div></div>';
+    const rows = POL.rows.filter(POL_FILTER.get(cur).fn);
+    const lim = (POL.reg.limitations || []).length ? '<ul class="plim">' + POL.reg.limitations.map((l) => '<li>' + x(l) + '</li>').join('') + '</ul>' : '';
+    const body = rows.length ? policyTable(rows, 'pv', s.pol) : '<div class="empty" role="status"><p class="t">' + esc(POL_FILTER.get(cur).label) + ' <b>0</b></p><div class="acts"><button type="button" class="btn ghost" data-pk="all">Show all policies</button></div></div>';
+    const c = POL.reg.counts || {};
+    const un = POL.reg.unlinked_states || [];
+    const ur = POL.reg.unreadable_assignments || [];
+    const hidden = ur.length ? '<section class="sec"><div class="sech"><h2 id="pur-h">Assignments whose policy couldn\u2019t be read</h2>' + kv('Assignments', ur.length) + '</div>' +
+      '<p class="sdesc">These assignments exist, but their definition or initiative couldn\u2019t be read, so the policies above don\u2019t count them either way.</p>' +
+      ptab(['Assignment', 'Assigned at', 'Policy or initiative'], ur.map((a) => [
+        x(a.assignment_display_name || a.assignment_name || lastSeg(a.assignment_id)) + identifier({ id: a.assignment_id, id_label: 'Assignment ID', name: a.assignment_display_name || a.assignment_name }),
+        x(displayName(a.assignment_scope) || a.assignment_scope || ''),
+        x(lastSeg(a.initiative_id || a.definition_id)) + identifier({ id: a.initiative_id || a.definition_id, id_label: a.initiative_id ? 'Initiative ID' : 'Definition ID', name: lastSeg(a.initiative_id || a.definition_id) }),
+      ])) + '</section>' : '';
+    const readNote = { partial: 'The compliance read didn\u2019t complete, so records for other resources may be missing.', failed: 'The compliance read failed, so no compliance results are shown.', absent: 'This report has no record of a compliance read.' }[c.states_read] || '';
+    const keptNote = !c.states_kept ? (c.states_returned ? 'Azure Policy returned ' + c.states_returned + ' compliance records, but none were kept in this report.' : 'No compliance records were kept in this report.')
+      : un.length ? '' : 'Every kept compliance record is attached to one policy above.';
+    const states = c.states_returned != null || c.states_kept || un.length || c.states_read ? '<section class="sec"><div class="sech"><h2 id="pst-h">Compliance records</h2>' +
+      (c.states_returned != null ? kv(c.states_read === 'partial' ? 'Returned before the read stopped' : 'Returned', c.states_returned) + ' ' : '') + kv('Kept', c.states_kept || 0) + ' ' + kv('Attached to a policy', c.states_linked || 0) + ' ' + kv('Not attached', un.length) + '</div>' +
+      [readNote, keptNote].filter(Boolean).map((t) => '<p class="pnone">' + esc(t) + '</p>').join('') +
+      (un.length ? ptab(['Resource', 'State', 'Assignment', 'Why it isn\u2019t attached'], un.map((v) => [
+        x(v.resource_name) + identifier({ id: v.resource_id, id_label: 'Resource ID', name: v.resource_name }), esc(stateWord(v.state)),
+        x(lastSeg(v.assignment_id)) + (v.reference_id ? '<span class="mt x">Member ' + esc(v.reference_id) + '</span>' : ''), x(v.reason),
+      ])) : '') + '</section>' : '';
+    return bar + lim + body + hidden + states;
+  }
+  const VIEW = { overview: overviewHtml, policies: policiesHtml, priorities: prioritiesHtml, findings: findingsHtml, evidence: evidenceHtml, logs: logsHtml, cost: costHtml, scope: scopeHtml, access: accessHtml };
   function rove() {
     document.querySelectorAll('[data-rove="reg"]').forEach((el, i) => { el.tabIndex = i === 0 ? 0 : -1; });
   }
@@ -1938,6 +2151,12 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       if (priority) {
         priority.scrollIntoView({ block: 'start' });
         priority.focus({ preventScroll: true });
+        return;
+      }
+      const pol = state.v === 'policies' && state.pol && document.querySelector('#main tr.pr[data-pol="' + CSS.escape(state.pol) + '"]');
+      if (pol) {
+        pol.scrollIntoView({ block: 'start' });
+        pol.querySelector('[data-pexp]').focus({ preventScroll: true });
         return;
       }
       window.scrollTo(0, 0);
@@ -2101,6 +2320,24 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const disclosure = t.closest('button[data-p]');
     if (disclosure) { togglePriority(disclosure); return; }
     if (t.closest('.identifier,.cid')) return;
+    const pf = t.closest('[data-pk]');
+    if (pf) {
+      const k = pf.dataset.pk === 'all' ? null : pf.dataset.pk;
+      navigate(fresh({ v: 'policies', k }), { replace: true, keepScroll: true, focus: '.pbar [data-pk="' + (k || 'all') + '"]' });
+      return;
+    }
+    const pex = t.closest('[data-pexp]');
+    if (pex) {
+      const row = $(pex.getAttribute('aria-controls'));
+      const open = pex.getAttribute('aria-expanded') !== 'true';
+      pex.setAttribute('aria-expanded', String(open));
+      if (row) {
+        if (open && !row.dataset.done) { row.firstElementChild.innerHTML = polDetail(POL.byKey.get(pex.dataset.pexp)); row.dataset.done = '1'; }
+        row.hidden = !open;
+      }
+      if (state.v === 'policies') { state = Object.assign({}, state, { pol: open ? pex.dataset.pexp : null }); setHistory(false, history.state, toHash(state)); }
+      return;
+    }
     const fclr = t.closest('[data-fclear]');
     if (fclr) { e.preventDefault(); clearFacets(fclr.dataset.fclear, fclr.dataset.fk, false); return; }
     if (t.closest('.skip')) { e.preventDefault(); $('main').focus(); return; }

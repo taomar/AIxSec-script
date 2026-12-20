@@ -167,6 +167,7 @@ class ScanReport:
     landing_zone_alignment: list[dict[str, Any]]
     coverage_matrix: list[dict[str, Any]]
     references: list[dict[str, str]]
+    policy_evidence: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         subscriptions = [
@@ -246,6 +247,7 @@ class ScanReport:
             "access_reviews": access_reviews,
             "access_events": access_events,
             "policy_decisions": policy_decisions,
+            "policy_evidence": self.policy_evidence,
             "landing_zone_alignment": self.landing_zone_alignment,
             "coverage_matrix": coverage_matrix,
             "coverage_gaps": coverage_gaps,
