@@ -396,7 +396,8 @@ same line at the end of its left rail.
 **Overview** maps affected resources, subscriptions, identities, and tenant
 subjects against checks. Its **Policies** tab, just before **Tenant**, lists
 the same assigned policies with a confirmed gap as **Policies**, from the
-policy's side rather than mapped to resources; with none, it says why. Expand or collapse any **Priority N** in Overview or
+policy's side rather than mapped to resources, with the same filters and
+collapsible bands; with none, it says why. Expand or collapse any **Priority N** in Overview or
 **Priorities**; leave several open to compare them. A priority groups work.
 **Finding N** opens one specific record, including its role and assignment
 scope when applicable. **Open N findings** opens the group's list.
@@ -496,8 +497,25 @@ the policy doesn't cover them; otherwise **Impact not fully known**, with what
 couldn't be checked. Zero is never assumed. For an initiative member, **Fix**
 names the initiative parameter an assignment sets, not the member's own
 parameter, or, when the member doesn't take its effect from one, a
-`policyEffect` override for that member. Filter by **All gaps**, **Enforcement**, **Coverage** or
-**Compliance**; **Show all gaps** resets. A **Not listed** line counts the
+`policyEffect` override for that member. Both views share the same filters,
+which work together: the gap kind (**All gaps**, **Enforcement**, **Coverage**,
+**Compliance**), **Policy** (search by name or paste a full definition ID to
+find exactly that policy), **Policy type** (the control family bands) and
+**Impact** (**Named impacted resources**, **No impacted resources**, **Impact
+not fully known**). Each choice shows how many policies match with the other
+filters, a choice that would match none can't be picked, the bar shows matched
+of total, and a band head reads, for example, **Policies 2 of 3** when filters
+hide some of its policies. **Clear filters** removes every filter; a link whose
+filters match nothing says so and offers **Clear filters**, which is different
+from a report with no gap. Each band's header opens and closes it, from the
+mouse or keyboard: a closed band keeps its name and counts and hides its
+policies and any detail open in them, which come back as they were. **Expand
+all** and **Collapse all** act on the bands on screen only, so a family hidden
+by a filter keeps its state. Filters and closed bands are part of the address,
+so Back, Forward and links keep them, Overview's **Open Policies** carries
+them to the Policies page, and leaving Overview's Policies tab drops them. A
+link to one policy always shows it, dropping a filter or closed band that
+would hide it. A **Not listed** line counts the
 assigned policies with no confirmed gap, those whose gap couldn't be settled,
 and those not assigned or not verified; a link from an earlier report to a
 policy that isn't listed says why. Expand a row for its assignments (scope,

@@ -258,6 +258,17 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 .reg .bandrow.fam th{padding:.6875rem .875rem;border-top:1.5rem solid var(--paper);border-bottom:1px solid var(--rule-2);background:var(--paper-3)}
 .reg tbody:first-of-type .bandrow.fam th{border-top-width:.75rem}
 .bandrow.fam .bt{font:600 1.0625rem/1.3 var(--display);letter-spacing:-.005em}
+/* A band header is its own disclosure: the chevron turns, the rows (and their open details) hide, the counts stay. */
+.bdis{display:flex;align-items:center;gap:.75rem;width:100%;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.bdis .chev{flex:none;width:.5rem;height:.5rem;margin:0 .125rem;border-right:2px solid var(--ink-2);border-bottom:2px solid var(--ink-2);transform:translateY(-.1875rem) rotate(45deg);transition:transform .15s var(--ease)}
+.bdis[aria-expanded="false"] .chev{transform:rotate(-45deg)}
+.bdis:hover .bt{color:var(--act-2)}
+.bdis:hover .chev{border-color:var(--act-2)}
+.reg tbody.shut > tr:not(.fam){display:none}
+.pbt{display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem 1rem;margin:0 0 .25rem;font-size:.875rem}
+.pbt .lead{font:600 .8125rem/1.4 var(--ui);color:var(--ink-3)}
+.pbt .lnk{font-size:.875rem}
+.pbt .lnk:disabled{color:var(--ink-3);cursor:default}
 .sj .asg{display:block;margin-top:.5rem;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere}
 .sj .asg .lead{display:block;font:600 .8125rem/1.4 var(--ui);color:var(--ink-3)}
 .gst{margin-bottom:.4375rem}
@@ -1114,7 +1125,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     return { bar, rows, facets, total: items.length, active: facets.some((fc) => fc.on.length) };
   }
   let MODELS = {};
-  function barHtml(m, sticky) {
+  function barHtml(m, sticky, lead) {
     MODELS[m.bar] = m;
     const noun = FILTERS[m.bar].noun;
     const btns = m.facets.map((fc) => {
@@ -1125,7 +1136,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
         '<span class="fk">' + esc(fc.d.label) + '</span>' + (names.length ? '<span class="fv x">' + esc(names.join(', ')) + '</span>' : '') + '<span class="chev" aria-hidden="true"></span></button>';
     }).join('');
     const status = m.active ? '<span class="fstat">Showing <b>' + m.rows.length + '</b> of <b>' + m.total + '</b> ' + esc(noun) + '</span><button type="button" class="lnk fclr" data-fclear="' + m.bar + '">Clear filters</button>' : '';
-    return '<div class="fbar' + (sticky ? ' stk' : '') + '" data-bar="' + m.bar + '" role="group" aria-label="Filter ' + esc(noun) + '"><span class="fl" aria-hidden="true">Filter</span>' + btns +
+    return '<div class="fbar' + (sticky ? ' stk' : '') + (lead ? ' pbar' : '') + '" data-bar="' + m.bar + '" role="group" aria-label="Filter ' + esc(noun) + '"><span class="fl" aria-hidden="true">Filter</span>' + (lead || '') + btns +
       '<span class="fend" role="status">' + status + '</span></div>' + pickedHtml(m);
   }
   // The picked resources and identities by exact name, type and ID, with their own finding count.
@@ -1172,10 +1183,56 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     ['compliance', 'Compliance', (r) => r.gap.kinds.includes('compliance')],
   ];
   const POL_FILTER = new Map(POL_FILTERS.map(([k, label, fn]) => [k, { label, fn }]));
+  // The control families (bands) in the register's order, and each policy's impact as the register states it.
+  const POL_FAMS = uniq(POL.gaps.map((r) => r.family));
+  const POL_IMPACT = [['affected', 'Named impacted resources', ''], ['none', 'No impacted resources', ''],
+    ['unknown', 'Impact not fully known', 'None named; not every resource could be checked']];
+  const impactOf = (r) => ((r.gap || {}).impact || {}).status || 'unknown';
+  // The same filters on the Overview tab and the Policies page: gap kind (tabs) plus these facets, all applied together.
+  FILTERS.policies = { noun: 'policies with gaps', all: () => POL.gaps, facets: [
+    { k: 'pn', label: 'Policy', search: 'Name or definition ID', order: (a, b) => a.o - b.o, of: (r) => [{
+      k: r.key, n: r.name, m: [r.source, (r.services || []).join(', ')].filter(Boolean).join(' \u00b7 '), g: r.family_label, gi: POL_FAMS.indexOf(r.family),
+      o: POL.gaps.indexOf(r), q: (r.name + ' ' + (r.definition_id || '') + ' ' + r.key).toLowerCase(), ref: armKey(r.definition_id), id: r.definition_id }] },
+    { k: 'pt', label: 'Policy type', of: (r) => [{ k: r.family, n: r.family_label, gi: POL_FAMS.indexOf(r.family) }] },
+    { k: 'pi', label: 'Impact', of: (r) => { const st = impactOf(r); const d = POL_IMPACT.find(([k]) => k === st) || POL_IMPACT[2]; return [{ k: d[0], n: d[1], m: d[2], gi: POL_IMPACT.indexOf(d) }]; } },
+  ] };
+  BARS.policies = ['policies'];
+  // Whether a state shows the policy list: the Policies page, or the Overview with its Policies tab.
+  const polScope = (s) => s.v === 'policies' || (s.v === 'overview' && s.t === 'policy');
+  const barsOf = (s) => s.v === 'overview' ? (s.t === 'policy' ? BARS.policies : []) : BARS[s.v] || [];
+  const polActive = (s) => !!s.k || hasX(s, 'policies');
+  // One model for both views: rows passing the gap kind and every facet, with honest counts for each choice.
+  function polModel(s) {
+    const sel = X(s);
+    const m = facetModel('policies', POL.gaps.filter(POL_FILTER.get(s.k || 'all').fn), sel);
+    const pre = hasX(s, 'policies') ? facetModel('policies', POL.gaps, sel).rows : POL.gaps;
+    m.kinds = POL_FILTERS.map(([k, label, fn]) => [k, label, pre.filter(fn).length]);
+    m.total = POL.gaps.length;
+    m.active = polActive(s);
+    return m;
+  }
+  // A policy opened from a link always shows: a gap kind, filter or collapsed band that would hide it is dropped.
+  function polReveal(s) {
+    const row = s.pol && POL.byKey.get(s.pol);
+    if (!row || !row.gap || row.gap.status !== 'GAP') return;
+    if (s.k && !POL_FILTER.get(s.k).fn(row)) s.k = null;
+    if (s.x) {
+      const x = Object.assign({}, s.x);
+      FILTERS.policies.facets.forEach((d) => { if ((x[d.k] || []).length && !optsOf(d, row).some((o) => x[d.k].includes(o.k))) delete x[d.k]; });
+      s.x = Object.keys(x).length ? x : null;
+    }
+    if (s.c) { const c = s.c.filter((f) => f !== row.family); s.c = c.length ? c : null; }
+  }
+  // After a change made on the page, an open policy that's now filtered out or collapsed is no longer in the address.
+  function polKeep(s) {
+    const row = s.pol && POL.byKey.get(s.pol);
+    if (row && (!polModel(s).rows.includes(row) || (s.c || []).includes(row.family))) s.pol = null;
+    return s;
+  }
 
   const VIEWS = ['overview', 'priorities', 'findings', 'evidence', 'logs', 'cost', 'policies', 'scope', 'access'];
   const VIEW_LABEL = { overview: 'Overview', priorities: 'Priorities', findings: 'Findings', evidence: 'Evidence', logs: 'Log paths', cost: 'Cost', policies: 'Policies', scope: 'Scope and coverage', access: 'Missing permissions' };
-  const DEF = { v: 'overview', b: 'FIX_NOW', q: '', f: null, id: null, p: null, t: null, x: null, k: null, pol: null };
+  const DEF = { v: 'overview', b: 'FIX_NOW', q: '', f: null, id: null, p: null, t: null, x: null, k: null, pol: null, c: null };
   const fresh = (o) => Object.assign({}, DEF, o);
   let state = fresh({});
   let lastEvidence = null;
@@ -1195,25 +1252,26 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     if (PRIO.byRank.has(pr)) s.p = pr;
     const t = p.get('t');
     if (t && (t === 'policy' ? POL.rows.length : MAPS[t] && MAPS[t].rows.length)) s.t = t;
-    if (s.v === 'policies') {
+    if (polScope(s)) {
       // Filter keys from earlier reports (gap, assigned, unassigned, unverified) aren't kept: they open all gaps, and
       // with no gap there's no filter to keep.
       const k = p.get('k');
       if (k && k !== 'all' && POL_FILTER.has(k) && POL.gaps.length) s.k = k;
-      const pol = p.get('pol');
+      const c = p.getAll('c').flatMap((v) => v.split(','));
+      const shut = POL_FAMS.filter((f) => c.includes(f));
+      if (shut.length) s.c = shut;
+      const pol = s.v === 'policies' && p.get('pol');
       if (pol && POL.byKey.has(pol)) s.pol = pol;
-      // A link to one policy always shows it: a filter that would hide it is dropped.
-      const row = s.pol && POL.byKey.get(s.pol);
-      if (s.k && row && row.gap && row.gap.status === 'GAP' && !POL_FILTER.get(s.k).fn(row)) s.k = null;
     }
     // Links from before the Resource and Identity pickers used one mixed Subject list.
     p.getAll('sj').forEach((v) => { const k = /^res:/.test(v) ? 'rn' : /^idn:/.test(v) ? 'ip' : ''; if (k) p.append(k, v); });
     const x = {};
-    (BARS[s.v] || []).forEach((bar) => FILTERS[bar].facets.forEach((d) => {
+    barsOf(s).forEach((bar) => FILTERS[bar].facets.forEach((d) => {
       const vals = uniq(p.getAll(d.k)).filter((v) => vocab(bar, d.k).has(v));
       if (vals.length) x[d.k] = vals;
     }));
     if (Object.keys(x).length) s.x = x;
+    polReveal(s);
     return s;
   }
   function toHash(s) {
@@ -1222,9 +1280,9 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       if (s.f) { p.set('f', s.f.ids.join(',')); p.set('l', s.f.label); } else { if (s.b !== DEF.b) p.set('b', s.b); if (s.q) p.set('q', s.q); }
       if (s.v === 'evidence') p.set('id', s.id);
     } else if (s.v === 'priorities' && s.p) p.set('p', String(s.p));
-    else if (s.v === 'policies') { if (s.k) p.set('k', s.k); if (s.pol) p.set('pol', s.pol); }
     else if (s.v === 'overview' && s.t && s.t !== DEFAULT_TAB) p.set('t', s.t);
-    (BARS[s.v] || []).forEach((bar) => FILTERS[bar].facets.forEach((d) => (X(s)[d.k] || []).forEach((v) => p.append(d.k, v))));
+    if (polScope(s)) { if (s.k) p.set('k', s.k); (s.c || []).forEach((f) => p.append('c', f)); if (s.v === 'policies' && s.pol) p.set('pol', s.pol); }
+    barsOf(s).forEach((bar) => FILTERS[bar].facets.forEach((d) => (X(s)[d.k] || []).forEach((v) => p.append(d.k, v))));
     const qs = p.toString();
     return '#/' + s.v + (qs ? '?' + qs : '');
   }
@@ -1347,20 +1405,20 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     else if (s.v === 'policies') { const g = (POL.reg.counts || {}).gaps || {}; ctx = kv('Policies with gaps', POL.gaps.length) + ' ' + kv('Impacted resources', g.impacted_resources || 0) + ' ' + kv('Subscriptions', (POL.reg.counts || {}).subscriptions || 0); }
     else if (s.v === 'access') ctx = (OA.groups || []).filter((g) => g.count).map((g) => kv(g.label, g.count)).join(' ') || kv('Permissions to request', 0);
     const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset')
-      : s.v === 'policies' && s.k ? '<button type="button" class="btn ghost" data-pk="all" id="reset">Show all gaps</button>' : '';
+      : s.v === 'policies' && polActive(s) ? '<button type="button" class="btn ghost" data-fclear="policies" id="reset">Clear filters</button>' : '';
     return '<div class="loc"><h1 id="vh" tabindex="-1">' + esc(VIEW_LABEL[s.v]) + '</h1> ' + ctx + '</div><div class="tools">' + backBtn('prev') + reset + '</div>';
   }
 
   // Overview and the filtered list share the same inline priority disclosures.
   function overviewHtml(s) {
     const tab = s.t === 'policy' ? (POL.rows.length ? 'policy' : DEFAULT_TAB) : s.t && MAPS[s.t] && MAPS[s.t].rows.length ? s.t : DEFAULT_TAB;
-    return mapSection(tab) + overviewPriorities();
+    return mapSection(tab, s) + overviewPriorities();
   }
   const legend = () => '<ul class="legend" aria-label="Legend">' + BANDS.filter((b) => FINDINGS.some((f) => bandOf(f) === b.key)).map((b) => '<li>' + gl(b.key) + esc(b.label) + '</li>').join('') +
     '<li>' + gl('none') + 'No finding</li></ul>';
   const allFindingsBtn = () => '<a class="btn ghost" href="#/findings?b=ALL">All findings <b>' + FINDINGS.length + '</b></a>';
   const noneAction = () => '<div class="empty" role="status"><p class="t">No high or critical priority groups.</p><div class="acts">' + allFindingsBtn() + '</div></div>';
-  function mapSection(tab) {
+  function mapSection(tab, s) {
     // Policies sit before Tenant: they list the assigned policies with a confirmed gap, by control family.
     const tabs = KINDS.flatMap((k) => k.key === 'tenant' ? [{ key: 'policy', label: 'Policies' }, k] : [k]).map((k) => {
       const n = k.key === 'policy' ? POL.gaps.length : MAPS[k.key].rows.length;
@@ -1372,7 +1430,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       .map(([f, k]) => '<button type="button" class="btn ghost" data-pick="' + f + '">Filter findings by ' + k + '</button>').join('');
     const head = '<div class="sech"><h2 id="map-h">Action map</h2><div class="tabs" role="group" aria-label="Subject type">' + tabs + '</div>' + (picks ? '<span class="picks">' + picks + '</span>' : '') + '</div>';
     if (tab === 'policy') {
-      return '<section class="sec" aria-labelledby="map-h">' + head + gapIntro(true) + (POL.gaps.length ? policyTable(POL.gaps, 'ov', null) : noGaps()) + notListed() + '</section>';
+      return '<section class="sec" aria-labelledby="map-h">' + head + polList(s, 'ov') + notListed() + '</section>';
     }
     const m = MAPS[tab];
     if (!m.rows.length) return '<section class="sec" aria-labelledby="map-h">' + head + noneAction() + '</section>';
@@ -1807,7 +1865,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   const money = (v, cur) => isNum(v) ? num(v) + ' ' + (cur ? esc(cur) : '<span class="cvm">(currency not reported)</span>') : '';
   const day = (iso) => esc(String(iso || '').slice(0, 10));
   const cvl = (html, cls) => '<span class="cvl' + (cls ? ' ' + cls : '') + '">' + html + '</span>';
-  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const plural = (n, w) => n + ' ' + (n === 1 ? w : /[^aeiou]y$/i.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
   const reasonOf = (a, re) => (a.reasons || []).find((r) => re.test(String(r))) || (a.reasons || [])[0] || '';
   function filterText(fl) {
     if (!fl || typeof fl !== 'object') return '';
@@ -2055,7 +2113,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const did = where + '-' + r.key;
     const meta = [r.source, (r.services || []).join(', '), r.version ? 'Version ' + r.version : ''].filter(Boolean).join(' \u00b7 ');
     const fs = (r.finding_ids || []).map((id) => FBYID.get(id)).filter(Boolean);
-    return '<tr class="r pr" data-pol="' + esc(r.key) + '"><th scope="row" class="sj"><span class="nm x">' + esc(r.name) + '</span><span class="mt x">' + esc(meta) + '</span>' +
+    return '<tr class="r pr" id="' + esc(did) + '-row" data-pol="' + esc(r.key) + '"><th scope="row" class="sj"><span class="nm x">' + esc(r.name) + '</span><span class="mt x">' + esc(meta) + '</span>' +
       '<span class="asg"><span class="lead">Assigned</span><span class="x">' + pathText(configuredEffect(r)) + '</span></span>' +
       identifier({ id: r.definition_id, id_label: 'Definition ID', name: r.name }) +
       '<span class="pacts"><button type="button" class="lnk" data-pexp="' + esc(r.key) + '" aria-expanded="' + open + '" aria-controls="' + did + '">Assignments and coverage</button>' +
@@ -2064,27 +2122,51 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       '<td class="nx" data-label="Fix">' + fixCell(r) + '</td></tr>' +
       '<tr class="pdr" id="' + did + '"' + (open ? '' : ' hidden') + '><td colspan="4">' + (open ? polDetail(r) : '') + '</td></tr>';
   }
-  function policyTable(rows, where, openKey) {
+  // Each control family is a band whose header opens and closes its policy rows (and any detail open in them);
+  // the header and its counts stay in place, and the closed bands are kept in the address.
+  function policyTable(rows, where, s) {
+    const shut = new Set(s.c || []);
     let h = '<table class="reg pol"><caption class="sr">Policies with a confirmed gap, by control family</caption><colgroup><col class="c-sj"><col class="c-gap"><col class="c-imp"><col></colgroup>' +
       '<thead><tr><th scope="col">Policy</th><th scope="col">Gap</th><th scope="col">Impacted resources</th><th scope="col">Fix</th></tr></thead>';
-    uniq(rows.map((r) => r.family_label)).forEach((fam) => {
-      const gr = rows.filter((r) => r.family_label === fam);
+    uniq(rows.map((r) => r.family)).forEach((fam) => {
+      const gr = rows.filter((r) => r.family === fam);
+      const all = POL.gaps.filter((r) => r.family === fam).length;
       const kinds = Object.keys(GAP_KIND).map((k) => [k, gr.filter((r) => r.gap.kinds.includes(k)).length]).filter(([, n]) => n);
-      h += '<tbody><tr class="bandrow fam"><th colspan="4" scope="rowgroup"><span class="bh"><span class="bt">' + esc(fam) + '</span> ' + kv('Policies', gr.length) + ' ' +
-        kinds.map(([k, n]) => kv(GAP_KIND[k], n)).join(' ') + '</span></th></tr>' + gr.map((r) => polRow(r, where, openKey === r.key)).join('') + '</tbody>';
+      const open = !shut.has(fam);
+      const ctl = gr.map((r) => where + '-' + r.key + '-row').join(' ');
+      h += '<tbody class="famg' + (open ? '' : ' shut') + '" data-fam="' + esc(fam) + '"><tr class="bandrow fam"><th colspan="4" scope="rowgroup">' +
+        '<button type="button" class="bdis" data-pband="' + esc(fam) + '" aria-expanded="' + open + '" aria-controls="' + esc(ctl) + '"><span class="chev" aria-hidden="true"></span>' +
+        '<span class="bh"><span class="bt">' + esc(gr[0].family_label) + '</span> ' + kv('Policies', gr.length < all ? gr.length + ' of ' + all : gr.length) + ' ' +
+        kinds.map(([k, n]) => kv(GAP_KIND[k], n)).join(' ') + '</span></button></th></tr>' + gr.map((r) => polRow(r, where, s.pol === r.key)).join('') + '</tbody>';
     });
     return h + '</table>';
   }
   // Counts for the policy list, by gap kind and impact, straight from the report's register.
-  function gapIntro(open) {
-    const link = open ? ' <a class="lnk" href="#/policies">Open Policies</a>' : '';
+  function gapIntro(href) {
+    const link = href ? ' <a class="lnk" data-polopen href="' + esc(href) + '">Open Policies</a>' : '';
     if (!POL.gaps.length) return link ? '<p class="pintro">' + link + '</p>' : '';
     const g = (POL.reg.counts || {}).gaps || {};
     const k = g.by_kind || {};
     const im = g.by_impact || {};
     return '<p class="pintro">' + kv('Policies with gaps', POL.gaps.length) + ' ' + Object.keys(GAP_KIND).map((key) => kv(GAP_KIND[key], k[key] || 0)).join(' ') + ' ' +
       kv('Impacted resources', g.impacted_resources || 0) + ' ' + kv('Gaps with no impacted resources', im.none || 0) +
-      (im.unknown ? ' ' + kv('Impact not fully known', im.unknown) : '') + (open ? ' <a class="lnk" href="#/policies">Open Policies</a>' : '') + '</p>';
+      (im.unknown ? ' ' + kv('Impact not fully known', im.unknown) : '') + link + '</p>';
+  }
+  // The Overview's link to the Policies page carries the same gap kind, filters and closed bands.
+  const polPageHref = (s) => toHash(fresh({ v: 'policies', k: s.k, x: s.x, c: s.c }));
+  // The policy list both views share: totals, filters, band controls, then the bands or why none matches.
+  function polList(s, where, between) {
+    const href = where === 'ov' ? polPageHref(s) : '';
+    if (!POL.gaps.length) return gapIntro(href) + (between || '') + noGaps();
+    const m = polModel(s);
+    const cur = s.k || 'all';
+    const tabs = '<div class="tabs" role="group" aria-label="Gap kind">' + m.kinds.map(([k, label, n]) =>
+      '<button type="button" class="tab" data-pk="' + k + '" aria-pressed="' + (k === cur) + '"' + (n || k === cur ? '' : ' disabled') + '>' + esc(label) + ' <span class="n">' + n + '</span></button>').join('') + '</div>';
+    const fams = uniq(m.rows.map((r) => r.family));
+    const shut = fams.filter((f) => (s.c || []).includes(f)).length;
+    const tools = fams.length > 1 ? '<div class="pbt" role="group" aria-label="Policy type bands"><span class="lead" aria-hidden="true">Policy types</span>' +
+      '<button type="button" class="lnk" data-pall="1"' + (shut ? '' : ' disabled') + '>Expand all</button><button type="button" class="lnk" data-pall="0"' + (shut < fams.length ? '' : ' disabled') + '>Collapse all</button></div>' : '';
+    return gapIntro(href) + barHtml(m, false, tabs) + (between || '') + tools + (m.rows.length ? policyTable(m.rows, where, s) : noMatch('policies', 'Policies with gaps', m));
   }
   // A truthful zero, from the same counts as the list: why no policy is listed.
   function noGaps() {
@@ -2161,10 +2243,6 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   }
   function policiesHtml(s) {
     if (!POL.rows.length) return '<div class="empty" role="status"><p class="t">Policies <b>0</b></p><p>This report has no policy checks.</p></div>';
-    const cur = s.k || 'all';
-    const bar = POL.gaps.length ? '<div class="fbar pbar"><div class="tabs" role="group" aria-label="Show gaps">' + POL_FILTERS.map(([k, label, fn]) =>
-      '<button type="button" class="tab" data-pk="' + k + '" aria-pressed="' + (k === cur) + '">' + esc(label) + ' <span class="n">' + POL.gaps.filter(fn).length + '</span></button>').join('') + '</div></div>' : '';
-    const rows = POL.gaps.filter(POL_FILTER.get(cur).fn);
     const lim = (POL.reg.limitations || []).length ? '<ul class="plim">' + POL.reg.limitations.map((l) => '<li>' + x(l) + '</li>').join('') + '</ul>' : '';
     // A link to a policy without a confirmed gap (from an older report or another view) says so instead of failing.
     const linked = s.pol && POL.byKey.get(s.pol);
@@ -2173,9 +2251,6 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
         : linked.gap && linked.gap.status === 'NOT_ASSIGNED' ? 'no gap to list: it isn\u2019t assigned'
           : linked.gap && linked.gap.status === 'NOT_VERIFIED' ? 'no gap to list: its assignment couldn\u2019t be verified' : 'no confirmed gap') +
       '. Its full assessment is in <a class="lnk" href="policy-checks.csv">policy-checks.csv</a>.</p>' : '';
-    const body = rows.length ? policyTable(rows, 'pv', s.pol)
-      : POL.gaps.length ? '<div class="empty" role="status"><p class="t">' + esc(POL_FILTER.get(cur).label) + ' gaps <b>0</b></p><div class="acts"><button type="button" class="btn ghost" data-pk="all">Show all gaps</button></div></div>'
-        : noGaps();
     const c = POL.reg.counts || {};
     const un = POL.reg.unlinked_states || [];
     const ur = POL.reg.unreadable_assignments || [];
@@ -2196,7 +2271,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
         x(v.resource_name) + identifier({ id: v.resource_id, id_label: 'Resource ID', name: v.resource_name }), esc(stateWord(v.state)),
         x(lastSeg(v.assignment_id)) + (v.reference_id ? '<span class="mt x">Member ' + esc(v.reference_id) + '</span>' : ''), x(v.reason),
       ])) : '') + '</section>' : '';
-    return notice + gapIntro(false) + bar + lim + body + notListed() + hidden + states;
+    return notice + polList(s, 'pv', lim) + notListed() + hidden + states;
   }
   const VIEW = { overview: overviewHtml, policies: policiesHtml, priorities: prioritiesHtml, findings: findingsHtml, evidence: evidenceHtml, logs: logsHtml, cost: costHtml, scope: scopeHtml, access: accessHtml };
   function rove() {
@@ -2317,7 +2392,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     labels.forEach((l) => { const ok = !terms.length || (byId ? l.dataset.ref === exact : terms.every((w) => (l.dataset.q || '').includes(w))); l.hidden = !ok; if (ok) shown++; });
     POP.querySelectorAll('.fog').forEach((h) => { let n = h.nextElementSibling, any = false; while (n && !n.classList.contains('fog')) { if (!n.hidden) any = true; n = n.nextElementSibling; } h.hidden = !any; });
     const label = POP.querySelector('.fpt').textContent.toLowerCase();
-    POP.querySelector('.fpn').textContent = !terms.length ? '' : shown ? plural(shown, label) + (byId ? ' with this exact ID' : ' match') : 'No ' + label + ' matches \u201c' + raw + '\u201d.';
+    POP.querySelector('.fpn').textContent = !terms.length ? '' : shown ? plural(shown, label) + (byId ? ' with this exact ID' : shown === 1 ? ' matches' : ' match') : 'No ' + label + ' matches \u201c' + raw + '\u201d.';
   }
   function closePop(returnFocus) {
     if (POP.hidden) return;
@@ -2329,20 +2404,49 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     if (btn) { btn.setAttribute('aria-expanded', 'false'); if (returnFocus) btn.focus(); }
   }
   // Filters replace the current history entry, so Back still returns to the previous view or scope.
-  function applyX(x, reopen) {
-    const next = Object.assign({}, state, { x: Object.keys(x).length ? x : null });
+  function applyX(x, reopen, extra) {
+    const next = Object.assign({}, state, { x: Object.keys(x).length ? x : null }, extra || {});
     if (next.v === 'priorities' && next.p) {
       const m = facetModel('priorities', PRIO.items, next.x || {});
       if (m.rows.length && !m.rows.some((p) => p.rank === next.p)) next.p = m.rows[0].rank;
     }
+    if (polScope(next)) polKeep(next);
     navigate(next, { replace: true, keepScroll: true, focus: 'keep', keepPop: !!reopen });
     if (reopen) openPop(reopen.bar, reopen.k, reopen.v);
   }
+  // Clearing every policy filter also clears the gap kind; closed bands aren't filters and stay closed.
   function clearFacets(bar, k, keepOpen) {
     const x = Object.assign({}, X(state));
     (k ? [k] : FILTERS[bar].facets.map((d) => d.k)).forEach((key) => { delete x[key]; });
-    applyX(x, keepOpen && k ? { bar, k } : null);
+    applyX(x, keepOpen && k ? { bar, k } : null, bar === 'policies' && !k ? { k: null } : null);
     if (!(keepOpen && k)) { const first = document.querySelector('.fb[data-fbar="' + bar + '"]:not([disabled])'); if (first) first.focus({ preventScroll: true }); }
+  }
+  // Opening or closing bands changes the page in place, so focus and any policy detail open in a band stay as they were.
+  function setBands(fams, open) {
+    const shut = new Set(state.c || []);
+    fams.forEach((f) => { if (open) shut.delete(f); else shut.add(f); });
+    const bands = [...document.querySelectorAll('#main tbody.famg')];
+    bands.forEach((tb) => {
+      const closed = shut.has(tb.dataset.fam);
+      tb.classList.toggle('shut', closed);
+      const b = tb.querySelector('[data-pband]');
+      if (b) b.setAttribute('aria-expanded', String(!closed));
+    });
+    const c = POL_FAMS.filter((f) => shut.has(f));
+    const next = polKeep(Object.assign({}, state, { c: c.length ? c : null }));
+    if (next.v === 'policies' && !next.pol) {
+      const shown = document.querySelector('#main tbody.famg:not(.shut) [data-pexp][aria-expanded="true"]');
+      if (shown) next.pol = shown.dataset.pexp;
+    }
+    state = next;
+    setHistory(false, history.state, toHash(state));
+    const open1 = document.querySelector('#main [data-polopen]');
+    if (open1) open1.setAttribute('href', polPageHref(state));
+    const n = bands.filter((tb) => tb.classList.contains('shut')).length;
+    const ex = document.querySelector('#main [data-pall="1"]');
+    const co = document.querySelector('#main [data-pall="0"]');
+    if (ex) ex.disabled = !n;
+    if (co) co.disabled = n === bands.length;
   }
   POP.addEventListener('change', (e) => {
     const box = e.target.closest('input[data-fv]');
@@ -2408,7 +2512,17 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const pf = t.closest('[data-pk]');
     if (pf) {
       const k = pf.dataset.pk === 'all' ? null : pf.dataset.pk;
-      navigate(fresh({ v: 'policies', k }), { replace: true, keepScroll: true, focus: '.pbar [data-pk="' + (k || 'all') + '"]' });
+      navigate(polKeep(Object.assign({}, state, { k })), { replace: true, keepScroll: true, focus: '.pbar [data-pk="' + (k || 'all') + '"]' });
+      return;
+    }
+    const band = t.closest('[data-pband]');
+    if (band) { setBands([band.dataset.pband], band.getAttribute('aria-expanded') !== 'true'); return; }
+    const pall = t.closest('[data-pall]');
+    if (pall) {
+      // Only the bands on screen: a family hidden by a filter keeps whatever state it had.
+      const open = pall.dataset.pall === '1';
+      setBands([...document.querySelectorAll('#main [data-pband]')].map((b) => b.dataset.pband), open);
+      if (pall.disabled) { const other = document.querySelector('#main [data-pall="' + (open ? '0' : '1') + '"]'); if (other && !other.disabled) other.focus(); }
       return;
     }
     const pex = t.closest('[data-pexp]');
@@ -2442,7 +2556,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     }
     const tab = t.closest('[data-tab]');
     if (tab) {
-      if (!tab.disabled) navigate(Object.assign({}, state, { t: tab.dataset.tab }), { replace: true, keepScroll: true, focus: '[data-tab="' + tab.dataset.tab + '"]' });
+      if (!tab.disabled) navigate(Object.assign({}, state, { t: tab.dataset.tab }, tab.dataset.tab === 'policy' ? {} : { k: null, x: null, c: null }), { replace: true, keepScroll: true, focus: '[data-tab="' + tab.dataset.tab + '"]' });
       return;
     }
     const go = t.closest('[data-go]');

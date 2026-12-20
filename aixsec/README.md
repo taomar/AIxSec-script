@@ -395,7 +395,15 @@ for its named subject and check.
   (NonCompliant records). Unsettled reads, conditions a rule may leave out,
   Audit-only definitions and unassigned alternatives aren't gaps. Impact is
   separate and never assumed zero: **No impacted resources**, the named
-  resources, or **Impact not fully known**. A **Not listed** line counts the
+  resources, or **Impact not fully known**. Both views filter the same way:
+  gap kind, **Policy** (name, or a full definition ID for exactly that
+  policy), **Policy type** (the bands) and **Impact**, combined, with matching
+  counts and one **Clear filters**; filters that match nothing say so, which
+  is different from no gap. Each band's header opens and closes it (mouse or
+  keyboard), keeping its name and counts; **Expand all** and **Collapse all**
+  act on the bands on screen. Filters and closed bands stay in the address
+  for Back, Forward and links, and Overview's **Open Policies** carries them.
+  A **Not listed** line counts the
   rest; with no gap, both views say why. **Not assigned** needs a completed
   unfiltered assignment list for every assessed subscription; otherwise the
   policy reads **Not verified** and the effect is not known. A subscription
