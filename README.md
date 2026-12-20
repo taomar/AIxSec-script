@@ -395,8 +395,8 @@ version not recorded** when the saved report has none; `classic.html` shows the
 same line at the end of its left rail.
 **Overview** maps affected resources, subscriptions, identities, and tenant
 subjects against checks. Its **Policies** tab, just before **Tenant**, lists
-the same policy checks as **Policies**, from the policy's side rather than
-mapped to resources. Expand or collapse any **Priority N** in Overview or
+the same assigned policies with a confirmed gap as **Policies**, from the
+policy's side rather than mapped to resources; with none, it says why. Expand or collapse any **Priority N** in Overview or
 **Priorities**; leave several open to compare them. A priority groups work.
 **Finding N** opens one specific record, including its role and assignment
 scope when applicable. **Open N findings** opens the group's list.
@@ -455,19 +455,55 @@ report", and a rule whose state Azure did not report is never shown as
 disabled. **Review areas** in the left
 navigation open each family of checks with its Fix now count.
 
-**Policies** lists each AI policy from Azure Policy's point of view: the
-built-in policies AIxSec knows for Azure AI Services, Azure AI Search and Azure
-Machine Learning, whether or not they are assigned, plus any other assigned
-policy whose rule selects those resource types. Each row leads with the policy
-name, then **What exists** (whether the definition exists, whether and where it
-is assigned, each assignment's configured effect, the effective result in each
-assessed subscription and for the resources or model deployments it selects,
-and its compliance records), **What's missing** and **Next action**. Filter by
-**All**, **Gap**, **Assigned**, **Not assigned** and **Not verified**; expand a
-row for its assignments (scope, initiative member, enforcement mode,
-exclusions, exemptions, resource selectors, overrides and, for Enroll mode,
-enrollments), where it applies and why, and its compliance records. The
-effective result combines every assignment that reaches a target: an enforced
+**Policies** lists only the assigned AI policies that have a confirmed gap,
+from Azure Policy's point of view, in bands by control family: **Network
+access & private connectivity**, **Authentication & identity**, **Encryption &
+customer-managed keys**, **Diagnostic logging & monitoring**, **Model
+deployment & capacity governance** and **Other AI policy rules**. AIxSec checks
+the built-in policies it knows for Azure AI Services, Azure AI Search and Azure
+Machine Learning, plus any other assigned policy whose rule selects those
+resource types. Each row shows **Policy** (its exact display name, definition
+and configured effect), **Gap**, **Impacted resources** and **Fix** (ordered
+steps, each saying when it's closed). A gap is shown by evidence, never inferred
+from silence, and is one or more of:
+
+- **Enforcement**: where the policy applies, its assignment is Disabled,
+  restricts nothing, or only reports (Audit) although the definition offers
+  Deny for a preventive control (network access, private link, local
+  authentication, managed identity, model and capacity governance); or it is in
+  DoNotEnforce mode or not enrolled where its effect would act (Deny, Modify,
+  DeployIfNotExists) or the control is preventive. Customer-managed keys and
+  diagnostic logging aren't treated as preventive, so Audit or
+  AuditIfNotExists there isn't a gap; Disabled always is.
+- **Coverage**: an assessed subscription, or part of one left out by a
+  notScope, a waiver exemption or resource selectors, that no assignment
+  reaches once every overlapping assignment is combined. Resource selectors are
+  compared for each kind of eligible resource (type and location), so
+  complementary selectors on two assignments leave no hole, a selector that
+  leaves nothing eligible out isn't one, and a selector the scan can't evaluate
+  leaves the policy unconfirmed rather than uncovered. A Mitigated exemption
+  isn't a gap.
+- **Compliance**: resources Azure Policy reports NonCompliant for it.
+
+A definition that can only audit, a rule condition that may leave resources
+out, a read that didn't complete, and an unassigned alternative aren't gaps on
+their own. Where a subscription as a whole isn't settled, a resource whose own
+result is settled can still show a gap, named for that resource only.
+**Impacted resources** is separate from the gap: **No impacted resources**
+when every resource the policy selects is compliant, isn't selected by its
+rule, or there are none; named resources when they're reported NonCompliant or
+the policy doesn't cover them; otherwise **Impact not fully known**, with what
+couldn't be checked. Zero is never assumed. For an initiative member, **Fix**
+names the initiative parameter an assignment sets, not the member's own
+parameter, or, when the member doesn't take its effect from one, a
+`policyEffect` override for that member. Filter by **All gaps**, **Enforcement**, **Coverage** or
+**Compliance**; **Show all gaps** resets. A **Not listed** line counts the
+assigned policies with no confirmed gap, those whose gap couldn't be settled,
+and those not assigned or not verified; a link from an earlier report to a
+policy that isn't listed says why. Expand a row for its assignments (scope,
+initiative member, enforcement mode, exclusions, exemptions, resource
+selectors, overrides and, for Enroll mode, enrollments), where it applies and
+why, and its compliance records. The effective result combines every assignment that reaches a target: an enforced
 assignment at a management group covers every assessed subscription and
 resource below it unless an exclusion, exemption, resource selector or the rule
 itself leaves one out, and a narrower Audit, Disabled or exempted assignment
@@ -478,8 +514,8 @@ and doesn't fill another assignment's gap. Deny, Audit, Disabled,
 DoNotEnforce and Enroll stay separate: a policy that can only audit never reads
 as enforced, and an Enroll-mode assignment enforces only on resources in a
 current enrollment for it. **Not assigned** needs a completed, unfiltered
-assignment list for every assessed subscription; otherwise the row says **Not
-verified**, names the missing read, and shows the effect as not known. Rule
+assignment list for every assessed subscription; otherwise the policy is **Not
+verified**, with the missing read named and the effect shown as not known. Rule
 keywords are read without case (`allOf`, `AllOf` and `allof` are the same), and,
 as in Azure Policy, only type, name and kind conditions decide which resources a
 non-IfNotExists rule applies to; a condition on tags, properties or the resource
@@ -499,9 +535,10 @@ its assignment, definition, initiative member, resource type, assignment scope
 and the scan's inventory agree; any other record is listed with the reason.
 When the compliance read, a subscription's AI resource inventory or an
 account's model deployment list stopped partway, was refused or wasn't
-recorded, the row names that subscription or account and says which, and
+recorded, the policy names that subscription or account and says which, and
 nothing there is shown as compliant, absent, or "none in scope".
-`policy-checks.csv` exports the same rows.
+`policy-checks.csv` exports every policy checked, listed or not, with its
+`family`, `gap`, `gap_details`, `impact` and `fix`.
 
 **Missing permissions**, always the last item, is for the person running
 AIxSec: the reads this scan could not complete, grouped as **Permissions to

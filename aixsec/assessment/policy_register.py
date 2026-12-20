@@ -129,6 +129,31 @@ HINT_ACTION = {
     "inventory": "Grant Reader on the subscriptions named under What's missing, so Azure Resource Graph can list their AI resources, then run AIxSec again.",
     "inventory-retry": "Run AIxSec again so the AI resource inventory for the subscriptions named under What's missing is read in full.",
 }
+# Guardrails that exist to stop a misconfiguration from being created. Where the definition itself offers Deny, an
+# assignment that only reports (Audit, AuditIfNotExists, Manual) leaves that purpose unmet. Customer-managed keys,
+# logging and other rules aren't in this set: whether they must block is the organization's baseline decision.
+PREVENTIVE_GUARDRAILS = {"network", "private-link", "local-auth", "managed-identity", "model", "capacity"}
+# The bands the policy list is grouped in; related guardrails share one control family.
+POLICY_FAMILIES = {
+    "network": "Network access & private connectivity",
+    "identity": "Authentication & identity",
+    "encryption": "Encryption & customer-managed keys",
+    "logging": "Diagnostic logging & monitoring",
+    "models": "Model deployment & capacity governance",
+    "other": "Other AI policy rules",
+}
+GUARDRAIL_FAMILY = {
+    "network": "network",
+    "private-link": "network",
+    "local-auth": "identity",
+    "managed-identity": "identity",
+    "cmk": "encryption",
+    "diagnostics": "logging",
+    "model": "models",
+    "capacity": "models",
+    "other": "other",
+}
+GAP_KINDS = {"enforcement": "Enforcement", "coverage": "Coverage", "compliance": "Compliance"}
 
 
 def _lower(value: Any) -> str:
@@ -601,13 +626,13 @@ def _rule_effect(trace: dict[str, Any], resource: dict[str, Any] | None) -> str:
     return effect
 
 
-def _part_removals(ctx: _Context, trace: dict[str, Any], scope: str, sid: str, who: str, base: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+def _part_removals(ctx: _Context, trace: dict[str, Any], scope: str, sid: str, who: str, base: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """For an assignment below the subscription: whether its own exclusions or exemptions take in its whole scope.
 
     Returns the excluded, exempt or unknown result when nothing of its scope is left for it to apply to (other
     assignments are judged on their own); otherwise None and the narrower carve-outs left inside its scope.
     """
-    inside: list[str] = []
+    inside: list[dict[str, Any]] = []
     for item in trace.get("not_scopes") or []:
         covers = _contains(ctx, item, scope, sid, set())
         if covers is None:
@@ -615,7 +640,7 @@ def _part_removals(ctx: _Context, trace: dict[str, Any], scope: str, sid: str, w
         if covers:
             return {**base, "reach": "excluded", "part": scope, "at": item, "why": f"Excluded from {who} across its whole scope by its notScope {ctx.scope_name(item)}"}, inside
         if _within(item, scope):
-            inside.append(f"its notScope {ctx.scope_name(item)}")
+            inside.append({"kind": "notscope", "scope": _lower(item), "text": f"its notScope {ctx.scope_name(item)}"})
     for exemption in _active_exemptions(trace):
         at = exemption.get("scope")
         category = exemption.get("category") or "Exemption"
@@ -631,9 +656,16 @@ def _part_removals(ctx: _Context, trace: dict[str, Any], scope: str, sid: str, w
                 "why": f"Exempt from {who} across its whole scope: {label}" + (f", expires {exemption.get('expires_on')}" if exemption.get("expires_on") else ""),
             }, inside
         if covers or _within(at, scope):
-            inside.append(label + (f" for resources matching {_selector_text(selectors)}" if selectors else ""))
+            inside.append({
+                "kind": "exemption", "category": category, "scope": None if selectors else _lower(at),
+                "text": label + (f" for resources matching {_selector_text(selectors)}" if selectors else ""),
+                **({"selectors": selectors} if selectors else {}),
+            })
     if trace.get("resource_selectors"):
-        inside.append(f"resources outside its resource selectors ({_selector_text(trace['resource_selectors'])})")
+        inside.append({
+            "kind": "selectors", "scope": None, "selectors": trace["resource_selectors"],
+            "text": f"resources outside its resource selectors ({_selector_text(trace['resource_selectors'])})",
+        })
     return None, inside
 
 
@@ -665,8 +697,8 @@ def _evaluate(ctx: _Context, trace: dict[str, Any], target: str, sid: str, resou
             limited = bool(inside)
             part = {
                 **base, "reach": "part", "part": scope, "effect": effect, "why": why if effect is None else None,
-                "note": why if effect else None, "hint": hint, "limited": limited,
-                "part_text": (ctx.scope_name(scope) + " except " + "; ".join(inside)) if inside else None,
+                "note": why if effect else None, "hint": hint, "limited": limited, "inside": inside,
+                "part_text": (ctx.scope_name(scope) + " except " + "; ".join(entry["text"] for entry in inside)) if inside else None,
             }
             if effect is None or _lower(trace.get("enforcement_mode")) != "enroll" or effect in {"disabled", "unrestricted"}:
                 return [part]
@@ -687,7 +719,7 @@ def _evaluate(ctx: _Context, trace: dict[str, Any], target: str, sid: str, resou
         if inside is None:
             return [{**base, "reach": "unknown", "hint": "ancestry", "why": f"{who} excludes {ctx.scope_name(scope)}; whether that contains this target isn't known"}]
         if is_sub and _within(scope, target):
-            carve.append({"scope": _lower(scope), "text": f"its notScope {ctx.scope_name(scope)}"})
+            carve.append({"scope": _lower(scope), "kind": "notscope", "text": f"its notScope {ctx.scope_name(scope)}"})
     for exemption in _active_exemptions(trace):
         scope = exemption.get("scope")
         category = exemption.get("category") or "Exemption"
@@ -700,7 +732,7 @@ def _evaluate(ctx: _Context, trace: dict[str, Any], target: str, sid: str, resou
         if inside:
             if is_sub:
                 if selectors:
-                    carve.append({"scope": None, "text": f"{label} for resources matching {_selector_text(selectors)}"})
+                    carve.append({"scope": None, "kind": "exemption", "category": category, "selectors": selectors, "text": f"{label} for resources matching {_selector_text(selectors)}"})
                     continue
                 return [{**base, "reach": "exempt", "at": scope, "category": category, "expires_on": exemption.get("expires_on"), "exemption_id": exemption.get("id"), "why": f"Exempt from {who}: {label}" + (f", expires {exemption.get('expires_on')}" if exemption.get("expires_on") else "")}]
             matched = _selectors_match(selectors, resource) if selectors else True
@@ -709,11 +741,11 @@ def _evaluate(ctx: _Context, trace: dict[str, Any], target: str, sid: str, resou
             if matched:
                 return [{**base, "reach": "exempt", "at": scope, "category": category, "expires_on": exemption.get("expires_on"), "exemption_id": exemption.get("id"), "why": f"Exempt from {who}: {label}" + (f", expires {exemption.get('expires_on')}" if exemption.get("expires_on") else "")}]
         elif is_sub and _within(scope, target):
-            carve.append({"scope": _lower(scope), "text": label + (f" for resources matching {_selector_text(selectors)}" if selectors else "")})
+            carve.append({"scope": _lower(scope), "kind": "exemption", "category": category, "text": label + (f" for resources matching {_selector_text(selectors)}" if selectors else "")})
     selectors = trace.get("resource_selectors") or []
     if selectors:
         if is_sub:
-            carve.append({"scope": None, "text": f"resources outside its resource selectors ({_selector_text(selectors)})"})
+            carve.append({"scope": None, "kind": "selectors", "selectors": selectors, "text": f"resources outside its resource selectors ({_selector_text(selectors)})"})
         else:
             matched = _selectors_match(selectors, resource)
             if matched is False:
@@ -733,7 +765,7 @@ def _evaluate(ctx: _Context, trace: dict[str, Any], target: str, sid: str, resou
         if resource is not None and None in verdicts:
             return [{**base, "reach": "unknown", "hint": "rule", "why": f"{who}: whether its rule selects this resource can't be evaluated" + (f" ({detail})" if detail else "")}]
         if resource is None and None in verdicts:
-            carve.append({"scope": None, "text": "resources its rule's conditions may leave out" + (f" ({detail})" if detail else "")})
+            carve.append({"scope": None, "kind": "rule", "text": "resources its rule's conditions may leave out" + (f" ({detail})" if detail else "")})
     elif resource is not None and not ctx.full and [name for name in parameters if not name.startswith("__") and name != trace.get("effect_parameter_name") and name.lower() != "effect"]:
         return [{**base, "reach": "unknown", "hint": "saved", "why": f"{who} sets parameters that may limit which resources its rule selects, and this saved report didn't keep the rule"}]
     effect, note, hint = _validity(ctx, trace, sid, model_sem, resource)
@@ -751,6 +783,182 @@ def _covers(other: dict[str, Any], scope: str) -> bool:
     if other["reach"] == "part":
         return not other.get("limited") and _within(scope, other["part"])
     return all(item["scope"] and not _within(scope, item["scope"]) and not _within(item["scope"], scope) for item in other.get("carve") or [])
+
+
+def _reaches(other: dict[str, Any], scope: str) -> bool:
+    """Like _covers, but a rule's own conditions don't count: they decide applicability, not where it's assigned."""
+    if other.get("effect") is None:
+        return False
+    if other["reach"] == "part":
+        return not other.get("limited") and _within(scope, other["part"])
+    return all(
+        item["scope"] and not _within(scope, item["scope"]) and not _within(item["scope"], scope)
+        for item in other.get("carve") or []
+        if item.get("kind") != "rule"
+    )
+
+
+def _excludes(entry: dict[str, Any], point: dict[str, Any]) -> bool | None:
+    """Whether a carve-out without a scope (resource selectors, or an exemption limited by them) removes a point."""
+    groups = entry.get("selectors")
+    if groups is None:
+        return None
+    matched = _selectors_match(groups, point)
+    if matched is None:
+        return None
+    return not matched if entry.get("kind") == "selectors" else matched
+
+
+def _applies_at(carve: list[dict[str, Any]], point: dict[str, Any]) -> bool | None:
+    """Whether an assignment reaches a point, given its carve-outs without a scope (scoped ones are areas of their own)."""
+    results = [_excludes(entry, point) for entry in carve if not entry.get("scope") and entry.get("kind") != "rule"]
+    return False if True in results else (None if None in results else True)
+
+
+def _points(items: list[dict[str, Any]], row_types: list[str]) -> list[dict[str, Any]] | None:
+    """Every kind of eligible resource the selectors in play can tell apart: each type the policy targets, in each
+    location they name or any other. None when selectors name types but the targeted types aren't known."""
+    groups = [
+        group
+        for item in items
+        for entry in (item.get("carve") or []) + (item.get("inside") or [])
+        if not entry.get("scope")
+        for group in entry.get("selectors") or []
+        if isinstance(group, dict)
+    ]
+    selectors = [selector for group in groups for selector in group.get("selectors") or [] if isinstance(selector, dict)]
+    kinds = {_lower(selector.get("kind")) for selector in selectors}
+    if "resourcetype" in kinds and not row_types:
+        return None
+    locations = sorted({
+        str(value) for selector in selectors if _lower(selector.get("kind")) == "resourcelocation"
+        for value in (selector.get("in") or []) + (selector.get("notIn") or [])
+    }) + ["~any other location~"]
+    return [
+        {"id": f"/subscriptions/~/resourceGroups/~/providers/{kind}/~", "type": kind, "location": location}
+        for kind in (row_types or ["~any type~"])
+        for location in locations
+    ]
+
+
+def _own_carve(item: dict[str, Any]) -> list[dict[str, Any]]:
+    return (item.get("inside") if item["reach"] == "part" else item.get("carve")) or []
+
+
+def _scope_reach(other: dict[str, Any], scope: str) -> bool:
+    """Whether another assignment's scope, less its scoped carve-outs, contains an area; its selectors are judged
+    per resource by _applies_at."""
+    if other.get("effect") is None:
+        return False
+    if other["reach"] == "part" and not _within(scope, other["part"]):
+        return False
+    return not any(
+        entry.get("scope") and (_within(scope, entry["scope"]) or _within(entry["scope"], scope))
+        for entry in _own_carve(other)
+        if entry.get("kind") != "rule"
+    )
+
+
+def _removed(entry: dict[str, Any], points: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """The eligible kinds of resource a carve-out removes: all of them for a scope, those its selectors leave out
+    otherwise; None when a selector can't be evaluated."""
+    if points is None:
+        return None
+    if entry.get("scope"):
+        return points
+    removed = []
+    for point in points:
+        out = _excludes(entry, point)
+        if out is None:
+            return None
+        if out:
+            removed.append(point)
+    return removed
+
+
+def _area_cover(removed: list[dict[str, Any]] | None, candidates: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """("hole", []) when some removed kind of resource is reached by no candidate, ("covered", the candidates reaching
+    the least-covered one), or ("unsettled", []) when that can't be told. Ambiguity is never a hole."""
+    if removed is None:
+        return "unsettled", []
+    weakest: list[dict[str, Any]] | None = None
+    for point in removed:
+        reach = [(other, _applies_at(_own_carve(other), point)) for other in candidates]
+        cover = [other for other, ok in reach if ok]
+        if not cover:
+            return ("unsettled", []) if any(ok is None for _, ok in reach) else ("hole", [])
+        if weakest is None or max(_rank(item) for item in cover) < max(_rank(item) for item in weakest):
+            weakest = cover
+    return "covered", weakest or []
+
+
+def _regions(ctx: _Context, applies: list[dict[str, Any]], parts: list[dict[str, Any]], row_types: list[str]) -> list[dict[str, Any]]:
+    """A subscription split into the areas assignments reach: its body, each carve-out and each child-scope part.
+
+    Each area lists every assignment that applies an effect there, so a hole (none) or a weaker effect can be named
+    exactly; areas a rule's conditions may leave out aren't split off, as that's applicability, not assignment.
+    Coverage is judged per kind of eligible resource (type and location), so complementary resource selectors on
+    two assignments leave no hole, a selector that leaves nothing eligible out isn't an area, and a selector that
+    can't be evaluated leaves the area unsettled rather than uncovered.
+    """
+
+    def effects(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {"effect": item["effect"], "by": item["who"], "assignment_id": item.get("assignment_id"), "reference_id": item.get("reference_id")}
+            for item in sorted(items, key=lambda item: -_rank(item))
+        ]
+
+    points = _points(applies + parts, row_types)
+    if points is None and not any(not entry.get("scope") and entry.get("kind") != "rule" for item in applies + parts for entry in _own_carve(item)):
+        points = [{"id": "/subscriptions/~/resourceGroups/~/providers/~/~", "type": "~any type~", "location": "~any other location~"}]
+    regions: list[dict[str, Any]] = []
+    if applies:
+        regions.append({"kind": "body", "area": None, "effects": effects(applies)})
+    else:
+        regions.append({"kind": "rest", "area": "outside " + "; ".join(ctx.scope_name(item["part"]) for item in parts), "effects": []})
+
+    def add(entry: dict[str, Any], text: str, owner: dict[str, Any], pool: list[dict[str, Any]]) -> None:
+        removed = _removed(entry, points)
+        if removed == []:
+            return
+        scope = entry.get("scope")
+        candidates = [other for other in pool if other is not owner and (_scope_reach(other, scope) if scope else other["reach"] != "part")]
+        state, cover = _area_cover(removed, candidates)
+        regions.append({
+            "kind": entry.get("kind"), "category": entry.get("category"), "area": text, "carved_by": owner["who"],
+            "effects": effects(cover), **({"unsettled": True} if state == "unsettled" else {}),
+        })
+
+    seen: set[tuple[Any, ...]] = set()
+    for item in applies:
+        for entry in item.get("carve") or []:
+            if entry.get("kind") == "rule":
+                continue
+            key = (entry.get("kind"), entry.get("scope") or entry["text"])
+            if key not in seen:
+                seen.add(key)
+                add(entry, entry["text"], item, applies + parts)
+    for part in parts:
+        cover = [part] + [other for other in applies if _reaches(other, part["part"])]
+        regions.append({"kind": "part", "area": part.get("part_text") or ctx.scope_name(part["part"]), "effects": effects(cover)})
+        if applies:
+            continue
+        # Other parts over the same or a wider scope can fill what this one leaves out.
+        peers = [other for other in parts if other is not part and _within(part["part"], other["part"])]
+        for entry in part.get("inside") or []:
+            if entry.get("scope"):
+                add(entry, f"{entry['text']} inside {ctx.scope_name(part['part'])}", part, peers)
+            else:
+                removed = _removed(entry, points)
+                if removed == []:
+                    continue
+                state, cover_ = _area_cover(removed, [other for other in peers if _scope_reach(other, part["part"])])
+                regions.append({
+                    "kind": entry.get("kind"), "category": entry.get("category"), "carved_by": part["who"],
+                    "area": f"{entry['text']} inside {ctx.scope_name(part['part'])}", "effects": effects(cover_),
+                    **({"unsettled": True} if state == "unsettled" else {}),
+                })
+    return regions
 
 
 def _layer(ctx: _Context, item: dict[str, Any], whole: bool) -> dict[str, Any]:
@@ -807,6 +1015,8 @@ def _combine(ctx: _Context, traces: list[dict[str, Any]], target: str, sid: str,
         for item in blocked + within
     ]
     common = {"layers": layers, "blocked": blocked_out, "unverified": [item["why"] for item in unknown], "hints": hints}
+    if resource is None and (applies or parts):
+        common["regions"] = _regions(ctx, applies, parts, row_types)
     if whole:
         top = max(whole, key=_rank)
         proven = [item for item in whole if _rank(item) == _rank(top) and item.get("applicability") != "potential"]
@@ -1086,6 +1296,7 @@ def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
         rows.append(row)
     rows.sort(
         key=lambda row: (
+            list(POLICY_FAMILIES).index(row["family"]),
             GUARDRAIL_ORDER.index(row["guardrail"]) if row["guardrail"] in GUARDRAIL_ORDER else 99,
             row["assigned_status"] != "ASSIGNED",
             row["name"].lower(),
@@ -1171,6 +1382,7 @@ def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
             band: sum(1 for row in rows if row["band"] == band)
             for band in ("GET_EVIDENCE", "VERIFY_DECIDE", "CONFIGURED", "INFORMATION")
         },
+        "gaps": _gap_counts(rows),
     }
     return {
         "version": 1,
@@ -1181,6 +1393,26 @@ def build_policy_register(payload: dict[str, Any]) -> dict[str, Any]:
         "unlinked_states": unlinked,
         "unreadable_assignments": unreadable,
         "limitations": limitations,
+    }
+
+
+def _gap_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many policies have a confirmed gap, by kind and family, and what they impact; the rest are counted apart."""
+    gaps = [row for row in rows if row["gap"]["status"] == "GAP"]
+    impacted = {_lower(item["id"]) for row in gaps for item in row["gap"]["impact"]["resources"]}
+    return {
+        "policies": len(gaps),
+        "by_kind": {kind: sum(1 for row in gaps if kind in row["gap"]["kinds"]) for kind in GAP_KINDS},
+        "by_family": {family: sum(1 for row in gaps if row["family"] == family) for family in POLICY_FAMILIES},
+        "impacted_resources": len(impacted),
+        "noncompliant_records": sum((row["states"]["counts"] or {}).get("NonCompliant", 0) for row in gaps),
+        "by_impact": {
+            status: sum(1 for row in gaps if row["gap"]["impact"]["status"] == status) for status in ("affected", "none", "unknown")
+        },
+        "assigned_no_gap": sum(1 for row in rows if row["gap"]["status"] == "NONE"),
+        "assigned_uncertain": sum(1 for row in rows if row["gap"]["status"] == "UNCERTAIN"),
+        "not_assigned": sum(1 for row in rows if row["gap"]["status"] == "NOT_ASSIGNED"),
+        "not_verified": sum(1 for row in rows if row["gap"]["status"] == "NOT_VERIFIED"),
     }
 
 
@@ -1618,6 +1850,25 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
             "rule_evaluated": rule_if is not None,
         },
         "states": {"status": state_status, "note": state_note, "counts": counts, "records": matched},
+        "family": GUARDRAIL_FAMILY.get(guardrail, "other"),
+        "family_label": POLICY_FAMILIES[GUARDRAIL_FAMILY.get(guardrail, "other")],
+        "gap": _policy_gap(
+            ctx,
+            guardrail=guardrail,
+            requirement=(check or {}).get("requirement") or "",
+            effects_allowed=effects,
+            traces=traces,
+            assignments=assignments,
+            subs=subs,
+            resources=resources,
+            unread=unread,
+            unlisted=unlisted,
+            matched=matched,
+            state_status=state_status,
+            target_types=target_types,
+            assigned_status=assigned_status,
+            definition_status=definition_status,
+        ),
         "band": band,
         "outcome": outcome,
         "missing": missing,
@@ -1627,6 +1878,415 @@ def _row(ctx, definition_id, check, traces, summary, definitions, matched, any_k
         "where": where,
         "verify": verify,
     }
+
+
+def _policy_gap(
+    ctx: _Context,
+    *,
+    guardrail: str,
+    requirement: str,
+    effects_allowed: list[str],
+    traces: list[dict[str, Any]],
+    assignments: list[dict[str, Any]],
+    subs: list[dict[str, Any]],
+    resources: list[dict[str, Any]],
+    unread: list[dict[str, Any]],
+    unlisted: list[dict[str, Any]],
+    matched: list[dict[str, Any]],
+    state_status: str,
+    target_types: list[str],
+    assigned_status: str,
+    definition_status: str,
+) -> dict[str, Any]:
+    """The gap an assigned policy has from its own point of view, and, separately, the resources it impacts.
+
+    A gap is shown by evidence, never inferred from silence:
+    - enforcement: where it applies, it's Disabled, in DoNotEnforce mode, not enrolled, restricts nothing, or only
+      reports although the definition offers Deny for a preventive control;
+    - coverage: a subscription, or an area carved out of one by a notScope, waiver or selector, that no assignment
+      reaches, after every overlapping assignment is combined;
+    - compliance: resources Azure Policy reports non-compliant.
+    Reads that didn't settle, conditions a rule may leave out, an Audit-only definition and unassigned alternatives
+    aren't gaps. Impact is separate: a gap can exist with no resource affected by it today, and a resource counts as
+    impacted only when it's reported non-compliant or the policy doesn't cover it.
+    """
+    if assigned_status != "ASSIGNED" or definition_status == "NOT_FOUND":
+        status = "NOT_ASSIGNED" if assigned_status == "NOT_ASSIGNED" else "NOT_VERIFIED"
+        return {"status": status, "kinds": [], "label": None, "items": [], "uncertain": [], "impact": None}
+    allowed = {str(item).lower() for item in effects_allowed}
+    preventive = guardrail in PREVENTIVE_GUARDRAILS and "deny" in allowed
+    by_ref = {(_lower(item["assignment_id"]), _lower(item.get("reference_id"))): item for item in assignments}
+    by_id: dict[str, dict[str, Any]] = {}
+    for item in assignments:
+        by_id.setdefault(_lower(item["assignment_id"]), item)
+    trace_by = {(_lower(t.get("assignment_id")), _lower(t.get("policy_definition_reference_id"))): t for t in traces}
+
+    def key_of(entry: dict[str, Any]) -> tuple[str, str]:
+        return _lower(entry.get("assignment_id")), _lower(entry.get("reference_id"))
+
+    def assignment_of(entry: dict[str, Any]) -> dict[str, Any]:
+        return by_ref.get(key_of(entry)) or by_id.get(key_of(entry)[0]) or {}
+
+    def named(entry: dict[str, Any]) -> str:
+        item = assignment_of(entry)
+        return f"“{item['assignment_name']}” at {item['scope_name']}" if item else entry["by"]
+
+    def change(entry: dict[str, Any], value: str) -> str:
+        """How to give this policy an effect through the assignment that applies it: the initiative parameter that
+        feeds a member, the assignment's own effect parameter, or else a policyEffect override on the assignment."""
+        item = assignment_of(entry)
+        trace = trace_by.get(key_of(entry)) or {}
+        override = f"Add a policyEffect override with value {value} to {named(entry)}"
+        if item.get("via") == "Initiative":
+            initiative = f"initiative “{item.get('initiative_name')}”"
+            if "initiative_effect_parameter_name" not in trace:
+                return f"Set this policy’s effect in {initiative}, assigned as {named(entry)}, to {value}, through its initiative parameter or a policyEffect override"
+            feed = trace["initiative_effect_parameter_name"]
+            if feed:
+                return f"Set the parameter {feed} of {initiative} (this policy’s effect), assigned as {named(entry)}, to {value}"
+            member = entry.get("reference_id") or item.get("reference_id")
+            return (
+                override + (f" for member {member} (a policyDefinitionReferenceId selector)" if member else "")
+                + f"; this member doesn’t take its effect from a parameter of {initiative}"
+            )
+        parameter = trace.get("effect_parameter_name")
+        if parameter:
+            return f"Set the effect parameter {parameter} of {named(entry)} to {value}"
+        return override + "; the definition doesn’t take its effect from a parameter"
+
+    def raw_label(entry: dict[str, Any]) -> str:
+        raw = _lower((trace_by.get(key_of(entry)) or {}).get("effect"))
+        return EFFECT_LABEL.get(raw, "effect")
+
+    def weakness(effects: list[dict[str, Any]]) -> str | None:
+        effect = effects[0]["effect"]
+        if effect in {"disabled", "unrestricted"}:
+            return effect
+        if effect in {"donotenforce", "unenrolled"}:
+            raw = _lower((trace_by.get(key_of(effects[0])) or {}).get("effect"))
+            # Not applying a report-only effect still reports, so it's a gap only for an effect that acts or a
+            # preventive control that should.
+            return effect if EFFECT_RANK.get(raw, -1) >= EFFECT_RANK["modify"] or preventive else None
+        if preventive and EFFECT_RANK.get(effect, -1) < EFFECT_RANK["modify"]:
+            return "report-only"
+        return None
+
+    found: dict[tuple[Any, ...], dict[str, Any]] = {}
+    uncertain: list[str] = []
+
+    def add(kind: str, code: str, sub: dict[str, Any], **detail: Any) -> None:
+        entry = detail.get("entry") or {}
+        key = (kind, code, detail.get("area"), detail.get("reason"), detail.get("carved_by"), *key_of(entry), entry.get("effect"))
+        gap = found.setdefault(key, {"kind": kind, "code": code, "subs": [], **detail})
+        gap["subs"].append(sub)
+
+    def layered(item: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {"effect": layer["effect"], "by": layer["by"], "assignment_id": layer.get("assignment_id"), "reference_id": layer.get("reference_id")}
+            for layer in item.get("layers") or []
+            if layer.get("effect")
+        ]
+
+    def resource_gaps(sub: dict[str, Any]) -> None:
+        """Where a subscription as a whole isn't settled, a resource's own settled result can still show a gap, named
+        for that resource only (its compliance stays its own matter)."""
+        for item in resources:
+            if _lower(item.get("subscription_id")) != _lower(sub["id"]) or item.get("unverified") or item.get("applicability") == "potential":
+                continue
+            result, blocked = item["result"], item.get("blocked") or []
+            if result in {"EXCLUDED", "EXEMPT", "OUT_OF_ROLLOUT", "NOT_APPLIED"}:
+                if any(_lower(b.get("category")) == "mitigated" for b in blocked if b["reach"] == "exempt") or any(b["reach"] == "rule-out" for b in blocked):
+                    continue
+                add("coverage", result.lower(), sub, area=item["name"], reason="; ".join(item.get("reasons") or []), blocked=blocked)
+            elif result == "APPLIED":
+                effects = layered(item)
+                code = weakness(effects) if effects else None
+                if code:
+                    add("enforcement", code, sub, area=item["name"], entry=effects[0], others=effects[1:])
+
+    for sub in subs:
+        result = sub["result"]
+        before = len(found)
+        if result == "UNVERIFIED":
+            uncertain.append(f"{sub['name']}: " + "; ".join(sub.get("reasons") or ["not verified"]))
+            resource_gaps(sub)
+            continue
+        if result == "RULE_OUT":
+            continue
+        blocked = sub.get("blocked") or []
+        if result in {"NOT_APPLIED", "EXCLUDED", "EXEMPT", "OUT_OF_ROLLOUT"}:
+            if any(_lower(item.get("category")) == "mitigated" for item in blocked if item["reach"] == "exempt" and not item.get("part")):
+                continue
+            if result != "NOT_APPLIED" and any(item["reach"] == "rule-out" for item in blocked):
+                uncertain.append(f"{sub['name']}: " + "; ".join(sub.get("reasons") or []))
+                continue
+            add("coverage", result.lower(), sub, reason="; ".join(sub.get("reasons") or []), blocked=blocked)
+            continue
+        unsettled = bool(sub.get("unverified"))
+        doubt = False
+        for region in sub.get("regions") or []:
+            if region["kind"] == "exemption" and _lower(region.get("category")) == "mitigated":
+                continue
+            if region.get("unsettled"):
+                uncertain.append(f"{sub['name']}: whether {region['area']} is covered can't be told from its resource selectors")
+                doubt = True
+                continue
+            if not region["effects"]:
+                if unsettled:
+                    uncertain.append(f"{sub['name']}: whether {region['area']} is covered isn't settled; " + "; ".join(sub["unverified"]))
+                    doubt = True
+                    continue
+                add("coverage", region["kind"], sub, area=region["area"], carved_by=region.get("carved_by"))
+                continue
+            code = weakness(region["effects"])
+            if not code:
+                continue
+            if unsettled and _rank(region["effects"][0]) < EFFECT_RANK["deny"]:
+                # Another assignment whose reach or effect isn't settled could apply something stronger here.
+                uncertain.append(f"{sub['name']}: " + "; ".join(sub["unverified"]))
+                doubt = True
+                continue
+            add("enforcement", code, sub, area=region["area"], entry=region["effects"][0], others=region["effects"][1:])
+        if doubt and len(found) == before:
+            resource_gaps(sub)
+
+    all_subs = [sub["name"] for sub in subs]
+
+    def where(items: list[dict[str, Any]]) -> str:
+        names = list(dict.fromkeys(item["name"] for item in items))
+        if len(names) > 1 and len(names) == len(all_subs):
+            return "in both assessed subscriptions" if len(names) == 2 else f"in all {len(names)} assessed subscriptions"
+        return "in " + _names(names, limit=6)
+
+    configured = max(
+        (item["effect_class"] for item in assignments if EFFECT_RANK.get(item["effect_class"], -1) >= EFFECT_RANK["manual"]),
+        key=lambda effect: EFFECT_RANK[effect],
+        default=None,
+    )
+    configured_label = EFFECT_LABEL[configured] if configured else "an evaluating effect"
+    evaluating = sorted((item for item in allowed if EFFECT_RANK.get(item, -1) >= EFFECT_RANK["audit"]), key=lambda item: EFFECT_RANK[item])
+    scopes = _names(sorted({item["scope_name"] for item in assignments}))
+    items: list[dict[str, Any]] = []
+    for gap in found.values():
+        code, entry, area, at = gap["code"], gap.get("entry") or {}, gap.get("area"), where(gap["subs"])
+        place = f"for {area} {at}" if area else at
+        if gap["kind"] == "enforcement":
+            label = EFFECT_LABEL.get(entry["effect"], entry["effect"])
+            also = "; " + "; ".join(f"{EFFECT_LABEL.get(o['effect'], o['effect'])} via {o['by']}" for o in gap.get("others") or []) if gap.get("others") else ""
+            if code == "report-only":
+                text = f"Report-only {place}: {label} via {entry['by']} flags non-compliance without blocking it; the definition also offers Deny{also}."
+                action = (
+                    change(entry, "Deny") + ". Deny blocks new non-compliant creates and updates; it doesn't change "
+                    "existing resources, so correct any listed as impacted too."
+                )
+                closed = f"Closed when this policy shows Deny {place}."
+            elif code == "disabled":
+                text = f"Disabled {place} via {entry['by']}: the rule isn't evaluated, so nothing is reported or enforced{also}."
+                target = "Deny" if preventive else EFFECT_LABEL[evaluating[0]] if evaluating else "an evaluating effect"
+                stronger = [EFFECT_LABEL[item] for item in evaluating if EFFECT_RANK[item] > EFFECT_RANK.get(target.lower(), 99)]
+                action = change(entry, target) + (f" (or {' or '.join(stronger)} to enforce it)" if stronger else "") + ", so it's evaluated."
+                closed = f"Closed when it shows {target} or stronger instead of Disabled {place}."
+            elif code == "donotenforce":
+                text = f"Not enforced {place}: {named(entry)} is in DoNotEnforce mode, so it evaluates compliance but doesn't apply its {raw_label(entry)}{also}."
+                action = f"Set the enforcement mode of {named(entry)} to Default once its impact on existing workloads is reviewed."
+                closed = f"Closed when {named(entry)} is in Default enforcement mode."
+            elif code == "unenrolled":
+                text = f"Not enforced {place}: {named(entry)} is in Enroll mode and these aren't enrolled, so its {raw_label(entry)} isn't applied{also}."
+                action = f"Enroll them in {named(entry)}, or set its enforcement mode to Default once its impact is reviewed."
+                closed = "Closed when they're enrolled or the assignment is in Default enforcement mode."
+            else:
+                text = f"Restricts nothing {place}: {named(entry)} applies {raw_label(entry)}, but its parameters allow everything{also}."
+                action = f"Set the parameters of {named(entry)} that list what's allowed; as assigned they allow everything."
+                closed = "Closed when its parameters restrict what this policy governs."
+        else:
+            carved_by = gap.get("carved_by")
+            closed = f"Closed when this policy shows {configured_label} {place}."
+            if code == "not_applied":
+                text = f"Not applied {place}: {gap['reason']}."
+                action = f"Assign this policy at {_names([s['name'] for s in gap['subs']], limit=6)} or a management group above, or widen an existing assignment (now at {scopes}) to include it."
+                closed = f"Closed when this policy shows {configured_label} {place}."
+            elif code == "excluded":
+                text = f"Excluded {place}: {gap['reason']}."
+                action = "If the exclusion isn't justified, remove it from the assignment's notScopes; otherwise cover it with another assignment."
+                closed = f"Closed when this policy shows {configured_label} {place}."
+            elif code == "exempt":
+                exemptions = [item for item in gap.get("blocked") or [] if item["reach"] == "exempt"]
+                expires = sorted({item["expires_on"] for item in exemptions if item.get("expires_on")})
+                text = f"Exempt {place}: {gap['reason']}."
+                action = (
+                    "Review the exemption" + ("s" if len(exemptions) > 1 else "") + ": correct the resources and delete it"
+                    + (f", or let it expire ({_names(expires)})" if expires else "") + "."
+                )
+                closed = f"Closed when no exemption remains and this policy shows {configured_label} {place}."
+            elif code == "out_of_rollout":
+                text = f"Outside the resource selectors {place}: {gap['reason']}."
+                action = "Widen the assignment's resource selectors, or add an assignment for what they leave out."
+            elif code == "notscope":
+                text = f"Not covered {place}: {carved_by} excludes it and no other assignment reaches it."
+                action = f"Remove it from the notScopes of {carved_by}, or cover it with another assignment."
+            elif code == "exemption":
+                text = f"Not covered {place}: it's exempt from {carved_by} and no other assignment reaches it."
+                action = "Review the exemption: correct the resources it covers and delete it, or let it expire."
+                closed = f"Closed when no exemption remains and this policy shows {configured_label} {place}."
+            elif code == "selectors":
+                text = f"Not covered {place}: {carved_by} reaches only the resources its selectors match, and no other assignment reaches the rest."
+                action = f"Widen the resource selectors of {carved_by}, or add an assignment for the resources they leave out."
+            else:
+                text = f"Not covered {place}: only assignments on narrower scopes apply here."
+                action = f"Assign this policy at {_names([s['name'] for s in gap['subs']], limit=6)}, or add assignments for the scopes left out."
+        items.append({
+            "kind": gap["kind"], "code": code, "text": text, "action": action, "closed_when": closed,
+            "subscriptions": [{"id": s["id"], "name": s["name"]} for s in gap["subs"]],
+            "area": area,
+            "assignment": named(entry) if entry else None,
+            "effect": EFFECT_LABEL.get(entry.get("effect") or "", None) if entry else None,
+        })
+
+    noncompliant: dict[str, list[dict[str, Any]]] = {}
+    for record in matched:
+        if record.get("state") == "NonCompliant":
+            noncompliant.setdefault(_lower(record.get("resource_id")), []).append(record)
+    if noncompliant:
+        effects_present = {item.get("effect") for item in subs + resources if item["result"] in {"APPLIED", "PARTIAL"}}
+        fixers = effects_present & {"modify", "deployifnotexists"}
+        records = sum(len(items_) for items_ in noncompliant.values())
+        rule = requirement if requirement else "Meet this policy's rule; open the definition for its exact condition."
+        items.append({
+            "kind": "compliance", "code": "noncompliant",
+            "text": (
+                f"Azure Policy reports {_plural(len(noncompliant), 'resource')} non-compliant"
+                + (f" ({_plural(records, 'record')})" if records != len(noncompliant) else "") + "."
+            ),
+            "action": (
+                "Run a remediation task for the non-compliant resources; Modify and DeployIfNotExists don't change existing resources on their own."
+                if fixers
+                else f"Correct the non-compliant resources. The rule: {rule}"
+                + (" Deny blocks only new creates and updates, so existing resources stay as they are until changed." if "deny" in effects_present else "")
+            ),
+            "closed_when": "Closed when Azure Policy shows them Compliant.",
+            "subscriptions": [], "area": None, "assignment": None, "effect": None,
+        })
+    order = list(GAP_KINDS)
+    items.sort(key=lambda item: order.index(item["kind"]))
+    kinds = list(dict.fromkeys(item["kind"] for item in items))
+    if not items:
+        return {
+            "status": "UNCERTAIN" if uncertain else "NONE", "kinds": [], "label": None, "items": [],
+            "uncertain": list(dict.fromkeys(uncertain)), "impact": None,
+        }
+    label = " & ".join(GAP_KINDS[kind] for kind in kinds) + (" gap" if len(kinds) == 1 else " gaps")
+    return {
+        "status": "GAP",
+        "kinds": kinds,
+        "label": label[0] + label[1:].lower(),
+        "items": items,
+        "uncertain": list(dict.fromkeys(uncertain)),
+        "impact": _gap_impact(
+            ctx, resources, unread, unlisted, noncompliant,
+            {_lower(record.get("resource_id")) for record in matched if record.get("state") == "Compliant"},
+            state_status, target_types,
+        ),
+    }
+
+
+def _gap_impact(
+    ctx: _Context,
+    resources: list[dict[str, Any]],
+    unread: list[dict[str, Any]],
+    unlisted: list[dict[str, Any]],
+    noncompliant: dict[str, list[dict[str, Any]]],
+    compliant: set[str],
+    state_status: str,
+    target_types: list[str],
+) -> dict[str, Any]:
+    """Which resources a policy's gap impacts: reported non-compliant, or not covered by it. Never zero by default.
+
+    A resource that's compliant, or that the rule doesn't select, isn't impacted. One that's covered but has no
+    compliance result, isn't evaluated, or couldn't be checked stays unknown, and so does anything a read missed.
+    """
+    sub_names = {sub["id"]: sub["name"] for sub in ctx.subscriptions}
+    affected: dict[str, dict[str, Any]] = {}
+    unknown: list[dict[str, Any]] = []
+    clean = {"compliant": 0, "rule": 0, "mitigated": 0}
+
+    def entry(resource_id: str, name: str, resource_type: Any, sid: str, group: Any) -> dict[str, Any]:
+        return affected.setdefault(_lower(resource_id), {
+            "id": resource_id, "name": name, "type": resource_type, "subscription": sub_names.get(sid, sid),
+            "resource_group": group, "reasons": [],
+        })
+
+    by_id = {_lower(item["id"]): item for item in resources}
+    for resource_id, records in noncompliant.items():
+        item = by_id.get(resource_id) or {}
+        target = entry(
+            item.get("id") or records[0].get("resource_id"), item.get("name") or records[0].get("resource_name") or _last(resource_id),
+            item.get("type") or records[0].get("resource_type"), item.get("subscription_id") or _sub_of(resource_id),
+            item.get("resource_group") or records[0].get("resource_group"),
+        )
+        target["reasons"].append({"kind": "noncompliant", "text": "Non-compliant" + (f" ({_plural(len(records), 'record')})" if len(records) > 1 else "")})
+    for item in resources:
+        resource_id = _lower(item["id"])
+        result = item["result"]
+        reasons = item.get("reasons") or []
+        mitigated = any(_lower(b.get("category")) == "mitigated" for b in item.get("blocked") or [] if b["reach"] == "exempt")
+        if result == "RULE_OUT":
+            clean["rule"] += resource_id not in noncompliant
+        elif result == "EXEMPT" and mitigated:
+            clean["mitigated"] += resource_id not in noncompliant
+        elif result in {"EXCLUDED", "EXEMPT", "OUT_OF_ROLLOUT"} or (result == "NOT_APPLIED" and item.get("applicability") != "potential"):
+            target = entry(item["id"], item["name"], item.get("type"), item["subscription_id"], item.get("resource_group"))
+            target["reasons"].append({"kind": "not-covered", "text": f"{RESULT_LABEL[result]}: " + "; ".join(reasons)})
+        elif resource_id in noncompliant:
+            continue
+        elif result in {"APPLIED", "PARTIAL"} and item.get("effect") == "disabled":
+            unknown.append({"name": item["name"], "reason": "not evaluated: the assignment is Disabled"})
+        elif result in {"APPLIED", "PARTIAL"} and item.get("effect") == "unrestricted":
+            unknown.append({"name": item["name"], "reason": "not checked: its rule restricts nothing"})
+        elif result in {"APPLIED", "PARTIAL"}:
+            if resource_id in compliant:
+                clean["compliant"] += 1
+            else:
+                unknown.append({
+                    "name": item["name"],
+                    "reason": "no compliance result" + (" (the compliance read didn't complete)" if state_status in {"partial", "not-read", "not-kept"} else ""),
+                })
+        else:
+            unknown.append({"name": item["name"], "reason": "; ".join(reasons) or RESULT_LABEL.get(result, result)})
+    gaps = [f"{item['name']}: {item['reason']}" for item in unknown]
+    gaps += [f"the AI resource inventory read for {item['name']} {item['detail']}" for item in unlisted]
+    gaps += [f"the model deployment read for {item['name']} {item['detail']}" for item in unread]
+    if DEPLOYMENT_TYPE in target_types and not ctx.full:
+        gaps.append("model deployments weren't kept in this saved report")
+    if not target_types:
+        gaps.append("which resource types its rule selects isn't known")
+    listed = sorted(affected.values(), key=lambda item: (item["subscription"] or "", item["name"]))
+    if listed:
+        status, label = "affected", _plural(len(listed), "impacted resource")
+    elif not gaps:
+        status, label = "none", "No impacted resources"
+    else:
+        status, label = "unknown", "Impact not fully known"
+    parts = [
+        f"{count} {text}"
+        for count, text in (
+            (clean["compliant"], "compliant"),
+            (clean["rule"], "not selected by its rule"),
+            (clean["mitigated"], "exempt as mitigated"),
+        )
+        if count
+    ]
+    if status == "none":
+        note = (
+            "Not impacted: " + ", ".join(parts) + "."
+            if parts
+            else "No resources of the types it targets are in the assessed subscriptions."
+        )
+    elif status == "unknown":
+        note = "No resource is shown to be impacted, but not every resource could be checked."
+    else:
+        note = ("Not impacted: " + ", ".join(parts) + ". ") if parts else ""
+        note += "Some resources couldn't be checked." if gaps else ""
+    return {"status": status, "label": label, "resources": listed, "unknown": gaps, "note": note.strip() or None}
 
 
 def _target_gap(item: dict[str, Any], best: int) -> str | None:
@@ -1826,6 +2486,8 @@ def policy_register_rows_csv(register: dict[str, Any]) -> list[dict[str, Any]]:
     rows = []
     for row in register.get("rows") or []:
         coverage = row.get("coverage") or {}
+        gap = row.get("gap") or {}
+        impact = gap.get("impact")
         rows.append(
             {
                 "policy": row.get("name"),
@@ -1833,6 +2495,7 @@ def policy_register_rows_csv(register: dict[str, Any]) -> list[dict[str, Any]]:
                 "source": row.get("source"),
                 "services": "; ".join(row.get("services") or []),
                 "guardrail": row.get("guardrail_label"),
+                "family": row.get("family_label"),
                 "definition": row.get("definition_status"),
                 "assigned": row.get("assigned_status"),
                 "assignments": "; ".join(
@@ -1844,6 +2507,19 @@ def policy_register_rows_csv(register: dict[str, Any]) -> list[dict[str, Any]]:
                 "compliance": "; ".join(f"{key} {value}" for key, value in (row.get("states") or {}).get("counts", {}).items())
                 or (row.get("states") or {}).get("note"),
                 "outcome": row.get("outcome"),
+                "gap": gap.get("label") or {
+                    "NONE": "No confirmed gap",
+                    "UNCERTAIN": "Not confirmed: " + "; ".join(gap.get("uncertain") or []),
+                    "NOT_ASSIGNED": "Not assigned",
+                    "NOT_VERIFIED": "Assignment not verified",
+                }.get(gap.get("status"), ""),
+                "gap_details": " | ".join(item["text"] for item in gap.get("items") or []),
+                "impact": (
+                    impact["label"]
+                    + (": " + "; ".join(f"{item['name']} ({', '.join(r['text'] for r in item['reasons'])})" for item in impact["resources"]) if impact["resources"] else "")
+                    + (" | Not checked: " + "; ".join(impact["unknown"]) if impact["unknown"] else "")
+                ) if impact else "",
+                "fix": " | ".join(dict.fromkeys(item["action"] for item in gap.get("items") or [])),
                 "whats_missing": " | ".join(
                     (line.get("label") + ": " if line.get("label") else "") + line.get("text", "") for line in row.get("missing") or []
                 ),

@@ -341,6 +341,10 @@ def _policy_traces(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     reference_id,
                     version_definition=definition,
                 )
+                effect_metadata["initiative_effect_parameter_name"] = _member_parameter_source(
+                    member,
+                    effect_metadata.get("effect_parameter_name"),
+                )
                 traces.append(
                     _trace(
                         assignment,
@@ -2737,6 +2741,15 @@ def _parameter_expression(value: Any) -> str | None:
         return None
     match = re.fullmatch(r"\[parameters\('([^']+)'\)\]", value, flags=re.IGNORECASE)
     return match.group(1) if match else None
+
+
+def _member_parameter_source(member: dict[str, Any], parameter_name: Any) -> str | None:
+    """The initiative parameter that feeds a member's parameter, which is what an assignment sets. None when the
+    member fixes the value itself or doesn't pass it on."""
+    if not parameter_name:
+        return None
+    value = (member.get("parameters", {}) or {}).get(parameter_name)
+    return _parameter_expression(value.get("value") if isinstance(value, dict) else value)
 
 
 def _policy_bool(value: Any) -> bool | None:

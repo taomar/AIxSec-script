@@ -24724,6 +24724,33 @@
         "VERIFY_DECIDE": 34,
         "CONFIGURED": 0,
         "INFORMATION": 0
+      },
+      "gaps": {
+        "policies": 7,
+        "by_kind": {
+          "enforcement": 3,
+          "coverage": 6,
+          "compliance": 0
+        },
+        "by_family": {
+          "network": 3,
+          "identity": 1,
+          "encryption": 0,
+          "logging": 0,
+          "models": 3,
+          "other": 0
+        },
+        "impacted_resources": 2,
+        "noncompliant_records": 0,
+        "by_impact": {
+          "affected": 2,
+          "none": 0,
+          "unknown": 5
+        },
+        "assigned_no_gap": 0,
+        "assigned_uncertain": 0,
+        "not_assigned": 27,
+        "not_verified": 0
       }
     },
     "rows": [
@@ -24818,6 +24845,20 @@
               "blocked": [],
               "unverified": [],
               "hints": [],
+              "regions": [
+                {
+                  "kind": "body",
+                  "area": null,
+                  "effects": [
+                    {
+                      "effect": "deny",
+                      "by": "SYNTHETIC Deny public Azure AI Search at SYNTHETIC-AI-Production (subscription)",
+                      "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/deny-public-search",
+                      "reference_id": null
+                    }
+                  ]
+                }
+              ],
               "applicability": "proven",
               "at_least": false,
               "label": "Deny"
@@ -24894,6 +24935,55 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "coverage"
+          ],
+          "label": "Coverage gap",
+          "items": [
+            {
+              "kind": "coverage",
+              "code": "not_applied",
+              "text": "Not applied in SYNTHETIC-AI-Research: No assignment of this policy reaches it.",
+              "action": "Assign this policy at SYNTHETIC-AI-Research or a management group above, or widen an existing assignment (now at SYNTHETIC-AI-Production (subscription)) to include it.",
+              "closed_when": "Closed when this policy shows Deny in SYNTHETIC-AI-Research.",
+              "subscriptions": [
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "name": "SYNTHETIC-AI-Research"
+                }
+              ],
+              "area": null,
+              "assignment": null,
+              "effect": null
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "affected",
+            "label": "1 impacted resource",
+            "resources": [
+              {
+                "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+                "name": "search-with-private-endpoint",
+                "type": "Microsoft.Search/searchServices",
+                "subscription": "SYNTHETIC-AI-Research",
+                "resource_group": "rg-ai-research",
+                "reasons": [
+                  {
+                    "kind": "not-covered",
+                    "text": "Not applied: No assignment of this policy reaches it"
+                  }
+                ]
+              }
+            ],
+            "unknown": [],
+            "note": null
+          }
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Deny · Not applied",
@@ -25018,6 +25108,20 @@
               "blocked": [],
               "unverified": [],
               "hints": [],
+              "regions": [
+                {
+                  "kind": "body",
+                  "area": null,
+                  "effects": [
+                    {
+                      "effect": "deny",
+                      "by": "SYNTHETIC Deny unrestricted Azure AI public access at SYNTHETIC-AI-Production (subscription)",
+                      "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/deny-unrestricted-ai",
+                      "reference_id": null
+                    }
+                  ]
+                }
+              ],
               "applicability": "proven",
               "at_least": false,
               "label": "Deny"
@@ -25146,6 +25250,44 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "coverage"
+          ],
+          "label": "Coverage gap",
+          "items": [
+            {
+              "kind": "coverage",
+              "code": "not_applied",
+              "text": "Not applied in SYNTHETIC-AI-Research: No assignment of this policy reaches it.",
+              "action": "Assign this policy at SYNTHETIC-AI-Research or a management group above, or widen an existing assignment (now at SYNTHETIC-AI-Production (subscription)) to include it.",
+              "closed_when": "Closed when this policy shows Deny in SYNTHETIC-AI-Research.",
+              "subscriptions": [
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "name": "SYNTHETIC-AI-Research"
+                }
+              ],
+              "area": null,
+              "assignment": null,
+              "effect": null
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "unknown",
+            "label": "Impact not fully known",
+            "resources": [],
+            "unknown": [
+              "aoai-public: no compliance result (the compliance read didn't complete)",
+              "foundry-private: no compliance result (the compliance read didn't complete)"
+            ],
+            "note": "No resource is shown to be impacted, but not every resource could be checked."
+          }
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Deny · Not applied",
@@ -25343,6 +25485,71 @@
           "counts": {},
           "records": []
         },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "coverage"
+          ],
+          "label": "Coverage gap",
+          "items": [
+            {
+              "kind": "coverage",
+              "code": "not_applied",
+              "text": "Not applied in SYNTHETIC-AI-Production: No assignment of this policy reaches it.",
+              "action": "Assign this policy at SYNTHETIC-AI-Production or a management group above, or widen an existing assignment (now at rg-ai-research (resource group)) to include it.",
+              "closed_when": "Closed when this policy shows Deny in SYNTHETIC-AI-Production.",
+              "subscriptions": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "name": "SYNTHETIC-AI-Production"
+                }
+              ],
+              "area": null,
+              "assignment": null,
+              "effect": null
+            },
+            {
+              "kind": "coverage",
+              "code": "not_applied",
+              "text": "Not applied in SYNTHETIC-AI-Research: No assignment of this policy applies an effect anywhere in it; Exempt from SYNTHETIC Resource-group-only OpenAI public deny at rg-ai-research (resource group) across its whole scope: Waiver exemption research-waiver at rg-ai-research (resource group), expires 2027-01-15T00:00:00Z.",
+              "action": "Assign this policy at SYNTHETIC-AI-Research or a management group above, or widen an existing assignment (now at rg-ai-research (resource group)) to include it.",
+              "closed_when": "Closed when this policy shows Deny in SYNTHETIC-AI-Research.",
+              "subscriptions": [
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "name": "SYNTHETIC-AI-Research"
+                }
+              ],
+              "area": null,
+              "assignment": null,
+              "effect": null
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "affected",
+            "label": "1 impacted resource",
+            "resources": [
+              {
+                "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+                "name": "aoai-public",
+                "type": "Microsoft.CognitiveServices/accounts",
+                "subscription": "SYNTHETIC-AI-Production",
+                "resource_group": "rg-ai-prod",
+                "reasons": [
+                  {
+                    "kind": "not-covered",
+                    "text": "Not applied: No assignment of this policy reaches it"
+                  }
+                ]
+              }
+            ],
+            "unknown": [],
+            "note": null
+          }
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not applied in scope",
         "missing": [
@@ -25470,6 +25677,16 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
@@ -25607,6 +25824,16 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
@@ -25755,6 +25982,16 @@
           "counts": {},
           "records": []
         },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
         "missing": [
@@ -25901,6 +26138,16 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
@@ -26069,6 +26316,16 @@
           "counts": {},
           "records": []
         },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
         "missing": [
@@ -26100,1972 +26357,6 @@
           "policy-de37171dcaa7",
           "policy-eeb0a800065b"
         ]
-      },
-      {
-        "key": "pf09a6c78e0",
-        "name": "Azure AI Services resources should have key access disabled",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/71ef260a-8f18-47b7-abcb-62d0673d94dc",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure AI Services and Foundry"
-        ],
-        "service_keys": [
-          "ai-services"
-        ],
-        "services_basis": "rule",
-        "target_types": [
-          "microsoft.cognitiveservices/accounts"
-        ],
-        "guardrail": "local-auth",
-        "guardrail_label": "Key and local authentication",
-        "guardrail_basis": "catalog",
-        "requirement": "AI Services accounts and Search services must have key (local) authentication disabled, so callers sign in with Microsoft Entra ID.",
-        "effects_allowed": [
-          "Audit",
-          "Deny",
-          "Disabled"
-        ],
-        "strongest_effect": "Deny",
-        "version": "1.1.0",
-        "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
-        "definition_status": "FOUND",
-        "definition_note": "Read from Azure, version 1.1.0",
-        "assigned_status": "ASSIGNED",
-        "assigned_note": "1 assignment",
-        "assignments": [
-          {
-            "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
-            "assignment_name": "SYNTHETIC Azure AI Services resources should have key access disabled",
-            "assignment_scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
-            "scope_name": "SYNTHETIC-AI-Production (subscription)",
-            "read_at": [
-              "SYNTHETIC-AI-Production (subscription)"
-            ],
-            "via": "Direct",
-            "initiative_id": null,
-            "initiative_name": null,
-            "reference_id": null,
-            "effect": "Audit",
-            "effect_class": "donotenforce",
-            "effect_label": "Not enforced (DoNotEnforce)",
-            "enforcement_mode": "DoNotEnforce",
-            "enrollments": null,
-            "parameters": {
-              "effect": "Audit"
-            },
-            "not_scopes": [],
-            "exemptions": [],
-            "resource_selectors": null,
-            "overrides": [],
-            "definition_version": "1.1.0",
-            "limitations": []
-          }
-        ],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "APPLIED",
-              "effect": "donotenforce",
-              "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
-              "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
-              "note": null,
-              "reasons": [],
-              "notes": [],
-              "layers": [
-                {
-                  "effect": "donotenforce",
-                  "label": "Not enforced (DoNotEnforce)",
-                  "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
-                  "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
-                  "reference_id": null,
-                  "where": "all of it",
-                  "whole": true,
-                  "note": null,
-                  "via": null,
-                  "applicability": "proven"
-                }
-              ],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "applicability": "proven",
-              "at_least": false,
-              "label": "Not enforced (DoNotEnforce)"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
-              "name": "aoai-public",
-              "type": "Microsoft.CognitiveServices/accounts",
-              "kind": "OpenAI",
-              "location": "eastus",
-              "resource_group": "rg-ai-prod",
-              "subscription_id": "11111111-1111-1111-1111-111111111111",
-              "result": "APPLIED",
-              "effect": "donotenforce",
-              "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
-              "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
-              "note": null,
-              "reasons": [],
-              "notes": [],
-              "layers": [
-                {
-                  "effect": "donotenforce",
-                  "label": "Not enforced (DoNotEnforce)",
-                  "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
-                  "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
-                  "reference_id": null,
-                  "where": "all of it",
-                  "whole": true,
-                  "note": null,
-                  "via": null,
-                  "applicability": "proven"
-                }
-              ],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "applicability": "proven",
-              "at_least": false,
-              "label": "Not enforced (DoNotEnforce)"
-            },
-            {
-              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
-              "name": "foundry-private",
-              "type": "Microsoft.CognitiveServices/accounts",
-              "kind": "AIServices",
-              "location": "eastus2",
-              "resource_group": "rg-ai-prod",
-              "subscription_id": "11111111-1111-1111-1111-111111111111",
-              "result": "APPLIED",
-              "effect": "donotenforce",
-              "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
-              "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
-              "note": null,
-              "reasons": [],
-              "notes": [],
-              "layers": [
-                {
-                  "effect": "donotenforce",
-                  "label": "Not enforced (DoNotEnforce)",
-                  "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
-                  "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
-                  "reference_id": null,
-                  "where": "all of it",
-                  "whole": true,
-                  "note": null,
-                  "via": null,
-                  "applicability": "proven"
-                }
-              ],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "applicability": "proven",
-              "at_least": false,
-              "label": "Not enforced (DoNotEnforce)"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not enforced (DoNotEnforce)",
-                "count": 1,
-                "result": "APPLIED",
-                "effect": "donotenforce"
-              },
-              {
-                "label": "Not applied",
-                "count": 1,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not enforced (DoNotEnforce)",
-                "count": 2,
-                "result": "APPLIED",
-                "effect": "donotenforce"
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": true
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not enforced (DoNotEnforce) · Not applied",
-        "missing": [
-          {
-            "text": "Not enforced (DoNotEnforce) via SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription): evaluates compliance but doesn't apply the effect.",
-            "label": "SYNTHETIC-AI-Production",
-            "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
-            "id_label": "Subscription ID"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "SYNTHETIC-AI-Research",
-            "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
-            "id_label": "Subscription ID"
-          },
-          {
-            "text": "Not enforced (DoNotEnforce) via SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription): evaluates compliance but doesn't apply the effect.",
-            "label": "2 resources: aoai-public, foundry-private"
-          }
-        ],
-        "action": [
-          {
-            "text": "Extend an existing assignment, or add one, so it reaches each target listed as not applied."
-          },
-          {
-            "text": "Set the enforcement mode to Default on SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription) once its impact is reviewed."
-          }
-        ],
-        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Assignments › SYNTHETIC Azure AI Services resources should have key access disabled",
-        "verify": "Azure portal › Policy › Compliance › Azure AI Services resources should have key access disabled: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
-        "finding_ids": [
-          "policy-0509605a2d14",
-          "policy-82b817084f42"
-        ]
-      },
-      {
-        "key": "p679a31dbe5",
-        "name": "Azure AI Search services should have local authentication methods disabled",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/6300012e-e9a4-4649-b41f-a85f5c43be91",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure AI Search"
-        ],
-        "service_keys": [
-          "search"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.search/searchservices"
-        ],
-        "guardrail": "local-auth",
-        "guardrail_label": "Key and local authentication",
-        "guardrail_basis": "catalog",
-        "requirement": "Search services must have API key (local) authentication disabled.",
-        "effects_allowed": [
-          "Audit",
-          "Deny",
-          "Disabled"
-        ],
-        "strongest_effect": "Deny",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-              "name": "search-with-private-endpoint",
-              "type": "Microsoft.Search/searchServices",
-              "kind": null,
-              "location": "westus3",
-              "resource_group": "rg-ai-research",
-              "subscription_id": "22222222-2222-2222-2222-222222222222",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 1,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "search-with-private-endpoint",
-            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-            "id_label": "Resource ID"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Azure AI Search services should have local authentication methods disabled”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
-          }
-        ],
-        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Azure AI Search services should have local authentication methods disabled”",
-        "verify": "Azure portal › Policy › Compliance › Azure AI Search services should have local authentication methods disabled: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
-        "finding_ids": [
-          "policy-0509605a2d14",
-          "policy-82b817084f42"
-        ]
-      },
-      {
-        "key": "pf025dba1f5",
-        "name": "Azure Machine Learning Computes should have local authentication methods disabled",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/e96a9a5f-07ca-471b-9bc5-6a0f33cbd68f",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure Machine Learning"
-        ],
-        "service_keys": [
-          "ml"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.machinelearningservices/workspaces/computes"
-        ],
-        "guardrail": "local-auth",
-        "guardrail_label": "Key and local authentication",
-        "guardrail_basis": "catalog",
-        "requirement": "Machine Learning computes must have local authentication methods disabled.",
-        "effects_allowed": [
-          "Audit",
-          "Deny",
-          "Disabled"
-        ],
-        "strongest_effect": "Deny",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": []
-          },
-          "resource_types_in_inventory": false,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Azure Machine Learning Computes should have local authentication methods disabled”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
-          }
-        ],
-        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Azure Machine Learning Computes should have local authentication methods disabled”",
-        "verify": "Azure portal › Policy › Compliance › Azure Machine Learning Computes should have local authentication methods disabled: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
-        "finding_ids": []
-      },
-      {
-        "key": "pfeb7bf5a1c",
-        "name": "Configure Azure AI Search services to disable local authentication",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/4eb216f2-9dba-4979-86e6-5d7e63ce3b75",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure AI Search"
-        ],
-        "service_keys": [
-          "search"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.search/searchservices"
-        ],
-        "guardrail": "local-auth",
-        "guardrail_label": "Key and local authentication",
-        "guardrail_basis": "catalog",
-        "requirement": "Turns API key authentication off on search services when they're created or updated.",
-        "effects_allowed": [
-          "Modify",
-          "Disabled"
-        ],
-        "strongest_effect": "Modify",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-              "name": "search-with-private-endpoint",
-              "type": "Microsoft.Search/searchServices",
-              "kind": null,
-              "location": "westus3",
-              "resource_group": "rg-ai-research",
-              "subscription_id": "22222222-2222-2222-2222-222222222222",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 1,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "search-with-private-endpoint",
-            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-            "id_label": "Resource ID"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Configure Azure AI Search services to disable local authentication”. If it does, assign it at the management group above your AI subscriptions with effect Modify."
-          }
-        ],
-        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Configure Azure AI Search services to disable local authentication”",
-        "verify": "Azure portal › Policy › Compliance › Configure Azure AI Search services to disable local authentication: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Modify.",
-        "finding_ids": [
-          "policy-0509605a2d14",
-          "policy-82b817084f42"
-        ]
-      },
-      {
-        "key": "pfd812fe66c",
-        "name": "Configure Azure AI Services resources to disable local key access (disable local authentication)",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/55eff01b-f2bd-4c32-9203-db285f709d30",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure AI Services and Foundry"
-        ],
-        "service_keys": [
-          "ai-services"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.cognitiveservices/accounts"
-        ],
-        "guardrail": "local-auth",
-        "guardrail_label": "Key and local authentication",
-        "guardrail_basis": "catalog",
-        "requirement": "Deploys the setting that turns key access off on accounts that still allow it.",
-        "effects_allowed": [
-          "DeployIfNotExists",
-          "Disabled"
-        ],
-        "strongest_effect": "DeployIfNotExists",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
-              "name": "aoai-public",
-              "type": "Microsoft.CognitiveServices/accounts",
-              "kind": "OpenAI",
-              "location": "eastus",
-              "resource_group": "rg-ai-prod",
-              "subscription_id": "11111111-1111-1111-1111-111111111111",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
-              "name": "foundry-private",
-              "type": "Microsoft.CognitiveServices/accounts",
-              "kind": "AIServices",
-              "location": "eastus2",
-              "resource_group": "rg-ai-prod",
-              "subscription_id": "11111111-1111-1111-1111-111111111111",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 resources: aoai-public, foundry-private"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Configure Azure AI Services resources to disable local key access (disable local authentication)”. If it does, assign it at the management group above your AI subscriptions with effect DeployIfNotExists."
-          }
-        ],
-        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Configure Azure AI Services resources to disable local key access (disable local authentication)”",
-        "verify": "Azure portal › Policy › Compliance › Configure Azure AI Services resources to disable local key access (disable local authentication): confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show DeployIfNotExists.",
-        "finding_ids": [
-          "policy-0509605a2d14",
-          "policy-82b817084f42"
-        ]
-      },
-      {
-        "key": "p7a5db7c912",
-        "name": "Configure Azure AI Services resources to disable local key access (disable local authentication)",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/d45520cb-31ca-44ba-8da2-fcf914608544",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure AI Search"
-        ],
-        "service_keys": [
-          "search"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.search/searchservices"
-        ],
-        "guardrail": "local-auth",
-        "guardrail_label": "Key and local authentication",
-        "guardrail_basis": "catalog",
-        "requirement": "Deploys the setting that turns API key authentication off on search services that still allow it. Same name as 55eff01b, which targets AI Services accounts.",
-        "effects_allowed": [
-          "DeployIfNotExists",
-          "Disabled"
-        ],
-        "strongest_effect": "DeployIfNotExists",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-              "name": "search-with-private-endpoint",
-              "type": "Microsoft.Search/searchServices",
-              "kind": null,
-              "location": "westus3",
-              "resource_group": "rg-ai-research",
-              "subscription_id": "22222222-2222-2222-2222-222222222222",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 1,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "search-with-private-endpoint",
-            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-            "id_label": "Resource ID"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Configure Azure AI Services resources to disable local key access (disable local authentication)”. If it does, assign it at the management group above your AI subscriptions with effect DeployIfNotExists."
-          }
-        ],
-        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Configure Azure AI Services resources to disable local key access (disable local authentication)”",
-        "verify": "Azure portal › Policy › Compliance › Configure Azure AI Services resources to disable local key access (disable local authentication): confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show DeployIfNotExists.",
-        "finding_ids": [
-          "policy-0509605a2d14",
-          "policy-82b817084f42"
-        ]
-      },
-      {
-        "key": "pef6c8e7e15",
-        "name": "Configure Azure Machine Learning Computes to disable local authentication methods",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/a6f9a2d0-cff7-4855-83ad-4cd750666512",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure Machine Learning"
-        ],
-        "service_keys": [
-          "ml"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.machinelearningservices/workspaces/computes"
-        ],
-        "guardrail": "local-auth",
-        "guardrail_label": "Key and local authentication",
-        "guardrail_basis": "catalog",
-        "requirement": "Turns local authentication off on computes when they're created or updated.",
-        "effects_allowed": [
-          "Modify",
-          "Disabled"
-        ],
-        "strongest_effect": "Modify",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": []
-          },
-          "resource_types_in_inventory": false,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Configure Azure Machine Learning Computes to disable local authentication methods”. If it does, assign it at the management group above your AI subscriptions with effect Modify."
-          }
-        ],
-        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Configure Azure Machine Learning Computes to disable local authentication methods”",
-        "verify": "Azure portal › Policy › Compliance › Configure Azure Machine Learning Computes to disable local authentication methods: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Modify.",
-        "finding_ids": []
-      },
-      {
-        "key": "p22df5060e2",
-        "name": "Configure Cognitive Services accounts to disable local authentication methods",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/14de9e63-1b31-492e-a5a3-c3f7fd57f555",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure AI Services and Foundry"
-        ],
-        "service_keys": [
-          "ai-services"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.cognitiveservices/accounts"
-        ],
-        "guardrail": "local-auth",
-        "guardrail_label": "Key and local authentication",
-        "guardrail_basis": "catalog",
-        "requirement": "Turns key access off on accounts when they're created or updated.",
-        "effects_allowed": [
-          "Modify",
-          "Disabled"
-        ],
-        "strongest_effect": "Modify",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
-              "name": "aoai-public",
-              "type": "Microsoft.CognitiveServices/accounts",
-              "kind": "OpenAI",
-              "location": "eastus",
-              "resource_group": "rg-ai-prod",
-              "subscription_id": "11111111-1111-1111-1111-111111111111",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
-              "name": "foundry-private",
-              "type": "Microsoft.CognitiveServices/accounts",
-              "kind": "AIServices",
-              "location": "eastus2",
-              "resource_group": "rg-ai-prod",
-              "subscription_id": "11111111-1111-1111-1111-111111111111",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 resources: aoai-public, foundry-private"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Configure Cognitive Services accounts to disable local authentication methods”. If it does, assign it at the management group above your AI subscriptions with effect Modify."
-          }
-        ],
-        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Configure Cognitive Services accounts to disable local authentication methods”",
-        "verify": "Azure portal › Policy › Compliance › Configure Cognitive Services accounts to disable local authentication methods: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Modify.",
-        "finding_ids": [
-          "policy-0509605a2d14",
-          "policy-82b817084f42"
-        ]
-      },
-      {
-        "key": "p88ae4931c5",
-        "name": "Azure AI Search services should use customer-managed keys to encrypt data at rest",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/76a56461-9dc0-40f0-82f5-2453283afa2f",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure AI Search"
-        ],
-        "service_keys": [
-          "search"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.search/searchservices"
-        ],
-        "guardrail": "cmk",
-        "guardrail_label": "Customer-managed key encryption",
-        "guardrail_basis": "catalog",
-        "requirement": "Search services must encrypt data at rest with customer-managed keys.",
-        "effects_allowed": [
-          "AuditIfNotExists",
-          "Disabled"
-        ],
-        "strongest_effect": "AuditIfNotExists",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-              "name": "search-with-private-endpoint",
-              "type": "Microsoft.Search/searchServices",
-              "kind": null,
-              "location": "westus3",
-              "resource_group": "rg-ai-research",
-              "subscription_id": "22222222-2222-2222-2222-222222222222",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 1,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "search-with-private-endpoint",
-            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-            "id_label": "Resource ID"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Azure AI Search services should use customer-managed keys to encrypt data at rest”. If it does, assign it at the management group above your AI subscriptions with effect AuditIfNotExists."
-          }
-        ],
-        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Azure AI Search services should use customer-managed keys to encrypt data at rest”",
-        "verify": "Azure portal › Policy › Compliance › Azure AI Search services should use customer-managed keys to encrypt data at rest: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show AuditIfNotExists.",
-        "finding_ids": []
-      },
-      {
-        "key": "p795976abc7",
-        "name": "Azure AI Services resources should encrypt data at rest with a customer-managed key (CMK)",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/67121cc7-ff39-4ab8-b7e3-95b84dab487d",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure AI Services and Foundry"
-        ],
-        "service_keys": [
-          "ai-services"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.cognitiveservices/accounts"
-        ],
-        "guardrail": "cmk",
-        "guardrail_label": "Customer-managed key encryption",
-        "guardrail_basis": "catalog",
-        "requirement": "Accounts must encrypt data at rest with a customer-managed key.",
-        "effects_allowed": [
-          "Audit",
-          "Deny",
-          "Disabled"
-        ],
-        "strongest_effect": "Deny",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
-              "name": "aoai-public",
-              "type": "Microsoft.CognitiveServices/accounts",
-              "kind": "OpenAI",
-              "location": "eastus",
-              "resource_group": "rg-ai-prod",
-              "subscription_id": "11111111-1111-1111-1111-111111111111",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
-              "name": "foundry-private",
-              "type": "Microsoft.CognitiveServices/accounts",
-              "kind": "AIServices",
-              "location": "eastus2",
-              "resource_group": "rg-ai-prod",
-              "subscription_id": "11111111-1111-1111-1111-111111111111",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 resources: aoai-public, foundry-private"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Azure AI Services resources should encrypt data at rest with a customer-managed key (CMK)”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
-          }
-        ],
-        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Azure AI Services resources should encrypt data at rest with a customer-managed key (CMK)”",
-        "verify": "Azure portal › Policy › Compliance › Azure AI Services resources should encrypt data at rest with a customer-managed key (CMK): confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
-        "finding_ids": []
-      },
-      {
-        "key": "pac07d57b7e",
-        "name": "Azure Machine Learning workspaces should be encrypted with a customer-managed key",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/ba769a63-b8cc-4b2d-abf6-ac33c7204be8",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure Machine Learning"
-        ],
-        "service_keys": [
-          "ml"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.machinelearningservices/workspaces"
-        ],
-        "guardrail": "cmk",
-        "guardrail_label": "Customer-managed key encryption",
-        "guardrail_basis": "catalog",
-        "requirement": "Workspaces must be encrypted with a customer-managed key.",
-        "effects_allowed": [
-          "Audit",
-          "Deny",
-          "Disabled"
-        ],
-        "strongest_effect": "Deny",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
-              "name": "ml-private",
-              "type": "Microsoft.MachineLearningServices/workspaces",
-              "kind": null,
-              "location": "westus3",
-              "resource_group": "rg-ai-research",
-              "subscription_id": "22222222-2222-2222-2222-222222222222",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 1,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "ml-private",
-            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
-            "id_label": "Resource ID"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Azure Machine Learning workspaces should be encrypted with a customer-managed key”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
-          }
-        ],
-        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Azure Machine Learning workspaces should be encrypted with a customer-managed key”",
-        "verify": "Azure portal › Policy › Compliance › Azure Machine Learning workspaces should be encrypted with a customer-managed key: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
-        "finding_ids": []
-      },
-      {
-        "key": "p1f45d8db88",
-        "name": "Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/7f40cee6-e933-4d0f-a782-b96615e0f4a6",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure Machine Learning"
-        ],
-        "service_keys": [
-          "ml"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.machinelearningservices/workspaces"
-        ],
-        "guardrail": "cmk",
-        "guardrail_label": "Customer-managed key encryption",
-        "guardrail_basis": "catalog",
-        "requirement": "Workspaces must use a customer-managed key, checked after deployment.",
-        "effects_allowed": [
-          "AuditIfNotExists",
-          "Disabled"
-        ],
-        "strongest_effect": "AuditIfNotExists",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
-              "name": "ml-private",
-              "type": "Microsoft.MachineLearningServices/workspaces",
-              "kind": null,
-              "location": "westus3",
-              "resource_group": "rg-ai-research",
-              "subscription_id": "22222222-2222-2222-2222-222222222222",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 1,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "ml-private",
-            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
-            "id_label": "Resource ID"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key”. If it does, assign it at the management group above your AI subscriptions with effect AuditIfNotExists."
-          }
-        ],
-        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key”",
-        "verify": "Azure portal › Policy › Compliance › Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show AuditIfNotExists.",
-        "finding_ids": []
-      },
-      {
-        "key": "p4c558c7356",
-        "name": "Configure Azure AI Search services to enforce customer-managed keys to encrypt data at rest",
-        "definition_id": "/providers/microsoft.authorization/policydefinitions/356da939-f20a-4bb9-86f8-5db445b0e354",
-        "catalog": true,
-        "legacy": false,
-        "source": "Built-in",
-        "services": [
-          "Azure AI Search"
-        ],
-        "service_keys": [
-          "search"
-        ],
-        "services_basis": "catalog",
-        "target_types": [
-          "microsoft.search/searchservices"
-        ],
-        "guardrail": "cmk",
-        "guardrail_label": "Customer-managed key encryption",
-        "guardrail_basis": "catalog",
-        "requirement": "Blocks search services that don't enforce customer-managed key encryption.",
-        "effects_allowed": [
-          "Deny",
-          "Disabled"
-        ],
-        "strongest_effect": "Deny",
-        "version": null,
-        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
-        "definition_status": "NOT_CHECKED",
-        "definition_note": "This scan didn't read the definition",
-        "assigned_status": "NOT_ASSIGNED",
-        "assigned_note": "No assignment reaches any assessed scope",
-        "assignments": [],
-        "coverage": {
-          "subscriptions": [
-            {
-              "id": "11111111-1111-1111-1111-111111111111",
-              "name": "SYNTHETIC-AI-Production",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            },
-            {
-              "id": "22222222-2222-2222-2222-222222222222",
-              "name": "SYNTHETIC-AI-Research",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "resources": [
-            {
-              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-              "name": "search-with-private-endpoint",
-              "type": "Microsoft.Search/searchServices",
-              "kind": null,
-              "location": "westus3",
-              "resource_group": "rg-ai-research",
-              "subscription_id": "22222222-2222-2222-2222-222222222222",
-              "result": "NOT_APPLIED",
-              "effect": null,
-              "reasons": [
-                "No assignment of this policy reaches it"
-              ],
-              "notes": [],
-              "layers": [],
-              "blocked": [],
-              "unverified": [],
-              "hints": [],
-              "label": "Not applied"
-            }
-          ],
-          "unread_accounts": [],
-          "unlisted_subscriptions": [],
-          "tally": {
-            "subscriptions": [
-              {
-                "label": "Not applied",
-                "count": 2,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ],
-            "resources": [
-              {
-                "label": "Not applied",
-                "count": 1,
-                "result": "NOT_APPLIED",
-                "effect": null
-              }
-            ]
-          },
-          "resource_types_in_inventory": true,
-          "rule_evaluated": false
-        },
-        "states": {
-          "status": "partial",
-          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
-          "counts": {},
-          "records": []
-        },
-        "band": "VERIFY_DECIDE",
-        "outcome": "Not assigned",
-        "missing": [
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
-          },
-          {
-            "text": "No assignment of this policy reaches it.",
-            "label": "search-with-private-endpoint",
-            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
-            "id_label": "Resource ID"
-          }
-        ],
-        "action": [
-          {
-            "text": "Decide whether your baseline needs “Configure Azure AI Search services to enforce customer-managed keys to encrypt data at rest”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
-          }
-        ],
-        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
-        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
-        "where": "Azure portal › Policy › Definitions › search “Configure Azure AI Search services to enforce customer-managed keys to encrypt data at rest”",
-        "verify": "Azure portal › Policy › Compliance › Configure Azure AI Search services to enforce customer-managed keys to encrypt data at rest: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
-        "finding_ids": []
       },
       {
         "key": "p988d857793",
@@ -28184,6 +26475,16 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
@@ -28380,6 +26681,16 @@
           "counts": {},
           "records": []
         },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
         "missing": [
@@ -28529,6 +26840,16 @@
           "counts": {},
           "records": []
         },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
         "missing": [
@@ -28670,6 +26991,16 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
@@ -28836,6 +27167,16 @@
           "counts": {},
           "records": []
         },
+        "family": "network",
+        "family_label": "Network access & private connectivity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
         "missing": [
@@ -28860,6 +27201,1381 @@
         "finding_ids": [
           "policy-1f9d5bfd21c1",
           "policy-b68c9882555a"
+        ]
+      },
+      {
+        "key": "pf09a6c78e0",
+        "name": "Azure AI Services resources should have key access disabled",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/71ef260a-8f18-47b7-abcb-62d0673d94dc",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure AI Services and Foundry"
+        ],
+        "service_keys": [
+          "ai-services"
+        ],
+        "services_basis": "rule",
+        "target_types": [
+          "microsoft.cognitiveservices/accounts"
+        ],
+        "guardrail": "local-auth",
+        "guardrail_label": "Key and local authentication",
+        "guardrail_basis": "catalog",
+        "requirement": "AI Services accounts and Search services must have key (local) authentication disabled, so callers sign in with Microsoft Entra ID.",
+        "effects_allowed": [
+          "Audit",
+          "Deny",
+          "Disabled"
+        ],
+        "strongest_effect": "Deny",
+        "version": "1.1.0",
+        "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "definition_status": "FOUND",
+        "definition_note": "Read from Azure, version 1.1.0",
+        "assigned_status": "ASSIGNED",
+        "assigned_note": "1 assignment",
+        "assignments": [
+          {
+            "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
+            "assignment_name": "SYNTHETIC Azure AI Services resources should have key access disabled",
+            "assignment_scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
+            "scope_name": "SYNTHETIC-AI-Production (subscription)",
+            "read_at": [
+              "SYNTHETIC-AI-Production (subscription)"
+            ],
+            "via": "Direct",
+            "initiative_id": null,
+            "initiative_name": null,
+            "reference_id": null,
+            "effect": "Audit",
+            "effect_class": "donotenforce",
+            "effect_label": "Not enforced (DoNotEnforce)",
+            "enforcement_mode": "DoNotEnforce",
+            "enrollments": null,
+            "parameters": {
+              "effect": "Audit"
+            },
+            "not_scopes": [],
+            "exemptions": [],
+            "resource_selectors": null,
+            "overrides": [],
+            "definition_version": "1.1.0",
+            "limitations": []
+          }
+        ],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "APPLIED",
+              "effect": "donotenforce",
+              "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
+              "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
+              "note": null,
+              "reasons": [],
+              "notes": [],
+              "layers": [
+                {
+                  "effect": "donotenforce",
+                  "label": "Not enforced (DoNotEnforce)",
+                  "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
+                  "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
+                  "reference_id": null,
+                  "where": "all of it",
+                  "whole": true,
+                  "note": null,
+                  "via": null,
+                  "applicability": "proven"
+                }
+              ],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "regions": [
+                {
+                  "kind": "body",
+                  "area": null,
+                  "effects": [
+                    {
+                      "effect": "donotenforce",
+                      "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
+                      "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
+                      "reference_id": null
+                    }
+                  ]
+                }
+              ],
+              "applicability": "proven",
+              "at_least": false,
+              "label": "Not enforced (DoNotEnforce)"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+              "name": "aoai-public",
+              "type": "Microsoft.CognitiveServices/accounts",
+              "kind": "OpenAI",
+              "location": "eastus",
+              "resource_group": "rg-ai-prod",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "result": "APPLIED",
+              "effect": "donotenforce",
+              "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
+              "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
+              "note": null,
+              "reasons": [],
+              "notes": [],
+              "layers": [
+                {
+                  "effect": "donotenforce",
+                  "label": "Not enforced (DoNotEnforce)",
+                  "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
+                  "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
+                  "reference_id": null,
+                  "where": "all of it",
+                  "whole": true,
+                  "note": null,
+                  "via": null,
+                  "applicability": "proven"
+                }
+              ],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "applicability": "proven",
+              "at_least": false,
+              "label": "Not enforced (DoNotEnforce)"
+            },
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+              "name": "foundry-private",
+              "type": "Microsoft.CognitiveServices/accounts",
+              "kind": "AIServices",
+              "location": "eastus2",
+              "resource_group": "rg-ai-prod",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "result": "APPLIED",
+              "effect": "donotenforce",
+              "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
+              "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
+              "note": null,
+              "reasons": [],
+              "notes": [],
+              "layers": [
+                {
+                  "effect": "donotenforce",
+                  "label": "Not enforced (DoNotEnforce)",
+                  "by": "SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription)",
+                  "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/disable-ai-local-auth",
+                  "reference_id": null,
+                  "where": "all of it",
+                  "whole": true,
+                  "note": null,
+                  "via": null,
+                  "applicability": "proven"
+                }
+              ],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "applicability": "proven",
+              "at_least": false,
+              "label": "Not enforced (DoNotEnforce)"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not enforced (DoNotEnforce)",
+                "count": 1,
+                "result": "APPLIED",
+                "effect": "donotenforce"
+              },
+              {
+                "label": "Not applied",
+                "count": 1,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not enforced (DoNotEnforce)",
+                "count": 2,
+                "result": "APPLIED",
+                "effect": "donotenforce"
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": true
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "identity",
+        "family_label": "Authentication & identity",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "enforcement",
+            "coverage"
+          ],
+          "label": "Enforcement & coverage gaps",
+          "items": [
+            {
+              "kind": "enforcement",
+              "code": "donotenforce",
+              "text": "Not enforced in SYNTHETIC-AI-Production: “SYNTHETIC Azure AI Services resources should have key access disabled” at SYNTHETIC-AI-Production (subscription) is in DoNotEnforce mode, so it evaluates compliance but doesn't apply its Audit.",
+              "action": "Set the enforcement mode of “SYNTHETIC Azure AI Services resources should have key access disabled” at SYNTHETIC-AI-Production (subscription) to Default once its impact on existing workloads is reviewed.",
+              "closed_when": "Closed when “SYNTHETIC Azure AI Services resources should have key access disabled” at SYNTHETIC-AI-Production (subscription) is in Default enforcement mode.",
+              "subscriptions": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "name": "SYNTHETIC-AI-Production"
+                }
+              ],
+              "area": null,
+              "assignment": "“SYNTHETIC Azure AI Services resources should have key access disabled” at SYNTHETIC-AI-Production (subscription)",
+              "effect": "Not enforced (DoNotEnforce)"
+            },
+            {
+              "kind": "coverage",
+              "code": "not_applied",
+              "text": "Not applied in SYNTHETIC-AI-Research: No assignment of this policy reaches it.",
+              "action": "Assign this policy at SYNTHETIC-AI-Research or a management group above, or widen an existing assignment (now at SYNTHETIC-AI-Production (subscription)) to include it.",
+              "closed_when": "Closed when this policy shows an evaluating effect in SYNTHETIC-AI-Research.",
+              "subscriptions": [
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "name": "SYNTHETIC-AI-Research"
+                }
+              ],
+              "area": null,
+              "assignment": null,
+              "effect": null
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "unknown",
+            "label": "Impact not fully known",
+            "resources": [],
+            "unknown": [
+              "aoai-public: no compliance result (the compliance read didn't complete)",
+              "foundry-private: no compliance result (the compliance read didn't complete)"
+            ],
+            "note": "No resource is shown to be impacted, but not every resource could be checked."
+          }
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not enforced (DoNotEnforce) · Not applied",
+        "missing": [
+          {
+            "text": "Not enforced (DoNotEnforce) via SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription): evaluates compliance but doesn't apply the effect.",
+            "label": "SYNTHETIC-AI-Production",
+            "id": "/subscriptions/11111111-1111-1111-1111-111111111111",
+            "id_label": "Subscription ID"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "SYNTHETIC-AI-Research",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222",
+            "id_label": "Subscription ID"
+          },
+          {
+            "text": "Not enforced (DoNotEnforce) via SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription): evaluates compliance but doesn't apply the effect.",
+            "label": "2 resources: aoai-public, foundry-private"
+          }
+        ],
+        "action": [
+          {
+            "text": "Extend an existing assignment, or add one, so it reaches each target listed as not applied."
+          },
+          {
+            "text": "Set the enforcement mode to Default on SYNTHETIC Azure AI Services resources should have key access disabled at SYNTHETIC-AI-Production (subscription) once its impact is reviewed."
+          }
+        ],
+        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Assignments › SYNTHETIC Azure AI Services resources should have key access disabled",
+        "verify": "Azure portal › Policy › Compliance › Azure AI Services resources should have key access disabled: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
+        "finding_ids": [
+          "policy-0509605a2d14",
+          "policy-82b817084f42"
+        ]
+      },
+      {
+        "key": "p679a31dbe5",
+        "name": "Azure AI Search services should have local authentication methods disabled",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/6300012e-e9a4-4649-b41f-a85f5c43be91",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure AI Search"
+        ],
+        "service_keys": [
+          "search"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.search/searchservices"
+        ],
+        "guardrail": "local-auth",
+        "guardrail_label": "Key and local authentication",
+        "guardrail_basis": "catalog",
+        "requirement": "Search services must have API key (local) authentication disabled.",
+        "effects_allowed": [
+          "Audit",
+          "Deny",
+          "Disabled"
+        ],
+        "strongest_effect": "Deny",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+              "name": "search-with-private-endpoint",
+              "type": "Microsoft.Search/searchServices",
+              "kind": null,
+              "location": "westus3",
+              "resource_group": "rg-ai-research",
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 1,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "identity",
+        "family_label": "Authentication & identity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "search-with-private-endpoint",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+            "id_label": "Resource ID"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Azure AI Search services should have local authentication methods disabled”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
+          }
+        ],
+        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Azure AI Search services should have local authentication methods disabled”",
+        "verify": "Azure portal › Policy › Compliance › Azure AI Search services should have local authentication methods disabled: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
+        "finding_ids": [
+          "policy-0509605a2d14",
+          "policy-82b817084f42"
+        ]
+      },
+      {
+        "key": "pf025dba1f5",
+        "name": "Azure Machine Learning Computes should have local authentication methods disabled",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/e96a9a5f-07ca-471b-9bc5-6a0f33cbd68f",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure Machine Learning"
+        ],
+        "service_keys": [
+          "ml"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.machinelearningservices/workspaces/computes"
+        ],
+        "guardrail": "local-auth",
+        "guardrail_label": "Key and local authentication",
+        "guardrail_basis": "catalog",
+        "requirement": "Machine Learning computes must have local authentication methods disabled.",
+        "effects_allowed": [
+          "Audit",
+          "Deny",
+          "Disabled"
+        ],
+        "strongest_effect": "Deny",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": []
+          },
+          "resource_types_in_inventory": false,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "identity",
+        "family_label": "Authentication & identity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Azure Machine Learning Computes should have local authentication methods disabled”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
+          }
+        ],
+        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Azure Machine Learning Computes should have local authentication methods disabled”",
+        "verify": "Azure portal › Policy › Compliance › Azure Machine Learning Computes should have local authentication methods disabled: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
+        "finding_ids": []
+      },
+      {
+        "key": "pfeb7bf5a1c",
+        "name": "Configure Azure AI Search services to disable local authentication",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/4eb216f2-9dba-4979-86e6-5d7e63ce3b75",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure AI Search"
+        ],
+        "service_keys": [
+          "search"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.search/searchservices"
+        ],
+        "guardrail": "local-auth",
+        "guardrail_label": "Key and local authentication",
+        "guardrail_basis": "catalog",
+        "requirement": "Turns API key authentication off on search services when they're created or updated.",
+        "effects_allowed": [
+          "Modify",
+          "Disabled"
+        ],
+        "strongest_effect": "Modify",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+              "name": "search-with-private-endpoint",
+              "type": "Microsoft.Search/searchServices",
+              "kind": null,
+              "location": "westus3",
+              "resource_group": "rg-ai-research",
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 1,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "identity",
+        "family_label": "Authentication & identity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "search-with-private-endpoint",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+            "id_label": "Resource ID"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Configure Azure AI Search services to disable local authentication”. If it does, assign it at the management group above your AI subscriptions with effect Modify."
+          }
+        ],
+        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Configure Azure AI Search services to disable local authentication”",
+        "verify": "Azure portal › Policy › Compliance › Configure Azure AI Search services to disable local authentication: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Modify.",
+        "finding_ids": [
+          "policy-0509605a2d14",
+          "policy-82b817084f42"
+        ]
+      },
+      {
+        "key": "pfd812fe66c",
+        "name": "Configure Azure AI Services resources to disable local key access (disable local authentication)",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/55eff01b-f2bd-4c32-9203-db285f709d30",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure AI Services and Foundry"
+        ],
+        "service_keys": [
+          "ai-services"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.cognitiveservices/accounts"
+        ],
+        "guardrail": "local-auth",
+        "guardrail_label": "Key and local authentication",
+        "guardrail_basis": "catalog",
+        "requirement": "Deploys the setting that turns key access off on accounts that still allow it.",
+        "effects_allowed": [
+          "DeployIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "DeployIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+              "name": "aoai-public",
+              "type": "Microsoft.CognitiveServices/accounts",
+              "kind": "OpenAI",
+              "location": "eastus",
+              "resource_group": "rg-ai-prod",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+              "name": "foundry-private",
+              "type": "Microsoft.CognitiveServices/accounts",
+              "kind": "AIServices",
+              "location": "eastus2",
+              "resource_group": "rg-ai-prod",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "identity",
+        "family_label": "Authentication & identity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 resources: aoai-public, foundry-private"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Configure Azure AI Services resources to disable local key access (disable local authentication)”. If it does, assign it at the management group above your AI subscriptions with effect DeployIfNotExists."
+          }
+        ],
+        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Configure Azure AI Services resources to disable local key access (disable local authentication)”",
+        "verify": "Azure portal › Policy › Compliance › Configure Azure AI Services resources to disable local key access (disable local authentication): confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show DeployIfNotExists.",
+        "finding_ids": [
+          "policy-0509605a2d14",
+          "policy-82b817084f42"
+        ]
+      },
+      {
+        "key": "p7a5db7c912",
+        "name": "Configure Azure AI Services resources to disable local key access (disable local authentication)",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/d45520cb-31ca-44ba-8da2-fcf914608544",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure AI Search"
+        ],
+        "service_keys": [
+          "search"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.search/searchservices"
+        ],
+        "guardrail": "local-auth",
+        "guardrail_label": "Key and local authentication",
+        "guardrail_basis": "catalog",
+        "requirement": "Deploys the setting that turns API key authentication off on search services that still allow it. Same name as 55eff01b, which targets AI Services accounts.",
+        "effects_allowed": [
+          "DeployIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "DeployIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+              "name": "search-with-private-endpoint",
+              "type": "Microsoft.Search/searchServices",
+              "kind": null,
+              "location": "westus3",
+              "resource_group": "rg-ai-research",
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 1,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "identity",
+        "family_label": "Authentication & identity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "search-with-private-endpoint",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+            "id_label": "Resource ID"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Configure Azure AI Services resources to disable local key access (disable local authentication)”. If it does, assign it at the management group above your AI subscriptions with effect DeployIfNotExists."
+          }
+        ],
+        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Configure Azure AI Services resources to disable local key access (disable local authentication)”",
+        "verify": "Azure portal › Policy › Compliance › Configure Azure AI Services resources to disable local key access (disable local authentication): confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show DeployIfNotExists.",
+        "finding_ids": [
+          "policy-0509605a2d14",
+          "policy-82b817084f42"
+        ]
+      },
+      {
+        "key": "pef6c8e7e15",
+        "name": "Configure Azure Machine Learning Computes to disable local authentication methods",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/a6f9a2d0-cff7-4855-83ad-4cd750666512",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure Machine Learning"
+        ],
+        "service_keys": [
+          "ml"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.machinelearningservices/workspaces/computes"
+        ],
+        "guardrail": "local-auth",
+        "guardrail_label": "Key and local authentication",
+        "guardrail_basis": "catalog",
+        "requirement": "Turns local authentication off on computes when they're created or updated.",
+        "effects_allowed": [
+          "Modify",
+          "Disabled"
+        ],
+        "strongest_effect": "Modify",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": []
+          },
+          "resource_types_in_inventory": false,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "identity",
+        "family_label": "Authentication & identity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Configure Azure Machine Learning Computes to disable local authentication methods”. If it does, assign it at the management group above your AI subscriptions with effect Modify."
+          }
+        ],
+        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Configure Azure Machine Learning Computes to disable local authentication methods”",
+        "verify": "Azure portal › Policy › Compliance › Configure Azure Machine Learning Computes to disable local authentication methods: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Modify.",
+        "finding_ids": []
+      },
+      {
+        "key": "p22df5060e2",
+        "name": "Configure Cognitive Services accounts to disable local authentication methods",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/14de9e63-1b31-492e-a5a3-c3f7fd57f555",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure AI Services and Foundry"
+        ],
+        "service_keys": [
+          "ai-services"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.cognitiveservices/accounts"
+        ],
+        "guardrail": "local-auth",
+        "guardrail_label": "Key and local authentication",
+        "guardrail_basis": "catalog",
+        "requirement": "Turns key access off on accounts when they're created or updated.",
+        "effects_allowed": [
+          "Modify",
+          "Disabled"
+        ],
+        "strongest_effect": "Modify",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+              "name": "aoai-public",
+              "type": "Microsoft.CognitiveServices/accounts",
+              "kind": "OpenAI",
+              "location": "eastus",
+              "resource_group": "rg-ai-prod",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+              "name": "foundry-private",
+              "type": "Microsoft.CognitiveServices/accounts",
+              "kind": "AIServices",
+              "location": "eastus2",
+              "resource_group": "rg-ai-prod",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "identity",
+        "family_label": "Authentication & identity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 resources: aoai-public, foundry-private"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Configure Cognitive Services accounts to disable local authentication methods”. If it does, assign it at the management group above your AI subscriptions with effect Modify."
+          }
+        ],
+        "why": "Keys are shared secrets: they bypass Microsoft Entra Conditional Access and don't say who made a call.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Configure Cognitive Services accounts to disable local authentication methods”",
+        "verify": "Azure portal › Policy › Compliance › Configure Cognitive Services accounts to disable local authentication methods: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Modify.",
+        "finding_ids": [
+          "policy-0509605a2d14",
+          "policy-82b817084f42"
         ]
       },
       {
@@ -29000,6 +28716,16 @@
           "counts": {},
           "records": []
         },
+        "family": "identity",
+        "family_label": "Authentication & identity",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
         "missing": [
@@ -29025,6 +28751,786 @@
           "policy-b6984a79c291",
           "policy-cbf12d646e4a"
         ]
+      },
+      {
+        "key": "p88ae4931c5",
+        "name": "Azure AI Search services should use customer-managed keys to encrypt data at rest",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/76a56461-9dc0-40f0-82f5-2453283afa2f",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure AI Search"
+        ],
+        "service_keys": [
+          "search"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.search/searchservices"
+        ],
+        "guardrail": "cmk",
+        "guardrail_label": "Customer-managed key encryption",
+        "guardrail_basis": "catalog",
+        "requirement": "Search services must encrypt data at rest with customer-managed keys.",
+        "effects_allowed": [
+          "AuditIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "AuditIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+              "name": "search-with-private-endpoint",
+              "type": "Microsoft.Search/searchServices",
+              "kind": null,
+              "location": "westus3",
+              "resource_group": "rg-ai-research",
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 1,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "encryption",
+        "family_label": "Encryption & customer-managed keys",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "search-with-private-endpoint",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+            "id_label": "Resource ID"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Azure AI Search services should use customer-managed keys to encrypt data at rest”. If it does, assign it at the management group above your AI subscriptions with effect AuditIfNotExists."
+          }
+        ],
+        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Azure AI Search services should use customer-managed keys to encrypt data at rest”",
+        "verify": "Azure portal › Policy › Compliance › Azure AI Search services should use customer-managed keys to encrypt data at rest: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show AuditIfNotExists.",
+        "finding_ids": []
+      },
+      {
+        "key": "p795976abc7",
+        "name": "Azure AI Services resources should encrypt data at rest with a customer-managed key (CMK)",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/67121cc7-ff39-4ab8-b7e3-95b84dab487d",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure AI Services and Foundry"
+        ],
+        "service_keys": [
+          "ai-services"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.cognitiveservices/accounts"
+        ],
+        "guardrail": "cmk",
+        "guardrail_label": "Customer-managed key encryption",
+        "guardrail_basis": "catalog",
+        "requirement": "Accounts must encrypt data at rest with a customer-managed key.",
+        "effects_allowed": [
+          "Audit",
+          "Deny",
+          "Disabled"
+        ],
+        "strongest_effect": "Deny",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/ai-services/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+              "name": "aoai-public",
+              "type": "Microsoft.CognitiveServices/accounts",
+              "kind": "OpenAI",
+              "location": "eastus",
+              "resource_group": "rg-ai-prod",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+              "name": "foundry-private",
+              "type": "Microsoft.CognitiveServices/accounts",
+              "kind": "AIServices",
+              "location": "eastus2",
+              "resource_group": "rg-ai-prod",
+              "subscription_id": "11111111-1111-1111-1111-111111111111",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "encryption",
+        "family_label": "Encryption & customer-managed keys",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 resources: aoai-public, foundry-private"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Azure AI Services resources should encrypt data at rest with a customer-managed key (CMK)”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
+          }
+        ],
+        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Azure AI Services resources should encrypt data at rest with a customer-managed key (CMK)”",
+        "verify": "Azure portal › Policy › Compliance › Azure AI Services resources should encrypt data at rest with a customer-managed key (CMK): confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
+        "finding_ids": []
+      },
+      {
+        "key": "pac07d57b7e",
+        "name": "Azure Machine Learning workspaces should be encrypted with a customer-managed key",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/ba769a63-b8cc-4b2d-abf6-ac33c7204be8",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure Machine Learning"
+        ],
+        "service_keys": [
+          "ml"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.machinelearningservices/workspaces"
+        ],
+        "guardrail": "cmk",
+        "guardrail_label": "Customer-managed key encryption",
+        "guardrail_basis": "catalog",
+        "requirement": "Workspaces must be encrypted with a customer-managed key.",
+        "effects_allowed": [
+          "Audit",
+          "Deny",
+          "Disabled"
+        ],
+        "strongest_effect": "Deny",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
+              "name": "ml-private",
+              "type": "Microsoft.MachineLearningServices/workspaces",
+              "kind": null,
+              "location": "westus3",
+              "resource_group": "rg-ai-research",
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 1,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "encryption",
+        "family_label": "Encryption & customer-managed keys",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "ml-private",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
+            "id_label": "Resource ID"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Azure Machine Learning workspaces should be encrypted with a customer-managed key”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
+          }
+        ],
+        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Azure Machine Learning workspaces should be encrypted with a customer-managed key”",
+        "verify": "Azure portal › Policy › Compliance › Azure Machine Learning workspaces should be encrypted with a customer-managed key: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
+        "finding_ids": []
+      },
+      {
+        "key": "p1f45d8db88",
+        "name": "Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/7f40cee6-e933-4d0f-a782-b96615e0f4a6",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure Machine Learning"
+        ],
+        "service_keys": [
+          "ml"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.machinelearningservices/workspaces"
+        ],
+        "guardrail": "cmk",
+        "guardrail_label": "Customer-managed key encryption",
+        "guardrail_basis": "catalog",
+        "requirement": "Workspaces must use a customer-managed key, checked after deployment.",
+        "effects_allowed": [
+          "AuditIfNotExists",
+          "Disabled"
+        ],
+        "strongest_effect": "AuditIfNotExists",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/machine-learning/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
+              "name": "ml-private",
+              "type": "Microsoft.MachineLearningServices/workspaces",
+              "kind": null,
+              "location": "westus3",
+              "resource_group": "rg-ai-research",
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 1,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "encryption",
+        "family_label": "Encryption & customer-managed keys",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "ml-private",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.MachineLearningServices/workspaces/ml-private",
+            "id_label": "Resource ID"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key”. If it does, assign it at the management group above your AI subscriptions with effect AuditIfNotExists."
+          }
+        ],
+        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key”",
+        "verify": "Azure portal › Policy › Compliance › Azure Machine Learning workspaces should be encrypted with the use of a customer-managed key: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show AuditIfNotExists.",
+        "finding_ids": []
+      },
+      {
+        "key": "p4c558c7356",
+        "name": "Configure Azure AI Search services to enforce customer-managed keys to encrypt data at rest",
+        "definition_id": "/providers/microsoft.authorization/policydefinitions/356da939-f20a-4bb9-86f8-5db445b0e354",
+        "catalog": true,
+        "legacy": false,
+        "source": "Built-in",
+        "services": [
+          "Azure AI Search"
+        ],
+        "service_keys": [
+          "search"
+        ],
+        "services_basis": "catalog",
+        "target_types": [
+          "microsoft.search/searchservices"
+        ],
+        "guardrail": "cmk",
+        "guardrail_label": "Customer-managed key encryption",
+        "guardrail_basis": "catalog",
+        "requirement": "Blocks search services that don't enforce customer-managed key encryption.",
+        "effects_allowed": [
+          "Deny",
+          "Disabled"
+        ],
+        "strongest_effect": "Deny",
+        "version": null,
+        "reference": "https://learn.microsoft.com/azure/search/policy-reference",
+        "definition_status": "NOT_CHECKED",
+        "definition_note": "This scan didn't read the definition",
+        "assigned_status": "NOT_ASSIGNED",
+        "assigned_note": "No assignment reaches any assessed scope",
+        "assignments": [],
+        "coverage": {
+          "subscriptions": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "SYNTHETIC-AI-Production",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            },
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "SYNTHETIC-AI-Research",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "resources": [
+            {
+              "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+              "name": "search-with-private-endpoint",
+              "type": "Microsoft.Search/searchServices",
+              "kind": null,
+              "location": "westus3",
+              "resource_group": "rg-ai-research",
+              "subscription_id": "22222222-2222-2222-2222-222222222222",
+              "result": "NOT_APPLIED",
+              "effect": null,
+              "reasons": [
+                "No assignment of this policy reaches it"
+              ],
+              "notes": [],
+              "layers": [],
+              "blocked": [],
+              "unverified": [],
+              "hints": [],
+              "label": "Not applied"
+            }
+          ],
+          "unread_accounts": [],
+          "unlisted_subscriptions": [],
+          "tally": {
+            "subscriptions": [
+              {
+                "label": "Not applied",
+                "count": 2,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ],
+            "resources": [
+              {
+                "label": "Not applied",
+                "count": 1,
+                "result": "NOT_APPLIED",
+                "effect": null
+              }
+            ]
+          },
+          "resource_types_in_inventory": true,
+          "rule_evaluated": false
+        },
+        "states": {
+          "status": "partial",
+          "note": "The compliance read didn't complete, so no record here doesn't show compliance",
+          "counts": {},
+          "records": []
+        },
+        "family": "encryption",
+        "family_label": "Encryption & customer-managed keys",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
+        "band": "VERIFY_DECIDE",
+        "outcome": "Not assigned",
+        "missing": [
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "2 subscriptions: SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+          },
+          {
+            "text": "No assignment of this policy reaches it.",
+            "label": "search-with-private-endpoint",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+            "id_label": "Resource ID"
+          }
+        ],
+        "action": [
+          {
+            "text": "Decide whether your baseline needs “Configure Azure AI Search services to enforce customer-managed keys to encrypt data at rest”. If it does, assign it at the management group above your AI subscriptions with effect Deny."
+          }
+        ],
+        "why": "A customer-managed key lets you control, rotate and revoke access to data at rest.",
+        "who": "Azure Policy owner (Resource Policy Contributor or Owner at the assignment scope)",
+        "where": "Azure portal › Policy › Definitions › search “Configure Azure AI Search services to enforce customer-managed keys to encrypt data at rest”",
+        "verify": "Azure portal › Policy › Compliance › Configure Azure AI Search services to enforce customer-managed keys to encrypt data at rest: confirm the subscriptions and resources named under What's missing, then run AIxSec again; each should show Deny.",
+        "finding_ids": []
       },
       {
         "key": "paaa762fb70",
@@ -29192,6 +29698,16 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "logging",
+        "family_label": "Diagnostic logging & monitoring",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
@@ -29363,6 +29879,16 @@
           "counts": {},
           "records": []
         },
+        "family": "logging",
+        "family_label": "Diagnostic logging & monitoring",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
         "missing": [
@@ -29506,6 +30032,16 @@
           "counts": {},
           "records": []
         },
+        "family": "logging",
+        "family_label": "Diagnostic logging & monitoring",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
         "missing": [
@@ -29648,6 +30184,16 @@
           "counts": {},
           "records": []
         },
+        "family": "logging",
+        "family_label": "Diagnostic logging & monitoring",
+        "gap": {
+          "status": "NOT_ASSIGNED",
+          "kinds": [],
+          "label": null,
+          "items": [],
+          "uncertain": [],
+          "impact": null
+        },
         "band": "VERIFY_DECIDE",
         "outcome": "Not assigned",
         "missing": [
@@ -29771,6 +30317,20 @@
               "blocked": [],
               "unverified": [],
               "hints": [],
+              "regions": [
+                {
+                  "kind": "body",
+                  "area": null,
+                  "effects": [
+                    {
+                      "effect": "deny",
+                      "by": "SYNTHETIC Restrict Foundry model publishers at SYNTHETIC-AI-Production (subscription)",
+                      "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/approved-models",
+                      "reference_id": null
+                    }
+                  ]
+                }
+              ],
               "applicability": "proven",
               "at_least": false,
               "label": "Deny"
@@ -29865,6 +30425,43 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "models",
+        "family_label": "Model deployment & capacity governance",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "coverage"
+          ],
+          "label": "Coverage gap",
+          "items": [
+            {
+              "kind": "coverage",
+              "code": "not_applied",
+              "text": "Not applied in SYNTHETIC-AI-Research: No assignment of this policy reaches it.",
+              "action": "Assign this policy at SYNTHETIC-AI-Research or a management group above, or widen an existing assignment (now at SYNTHETIC-AI-Production (subscription)) to include it.",
+              "closed_when": "Closed when this policy shows Deny in SYNTHETIC-AI-Research.",
+              "subscriptions": [
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "name": "SYNTHETIC-AI-Research"
+                }
+              ],
+              "area": null,
+              "assignment": null,
+              "effect": null
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "unknown",
+            "label": "Impact not fully known",
+            "resources": [],
+            "unknown": [
+              "aoai-public/gpt4o-prod: no compliance result (the compliance read didn't complete)"
+            ],
+            "note": "No resource is shown to be impacted, but not every resource could be checked."
+          }
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Deny · Not applied",
@@ -29983,6 +30580,20 @@
               "blocked": [],
               "unverified": [],
               "hints": [],
+              "regions": [
+                {
+                  "kind": "body",
+                  "area": null,
+                  "effects": [
+                    {
+                      "effect": "unrestricted",
+                      "by": "SYNTHETIC Model eligibility Deny with both restrictions false at SYNTHETIC-AI-Production (subscription)",
+                      "assignment_id": "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/policyAssignments/model-eligibility-no-op",
+                      "reference_id": null
+                    }
+                  ]
+                }
+              ],
               "applicability": "proven",
               "at_least": false,
               "label": "Assigned, restricts nothing"
@@ -30077,6 +30688,60 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "models",
+        "family_label": "Model deployment & capacity governance",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "enforcement",
+            "coverage"
+          ],
+          "label": "Enforcement & coverage gaps",
+          "items": [
+            {
+              "kind": "enforcement",
+              "code": "unrestricted",
+              "text": "Restricts nothing in SYNTHETIC-AI-Production: “SYNTHETIC Model eligibility Deny with both restrictions false” at SYNTHETIC-AI-Production (subscription) applies Deny, but its parameters allow everything.",
+              "action": "Set the parameters of “SYNTHETIC Model eligibility Deny with both restrictions false” at SYNTHETIC-AI-Production (subscription) that list what's allowed; as assigned they allow everything.",
+              "closed_when": "Closed when its parameters restrict what this policy governs.",
+              "subscriptions": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "name": "SYNTHETIC-AI-Production"
+                }
+              ],
+              "area": null,
+              "assignment": "“SYNTHETIC Model eligibility Deny with both restrictions false” at SYNTHETIC-AI-Production (subscription)",
+              "effect": "Assigned, restricts nothing"
+            },
+            {
+              "kind": "coverage",
+              "code": "not_applied",
+              "text": "Not applied in SYNTHETIC-AI-Research: No assignment of this policy reaches it.",
+              "action": "Assign this policy at SYNTHETIC-AI-Research or a management group above, or widen an existing assignment (now at SYNTHETIC-AI-Production (subscription)) to include it.",
+              "closed_when": "Closed when this policy shows Deny in SYNTHETIC-AI-Research.",
+              "subscriptions": [
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "name": "SYNTHETIC-AI-Research"
+                }
+              ],
+              "area": null,
+              "assignment": null,
+              "effect": null
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "unknown",
+            "label": "Impact not fully known",
+            "resources": [],
+            "unknown": [
+              "aoai-public/gpt4o-prod: not checked: its rule restricts nothing"
+            ],
+            "note": "No resource is shown to be impacted, but not every resource could be checked."
+          }
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Assigned, restricts nothing · Not applied",
@@ -30207,6 +30872,20 @@
               "blocked": [],
               "unverified": [],
               "hints": [],
+              "regions": [
+                {
+                  "kind": "body",
+                  "area": null,
+                  "effects": [
+                    {
+                      "effect": "donotenforce",
+                      "by": "SYNTHETIC Unsupported mixed AI and GPU guardrail at SYNTHETIC AI (management group)",
+                      "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/restrict-ai-gpu",
+                      "reference_id": null
+                    }
+                  ]
+                }
+              ],
               "applicability": "proven",
               "at_least": false,
               "label": "Not enforced (DoNotEnforce)"
@@ -30238,6 +30917,20 @@
               "blocked": [],
               "unverified": [],
               "hints": [],
+              "regions": [
+                {
+                  "kind": "body",
+                  "area": null,
+                  "effects": [
+                    {
+                      "effect": "donotenforce",
+                      "by": "SYNTHETIC Unsupported mixed AI and GPU guardrail at SYNTHETIC AI (management group)",
+                      "assignment_id": "/providers/Microsoft.Management/managementGroups/synthetic-ai/providers/Microsoft.Authorization/policyAssignments/restrict-ai-gpu",
+                      "reference_id": null
+                    }
+                  ]
+                }
+              ],
               "applicability": "proven",
               "at_least": false,
               "label": "Not enforced (DoNotEnforce)"
@@ -30345,6 +31038,48 @@
           "note": "The compliance read didn't complete, so no record here doesn't show compliance",
           "counts": {},
           "records": []
+        },
+        "family": "models",
+        "family_label": "Model deployment & capacity governance",
+        "gap": {
+          "status": "GAP",
+          "kinds": [
+            "enforcement"
+          ],
+          "label": "Enforcement gap",
+          "items": [
+            {
+              "kind": "enforcement",
+              "code": "donotenforce",
+              "text": "Not enforced in both assessed subscriptions: “SYNTHETIC Unsupported mixed AI and GPU guardrail” at SYNTHETIC AI (management group) is in DoNotEnforce mode, so it evaluates compliance but doesn't apply its Deny.",
+              "action": "Set the enforcement mode of “SYNTHETIC Unsupported mixed AI and GPU guardrail” at SYNTHETIC AI (management group) to Default once its impact on existing workloads is reviewed.",
+              "closed_when": "Closed when “SYNTHETIC Unsupported mixed AI and GPU guardrail” at SYNTHETIC AI (management group) is in Default enforcement mode.",
+              "subscriptions": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "name": "SYNTHETIC-AI-Production"
+                },
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "name": "SYNTHETIC-AI-Research"
+                }
+              ],
+              "area": null,
+              "assignment": "“SYNTHETIC Unsupported mixed AI and GPU guardrail” at SYNTHETIC AI (management group)",
+              "effect": "Not enforced (DoNotEnforce)"
+            }
+          ],
+          "uncertain": [],
+          "impact": {
+            "status": "unknown",
+            "label": "Impact not fully known",
+            "resources": [],
+            "unknown": [
+              "aoai-public: no compliance result (the compliance read didn't complete)",
+              "foundry-private: no compliance result (the compliance read didn't complete)"
+            ],
+            "note": "No resource is shown to be impacted, but not every resource could be checked."
+          }
         },
         "band": "VERIFY_DECIDE",
         "outcome": "Not enforced (DoNotEnforce) everywhere in scope",

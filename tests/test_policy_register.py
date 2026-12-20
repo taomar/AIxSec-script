@@ -1020,6 +1020,231 @@ class PolicyEvidenceTests(unittest.TestCase):
         self.assertEqual("Deny everywhere in scope", row["outcome"])
         self.assertTrue(any(line["text"].startswith("Correct foundry-a") for line in row["action"]))
         self.assertFalse(any(line["text"].startswith("Keep the assignments") for line in row["action"]))
+        self.assertEqual(["compliance"], row["gap"]["kinds"])
+
+
+class PolicyGapTests(unittest.TestCase):
+    """Which assigned policies the report lists as having a gap, and, separately, which resources each gap impacts."""
+
+    def test_a_report_only_assignment_of_a_control_that_can_deny_is_a_gap_even_with_nothing_to_impact(self):
+        audit = _assignment("root-network", NETWORK_DEFINITION, ROOT, "Audit", observed=[f"/subscriptions/{SUB_A}"])
+        row = _row(_register([audit], [NETWORK_DEFINITION], [], subscriptions=(SUB_A,)), NETWORK)
+        gap = row["gap"]
+        self.assertEqual(("GAP", ["enforcement"]), (gap["status"], gap["kinds"]))
+        self.assertEqual("report-only", gap["items"][0]["code"])
+        self.assertIn("to Deny", gap["items"][0]["action"])
+        self.assertEqual(("none", "No impacted resources"), (gap["impact"]["status"], gap["impact"]["label"]))
+        self.assertEqual(("network", "Network access & private connectivity"), (row["family"], row["family_label"]))
+
+        # A definition that can only report has nothing stronger to switch to, so Audit alone isn't a gap.
+        private_link = _definition(PRIVATE_LINK_AUDIT, "1.0.0", PRIVATE_LINK_RULE, effects=("Audit", "Disabled"))
+        only = _assignment("private-link", private_link, ROOT, "Audit", observed=[f"/subscriptions/{SUB_A}"])
+        register = _register([only], [private_link], [], subscriptions=(SUB_A,))
+        self.assertEqual("NONE", _row(register, PRIVATE_LINK_AUDIT)["gap"]["status"])
+        self.assertEqual(1, register["counts"]["gaps"]["assigned_no_gap"])
+
+    def test_the_fix_for_an_initiative_member_names_the_initiative_parameter_an_assignment_sets(self):
+        keys = _definition(LOCAL_AUTH, "1.1.0", {"field": "type", "equals": ACCOUNTS})
+        initiative = {
+            "id": _definition_id("baseline").replace("policyDefinitions", "policySetDefinitions"),
+            "type": "Microsoft.Authorization/policySetDefinitions",
+            "properties": {
+                "displayName": "Baseline",
+                "policyType": "Custom",
+                "parameters": {"networkAccessEffect": {"type": "String", "defaultValue": "Audit"}},
+                "policyDefinitions": [
+                    {
+                        "policyDefinitionId": NETWORK_DEFINITION["id"],
+                        "policyDefinitionReferenceId": "NetworkAccess",
+                        "parameters": {"effect": {"value": "[parameters('networkAccessEffect')]"}},
+                    },
+                    {"policyDefinitionId": keys["id"], "policyDefinitionReferenceId": "KeyAccess", "parameters": {"effect": {"value": "Audit"}}},
+                ],
+            },
+        }
+        assignment = _assignment("baseline", initiative, ROOT, "Audit", observed=[f"/subscriptions/{SUB_A}"])
+        register = _register([assignment], [NETWORK_DEFINITION, keys, initiative], [], subscriptions=(SUB_A,))
+        network = _row(register, NETWORK)["gap"]["items"][0]["action"]
+        self.assertIn("parameter networkAccessEffect of initiative “Baseline”", network)
+        self.assertNotIn("parameter effect", network)
+        # The member fixes its own effect, so only an override on the assignment can change it.
+        fixed = _row(register, LOCAL_AUTH)["gap"]["items"][0]["action"]
+        self.assertIn("Add a policyEffect override with value Deny to “baseline”", fixed)
+        self.assertIn("for member KeyAccess", fixed)
+        self.assertNotIn("Set the parameter", fixed)
+
+    def test_impact_names_only_resources_reported_non_compliant_or_left_uncovered(self):
+        audit = _assignment("root-network", NETWORK_DEFINITION, ROOT, "Audit", observed=[f"/subscriptions/{SUB_A}"])
+        good = _resource("foundry-good", ACCOUNTS, SUB_A, kind="AIServices")
+        open_ = _resource("foundry-open", ACCOUNTS, SUB_A, kind="AIServices")
+        register = _register(
+            [audit], [NETWORK_DEFINITION], [good, open_], subscriptions=(SUB_A,),
+            states=[_state(audit, NETWORK_DEFINITION, good["id"], "Compliant"), _state(audit, NETWORK_DEFINITION, open_["id"])],
+        )
+        gap = _row(register, NETWORK)["gap"]
+        self.assertEqual(["enforcement", "compliance"], gap["kinds"])
+        self.assertEqual("Enforcement & compliance gaps", gap["label"])
+        self.assertEqual(["foundry-open"], [item["name"] for item in gap["impact"]["resources"]])
+        self.assertEqual("noncompliant", gap["impact"]["resources"][0]["reasons"][0]["kind"])
+        self.assertIn("1 compliant", gap["impact"]["note"])
+        counts = register["counts"]["gaps"]
+        self.assertEqual(
+            (1, {"enforcement": 1, "coverage": 0, "compliance": 1}, 1, 1),
+            (counts["policies"], counts["by_kind"], counts["impacted_resources"], counts["noncompliant_records"]),
+        )
+        csv = policy_register_rows_csv(register)[0]
+        self.assertEqual("Enforcement & compliance gaps", csv["gap"])
+        self.assertTrue(csv["impact"].startswith("1 impacted resource: foundry-open"))
+        self.assertIn("to Deny", csv["fix"])
+
+    def test_disabled_and_not_enforced_assignments_are_gaps_only_when_they_switch_something_off(self):
+        private_link = _definition(PRIVATE_LINK_AUDIT, "1.0.0", PRIVATE_LINK_RULE, effects=("Audit", "Disabled"))
+        scope = f"/subscriptions/{SUB_A}"
+
+        def gap(assignment, definition, guid):
+            return _row(_register([assignment], [definition], [], subscriptions=(SUB_A,)), guid)["gap"]
+
+        disabled = gap(_assignment("link-off", private_link, scope, "Disabled"), private_link, PRIVATE_LINK_AUDIT)
+        self.assertEqual(["disabled"], [item["code"] for item in disabled["items"]])
+        self.assertIn("to Audit", disabled["items"][0]["action"])
+        paused = gap(_assignment("deny-paused", NETWORK_DEFINITION, scope, "Deny", mode="DoNotEnforce"), NETWORK_DEFINITION, NETWORK)
+        self.assertEqual(["donotenforce"], [item["code"] for item in paused["items"]])
+        self.assertIn("enforcement mode", paused["items"][0]["action"])
+        # DoNotEnforce on an effect that only reports still reports: nothing is switched off.
+        reporting = gap(_assignment("audit-paused", private_link, scope, "Audit", mode="DoNotEnforce"), private_link, PRIVATE_LINK_AUDIT)
+        self.assertEqual("NONE", reporting["status"])
+
+    def test_coverage_gaps_name_each_subscription_and_area_no_assignment_reaches(self):
+        only_a = _assignment("sub-a-network", NETWORK_DEFINITION, f"/subscriptions/{SUB_A}")
+        covered = _resource("foundry-a", ACCOUNTS, SUB_A, kind="AIServices")
+        search_b = _resource("search-b", SEARCH, SUB_B)
+        compliant = [_state(only_a, NETWORK_DEFINITION, covered["id"], "Compliant")]
+        gap = _row(_register([only_a], [NETWORK_DEFINITION], [covered, search_b], states=compliant), NETWORK)["gap"]
+        self.assertEqual(["coverage"], gap["kinds"])
+        self.assertEqual([("not_applied", ["Sub 2"])], [(item["code"], [s["name"] for s in item["subscriptions"]]) for item in gap["items"]])
+        self.assertEqual(["search-b"], [item["name"] for item in gap["impact"]["resources"]])
+        self.assertEqual("not-covered", gap["impact"]["resources"][0]["reasons"][0]["kind"])
+        # The same hole with nothing in it is still a gap from the policy's point of view, with no impact.
+        empty = _row(_register([only_a], [NETWORK_DEFINITION], [covered], states=compliant), NETWORK)["gap"]
+        self.assertEqual(("GAP", "none"), (empty["status"], empty["impact"]["status"]))
+
+        lab = f"/subscriptions/{SUB_B}/resourceGroups/rg-lab"
+        root = _assignment("root-network", NETWORK_DEFINITION, ROOT, observed=[f"/subscriptions/{SUB_A}", f"/subscriptions/{SUB_B}"], not_scopes=[lab])
+        lab_search = _resource("search-lab", SEARCH, SUB_B, "rg-lab")
+        alone = _row(_register([root], [NETWORK_DEFINITION], [lab_search]), NETWORK)["gap"]
+        self.assertEqual(["notscope"], [item["code"] for item in alone["items"]])
+        self.assertIn("rg-lab", alone["items"][0]["text"])
+        self.assertEqual(["search-lab"], [item["name"] for item in alone["impact"]["resources"]])
+        # A child assignment that covers the excluded resource group closes the hole.
+        filled = _row(_register([root, _assignment("lab-network", NETWORK_DEFINITION, lab)], [NETWORK_DEFINITION], [lab_search]), NETWORK)["gap"]
+        self.assertEqual("NONE", filled["status"])
+
+    def test_a_waiver_leaves_a_coverage_gap_but_a_mitigated_exemption_does_not(self):
+        root = _assignment("root-network", NETWORK_DEFINITION, ROOT, observed=[f"/subscriptions/{SUB_A}"])
+        for category, expected in (("Waiver", "GAP"), ("Mitigated", "NONE")):
+            exemption = {
+                "id": f"/subscriptions/{SUB_A}/providers/Microsoft.Authorization/policyExemptions/network-{category}",
+                "properties": {"policyAssignmentId": root["id"], "exemptionCategory": category},
+                "observedAtScopes": [f"/subscriptions/{SUB_A}"],
+            }
+            gap = _row(_register([root], [NETWORK_DEFINITION], [], subscriptions=(SUB_A,), exemptions=[exemption]), NETWORK)["gap"]
+            self.assertEqual(expected, gap["status"], category)
+            if expected == "GAP":
+                self.assertEqual(["exempt"], [item["code"] for item in gap["items"]])
+
+    def test_unsettled_reads_and_conditions_a_rule_may_leave_out_are_not_gaps(self):
+        only_a = _assignment("sub-a-network", NETWORK_DEFINITION, f"/subscriptions/{SUB_A}")
+        register = _register([only_a], [NETWORK_DEFINITION], [], skip=[("Azure Policy Assignments", SUB_B)])
+        gap = _row(register, NETWORK)["gap"]
+        self.assertEqual(("UNCERTAIN", []), (gap["status"], gap["items"]))
+        self.assertTrue(any("Sub 2" in item for item in gap["uncertain"]))
+        self.assertEqual(1, register["counts"]["gaps"]["assigned_uncertain"])
+
+        scope = f"/subscriptions/{SUB_A}"
+        keys = _definition(
+            "keys-off", "1.0.0",
+            {
+                "allOf": [
+                    {"field": "type", "equals": ACCOUNTS},
+                    {"field": f"{ACCOUNTS}/disableLocalAuth", "notEquals": True},
+                    {"not": {"anyOf": [{"field": "tags['keep-keys']", "equals": "true"}, {"value": "[resourceGroup().tags['keep-keys']]", "equals": "true"}]}},
+                    {"anyOf": [{"field": "kind", "equals": "AIServices"}, {"field": "kind", "equals": "OpenAI"}]},
+                ]
+            },
+            effects=("Audit", "Deny", "Disabled"), default="Deny", scope=scope, policy_type="Custom",
+        )
+        row = _row(_register([_assignment("keys-off", keys, scope)], [keys], [], subscriptions=(SUB_A,)), "keys-off", scope)
+        self.assertEqual("PARTIAL", row["coverage"]["subscriptions"][0]["result"])
+        self.assertEqual("NONE", row["gap"]["status"])
+
+    def test_incomplete_reads_keep_reported_non_compliance_but_never_claim_no_impact(self):
+        private_link = _definition(PRIVATE_LINK_AUDIT, "1.0.0", PRIVATE_LINK_RULE, effects=("Audit", "Disabled"))
+        assignment = _assignment("private-link", private_link, f"/subscriptions/{SUB_A}", "Audit")
+        first, second = (_resource(f"foundry-{index}", ACCOUNTS, SUB_A, kind="AIServices") for index in range(2))
+        stopped = {"component": "Azure Policy States", "scope": SUB_A, "complete": False, "item_count": 1, "error": "Page 2 failed"}
+        partial = {"skip": [("Azure Policy States", SUB_A)], "extra_sources": [stopped]}
+        gap = _row(
+            _register([assignment], [private_link], [first, second], subscriptions=(SUB_A,), states=[_state(assignment, private_link, first["id"])], **partial),
+            PRIVATE_LINK_AUDIT,
+        )["gap"]
+        self.assertEqual(["compliance"], gap["kinds"])
+        self.assertEqual(["foundry-0"], [item["name"] for item in gap["impact"]["resources"]])
+        self.assertTrue(any(item.startswith("foundry-1") for item in gap["impact"]["unknown"]))
+
+        audit = _assignment("root-network", NETWORK_DEFINITION, ROOT, "Audit", observed=[f"/subscriptions/{SUB_A}"])
+        unknown = _row(_register([audit], [NETWORK_DEFINITION], [first], subscriptions=(SUB_A,), **partial), NETWORK)["gap"]
+        self.assertEqual(("GAP", "unknown"), (unknown["status"], unknown["impact"]["status"]))
+        unlisted = _row(_register([audit], [NETWORK_DEFINITION], [], subscriptions=(SUB_A,), skip=[("AI Resource Inventory", SUB_A)]), NETWORK)["gap"]
+        self.assertEqual(("GAP", "unknown"), (unlisted["status"], unlisted["impact"]["status"]))
+
+    def test_a_settled_resource_shows_its_own_gap_where_the_subscription_as_a_whole_is_not_settled(self):
+        regional = _assignment(
+            "network-by-region", NETWORK_DEFINITION, f"/subscriptions/{SUB_A}", "Audit",
+            overrides=[{"kind": "policyEffect", "value": "Deny", "selectors": [{"kind": "resourceLocation", "in": ["westeurope"]}]}],
+        )
+        inventory = [
+            _resource("foundry-eu", ACCOUNTS, SUB_A, kind="AIServices", location="westeurope"),
+            _resource("foundry-us", ACCOUNTS, SUB_A, kind="AIServices", location="eastus"),
+        ]
+        row = _row(_register([regional], [NETWORK_DEFINITION], inventory, subscriptions=(SUB_A,)), NETWORK)
+        self.assertEqual("UNVERIFIED", row["coverage"]["subscriptions"][0]["result"])
+        gap = row["gap"]
+        self.assertEqual(("GAP", ["enforcement"]), (gap["status"], gap["kinds"]))
+        self.assertEqual([("report-only", "foundry-us")], [(item["code"], item["area"]) for item in gap["items"]])
+        self.assertTrue(gap["uncertain"])
+        # The gap is in how it's assigned there; that resource isn't reported non-compliant.
+        self.assertFalse(any(reason["kind"] == "noncompliant" for item in gap["impact"]["resources"] for reason in item["reasons"]))
+        self.assertEqual("unknown", gap["impact"]["status"])
+
+    def test_resource_selectors_leave_a_hole_only_where_no_assignment_reaches(self):
+        scope = f"/subscriptions/{SUB_A}"
+
+        def gap(*selector_sets, effects=("Deny", "Deny"), definition=NETWORK_DEFINITION, guid=NETWORK):
+            assignments = [
+                _assignment(f"part-{index}", definition, scope, effect, selectors=[{"name": "s", "selectors": selectors}])
+                for index, (selectors, effect) in enumerate(zip(selector_sets, effects))
+            ]
+            return _row(_register(assignments, [definition], [], subscriptions=(SUB_A,)), guid)["gap"]
+
+        east = [{"kind": "resourceLocation", "in": ["eastus"]}]
+        # Complementary selectors on two assignments reach every location between them.
+        self.assertEqual("NONE", gap(east, [{"kind": "resourceLocation", "notIn": ["eastus"]}])["status"])
+        # Leave westeurope to neither, and resources there are a confirmed hole.
+        hole = gap(east, [{"kind": "resourceLocation", "notIn": ["eastus", "westeurope"]}])
+        self.assertEqual(["coverage"], hole["kinds"])
+        self.assertEqual({"selectors"}, {item["code"] for item in hole["items"]})
+        # Covered, but only by Audit, outside the Deny's selectors: an enforcement gap, not a hole.
+        weak = gap(east, [{"kind": "resourceLocation", "notIn": ["eastus"]}], effects=("Deny", "Audit"))
+        self.assertEqual((["enforcement"], "report-only"), (weak["kinds"], weak["items"][0]["code"]))
+        # A type selector that takes in every type the policy targets leaves nothing out ...
+        keys = _definition(LOCAL_AUTH, "1.1.0", {"field": "type", "equals": ACCOUNTS})
+        self.assertEqual("NONE", gap([{"kind": "resourceType", "in": [ACCOUNTS]}], definition=keys, guid=LOCAL_AUTH)["status"])
+        # ... but one that leaves out Search services, which this policy also targets, leaves them uncovered.
+        self.assertEqual(["coverage"], gap([{"kind": "resourceType", "in": [ACCOUNTS]}])["kinds"])
+        # A selector that can't be evaluated is uncertain, never a hole.
+        unknown = gap([{"kind": "resourceKind", "in": ["AIServices"]}])
+        self.assertEqual("UNCERTAIN", unknown["status"])
+        self.assertTrue(unknown["uncertain"])
 
 
 if __name__ == "__main__":

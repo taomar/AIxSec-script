@@ -382,17 +382,30 @@ for its named subject and check.
   what exists, what is missing, what could not be verified and why, and the
   next action.
 - **Policies**, and the **Policies** tab before **Tenant** in Overview, list
-  each AI policy with its name first, from one shared data set: whether the
-  definition exists, whether and where it is assigned, each assignment's
-  configured effect, the effective result per assessed subscription and per
-  resource or model deployment it selects (Deny, Audit, Disabled,
-  DoNotEnforce and Enroll kept separate), compliance records, what is missing
-  and the next action. **Not assigned** needs a completed unfiltered
-  assignment list for every assessed subscription; otherwise the row reads
-  **Not verified** and the effect is not known. A subscription inventory,
-  account deployment list or compliance read that stopped partway, was
-  refused or wasn't recorded is named, never shown as "none in scope".
-  `policy-checks.csv` exports the same rows.
+  only the assigned AI policies with a confirmed gap, from one shared
+  classification, in bands by control family (network access and private
+  connectivity, authentication and identity, encryption and customer-managed
+  keys, diagnostic logging and monitoring, model deployment and capacity
+  governance, other), each by its exact name with **Gap**, **Impacted
+  resources** and **Fix**. A gap is **Enforcement** (Disabled, restricts
+  nothing, Audit where a preventive control offers Deny, or DoNotEnforce or
+  not enrolled where the effect would act), **Coverage** (a subscription, or
+  a notScope, waiver or resource-selector area of one, that no assignment
+  reaches after overlapping assignments are combined) or **Compliance**
+  (NonCompliant records). Unsettled reads, conditions a rule may leave out,
+  Audit-only definitions and unassigned alternatives aren't gaps. Impact is
+  separate and never assumed zero: **No impacted resources**, the named
+  resources, or **Impact not fully known**. A **Not listed** line counts the
+  rest; with no gap, both views say why. **Not assigned** needs a completed
+  unfiltered assignment list for every assessed subscription; otherwise the
+  policy reads **Not verified** and the effect is not known. A subscription
+  inventory, account deployment list or compliance read that stopped
+  partway, was refused or wasn't recorded is named, never shown as "none in
+  scope". `policy-checks.csv` keeps the full evidence for every policy
+  checked, listed or not: definition, assignments and configured effects, the
+  effective result per subscription and per resource or model deployment
+  (Deny, Audit, Disabled, DoNotEnforce and Enroll kept separate), compliance,
+  and its family, gap, impact and fix.
 - Network findings name each resource's service hostname from its own
   management properties. A hostname names the service; it does not show the
   endpoint is reachable. A report saved before hostnames were recorded says
