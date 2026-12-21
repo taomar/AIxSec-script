@@ -2907,12 +2907,13 @@
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope",
       "subject": {
-        "kind": "tenant",
         "type": "Tenant",
         "id": "00000000-0000-0000-0000-000000000001",
         "id_label": "Tenant ID",
         "name": "SYNTHETIC AI Directory",
-        "resource_group": null
+        "kind": "tenant",
+        "resource_group": null,
+        "source": "Azure CLI active account"
       },
       "decision": {
         "existing": [
@@ -6028,12 +6029,13 @@
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope",
       "subject": {
-        "kind": "tenant",
         "type": "Tenant",
         "id": "00000000-0000-0000-0000-000000000001",
         "id_label": "Tenant ID",
         "name": "SYNTHETIC AI Directory",
-        "resource_group": null
+        "kind": "tenant",
+        "resource_group": null,
+        "source": "Azure CLI active account"
       },
       "decision": {
         "existing": [
@@ -6472,12 +6474,13 @@
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope",
       "subject": {
-        "kind": "tenant",
         "type": "Tenant",
         "id": "00000000-0000-0000-0000-000000000001",
         "id_label": "Tenant ID",
         "name": "SYNTHETIC AI Directory",
-        "resource_group": null
+        "kind": "tenant",
+        "resource_group": null,
+        "source": "Azure CLI active account"
       },
       "decision": {
         "existing": [
@@ -6568,12 +6571,13 @@
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope",
       "subject": {
-        "kind": "tenant",
         "type": "Tenant",
         "id": "00000000-0000-0000-0000-000000000001",
         "id_label": "Tenant ID",
         "name": "SYNTHETIC AI Directory",
-        "resource_group": null
+        "kind": "tenant",
+        "resource_group": null,
+        "source": "Azure CLI active account"
       },
       "decision": {
         "existing": [
@@ -6826,12 +6830,13 @@
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope",
       "subject": {
-        "kind": "tenant",
         "type": "Tenant",
         "id": "00000000-0000-0000-0000-000000000001",
         "id_label": "Tenant ID",
         "name": "SYNTHETIC AI Directory",
-        "resource_group": null
+        "kind": "tenant",
+        "resource_group": null,
+        "source": "Azure CLI active account"
       },
       "decision": {
         "existing": [
@@ -7172,12 +7177,13 @@
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope",
       "subject": {
-        "kind": "tenant",
         "type": "Tenant",
         "id": "00000000-0000-0000-0000-000000000001",
         "id_label": "Tenant ID",
         "name": "SYNTHETIC AI Directory",
-        "resource_group": null
+        "kind": "tenant",
+        "resource_group": null,
+        "source": "Azure CLI active account"
       },
       "decision": {
         "existing": [
@@ -16601,12 +16607,13 @@
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope",
       "subject": {
-        "kind": "tenant",
         "type": "Tenant",
         "id": "00000000-0000-0000-0000-000000000001",
         "id_label": "Tenant ID",
         "name": "SYNTHETIC AI Directory",
-        "resource_group": null
+        "kind": "tenant",
+        "resource_group": null,
+        "source": "Azure CLI active account"
       },
       "decision": {
         "existing": [
@@ -17080,12 +17087,13 @@
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope",
       "subject": {
-        "kind": "tenant",
         "type": "Tenant",
         "id": "00000000-0000-0000-0000-000000000001",
         "id_label": "Tenant ID",
         "name": "SYNTHETIC AI Directory",
-        "resource_group": null
+        "kind": "tenant",
+        "resource_group": null,
+        "source": "Azure CLI active account"
       },
       "decision": {
         "existing": [
@@ -19780,6 +19788,7 @@
       "application_home_tenant_id": "00000000-0000-0000-0000-000000000001",
       "managed_identities": [],
       "managed_identity_lookup_state": "NOT_RECORDED",
+      "identity_context": [],
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "status": "FAIL",
       "severity": "HIGH",
@@ -20028,7 +20037,7 @@
       "category": "CONDITIONAL_ACCESS_DENIED",
       "evidence_kind": "OBSERVED",
       "subscription_id": null,
-      "scope": "/tenants/current",
+      "scope": "/tenants/00000000-0000-0000-0000-000000000001",
       "source": "Microsoft Graph sign-ins",
       "operation": "Azure Portal",
       "observed_at": "2026-12-15T09:00:00Z",
@@ -20050,9 +20059,9 @@
       "subscription_label": "Tenant or shared scope",
       "scope_display": {
         "type": "Tenant",
-        "id": "current",
+        "id": "00000000-0000-0000-0000-000000000001",
         "id_label": "Tenant ID",
-        "name": ""
+        "name": "SYNTHETIC AI Directory"
       }
     }
   ],
@@ -33405,5 +33414,14 @@
     "limitations": [
       "The AI resource policy compliance read didn't complete (1 record returned before it stopped), so a policy without a non-compliant record here isn't shown as compliant."
     ]
+  },
+  "tenant_display": {
+    "type": "Tenant",
+    "id": "00000000-0000-0000-0000-000000000001",
+    "id_label": "Tenant ID",
+    "name": "SYNTHETIC AI Directory",
+    "kind": "tenant",
+    "resource_group": null,
+    "source": "Azure CLI active account"
   }
 }

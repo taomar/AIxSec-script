@@ -30,6 +30,7 @@ from aixsec.assessment.guidance import (
 )
 from aixsec.assessment.models import _report_summary
 from aixsec.evaluate import evaluate_snapshot
+from aixsec.identity import policy_identity_links
 from aixsec.models import (
     ControlStatus,
     Evidence,
@@ -7195,6 +7196,199 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("No owners returned", str(item["existing"]))
         self.assertIn("another tenant", str(item["missing"]))
         self.assertNotIn("Wrong tenant", str(item))
+
+    def test_policy_identity_links_reject_incompatible_or_contradictory_bindings(self):
+        tenant = "aaaaaaaa-0000-4000-8000-000000000001"
+        sub, other_sub = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+        root = "/providers/Microsoft.Management/managementGroups/root"
+        side = "/providers/Microsoft.Management/managementGroups/side"
+        p1, p2 = "60000000-0000-4000-8000-000000000001", "60000000-0000-4000-8000-000000000002"
+
+        def item(scope, name="a", pid=p1, observed=None, **extra):
+            return {"id": f"{scope}/providers/Microsoft.Authorization/policyAssignments/{name}",
+                    "properties": {"scope": scope, "displayName": "Deploy"},
+                    "identity": {"type": "SystemAssigned", "principalId": pid.upper(), "tenantId": tenant},
+                    "observedAtScopes": observed or [f"/subscriptions/{sub}"], **extra}
+
+        def links(*items, chain=True):
+            return policy_identity_links(items, tenant, {sub}, {root.lower(), side.lower()}, {p1, p2},
+                                         {sub: {root.lower()}} if chain else {})
+
+        self.assertEqual(links(item(root))[p1], {"assignment_id": item(root)["id"], "scope": root,
+                                                 "display_name": "Deploy"})
+        for kept in (
+            links(item(root), item(root)),
+            links(item(f"/subscriptions/{sub}/resourceGroups/rg")),
+            links(item(root, observed=[root])),
+            links(item(side), chain=False),
+        ):
+            self.assertEqual(list(kept), [p1])
+        for case in (
+            item(f"/subscriptions/{other_sub}"),
+            item(side),
+            item("/providers/Microsoft.Management/managementGroups/unread"),
+            item(f"/subscriptions/{sub}", observed=[root]),
+            item(root, observed=[f"/subscriptions/{other_sub}"]),
+            item(root, identity={"type": "SystemAssigned, UserAssigned", "principalId": p1, "tenantId": tenant}),
+            item(root, identity={"type": "SystemAssigned", "principalId": p1,
+                                 "tenantId": "bbbbbbbb-0000-4000-8000-000000000002"}),
+            item(root, identityConflict=True),
+            item(root, properties={"scope": f"/subscriptions/{sub}", "displayName": "Deploy"}),
+            item(root, pid="60000000-0000-4000-8000-000000000009"),
+        ):
+            self.assertEqual(links(case), {}, case)
+        self.assertEqual(links(item(root), item(root, pid=p2)), {})
+        self.assertEqual(links(item(root), item(root, name="b")), {})
+
+    def _identity_context_snapshot(self):
+        snapshot = load_fixture(FIXTURE)
+        pid = "60000000-0000-4000-8000-00000000000a"
+        grant = copy.deepcopy(next(r for r in snapshot["role_assignments"]
+                                   if r["properties"]["principalType"] == "ServicePrincipal"))
+        grant["id"] = grant["id"][:-1] + "9"
+        grant["properties"]["principalId"] = pid
+        snapshot["role_assignments"].append(grant)
+        snapshot["graph"]["objects"][pid] = {"id": pid, "principalType": "ServicePrincipal",
+                                             "servicePrincipalType": "ManagedIdentity",
+                                             "displayName": "0123456789abcdef01234567"}
+        return snapshot, pid
+
+    @staticmethod
+    def _verdicts(payload):
+        return {f["finding_id"]: (f["status"], f["severity"], f["guidance"].get("customer_action_band"),
+                                  f.get("priority_number")) for f in payload["findings"]}
+
+    def test_policy_assignment_identity_context_is_exact_and_display_only(self):
+        snapshot, pid = self._identity_context_snapshot()
+        baseline = evaluate_snapshot(copy.deepcopy(snapshot)).to_dict()
+        tenant = snapshot["metadata"]["tenant_id"]
+        sid = snapshot["subscriptions"][0]["subscriptionId"]
+        group = "/providers/Microsoft.Management/managementGroups/synthetic-ai"
+        assignment = copy.deepcopy(snapshot["policy"]["assignments"][0])
+        assignment.update(
+            id=f"{group}/providers/Microsoft.Authorization/policyAssignments/0123456789abcdef01234567",
+            identity={"type": "SystemAssigned", "principalId": pid, "tenantId": tenant},
+            observedAtScopes=[f"/subscriptions/{sid}"],
+        )
+        assignment["properties"] = {**assignment["properties"], "scope": group,
+                                    "displayName": "SYNTHETIC Deploy diagnostic settings"}
+        lookalike = copy.deepcopy(assignment)
+        lookalike["identity"]["principalId"] = "60000000-0000-4000-8000-00000000000b"
+        lookalike["properties"]["displayName"] = "0123456789abcdef01234567"
+        snapshot["policy"]["assignments"].append(lookalike)
+        unmatched = evaluate_snapshot(copy.deepcopy(snapshot)).to_dict()
+        review = next(r for r in unmatched["access_reviews"] if r["principal_id"] == pid)
+        self.assertEqual(review["identity_context"], [])
+        self.assertNotIn("principal_display", review)
+        snapshot["policy"]["assignments"][-1] = assignment
+        payload = evaluate_snapshot(snapshot).to_dict()
+        review = next(r for r in payload["access_reviews"] if r["principal_id"] == pid)
+        self.assertEqual(review["principal_name"], "0123456789abcdef01234567")
+        context = review["principal_display"]["context"]
+        self.assertEqual((context["id"], context["evidence"], context["id_label"]),
+                         (assignment["id"], "ARM_CONFIRMED", "Policy assignment ID"))
+        self.assertEqual(context["text"],
+                         "Identity of policy assignment SYNTHETIC Deploy diagnostic settings (ARM-confirmed)")
+        subjects = [f["subject"] for f in payload["findings"] if f["subject"].get("id") == pid]
+        self.assertTrue(subjects)
+        self.assertTrue(all(s["name"] == "0123456789abcdef01234567" and s["context"] == context for s in subjects))
+        self.assertIn(assignment["id"], [line.get("id") for line in review["identity_evidence"]["existing"]])
+        self.assertEqual(self._verdicts(payload), self._verdicts(baseline))
+        self.assertEqual(self._verdicts(unmatched), self._verdicts(baseline))
+
+    def test_graph_reported_references_stay_distinct_from_arm_links(self):
+        snapshot, pid = self._identity_context_snapshot()
+        tenant = snapshot["metadata"]["tenant_id"]
+        sid = snapshot["subscriptions"][0]["subscriptionId"]
+        site = f"/subscriptions/{sid}/resourceGroups/rg/providers/Microsoft.Web/sites/synthetic-app"
+        held = f"/subscriptions/{sid}/resourceGroups/rg/providers/Microsoft.Web/sites/other-app"
+        outside = "/subscriptions/99999999-9999-4999-8999-999999999999/resourceGroups/rg/providers/Microsoft.Web/sites/x"
+        snapshot["graph"]["objects"][pid]["armResourceIds"] = [site, held, outside]
+        snapshot["managed_identity_evidence"] = {"state": "COMPLETE", "tenant_id": tenant, "links": {
+            "60000000-0000-4000-8000-00000000000b": [{"kind": "SystemAssigned", "resource_id": held,
+                                                     "attachments": []}]}}
+        app = "50000000-0000-0000-0000-000000000003"
+        snapshot["graph"]["objects"][app]["appDisplayName"] = "SYNTHETIC Indexing API"
+        payload = evaluate_snapshot(snapshot).to_dict()
+        reviews = {r["principal_id"]: r for r in payload["access_reviews"]}
+        self.assertEqual([(row["id"], row["evidence"]) for row in reviews[pid]["identity_context"]],
+                         [(site, "GRAPH_REPORTED")])
+        self.assertEqual(reviews[pid]["principal_display"]["context"]["text"],
+                         "Identity of resource synthetic-app (Microsoft Graph-reported, not ARM-confirmed)")
+        self.assertEqual(reviews[app]["principal_display"]["context"]["text"],
+                         "Application SYNTHETIC Indexing API (Microsoft Graph)")
+        self.assertEqual(reviews[app]["principal_name"], "SYNTHETIC Indexing service")
+        snapshot["graph"]["objects"][app]["appDisplayName"] = "synthetic indexing SERVICE"
+        snapshot["graph"]["objects"][pid]["armResourceIds"] = [held]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        reviews = {r["principal_id"]: r for r in payload["access_reviews"]}
+        self.assertEqual((reviews[pid]["identity_context"], reviews[app]["identity_context"]), ([], []))
+
+    def test_user_assigned_identity_context_labels_the_identity_not_its_consumers(self):
+        snapshot, pid = self._identity_context_snapshot()
+        tenant = snapshot["metadata"]["tenant_id"]
+        sid = snapshot["subscriptions"][0]["subscriptionId"]
+        other, app = "60000000-0000-4000-8000-00000000000b", "50000000-0000-0000-0000-000000000003"
+        rg = f"/subscriptions/{sid}/resourceGroups/rg"
+        uami = f"{rg}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-search"
+        spare = f"{rg}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-spare"
+        site = f"{rg}/providers/Microsoft.Web/sites/consumer-app"
+        worker = f"{rg}/providers/Microsoft.Web/sites/user-assigned-only"
+        grant = copy.deepcopy(snapshot["role_assignments"][-1])
+        grant["id"] = grant["id"][:-1] + "8"
+        grant["properties"]["principalId"] = other
+        snapshot["role_assignments"].append(grant)
+        snapshot["graph"]["objects"][other] = {"id": other, "principalType": "ServicePrincipal",
+                                               "servicePrincipalType": "ManagedIdentity", "displayName": "fedcba9876543210fedcba98"}
+        # The consumer's identity type is not projected, so only its user-assigned attachment says what it is; the
+        # worker's explicit type says ARM holds no system-assigned identity there.
+        snapshot["resources"] = [
+            {"id": uami, "name": "uami-search", "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+             "properties": {"principalId": pid, "tenantId": tenant}},
+            {"id": site, "name": "consumer-app", "type": "Microsoft.Web/sites",
+             "identity": {"userAssignedIdentities": {uami: {"principalId": pid}}}},
+            {"id": worker, "name": "user-assigned-only", "type": "Microsoft.Web/sites",
+             "identity": {"type": "UserAssigned", "userAssignedIdentities": {}}},
+        ]
+        snapshot["graph"]["objects"][pid]["armResourceIds"] = [uami, site]
+        snapshot["graph"]["objects"][other]["armResourceIds"] = [uami, worker]
+        snapshot["graph"]["objects"][app].update(servicePrincipalType="Application", armResourceIds=[spare])
+        plain = copy.deepcopy(snapshot)
+        for key in (pid, other, app):
+            plain["graph"]["objects"][key].pop("armResourceIds")
+        payload = evaluate_snapshot(copy.deepcopy(snapshot)).to_dict()
+        reviews = {r["principal_id"]: r for r in payload["access_reviews"]}
+        self.assertEqual(
+            [(row["kind"], row["evidence"], row["id"], row.get("graph_reported")) for row in reviews[pid]["identity_context"]],
+            [("USER_ASSIGNED_IDENTITY", "ARM_CONFIRMED", uami, True)])
+        self.assertEqual(reviews[pid]["principal_display"]["context"]["text"],
+                         "User-assigned identity resource uami-search (ARM-confirmed)")
+        self.assertEqual(reviews[pid]["principal_name"], "0123456789abcdef01234567")
+        # The identity's own resource is held by another principal, and ARM holds no system identity on the worker.
+        self.assertEqual(reviews[other]["identity_context"], [])
+        self.assertFalse(reviews[app]["identity_context"])
+        for key in ("50000000-0000-0000-0000-000000000001", "50000000-0000-0000-0000-000000000002"):
+            self.assertFalse(reviews[key].get("identity_context"))
+            self.assertNotIn("context", reviews[key].get("principal_display") or {})
+        self.assertEqual(self._verdicts(payload), self._verdicts(evaluate_snapshot(plain).to_dict()))
+        # ARM disagreeing on the principal behind one user-assigned identity is shown for neither principal.
+        snapshot["resources"][1]["identity"]["userAssignedIdentities"][uami]["principalId"] = other
+        for key in (pid, other):
+            snapshot["graph"]["objects"][key]["armResourceIds"] = [uami]
+        reviews = {r["principal_id"]: r for r in evaluate_snapshot(snapshot).to_dict()["access_reviews"]}
+        self.assertEqual((reviews[pid]["identity_context"], reviews[other]["identity_context"]), ([], []))
+        # So is one resource ARM records with two different system-assigned principals.
+        dual = f"{rg}/providers/Microsoft.Web/sites/dual"
+        for key in (pid, other):
+            snapshot["graph"]["objects"][key].pop("armResourceIds")
+        snapshot["resources"] = [{"id": dual, "name": "dual", "type": "Microsoft.Web/sites",
+                                  "identity": {"type": "SystemAssigned", "principalId": key}} for key in (pid, other)]
+        reviews = {r["principal_id"]: r for r in evaluate_snapshot(snapshot).to_dict()["access_reviews"]}
+        for key in (pid, other):
+            self.assertEqual((reviews[key]["managed_identities"], reviews[key]["identity_context"]), ([], []))
+        snapshot["resources"].pop()
+        reviews = {r["principal_id"]: r for r in evaluate_snapshot(snapshot).to_dict()["access_reviews"]}
+        self.assertEqual([row["id"] for row in reviews[pid]["identity_context"]], [dual])
 
     def test_access_identity_uses_typed_id_and_deterministic_uami_name(
         self,

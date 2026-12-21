@@ -198,6 +198,7 @@ def write_payload_bundle(
             "visibilitySource",
             "isDefault",
             "managementGroupAncestorsChain",
+            "name_note",
         ],
     )
     _write_rows_csv(
@@ -266,6 +267,8 @@ def write_payload_bundle(
                 **event,
                 "scope_type": (event.get("scope_display") or {}).get("type"),
                 "scope_name": (event.get("scope_display") or {}).get("name"),
+                "scope_id": (event.get("scope_display") or {}).get("id"),
+                "scope_name_note": (event.get("scope_display") or {}).get("name_note"),
             }
             for event in payload["access_events"]
         ],
@@ -293,6 +296,8 @@ def write_payload_bundle(
             "historical_count_complete",
             "scope_type",
             "scope_name",
+            "scope_id",
+            "scope_name_note",
         ],
     )
     _write_rows_csv(
@@ -439,6 +444,9 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
         "evidence_kinds",
         "evidence_summaries",
         "tags",
+        "subject_name_note",
+        "subject_context",
+        "subject_context_id",
     ]
     rows = []
     for finding in findings:
@@ -453,6 +461,9 @@ def _write_findings_csv(path: Path, findings: list[dict[str, Any]]) -> None:
                 "subject_type": subject.get("type"),
                 "subject_id": subject.get("id"),
                 "subject_id_label": subject.get("id_label"),
+                "subject_name_note": subject.get("name_note"),
+                "subject_context": (subject.get("context") or {}).get("text"),
+                "subject_context_id": (subject.get("context") or {}).get("id"),
                 "existing": _decision_text(decision.get("existing") or []),
                 "missing": _decision_text(decision.get("missing") or []),
                 "next_action": _decision_text(decision.get("action") or []),
@@ -666,17 +677,26 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
         "permission_potential_not_use",
         "actual_permission_use_verified",
         "narrowing_suggestion",
+        "principal_name_note",
+        "scope_name_note",
+        "principal_context",
+        "principal_context_id",
+        "identity_context",
     ]
     rows = []
     for review in reviews:
+        shown = review.get("principal_display") or {}
+        name = "" if shown.get("name_note") else shown.get("name") or review.get("principal_name")
         for assignment in review.get("assignments", []) or [{}]:
             rows.append(
                 {
                     "principal_id": review.get("principal_id"),
-                    "principal_name": review.get("principal_name"),
-                    "principal_label": review.get(
-                        "principal_label"
-                    ),
+                    "principal_name": name,
+                    "principal_name_note": shown.get("name_note"),
+                    "principal_context": (shown.get("context") or {}).get("text"),
+                    "principal_context_id": (shown.get("context") or {}).get("id"),
+                    "identity_context": review.get("identity_context"),
+                    "principal_label": (name or review.get("principal_id")) if shown else review.get("principal_label"),
                     "principal_type": review.get("principal_type"),
                     "principal_type_label": review.get(
                         "principal_type_label"
@@ -728,6 +748,7 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
                     "scope": assignment.get("scope"),
                     "scope_type": (assignment.get("assignment_scope_display") or {}).get("type"),
                     "scope_name": (assignment.get("assignment_scope_display") or {}).get("name"),
+                    "scope_name_note": (assignment.get("assignment_scope_display") or {}).get("name_note"),
                     "authorization_events": assignment.get("authorization_events"),
                     "observed_at_scopes": assignment.get(
                         "observed_at_scopes"

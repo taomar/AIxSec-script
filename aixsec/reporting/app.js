@@ -157,7 +157,7 @@
     String(value ?? "").trim().replace(/\/+$/, "").toLowerCase();
   const scopeName = (id) =>
     (report.resolved_scope_names || report.metadata?.scope_names || {})[normalizeArmId(id)] || "";
-  const tenantName = scopeName(`/tenants/${report.metadata?.tenant_id}`) || report.metadata?.tenant_name;
+  const tenantName = scopeName(`/tenants/${report.metadata?.tenant_id}`);
   const normalizeIdentityPart = (value) =>
     String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
   const legacyBudgetAssessmentId = (item) => {
@@ -230,7 +230,7 @@
     ...new Map(
       report.subscriptions.map((item, index) => [
         normalizeArmId(item.subscriptionId || item.id || `missing-${index}`),
-        item,
+        item.name_note ? { ...item, displayName: `Subscription ${item.subscriptionId}`, displayLabel: `Subscription ${item.subscriptionId}` } : item,
       ]),
     ).values(),
   ];
@@ -296,6 +296,7 @@
   const countedLabel = (count, singular, plural = `${singular}s`) =>
     `${count} ${count === 1 ? singular : plural}`;
   const principalDisplayName = (item) => {
+    if (item?.principal_display) return item.principal_display.name_note ? "" : item.principal_display.name;
     const name = String(item?.principal_name || "").trim();
     const id = String(item?.principal_id || "").trim();
     return name && name.toLowerCase() !== id.toLowerCase()
@@ -303,7 +304,7 @@
       : "";
   };
   const principalLabel = (item) =>
-    principalDisplayName(item) || `${principalTypeLabel(item)} · display name unavailable`;
+    principalDisplayName(item) || principalTypeLabel(item);
   const principalTypeLabel = (item) => {
     if (item?.principal_type_label)
       return String(item.principal_type_label);
@@ -339,7 +340,7 @@
     hasPrincipalDisplayName(item)
       ? "Display name resolved"
       : item?.principal_id
-        ? "Full object ID shown; display name unavailable"
+        ? item.principal_display?.name_note ? "Full object ID shown" : "Full object ID shown; display name unavailable"
         : "Object ID unavailable";
   const subscriptionLabel = (id) => {
     const exact = distinctSubscriptions.find((item) => item.subscriptionId === id);
@@ -596,7 +597,7 @@
   function findingSubject(finding, resource = null) {
     const guidance = finding.guidance || {};
     if (resource && finding.subject.kind === "resource") return finding.control;
-    return [finding.subject.name, finding.subject.type, guidance.customer_subject_role]
+    return [finding.subject.name, finding.subject.type, finding.subject.context?.text, guidance.customer_subject_role]
       .filter(Boolean).join(" · ");
   }
 
@@ -1811,8 +1812,10 @@
           subscription.subscriptionId,
         )}" ${state.scopes.has(subscription.subscriptionId) ? "checked" : ""}>
           <span><strong>${escapeHtml(
-            subscription.displayName || subscription.displayLabel || "Unnamed subscription",
-          )}</strong><code>${escapeHtml(subscription.subscriptionId)}</code></span>
+            subscription.name_note ? "Subscription" : subscription.displayName || subscription.displayLabel || "Subscription",
+          )}</strong><code>${escapeHtml(subscription.subscriptionId)}</code>${
+            subscription.name_note ? `<span class="micro">${escapeHtml(subscription.name_note)}</span>` : ""
+          }</span>
         </label>`,
       )
       .join("");
@@ -2009,8 +2012,9 @@
     if (!item?.id) return "";
     const id = `<code>${escapeHtml(item.id)}</code>`;
     if (!item.id_label) return id;
-    const open = /unavailable/i.test(item.name || item.text) ? " open" : "";
-    return `<details class="exact-id"${open}><summary>${escapeHtml(item.id_label)}</summary>${id}</details>`;
+    const open = item.name_note || /unavailable/i.test(item.name || item.text) ? " open" : "";
+    const note = item.name_note ? `<span class="micro">${escapeHtml(item.name_note)}</span>` : "";
+    return `<details class="exact-id"${open}><summary>${escapeHtml(item.id_label)}</summary>${id}${note}</details>`;
   }
 
   function grantScopeHtml(assignment) {
@@ -2022,15 +2026,16 @@
 
   // The saved name and type of a read's scope above its recorded value; older reports keep the raw scope.
   function readScopeHtml(row, scope = row?.scope) {
-    const raw = `<code>${escapeHtml(scope)}</code>`;
     const shown = row?.scope_display;
+    const raw = `<code>${escapeHtml(shown?.type === "Tenant" && shown.id ? shown.id : scope)}</code>`;
     if (!shown) {
       const name = scopeName(scope) || armResourceName(scope);
       return name ? `<strong>${escapeHtml(name)}</strong><br>${raw}` : raw;
     }
     return `${shown.name ? `<strong>${escapeHtml(shown.name)}</strong> · ` : ""}${escapeHtml(
       shown.type || "Scope",
-    )}<br><span class="micro">${escapeHtml(shown.id_label || "ID")}</span> ${raw}`;
+    )}<br><span class="micro">${escapeHtml(shown.id_label || "ID")}</span> ${raw}${
+      shown.name_note ? `<br><span class="micro">${escapeHtml(shown.name_note)}</span>` : ""}`;
   }
 
   function findingLinkLabel(finding) {
@@ -2078,7 +2083,7 @@
     const role = finding.guidance?.customer_subject_role;
     const scope = finding.guidance?.customer_subject_scope;
     return [
-      subject.name, subject.kind === "identity" ? subject.type : "",
+      subject.name, subject.kind === "identity" && subject.name !== subject.type ? subject.type : "",
       role && scope ? `${role} at ${scope}` : "",
     ].filter(Boolean).join(" · ");
   }
@@ -4912,10 +4917,14 @@
           item.severity,
         )}">${escapeHtml(item.severity)}</span></td>
         <td><strong>${escapeHtml(identityLabel)}</strong>${identifierHtml({
-          name: identityLabel, id: item.principal_id, id_label: "Object ID",
+          name: identityLabel, id: item.principal_id, id_label: "Object ID", name_note: item.principal_display?.name_note,
         })}<span class="micro">${escapeHtml(
           typeLabel,
-        )} · ${escapeHtml(principalResolutionLabel(item))}</span>${decisionFields(item.identity_evidence)}</td>
+        )} · ${escapeHtml(principalResolutionLabel(item))}</span>${
+          item.principal_display?.context
+            ? `<span class="micro">${escapeHtml(item.principal_display.context.text)}</span>`
+            : ""
+        }${decisionFields(item.identity_evidence)}</td>
         <td>${countedLabel(item.assignment_count, "assignment")} · ${countedLabel(
           item.active_assignment_count,
           "active grant",

@@ -32,7 +32,7 @@ from typing import Any
 from ..identity import directory_id
 from ..scope import (
     describe_reference, is_microsoft_graph, outside_tenant, principal_family, report_principals, report_scope_names,
-    subscription_list,
+    reference_note, subscription_list,
 )
 from .access import _gap_category
 from .guidance import _merged_evidence_data, access_guidance, least_privilege_read
@@ -497,12 +497,16 @@ def classify_reads(payload: dict) -> list[dict]:
     return reads
 
 
-def build_operator_access(payload: dict) -> dict:
+def build_operator_access(
+    payload: dict, *, names: dict | None = None, principals: dict | None = None, scope_notes: dict | None = None,
+) -> dict:
     metadata = payload.get("metadata") or {}
-    names = report_scope_names(payload)
-    principals = report_principals(payload)
+    if names is None:
+        names = report_scope_names(payload)
+    if principals is None:
+        principals = report_principals(payload)
     tenant = str(metadata.get("tenant_id") or "")
-    tenant_name = names.get(f"/tenants/{tenant}".lower(), "") or str(metadata.get("tenant_name") or "")
+    tenant_name = names.get(f"/tenants/{tenant}".lower(), "")
     tenant_text = f"{tenant_name} ({tenant})" if tenant_name else (tenant or "the scan's tenant")
     controls = {f.get("control") for f in payload.get("findings") or [] if isinstance(f, dict)}
     rerun = f"Run AIxSec again with the same options as this scan, signed in to tenant {tenant_text}."
@@ -530,6 +534,11 @@ def build_operator_access(payload: dict) -> dict:
             "permission": "", "role": "", "approver": "", "request": "", "confirm": "",
             "safe_next_step": guidance["safe_next_step"],
         }
+        note = (scope_notes or {}).get(_key(record["scope"])) or reference_note(
+            scope, metadata, code=code, status=status, principals=principals,
+        )
+        if note:
+            item["scope_name_note"] = note
         where = _scope_phrase(scope)
         confirm = _confirm(component, record["scope"], tenant_text)
         returned = f"{code or 'an authorization error'}{f' (HTTP {status})' if status else ''}"
@@ -832,6 +841,7 @@ def _join_tenant_routes(items: list[dict], payload: dict, names: dict) -> None:
             tenant_item["consequences"].append({
                 "component": skip["component"], "scope": skip["scope"], "scope_name": skip["scope_name"], "scope_id": skip["scope_id"],
                 "scope_type": skip["scope_type"], "scope_id_label": skip["scope_id_label"],
+                **({"scope_name_note": skip["scope_name_note"]} if skip.get("scope_name_note") else {}),
                 "error_code": skip["error_code"],
                 "reason": "Not checked: this source's log route sends to a workspace in the subscription above, which belongs to another tenant.",
             })

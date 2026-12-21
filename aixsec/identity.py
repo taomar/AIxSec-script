@@ -19,6 +19,7 @@ _PRINCIPAL_TYPES = {
 
 _SERVICE_PRINCIPAL_FIELDS = (
     "id", "displayName", "servicePrincipalType", "appId", "appOwnerOrganizationId",
+    "appDisplayName", "alternativeNames",
 )
 _GRAPH_LOOKUPS: dict[str, tuple[str, tuple[str, ...]]] = {
     "User": ("users", ("id", "displayName", "userPrincipalName")),
@@ -216,8 +217,13 @@ def managed_identity_links(
             if pid:
                 identities.setdefault(ukey, set()).add(pid)
     links: dict[str, list[dict[str, Any]]] = {}
+    owners: dict[str, set[str]] = {}
     for pid, ids in systems.items():
-        for rid in sorted(ids.values(), key=str.casefold):
+        for key in ids:
+            owners.setdefault(key, set()).add(pid)
+    for pid, ids in systems.items():
+        # One resource recorded with two different system-assigned principals is attributed to neither.
+        for rid in sorted((rid for key, rid in ids.items() if len(owners[key]) == 1), key=str.casefold):
             links.setdefault(pid, []).append(
                 {"kind": "SystemAssigned", "resource_id": rid, "attachments": []}
             )
@@ -233,3 +239,137 @@ def managed_identity_links(
             })
     # Conflicting principal-to-resource links are not a safe attribution.
     return {pid: values for pid, values in links.items() if len(values) == 1}
+
+_SEGMENT = r"[^/\s?#\\]+"
+_SCOPE_PREFIX = (
+    rf"/providers/microsoft\.management/managementgroups/{_SEGMENT}"
+    rf"|/subscriptions/[0-9a-f]{{8}}-(?:[0-9a-f]{{4}}-){{3}}[0-9a-f]{{12}}(?:/resourcegroups/{_SEGMENT})?"
+)
+_ARM_RESOURCE = re.compile(
+    rf"(?:{_SCOPE_PREFIX})(?:/providers/[a-z0-9]+(?:\.[a-z0-9]+)+/{_SEGMENT}/{_SEGMENT}(?:/{_SEGMENT}/{_SEGMENT})*)",
+    re.IGNORECASE,
+)
+_POLICY_ASSIGNMENT = re.compile(
+    rf"(?P<scope>{_SCOPE_PREFIX}(?:/providers/[a-z0-9]+(?:\.[a-z0-9]+)+/{_SEGMENT}/{_SEGMENT}(?:/{_SEGMENT}/{_SEGMENT})*)?)"
+    rf"/providers/microsoft\.authorization/policyassignments/{_SEGMENT}",
+    re.IGNORECASE,
+)
+
+
+def arm_resource_reference(value: Any) -> str | None:
+    """A full ARM resource ID, else None.
+
+    Microsoft Graph alternativeNames on a managed identity also carries flags such as isExplicit=False; only an exact
+    resource ID is retained, never other alias strings.
+    """
+    text = value.strip().rstrip("/") if isinstance(value, str) else ""
+    return text if _ARM_RESOURCE.fullmatch(text) else None
+
+
+def policy_assignment_scope(value: Any) -> str | None:
+    text = value.strip().rstrip("/") if isinstance(value, str) else ""
+    match = _POLICY_ASSIGNMENT.fullmatch(text)
+    return match.group("scope") if match else None
+
+
+def in_assessed_scope(resource_id: Any, subscriptions: set[str], management_groups: set[str]) -> bool:
+    """An exact ID within an assessed subscription, or at a management group the scan itself read."""
+    text = str(resource_id or "").strip().rstrip("/").lower()
+    match = re.match(r"/subscriptions/([^/]+)(?:/|$)", text)
+    if match:
+        return match.group(1) in subscriptions
+    group = re.match(r"(/providers/microsoft\.management/managementgroups/[^/]+)(?:/|$)", text)
+    return bool(group) and group.group(1) in management_groups
+
+
+def identity_binding(identity: Any) -> tuple:
+    """A comparable ARM identity block: type, principal, tenant and user-assigned IDs; () when absent."""
+    if not isinstance(identity, dict):
+        return ()
+    assigned = identity.get("userAssignedIdentities")
+    binding = (
+        ",".join(sorted(part.strip().lower() for part in str(identity.get("type") or "").split(",") if part.strip())),
+        normalize_principal_id(identity.get("principalId")),
+        normalize_principal_id(identity.get("tenantId")),
+        tuple(sorted(str(key).strip().rstrip("/").lower() for key in assigned)) if isinstance(assigned, dict) else (),
+    )
+    return binding if any(binding) else ()
+
+
+def _scope_compatible(
+    observed: Any, scope: str, subscriptions: set[str], management_groups: set[str],
+    ancestors: dict[str, set[str]],
+) -> bool:
+    """Whether the read at `observed` can legitimately return an assignment made at `scope`.
+
+    A subscription or resource-group list returns assignments on its own path (inherited from above it or made
+    below it); a management-group atScope() read returns that group's and its ancestors' assignments.
+    """
+    seen = str(observed or "").strip().rstrip("/").lower()
+    own = scope.strip().rstrip("/").lower()
+    if not in_assessed_scope(seen, subscriptions, management_groups):
+        return False
+    if own.startswith("/subscriptions/"):
+        return seen.startswith("/subscriptions/") and (
+            seen == own or seen.startswith(own + "/") or own.startswith(seen + "/")
+        )
+    if own not in management_groups:
+        return False
+    if seen.startswith("/subscriptions/"):
+        chain = ancestors.get(seen.split("/")[2])
+        return chain is None or own in chain
+    return True
+
+
+def policy_identity_links(
+    assignments: Iterable[dict[str, Any]],
+    tenant: str,
+    subscriptions: set[str],
+    management_groups: set[str],
+    principals: set[str],
+    ancestors: dict[str, set[str]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Join a principal to the Azure Policy assignment whose system-assigned identity it is, for display only.
+
+    Only an exact tenant and principalId on a full assignment counts, read at an assessed subscription or
+    management group whose path is compatible with the assignment's own scope (including inheritance from a
+    management group in the subscription's recorded ancestry). Contradictory or mixed identity records, or an
+    identity held by two assignments, are not shown. Display names and assignment names are never matched.
+    `ancestors` maps a subscription ID to its recorded management-group paths when the chain is known.
+    """
+    tenant = directory_id(tenant)
+    if not tenant:
+        return {}
+    ancestors = ancestors or {}
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in assignments:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            grouped.setdefault(item["id"].strip().rstrip("/").lower(), []).append(item)
+    found: dict[str, dict[str, dict[str, Any]]] = {}
+    for key, items in grouped.items():
+        aid = items[0]["id"].strip().rstrip("/")
+        scope = policy_assignment_scope(aid)
+        bindings = {identity_binding(item.get("identity")) for item in items}
+        if not scope or len(bindings) != 1 or any(item.get("identityConflict") for item in items):
+            continue
+        kind, pid, identity_tenant, assigned = next(iter(bindings)) or ("", "", "", ())
+        pid = directory_id(pid)
+        if kind != "systemassigned" or assigned or not pid or pid not in principals or identity_tenant != tenant:
+            continue
+        props = [item.get("properties") for item in items]
+        if not all(isinstance(value, dict) for value in props) or any(
+            value.get("scope") and str(value["scope"]).strip().rstrip("/").lower() != scope.lower()
+            for value in props
+        ):
+            continue
+        observed = [value for item in items if isinstance(item.get("observedAtScopes"), list)
+                    for value in item["observedAtScopes"]]
+        if not any(_scope_compatible(value, scope, subscriptions, management_groups, ancestors) for value in observed):
+            continue
+        names = {value["displayName"].strip() for value in props
+                 if isinstance(value.get("displayName"), str) and value["displayName"].strip()}
+        found.setdefault(pid, {})[key] = {
+            "assignment_id": aid, "scope": scope, "display_name": next(iter(names)) if len(names) == 1 else None,
+        }
+    # One identity held by two assignments is contradictory evidence, not a safe attribution.
+    return {pid: next(iter(rows.values())) for pid, rows in found.items() if len(rows) == 1}

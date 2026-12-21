@@ -224,12 +224,10 @@ class _Context:
         self.payload = payload
         self.full = evidence is not None
         meta = payload.get("metadata") or {}
+        resolved = payload.get("resolved_scope_names")
         self.names = {
             _lower(key): value
-            for key, value in {
-                **(meta.get("scope_names") or {}),
-                **(payload.get("resolved_scope_names") or {}),
-            }.items()
+            for key, value in (resolved if resolved is not None else meta.get("scope_names") or {}).items()
             if isinstance(value, str) and value.strip()
         }
         self.subscriptions = []
@@ -238,16 +236,17 @@ class _Context:
             sid = _lower(item.get("subscriptionId"))
             if not sid:
                 continue
-            self.subscriptions.append(
-                {"id": sid, "name": item.get("displayName") or self.names.get("/subscriptions/" + sid) or sid}
-            )
+            label = self.names.get("/subscriptions/" + sid)
+            if not label and not item.get("name_note"):
+                label = item.get("displayName")
+            self.subscriptions.append({"id": sid, "name": label or sid})
             chain = item.get("managementGroupAncestorsChain")
             self.chains[sid] = (
                 [_lower(entry.get("name") or entry.get("id")).rsplit("/", 1)[-1] for entry in chain if isinstance(entry, dict)]
                 if isinstance(chain, list) and chain
                 else None
             )
-            for entry in chain or []:
+            for entry in (chain or []) if resolved is None else ():
                 if isinstance(entry, dict) and entry.get("name") and entry.get("displayName"):
                     self.names.setdefault(
                         "/providers/microsoft.management/managementgroups/" + _lower(entry["name"]),

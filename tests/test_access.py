@@ -1,3 +1,4 @@
+import copy
 import unittest
 
 from aixsec.assessment.access import build_access_events
@@ -495,6 +496,28 @@ class AccessEvidenceTests(unittest.TestCase):
             "not a current risky-user",
             events[0]["unassessed"],
         )
+
+    def test_sign_in_scope_is_the_scanned_log_directory_unless_recorded(self):
+        scanned = "aaaaaaaa-0000-4000-8000-000000000001"
+        other = "bbbbbbbb-0000-4000-8000-000000000002"
+        base = {
+            "createdDateTime": "2026-12-16T00:00:00Z",
+            "status": {"errorCode": 53003},
+            "conditionalAccessStatus": "failure",
+            "homeTenantId": other,
+            "resourceTenantId": other,
+        }
+        snapshot = {
+            "metadata": {"tenant_id": scanned.upper()},
+            "graph": {"sign_ins": [{**base, "id": "implicit"}, {**base, "id": "explicit", "tenantId": other}]},
+        }
+        before = copy.deepcopy(snapshot)
+        scopes = {e["event_id"]: e["scope"] for e in build_access_events(snapshot)}
+        self.assertEqual(scopes, {"implicit": f"/tenants/{scanned}", "explicit": f"/tenants/{other}"})
+        self.assertEqual(snapshot, before)
+        for metadata in ({}, {"tenant_id": "not-a-directory"}):
+            events = build_access_events({"metadata": metadata, "graph": {"sign_ins": [{**base, "id": "implicit"}]}})
+            self.assertEqual(events[0]["scope"], "/tenants/current")
 
 
 if __name__ == "__main__":

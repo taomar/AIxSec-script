@@ -13,9 +13,11 @@ from ..assessment.models import ControlStatus, __version__, utc_now
 from ..assessment.policy import POLICY_CHECKS, enablement_definition_ids
 from ..inventory import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES, linked_dependency_ids
 from ..identity import (
+    arm_resource_reference,
     canonical_principal_type,
     directory_id,
     graph_principal_lookup,
+    identity_binding,
     managed_identity_links,
     normalize_principal_id,
 )
@@ -30,6 +32,7 @@ from ..permissions import (
     role_definition_decision,
 )
 from ..progress import ProgressReporter
+from ..scope import display_name, subscription_label
 from .safety import redact_url
 from .transport import (
     AzCli,
@@ -801,14 +804,7 @@ class LiveAzureCollector:
             selectors=selectors,
             cli_candidates=cli_candidates,
         )
-        tenant_name = account.get("tenantDisplayName")
-        if (
-            isinstance(tenant_name, str) and tenant_name.strip()
-            and tenant_name.strip().lower() != active_tenant.lower()
-            and (not account.get("environmentName") or account["environmentName"] == profile.name)
-        ):
-            self.snapshot["metadata"]["tenant_name"] = tenant_name.strip()
-            self.snapshot["metadata"]["tenant_name_source"] = "Azure CLI active account"
+        self._collect_tenant_name(account, cli_candidates)
         for item in unresolved:
             self._gap(
                 "Subscription Selection",
@@ -860,6 +856,7 @@ class LiveAzureCollector:
 
         subscriptions = self._expand_linked_subscriptions(subscriptions)
         self.snapshot["subscriptions"] = subscriptions
+        self._fill_subscription_names(cli_candidates)
         self.selected_subscription_ids = {
             str(item["subscriptionId"]).lower()
             for item in subscriptions
@@ -964,6 +961,127 @@ class LiveAzureCollector:
                 str(item.get("reason", "")).lower(),
             ),
         )
+
+    def _account_matches_cloud(self, row: dict, *, active: bool = False) -> bool:
+        clouds = {row[key] for key in ("environmentName", "cloudName") if row.get(key)}
+        return clouds == {self.client.profile.name} if clouds else active
+
+    def _collect_tenant_name(self, account: dict, candidates: list[dict]) -> None:
+        """Resolve the active directory once. Optional label reads never affect coverage."""
+        tenant = self.tenant_id.lower()
+        metadata = self.snapshot["metadata"]
+        profile = self.client.profile
+
+        def cli_name(row: dict, *, active: bool = False) -> str:
+            if str(row.get("tenantId") or "").lower() != tenant:
+                return ""
+            if not self._account_matches_cloud(row, active=active):
+                return ""
+            return display_name(row.get("tenantDisplayName"), tenant)
+
+        def keep(name: str, source: str) -> None:
+            metadata.update(tenant_name=name, tenant_name_source=source)
+
+        active = cli_name(account, active=True)
+        names = {cli_name(row) for row in candidates if isinstance(row, dict)}
+        names = (names | {active}) - {""}
+        if len(names) == 1:
+            keep(names.pop(), "Azure CLI active account" if active else "Azure CLI account list")
+            return
+        if names:
+            metadata["tenant_name_state"] = "CONFLICT"
+            return
+        if not directory_id(tenant):
+            metadata["tenant_name_state"] = "INVALID_RESPONSE"
+            return
+
+        self.progress.emit("Checking the active tenant display name")
+        state = "NOT_RECORDED"
+        # Prefer an exact object GET; use the existing paged ARM client if Graph is off or inconclusive.
+        if self.include_graph:
+            try:
+                org = self.client.request_json(
+                    "GET", f"{profile.graph_endpoint}/v1.0/organization/{tenant}?$select=id,displayName", self.tenant_id,
+                )
+            except AzureCliError:
+                state = "UNREADABLE"
+            except AzureRequestError as exc:
+                state = "DENIED" if exc.status in (401, 403) else "UNREADABLE"
+            else:
+                if isinstance(org, dict) and "value" in org:
+                    rows = org["value"]
+                    org = rows[0] if isinstance(rows, list) and len(rows) == 1 and not org.get("@odata.nextLink") else None
+                if isinstance(org, dict) and directory_id(org.get("id")) == tenant:
+                    name = display_name(org.get("displayName"), tenant)
+                    if name:
+                        keep(name, "Microsoft Graph organization")
+                        return
+                else:
+                    state = "INVALID_RESPONSE"
+        try:
+            result = self.client.get_paginated(
+                self._arm_url("/tenants", {"api-version": "2022-12-01"}), self.tenant_id,
+                item_filter=lambda row: directory_id(row.get("tenantId")) == tenant,
+            )
+        except AzureCliError:
+            state = "UNREADABLE"
+        except AzureRequestError as exc:
+            state = "DENIED" if exc.status in (401, 403) else "UNREADABLE"
+        else:
+            if not result.complete:
+                state = "DENIED" if not result.pages and result.error_status in (401, 403) else "PARTIAL"
+            else:
+                for row in result.items:
+                    if directory_id(row.get("tenantId")) != tenant:
+                        continue
+                    if row.get("id") and str(row["id"]).lower().rstrip("/") != f"/tenants/{tenant}":
+                        metadata["tenant_name_state"] = "INVALID_RESPONSE"
+                        return
+                    name = display_name(row.get("displayName"), tenant)
+                    if name:
+                        names.add(name)
+                if len(names) == 1:
+                    keep(names.pop(), "Azure Resource Manager tenants")
+                    return
+                if names:
+                    state = "CONFLICT"
+        metadata["tenant_name_state"] = state
+
+    def _fill_subscription_names(self, candidates: list[dict]) -> None:
+        """Fill labels from collected rows only after the subscription has passed scope checks."""
+        missing = {
+            str(sub["subscriptionId"]).lower(): sub for sub in self.snapshot["subscriptions"]
+            if not display_name(sub.get("displayName"), sub["subscriptionId"])
+            and str(sub.get("tenantId") or "").lower() == self.tenant_id.lower()
+        }
+        if not missing:
+            return
+        labels: dict[str, set[str]] = {}
+        for row in self.snapshot.get("subscription_containers") or []:
+            sid = directory_id(row.get("subscriptionId"))
+            if (sid not in missing or str(row.get("id") or "").lower().rstrip("/") != f"/subscriptions/{sid}"
+                    or str(row.get("type") or "").lower() != "microsoft.resources/subscriptions"
+                    or str(row.get("tenantId") or self.tenant_id).lower() != self.tenant_id.lower()):
+                continue
+            name = display_name(row.get("name"), sid)
+            if name:
+                labels.setdefault(sid, set()).add(name)
+        for row in candidates:
+            sid = directory_id(row.get("id") or row.get("subscriptionId"))
+            if (sid not in missing or (row.get("subscriptionId") and directory_id(row["subscriptionId"]) != sid)
+                    or str(row.get("tenantId") or "").lower() != self.tenant_id.lower()
+                    or not self._account_matches_cloud(row)):
+                continue
+            name = display_name(row.get("name") or row.get("displayName"), sid)
+            if name:
+                labels.setdefault(sid, set()).add(name)
+        for sid, values in labels.items():
+            sub = missing[sid]
+            if len(values) == 1:
+                sub["displayName"] = values.pop()
+                sub["displayLabel"] = subscription_label(sub["subscriptionId"], sub["displayName"])
+            else:
+                sub["name_state"] = "CONFLICT"
 
     def _select_subscriptions(
         self,
@@ -1179,14 +1297,14 @@ class LiveAzureCollector:
             "/subscriptions/"
         ):
             subscription_id = subscription_id.rstrip("/").rsplit("/", 1)[-1]
-        display_name = item.get("displayName") or item.get("name") or subscription_id
+        name = display_name(item.get("displayName"), str(subscription_id)) or display_name(item.get("name"), str(subscription_id))
         return {
             "subscriptionId": subscription_id,
-            "displayName": display_name,
+            "displayName": name,
             "state": item.get("state"),
             "tenantId": item.get("tenantId"),
             "isDefault": bool(item.get("isDefault")),
-            "displayLabel": f"{display_name} ({subscription_id})",
+            "displayLabel": subscription_label(subscription_id, name),
             "visibilitySource": item.get("visibilitySource") or "Azure CLI",
         }
 
@@ -3303,6 +3421,11 @@ class LiveAzureCollector:
                     item_id,
                     {**item, "observedAtScopes": []},
                 )
+                if existing is not item and target == "assignments" and identity_binding(
+                    existing.get("identity")
+                ) != identity_binding(item.get("identity")):
+                    # Display-only marker; the first read's raw assignment and its policy evaluation are kept.
+                    existing["identityConflict"] = True
                 if scope not in existing["observedAtScopes"]:
                     existing["observedAtScopes"].append(scope)
 
@@ -5487,6 +5610,12 @@ class LiveAzureCollector:
             + urlencode({"$select": ",".join(fields)})
         )
         collected_at = utc_now()
+
+        def failed(reason: str) -> None:
+            # Owner-label failures belong to owner.name_state, not to incomplete assessment reads.
+            if not name_only:
+                self._source(component, principal_id, "GET", url, collected_at, complete=False, error=reason)
+
         try:
             response = self.client.request_json(
                 "GET",
@@ -5500,15 +5629,7 @@ class LiveAzureCollector:
                 "The ARM principal type and full object ID remain "
                 "available."
             )
-            self._source(
-                component,
-                principal_id,
-                "GET",
-                url,
-                collected_at,
-                complete=False,
-                error=reason,
-            )
+            failed(reason)
             return (
                 principal_id,
                 None,
@@ -5540,15 +5661,7 @@ class LiveAzureCollector:
                 " The ARM principal type and full object ID remain "
                 "available."
             )
-            self._source(
-                component,
-                principal_id,
-                "GET",
-                url,
-                collected_at,
-                complete=False,
-                error=reason,
-            )
+            failed(reason)
             return (
                 principal_id,
                 None,
@@ -5577,15 +5690,7 @@ class LiveAzureCollector:
                 "The typed Microsoft Graph lookup returned an invalid "
                 "or mismatched object. No display name was retained."
             )
-            self._source(
-                component,
-                principal_id,
-                "GET",
-                url,
-                collected_at,
-                complete=False,
-                error=reason,
-            )
+            failed(reason)
             return (
                 principal_id,
                 None,
@@ -5604,7 +5709,19 @@ class LiveAzureCollector:
             if field == "id":
                 continue
             value = response.get(field)
-            if isinstance(value, str) and value.strip():
+            if field == "alternativeNames":
+                # Only a managed identity's exact ARM resource IDs are kept; Graph also returns flags and aliases.
+                if (
+                    isinstance(value, list)
+                    and str(response.get("servicePrincipalType") or "").casefold() == "managedidentity"
+                ):
+                    references: dict[str, str] = {}
+                    for ref in map(arm_resource_reference, value):
+                        if ref:
+                            references.setdefault(ref.casefold(), ref)
+                    if references:
+                        sanitized["armResourceIds"] = sorted(references.values(), key=str.casefold)
+            elif isinstance(value, str) and value.strip():
                 sanitized[field] = value.strip()
             elif field == "groupTypes" and isinstance(value, list):
                 sanitized[field] = [

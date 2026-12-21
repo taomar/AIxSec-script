@@ -4,6 +4,7 @@ import hashlib
 import re
 from typing import Any
 
+from ..identity import directory_id
 from .guidance import access_guidance, least_privilege_read
 
 
@@ -18,8 +19,9 @@ def build_access_events(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             event = _activity_event(str(subscription_id), item)
             if event:
                 events.append(event)
+    log_tenant = directory_id((snapshot.get("metadata") or {}).get("tenant_id"))
     for item in snapshot.get("graph", {}).get("sign_ins", []) or []:
-        event = _conditional_access_event(item)
+        event = _conditional_access_event(item, log_tenant)
         if event:
             events.append(event)
     return sorted(
@@ -166,7 +168,7 @@ def _activity_event(
     }
 
 
-def _conditional_access_event(item: dict[str, Any]) -> dict[str, Any] | None:
+def _conditional_access_event(item: dict[str, Any], log_tenant: str) -> dict[str, Any] | None:
     status_value = item.get("status")
     if not isinstance(status_value, dict):
         return None
@@ -187,7 +189,8 @@ def _conditional_access_event(item: dict[str, Any]) -> dict[str, Any] | None:
         "category": "CONDITIONAL_ACCESS_DENIED",
         "evidence_kind": "OBSERVED",
         "subscription_id": None,
-        "scope": f"/tenants/{item.get('tenantId') or 'current'}",
+        # The directory whose logs were queried, not the user's home tenant or the resource tenant.
+        "scope": f"/tenants/{item.get('tenantId') or log_tenant or 'current'}",
         "source": "Microsoft Graph sign-ins",
         "operation": item.get("appDisplayName") or "Sign-in",
         "observed_at": item.get("createdDateTime"),

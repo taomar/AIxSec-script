@@ -20,7 +20,7 @@ TENANT_ID = "00000000-0000-0000-0000-000000000001"
 class _FakeCli:
     def run_json(self, arguments):
         if arguments == ["account", "show"]:
-            return {"tenantId": TENANT_ID}
+            return {"tenantId": TENANT_ID, "tenantDisplayName": "Example directory"}
         if arguments == ["account", "list", "--all"]:
             return [
                 {
@@ -191,6 +191,7 @@ class CliScopeTests(unittest.TestCase):
                 (output / "report.json").read_text(encoding="utf-8")
             )
             self.assertEqual(2, len(report["subscriptions"]))
+            self.assertEqual(report["tenant_display"]["name"], "Example directory")
             self.assertIn(
                 "Confirming readable subscription scope: started "
                 "(workers=1)",

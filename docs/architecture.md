@@ -154,8 +154,51 @@ leave the full ID without a name. The result is additive: `scope_display` on
 coverage gaps, source rows and access events, `scope_id_label` on Missing
 permissions items and `resolved_scope_names` on the payload. Raw `scope`, IDs,
 evidence and counts are unchanged. Both HTML reports show the name beside the
-full ID, and `blocked-access.csv` adds `scope_type` and `scope_name` columns;
-an older report without these fields falls back to its saved names.
+full ID, and `blocked-access.csv` adds `scope_type`, `scope_name` and
+`scope_id` columns; an older report without these fields falls back to its
+saved names. Sign-in events that record no `tenantId` take the scanned
+directory whose sign-in logs were queried (never a user's home or resource
+tenant). An older report's `/tenants/current` sign-in marker is resolved the
+same way for display and `scope_id` only, while its raw `scope` stays as
+saved. A subscription with no verified name is labelled `Subscription <ID>`
+once, never `<ID> (<ID>)`.
+
+Service principals keep their Graph display name and object ID; verified
+context is a separate `identity_context` list on access reviews, shown as
+`principal_display.context` and finding `subject.context`, and exported as
+`principal_context` / `subject_context` CSV columns. `ARM_CONFIRMED` context is
+the resource that holds a system-assigned identity or the user-assigned identity
+resource itself (never the resources it is attached to), from the existing
+managed-identity join, or the Azure Policy assignment whose system-assigned
+identity has the same tenant and principal ID
+(`identity.policy_identity_links`). That assignment must be read at an assessed
+subscription or management group compatible with its own scope (a management
+group must be in the subscription's recorded ancestry when one is recorded);
+mixed identity types, an assignment read with different identities
+(`identityConflict`, set at collection without changing policy evaluation), or
+one identity on two assignments show nothing. The managed-identity join also
+attributes a resource recorded with two different system-assigned principals,
+or a user-assigned identity with two principal IDs, to neither. `GRAPH_REPORTED`
+context is an in-scope ARM ID from a managed identity's `alternativeNames`,
+dropped when ARM records that ID holding another identity, holding no
+system-assigned identity, or consuming this identity as a user-assigned one, or
+an application's differing `appDisplayName`. Managed-identity context applies
+only to a managed-identity candidate and application context only to an
+Application service principal, so a known application, user or group never
+acquires it from conflicting data; enrichment also drops any context ID that two
+principals in the report claim. Only one unambiguous context is shown beside a
+name; all remain in the identity evidence. Older reports use their saved
+ARM-confirmed managed-identity links.
+The collector reuses exact subscription containers and CLI labels only after
+subscription confirmation. It resolves the active tenant once, records the
+name source or a sanitized lookup state, and does not add optional label
+failures to the assessment read manifest. `metadata.directory_names` retains
+typed names for recorded Graph objects even when they have no access review.
+Owner names require a matching tenant and relationship subject. Enrichment
+rebuilds `tenant_display` and name notes from evidence, not previously rendered
+labels. `findings.csv`, `blocked-access.csv`, `access-reviews.csv` and
+`subscriptions.csv` include name-note fields so an ID fallback is explicit.
+
 Missing permissions and finding guidance share one read classification
 (`operator_access.classify_reads`). A read of one directory object links only
 findings about that same object in the scan's tenant, with a matching type.

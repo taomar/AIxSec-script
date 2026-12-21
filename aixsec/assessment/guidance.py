@@ -4,7 +4,10 @@ import re
 from urllib.parse import parse_qs, urlparse
 
 from ..identity import canonical_principal_type, directory_id, principal_type_label
-from ..scope import describe_reference, describe_scope, graph_object_family, outside_tenant, report_principals, report_scope_names
+from ..scope import (
+    describe_reference, describe_scope, display_name, graph_object_family, name_note, outside_tenant, principal_family,
+    reference_note, report_principals, report_scope_names, subscription_label,
+)
 from ..scope import principal_name as _report_principal_name
 
 QUIET_EXPLANATION = (
@@ -6055,7 +6058,120 @@ def _scope_label(display: dict) -> str:
     return " ".join(filter(None, [display["type"], display.get("name")]))
 
 
-def _principal_facts(principal: dict, principals: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
+_MANAGED_CONTEXT = {"RESOURCE", "USER_ASSIGNED_IDENTITY", "POLICY_ASSIGNMENT"}
+
+
+def _identity_context_rows(principal: dict, claims: dict[str, set[str]] | None = None) -> list[dict]:
+    """Context rows a principal may show: managed-identity context only for a managed-identity candidate,
+    application context only for an Application service principal, and no ID another principal also claims."""
+    rows = principal.get("identity_context")
+    if isinstance(rows, list):
+        rows = [row for row in rows if isinstance(row, dict)]
+    else:
+        # An older report has only its saved ARM-confirmed links: the system-assigned identity's resource, or the
+        # user-assigned identity resource itself (not the resources it is attached to).
+        rows = [
+            {"kind": "RESOURCE", "evidence": "ARM_CONFIRMED", "id": link["resource_id"],
+             "name": _resource_tail(link["resource_id"]), "source": "Azure system-assigned managed identity"}
+            if link.get("kind") == "SystemAssigned" else
+            {"kind": "USER_ASSIGNED_IDENTITY", "evidence": "ARM_CONFIRMED", "id": link["resource_id"],
+             "name": _resource_tail(link["resource_id"]), "source": "Azure user-assigned managed identity resource"}
+            for link in principal.get("managed_identities") or []
+            if isinstance(link, dict) and link.get("kind") in {"SystemAssigned", "UserAssigned"}
+            and link.get("resource_id")
+        ]
+    kind, subtype = principal.get("principal_type"), principal.get("principal_subtype")
+    managed = kind in {"ServicePrincipal", "ManagedIdentity"} and subtype in (None, "", "ManagedIdentity")
+    application = kind == "ServicePrincipal" and subtype == "Application"
+    pid = directory_id(principal.get("principal_id"))
+    return [
+        row for row in rows
+        if (managed and row.get("kind") in _MANAGED_CONTEXT or application and row.get("kind") == "APPLICATION")
+        and (claims is None or not row.get("id") or claims.get(_context_key(row["id"]), {pid}) == {pid})
+    ]
+
+
+def _context_key(value: Any) -> str:
+    return str(value or "").strip().rstrip("/").lower()
+
+
+def _identity_context_claims(reviews: list[dict], tenant: str | None) -> dict[str, set[str]]:
+    """Every principal a report attaches to each context ID; an ID claimed by two principals is shown for neither."""
+    claims: dict[str, set[str]] = {}
+    for review in reviews or []:
+        pid = directory_id(review.get("principal_id"))
+        if not pid or outside_tenant(review, tenant):
+            continue
+        for row in _identity_context_rows(review):
+            if row.get("id"):
+                claims.setdefault(_context_key(row["id"]), set()).add(pid)
+    return claims
+
+
+_CONTEXT_LABELS = {
+    "RESOURCE": ("Identity of resource", "Resource ID"),
+    "USER_ASSIGNED_IDENTITY": ("User-assigned identity resource", "Resource ID"),
+    "POLICY_ASSIGNMENT": ("Identity of policy assignment", "Policy assignment ID"),
+    "APPLICATION": ("Application", "Application (client) ID"),
+}
+
+
+def _context_line(row: dict) -> dict:
+    label, id_label = _CONTEXT_LABELS.get(row.get("kind"), ("Related to", "ID"))
+    evidence = (
+        "ARM-confirmed" if row.get("evidence") == "ARM_CONFIRMED"
+        else "Microsoft Graph" if row.get("kind") == "APPLICATION"
+        else "Microsoft Graph-reported, not ARM-confirmed"
+    )
+    name = row.get("name") or (_resource_tail(row["id"]) if row.get("id") else "")
+    shown = {"label": label, "name": name, "evidence": row.get("evidence"), "evidence_label": evidence,
+             "text": f"{label} {name} ({evidence})"}
+    if row.get("id"):
+        shown.update(id=row["id"], id_label=id_label)
+    return shown
+
+
+def _identity_context_display(principal: dict, claims: dict[str, set[str]] | None = None) -> dict | None:
+    """The one verified context to show beside an identity's own name; contradictions show none."""
+    rows = _identity_context_rows(principal, claims)
+    for tier in (
+        [row for row in rows if row.get("evidence") == "ARM_CONFIRMED"],
+        [row for row in rows if row.get("evidence") == "GRAPH_REPORTED" and row.get("kind") != "APPLICATION"],
+        [row for row in rows if row.get("kind") == "APPLICATION"],
+    ):
+        if tier:
+            return _context_line(tier[0]) if len(tier) == 1 else None
+    return None
+
+
+def _principal_display(principal: dict, principals: dict, tenant: str | None,
+                       claims: dict[str, set[str]] | None = None) -> dict:
+    pid = str(principal.get("principal_id") or "")
+    kind = principal.get("principal_type") or principal.get("principal_type_label")
+    label = principal.get("principal_type_label") or (principal_type_label(kind) if kind else "Principal")
+    state = principal.get("identity_lookup_state")
+    entry = principals.get(directory_id(pid))
+    name = ""
+    if outside_tenant(principal, tenant):
+        state = "INVALID_RESPONSE"
+    elif entry is not None:
+        if principal_family(kind):
+            name = _report_principal_name(principals, pid, kind)
+        if not name and (entry["name"] or not entry["family"] or principal.get("principal_name")):
+            state = "CONFLICT"
+    elif principal.get("name_resolution") in (None, "resolved"):
+        name = display_name(principal.get("principal_name") or principal.get("principal_label"), pid)
+    context = None if outside_tenant(principal, tenant) else _identity_context_display(principal, claims)
+    return {
+        "kind": "identity", "type": label, "name": name or label, "id": pid, "id_label": "Object ID",
+        **({} if name else {"name_note": name_note(label, code=state, status=principal.get("identity_http_status"))}),
+        "source": principal.get("identity_source"),
+        **({"context": context} if context else {}),
+    }
+
+
+def _principal_facts(principal: dict, principals: dict | None = None,
+                     claims: dict[str, set[str]] | None = None) -> tuple[list[dict], list[dict], list[dict]]:
     facts, unknowns, steps = [], [], []
     state = principal.get("identity_lookup_state")
     kind = principal.get("principal_type")
@@ -6100,10 +6216,12 @@ def _principal_facts(principal: dict, principals: dict | None = None) -> tuple[l
         for owner in result.get("owners") or []:
             # An owner the owner read returned without a name keeps it from the report's own record of that
             # exact object ID, never from a record of another type.
-            known_name = owner.get("display_name") or _report_principal_name(principals, owner.get("id"), owner.get("type"))
-            owner_name = known_name or "Name unavailable"
+            known_name = _report_principal_name(principals, owner.get("id"), owner.get("type"))
+            if principals is None:
+                known_name = display_name(owner.get("display_name"), str(owner.get("id") or ""))
             owner_type = principal_type_label(owner.get("type"))
-            facts.append(_line(f"{owner_name} ({owner_type})", f"{label} owner", owner.get("id"), "Owner object ID"))
+            owner_label = f"{known_name} ({owner_type})" if known_name else owner_type
+            facts.append(_line(owner_label, f"{label} owner", owner.get("id"), "Owner object ID"))
             if not known_name:
                 reason = "Name read denied (403)." if owner.get("name_state") == "DENIED" else "Graph returned only limited object information."
                 unknowns.append(_line(reason, f"{label} owner name"))
@@ -6141,7 +6259,26 @@ def _principal_facts(principal: dict, principals: dict | None = None) -> tuple[l
             facts.append(_line(_resource_tail(attachment), "Attached to", attachment, "Resource ID"))
         if link["kind"] == "UserAssigned" and not link["attachments"]:
             facts.append(_line("No attachment returned in readable scope.", "Attachments"))
-    if kind == "ManagedIdentity" or subtype == "ManagedIdentity":
+    context = _identity_context_rows(principal, claims)
+    for row in context:
+        if row.get("kind") in {"RESOURCE", "USER_ASSIGNED_IDENTITY"} and row.get("evidence") == "ARM_CONFIRMED":
+            # The managed-identity link above already lists this exact resource.
+            if row.get("graph_reported"):
+                facts.append(_line("Microsoft Graph reports the same resource ID.",
+                                   "System-assigned resource" if row["kind"] == "RESOURCE" else "User-assigned identity"))
+            continue
+        shown = _context_line(row)
+        facts.append(_line(shown["name"], f"{shown['label']} ({shown['evidence_label']})",
+                           shown.get("id", ""), shown.get("id_label", "")))
+        if row.get("graph_reported"):
+            facts.append(_line("Microsoft Graph reports the same assignment ID.", shown["label"]))
+    if len([row for row in context if row.get("evidence") == "ARM_CONFIRMED"]) > 1:
+        unknowns.append(_line("ARM recorded more than one backing resource or assignment; none is shown beside the "
+                              "name.", "Identity context"))
+    policy_confirmed = any(
+        row.get("kind") == "POLICY_ASSIGNMENT" and row.get("evidence") == "ARM_CONFIRMED" for row in context
+    )
+    if (kind == "ManagedIdentity" or subtype == "ManagedIdentity") and not policy_confirmed:
         state = principal.get("managed_identity_lookup_state")
         if state != "COMPLETE" or not principal.get("managed_identities"):
             unknowns.append(_line({
@@ -6230,9 +6367,9 @@ def _enrich_access_action(
     scope_label = _scope_label(display)
     principal_id = str(data.get("principal_id") or "")
     review = context.get("principal_index", {}).get(principal_id.lower(), data)
-    principal_name = str(
-        review.get("principal_name") or data.get("principal_name") or data.get("principal_label") or ""
-    )
+    shown = _principal_display(review, context.get("principals", {}), context.get("tenant_id"),
+                               context.get("identity_context_claims"))
+    principal_name = "" if shown.get("name_note") else shown["name"]
     principal_label = (
         principal_name
         if principal_name
@@ -6248,7 +6385,8 @@ def _enrich_access_action(
     )
     if not principal_id and not principal_name and control == "RBAC and PIM":
         return
-    principal_facts, lookup_gaps, lookup_steps = _principal_facts(review, context.get("principals"))
+    principal_facts, lookup_gaps, lookup_steps = _principal_facts(
+        review, context.get("principals"), context.get("identity_context_claims"))
     target = principal_label if principal_label != principal_id else "this principal"
     assignment_id = _scope_key(data.get("assignment_id") or finding.get("resource_id"))
     grant = [
@@ -6409,7 +6547,7 @@ def _enrich_access_action(
     if data.get("condition") and not data.get("condition_evaluated"):
         lookup_gaps.append(_line("Assignment condition not evaluated; effective access is unknown."))
     facts = [_line(role, "Azure role" if not eligible else "Eligible role"),
-             _line(display.get("name") or "Display name unavailable", display["type"],
+             _line(display.get("name") or "Identified by ID", display["type"],
                    display["id"], f"{display['type']} ID")]
     if control == "RBAC and PIM" and not unreadable:
         facts.append(_line(duration, "PIM"))
@@ -9142,23 +9280,21 @@ def _subject_display(finding: dict, data: dict, context: dict) -> dict:
         "RBAC and PIM", "AI data-plane access", "MFA and Conditional Access", "Compromised identities",
     }:
         principal = context.get("principal_index", {}).get(str(pid).lower(), data)
-        name = principal.get("principal_name") or guidance.get("customer_subject_name")
-        return {
-            "kind": "identity", "type": principal.get("principal_type_label")
-            or guidance.get("customer_subject_type") or "Principal",
-            "name": name or "Name unavailable", "id": pid, "id_label": "Object ID",
-            "source": principal.get("identity_source"),
-        }
+        if not principal.get("principal_id"):
+            principal = {**principal, "principal_id": pid, "principal_type_label": guidance.get("customer_subject_type")}
+        return _principal_display(principal, context.get("principals", {}), context.get("tenant_id"),
+                                  context.get("identity_context_claims"))
     path = _finding_source(finding)
     tenant = context.get("tenant_id")
     if tenant and _scope_key(path) in {"tenant", _scope_key(tenant), ""}:
         path = f"/tenants/{tenant}"
     display = describe_scope(path, names)
     kind = display["type"]
-    inventory = context.get("resource_index", {}).get(_scope_key(path), {})
-    name = display.get("name") or inventory.get("name")
-    if kind == "Subscription" and not name and _scope_key(display["id"]) == _scope_key(finding.get("subscription_id")):
-        name = finding.get("subscription_name")
+    if kind == "Tenant" and context.get("tenant_display") and _scope_key(display["id"]) == _scope_key(tenant):
+        return dict(context["tenant_display"])
+    inventory = context.get("resource_index", {}).get(_scope_key(path), {}) if kind == "Resource" else {}
+    name = display.get("name") or display_name(inventory.get("name"), display["id"])
+    note = context.get("scope_notes", {}).get(_scope_key(path))
     if kind == "Resource":
         kind = inventory.get("resource_family") or _resource_kind(finding)
         if finding.get("control") == "Sentinel analytics" and data.get("kind"):
@@ -9173,17 +9309,18 @@ def _subject_display(finding: dict, data: dict, context: dict) -> dict:
         parent_id, child_type = parent
         parent_row = context.get("resource_index", {}).get(_scope_key(parent_id), {})
         kind = _CHILD_RESOURCE_LABELS.get(child_type, f"Child resource ({child_type})")
-        name = name or _resource_tail(display["id"])
         return {
             "kind": "resource", "type": kind, "id": display["id"], "id_label": "Resource ID",
-            "name": name, "resource_group": parent_row.get("resource_group") or inventory.get("resource_group"),
+            "name": name or kind, **({} if name else {"name_note": note or name_note(kind)}),
+            "resource_group": parent_row.get("resource_group") or inventory.get("resource_group"),
             "parent_id": parent_id, "parent_name": parent_row.get("name") or _resource_tail(parent_id),
             "parent_type": parent_row.get("resource_family") or _resource_kind({"resource_id": parent_id}),
         }
     return {
         "kind": {"Subscription": "subscription", "Tenant": "tenant"}.get(kind, "resource"),
         "type": kind, "id": display["id"], "id_label": display["type"] + " ID",
-        "name": name or ("Name unavailable" if display["id"] else "Scope not reported"),
+        "name": name or (kind if display["id"] else "Scope not reported"),
+        **({"name_note": note or name_note(kind)} if not name and display["id"] and display["id"] != "/" else {}),
         "resource_group": inventory.get("resource_group"),
     }
 
@@ -9448,7 +9585,7 @@ def _attach_decision(finding: dict, context: dict) -> None:
     guidance = finding["guidance"]
     subject = _subject_display(finding, data, context)
     finding["subject"] = subject
-    guidance.setdefault("customer_subject_label", subject["name"])
+    guidance["customer_subject_label"] = subject["name"]
     guidance.setdefault("customer_subject_type", subject["type"])
     if control in {"RBAC and PIM", "AI data-plane access"} and finding.get("decision"):
         return
@@ -9477,14 +9614,17 @@ def _attach_decision(finding: dict, context: dict) -> None:
             pid = grant.get("principal_id")
             principal = context.get("principal_index", {}).get(str(pid).lower(), grant)
             display = describe_scope(grant.get("assignment_scope"), context.get("scope_names", {}))
-            name = principal.get("principal_name") or "Name unavailable"
-            kind = principal.get("principal_type_label") or "Principal"
-            facts.append(_line(f"{name} ({kind})", "May list or regenerate keys",
+            shown = _principal_display(principal, context.get("principals", {}), context.get("tenant_id"),
+                                       context.get("identity_context_claims"))
+            name = "" if shown.get("name_note") else shown["name"]
+            kind = shown["type"]
+            facts.append(_line(f"{name} ({kind})" if name else kind, "May list or regenerate keys",
                                pid if pid not in seen else "", "Object ID"))
             facts.append(_line(f"{grant.get('role_name') or 'Role unknown'} at {_scope_label(display)}",
                                "Grant", display["id"], display["type"] + " ID"))
             if pid and pid not in seen:
-                owner_facts, limits, lookups = _principal_facts(principal, context.get("principals"))
+                owner_facts, limits, lookups = _principal_facts(
+                    principal, context.get("principals"), context.get("identity_context_claims"))
                 facts.extend(owner_facts)
                 gaps.extend(limits)
                 steps.extend(lookups)
@@ -10219,17 +10359,55 @@ def enrich_customer_action_payload(
             break
     from .operator_access import classify_reads
 
-    names = report_scope_names(payload)
+    conflicts: set[str] = set()
+    names = report_scope_names(payload, conflicts=conflicts)
+    scope_notes = {path: name_note("Scope", code="CONFLICT") for path in conflicts}
+    repaired_labels = {}
+    for sub in payload.get("subscriptions") or []:
+        sid = str(sub.get("subscriptionId") or "")
+        path = f"/subscriptions/{sid}".lower()
+        sub.pop("name_note", None)
+        if path not in names:
+            sub["name_note"] = scope_notes.setdefault(path, name_note("Subscription", code=sub.get("name_state")))
+        if sid and not display_name(sub.get("displayName"), sid):
+            sub["displayLabel"] = subscription_label(sid, names.get(path))
+            repaired_labels[sid.lower()] = sub["displayLabel"]
+    if repaired_labels:
+        # Older reports copied the redundant ID (ID) presentation into their per-subscription rows.
+        for collection in ("subscription_summary", "inventory", "findings", "budget_assessments", "access_reviews",
+                           "access_events", "policy_decisions", "coverage_matrix", "coverage_gaps", "sources"):
+            for row in payload.get(collection) or []:
+                sid = _scope_key(row.get("subscription_id"))
+                if sid in repaired_labels:
+                    for field in ("subscription_label", "scope_label"):
+                        if str(row.get(field) or "").lower() == f"{sid} ({sid})":
+                            row[field] = repaired_labels[sid]
     principals = report_principals(payload)
     # Derived, never saved scan evidence: the typed names both HTML views show beside full IDs.
     payload["resolved_scope_names"] = names
-    _annotate_scope_displays(payload, names, principals)
+    tenant = metadata.get("tenant_id")
+    payload.pop("tenant_display", None)
+    if tenant:
+        tenant_display = describe_reference("Tenant", f"/tenants/{tenant}", names=names)
+        tenant_display.update(kind="tenant", resource_group=None)
+        if not tenant_display["name"]:
+            tenant_display["name_note"] = scope_notes.get(f"/tenants/{tenant}".lower()) or reference_note(tenant_display, metadata)
+            tenant_display["name"] = "Microsoft Entra tenant"
+        elif metadata.get("tenant_name_source"):
+            tenant_display["source"] = metadata["tenant_name_source"]
+        payload["tenant_display"] = tenant_display
+    _annotate_scope_displays(payload, names, principals, scope_notes)
     access_assignment_index: dict[str, list[dict]] = {}
     principal_index = {}
     conflicting_principals = set()
+    claims = _identity_context_claims(payload.get("access_reviews") or [], tenant)
     for review in payload.get("access_reviews", []) or []:
+        review.pop("principal_display", None)
         if review.get("principal_id"):
             key = str(review["principal_id"]).lower()
+            shown = _principal_display(review, principals, tenant, claims)
+            if shown.get("name_note") or shown.get("context") or shown["name"] != review.get("principal_name"):
+                review["principal_display"] = shown
             # Two reviews of one object ID that disagree on name or type, or a review naming another directory
             # tenant, are not a safe display source.
             if outside_tenant(review, metadata.get("tenant_id")):
@@ -10237,9 +10415,15 @@ def enrich_customer_action_payload(
             elif key in principal_index and _review_identity(principal_index[key]) != _review_identity(review):
                 conflicting_principals.add(key)
             principal_index.setdefault(key, review)
-            facts, limits, steps = _principal_facts(review, principals)
+            facts, limits, steps = _principal_facts(review, principals, claims)
             review["identity_evidence"] = {"existing": facts, "missing": limits, "action": steps}
         for assignment in review.get("assignments", []) or []:
+            if assignment.get("scope"):
+                scope = describe_scope(assignment["scope"], names)
+                note = scope_notes.get(_scope_key(assignment["scope"])) or reference_note(scope, metadata)
+                if note:
+                    scope["name_note"] = note
+                assignment["assignment_scope_display"] = scope
             assignment_id = str(
                 assignment.get("assignment_id") or ""
             ).strip().rstrip("/").lower()
@@ -10298,9 +10482,13 @@ def enrich_customer_action_payload(
             "entra_setting_count": entra_setting_count,
             "principal_index": principal_index,
             "principals": principals,
+            "identity_context_claims": claims,
             "access_reads": classify_reads(payload),
             "tenant_id": metadata.get("tenant_id"),
-            "resource_index": {_scope_key(row.get("id")): row for row in payload.get("inventory") or [] if row.get("id")},
+            "tenant_display": payload.get("tenant_display"),
+            "scope_notes": scope_notes,
+            "resource_index": {_scope_key(row.get("id")): row for row in payload.get("inventory") or []
+                               if row.get("id") and not outside_tenant(row, tenant)},
             "scope_names": names,
             "lookback_days": (
                 payload.get("metadata", {}).get(
@@ -10362,7 +10550,7 @@ def enrich_customer_action_payload(
                 least_privilege_read=least_privilege_read(component),
                 safe_next_step=derived["safe_next_step"],
             )
-    payload["operator_access"] = build_operator_access(payload)
+    payload["operator_access"] = build_operator_access(payload, names=names, principals=principals, scope_notes=scope_notes)
     from .policy_register import build_policy_register
 
     payload["policy_register"] = build_policy_register(payload)
@@ -10377,12 +10565,18 @@ def _review_identity(review: dict) -> tuple[str, str]:
     )
 
 
-def _annotate_scope_displays(payload: dict, names: dict, principals: dict) -> None:
+def _annotate_scope_displays(payload: dict, names: dict, principals: dict, scope_notes: dict) -> None:
     """Name each coverage gap, source read and access event's scope beside its raw ID, which never changes.
 
     A read's own request URLs, joined by exact component and scope, decide a directory object's type.
     """
     urls: dict[tuple[str, str], list[str]] = {}
+    metadata = payload.get("metadata") or {}
+    log_tenant = directory_id(metadata.get("tenant_id"))
+    errors = {
+        (str(gap.get("component") or "").lower(), _scope_key(gap.get("scope"))): gap
+        for gap in payload.get("coverage_gaps") or [] if isinstance(gap, dict)
+    }
     for source in payload.get("sources") or []:
         if isinstance(source, dict) and source.get("url"):
             key = (str(source.get("component") or "").lower(), _scope_key(source.get("scope")))
@@ -10399,9 +10593,21 @@ def _annotate_scope_displays(payload: dict, names: dict, principals: dict) -> No
             if not str(row.get("scope") or "").strip():
                 continue
             component = str(row.get(field) or "")
-            row["scope_display"] = describe_reference(
-                component, row["scope"], urls.get((component.lower(), _scope_key(row["scope"])), ()), names, principals,
+            key = (component.lower(), _scope_key(row["scope"]))
+            scope = row["scope"]
+            if (field == "source" and row.get("origin") == "HISTORICAL_SIGN_IN"
+                    and key == ("microsoft graph sign-ins", "/tenants/current") and log_tenant):
+                # Resolve the legacy scanner marker for display only; keep its raw evidence intact.
+                scope = f"/tenants/{log_tenant}"
+            shown = describe_reference(component, scope, urls.get(key, ()), names, principals)
+            gap = errors.get(key, {})
+            note = scope_notes.get(key[1]) or reference_note(
+                shown, metadata, code=row.get("error_code") or gap.get("error_code"),
+                status=row.get("http_status") or gap.get("http_status"), principals=principals,
             )
+            if note:
+                shown["name_note"] = note
+            row["scope_display"] = shown
 
 
 _READ_CAUSES = {
@@ -10454,9 +10660,9 @@ def _sign_in_read_note(finding: dict, context: dict) -> dict:
         return {}
     pid = directory_id(data.get("principal_id"))
     review = context.get("principal_index", {}).get(pid, {}) if pid else {}
-    principal = str(
-        review.get("principal_name") or data.get("principal_name") or data.get("principal_label") or pid or "this user"
-    )
+    shown = _principal_display(review or data, context.get("principals", {}), context.get("tenant_id"),
+                               context.get("identity_context_claims"))
+    principal = (pid or "this user") if shown.get("name_note") else shown["name"]
     reads = [
         read for read in (_reads_for(context, "Graph Privileged Sign-ins", pid) if pid else [])
         if not graph_object_family(read["component"], read["scope"], read.get("urls") or ())[1]

@@ -262,6 +262,7 @@ Microsoft Graph checks are optional and separate from Azure RBAC:
 | Sign-ins and authentication registration | `AuditLog.Read.All` |
 | Applied Conditional Access details | `Policy.Read.All` or `Policy.Read.ConditionalAccess` in addition to sign-in access |
 | Risky users | `IdentityRiskyUser.Read.All` |
+| Active tenant display name (optional) | Azure CLI account metadata, then `User.Read` for the basic Graph organization profile unless skipped, then ARM tenant metadata |
 | Targeted user display names | `User.ReadBasic.All` for other users; `User.Read` covers only the signed-in user's own profile |
 | Targeted service-principal / managed-identity display names | `Application.Read.All` |
 | Enterprise app and same-tenant app registration owners | `Application.Read.All`; user names can require `User.ReadBasic.All` |
@@ -314,6 +315,12 @@ partial, malformed, invalid, or unreturned registration evidence is explicitly
 See the [full permission matrix](../docs/permissions.md).
 
 ## Output
+
+The legend above the Action map explains its symbols. Where no verified
+name was recorded, the report shows the object type, full ID and a note.
+The tenant name never comes from a subscription or the root management
+group. A saved report can reuse evidence but cannot fetch a missing name;
+collect again while signed in to the intended tenant for fresh evidence.
 
 AIxSec creates a new timestamped `aixsec-output-...` directory for each run and prints absolute paths after successful generation:
 

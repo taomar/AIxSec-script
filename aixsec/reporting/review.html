@@ -179,6 +179,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 .cell.none:hover{background:none}
 .legend{display:flex;flex-wrap:wrap;gap:.375rem 1.25rem;margin:.75rem 0 0;padding:0;list-style:none;font-size:.875rem;color:var(--ink-2)}
 .legend li{display:inline-flex;align-items:center;gap:.4375rem}
+.legend + .mapwrap{margin-top:.75rem}
 
 /* Priority group headings and their independently disclosed finding rows. */
 .pd{padding:.375rem 0 .75rem}
@@ -603,14 +604,16 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   });
   const armKey = (id) => String(id || '').trim().replace(/\/+$/, '').toLowerCase();
   const displayName = (path) => (R.resolved_scope_names || META.scope_names || {})[armKey(path)] || '';
-  const tenantName = displayName('/tenants/' + META.tenant_id) || META.tenant_name || '';
+  const tenantName = displayName('/tenants/' + META.tenant_id);
+  const tenantDisplay = R.tenant_display || { id: META.tenant_id, id_label: 'Tenant ID', name: tenantName };
   const gd = (f) => (f && f.guidance) || {};
   function identifier(item) {
     if (!item || !item.id) return '';
     if (!item.id_label) return '<span class="cid x">' + esc(item.id) + '</span>';
-    const visible = item.open || !item.name && !item.text || /unavailable/i.test(item.name || item.text);
+    const visible = item.open || item.name_note || !item.name && !item.text || /unavailable/i.test(item.name || item.text);
     return '<details class="identifier"' + (visible ? ' open' : '') + '><summary>' + esc(item.id_label) +
-      '</summary><code class="x">' + esc(item.id) + '</code></details>';
+      '</summary><code class="x">' + esc(item.id) + '</code>' +
+      (item.name_note ? '<span class="x">' + esc(item.name_note) + '</span>' : '') + '</details>';
   }
   // `asIs` keeps labels that are subject names (resources, subscriptions) exactly as Azure names them.
   function entries(items, asIs) {
@@ -694,7 +697,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   const rollupSignals = (f) => { const s = field(f, 'signals'); return Array.isArray(s) ? s : []; };
 
   // Scope of a finding or an Azure scope string: subscription, management group or tenant.
-  function scopeRef(scope, subId, subName) {
+  function scopeRef(scope, subId) {
     const s = String(scope || '');
     const mg = s.match(/\/providers\/Microsoft\.Management\/managementGroups\/([^/]+)/i);
     if (mg) return { k: 'mg:' + armKey(mg[1]), n: 'Management group ' + (displayName(mg[0]) || mg[1]) };
@@ -704,10 +707,10 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       return { k: 'tenant:' + armKey(tid), n: 'Tenant ' + (displayName('/tenants/' + tid) || tid) };
     }
     const sid = (s.match(/^\/subscriptions\/([^/]+)/i) || [])[1] || subId;
-    if (sid) return { k: 'sub:' + armKey(sid), n: displayName('/subscriptions/' + sid) || subName || (subsById.get(armKey(sid)) || {}).displayName || sid };
+    if (sid) return { k: 'sub:' + armKey(sid), n: displayName('/subscriptions/' + sid) || 'Subscription ' + sid };
     return { k: 'none', n: 'No subscription' };
   }
-  const scopeOfFinding = (f) => scopeRef(f.subject.kind === 'tenant' ? '/tenants/' + f.subject.id : field(f, 'assignment_scope') || f.scope, f.subscription_id, f.subscription_name);
+  const scopeOfFinding = (f) => scopeRef(f.subject.kind === 'tenant' ? '/tenants/' + f.subject.id : field(f, 'assignment_scope') || f.scope, f.subscription_id);
   // A read's scope as the report typed it: directory objects belong to the signed-in tenant, and a query across a
   // list of subscriptions belongs to each of them. Older reports have no scope_display and keep their raw scope.
   const DIRECTORY_TYPES = ['User', 'Group', 'Service principal', 'Device', 'Directory object', 'Application'];
@@ -715,23 +718,26 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const d = c.scope_display || {};
     if (DIRECTORY_TYPES.includes(d.type) && META.tenant_id) return [scopeRef('/tenants/' + META.tenant_id)];
     if (d.type === 'Subscription' || d.type === 'Subscriptions') return String(d.id || '').split(',').map((s) => scopeRef('/subscriptions/' + s.trim()));
-    return [scopeRef(c.scope, c.subscription_id, c.subscription_name)];
+    return [scopeRef(c.scope, c.subscription_id)];
   }
   // Identity rows name the role and scope of each finding's own assignment, not every role the principal holds.
+  // Verified context (a backing resource, policy assignment or application) sits beside the identity's own name.
+  const ctxText = (ref) => (ref && ref.context && ref.context.text) || '';
   FINDINGS.forEach((f) => {
     if (f._s.kind !== 'identity') { f._m = f._s.meta; return; }
     const role = gd(f).customer_subject_role;
-    f._m = role ? uniq([f._s.type, role + ' at ' + gd(f).customer_subject_scope]).join(' \u00b7 ') : f._s.type;
+    f._m = uniq([f._s.type, ctxText(f._s.ref), role ? role + ' at ' + gd(f).customer_subject_scope : '']).filter(Boolean).join(' \u00b7 ');
   });
   subjects.forEach((s) => {
     if (s.kind !== 'identity') return;
     const roles = uniq(s.findings.map((f) => gd(f).customer_subject_role));
-    if (roles.length) s.meta = uniq([s.type].concat(roles)).join(' \u00b7 ');
+    const ctx = ctxText(s.ref);
+    if (roles.length || ctx) s.meta = uniq([s.type, ctx].concat(roles)).filter(Boolean).join(' \u00b7 ');
   });
   const nameCounts = new Map();
   subjects.forEach((s) => nameCounts.set(s.name, (nameCounts.get(s.name) || 0) + 1));
-  const subjectLabel = (s) => nameCounts.get(s.name) > 1 || s.name === 'Name unavailable'
-    ? s.name + ' \u00b7 ' + s.type + ' \u00b7 ' + s.ref.id : s.name;
+  const subjectLabel = (s) => nameCounts.get(s.name) > 1 || s.ref.name_note
+    ? uniq([s.name, s.type, s.ref.id]).join(' \u00b7 ') : s.name;
   FINDINGS.forEach((f) => HAY.set(f.finding_id, [f._s.name, f._m, f.control, f.title, f.finding_id, '#' + f._no, 'Finding ' + f._no,
     gd(f).customer_action_family, f.subject.id, f.scope, f.resource_id, ...f.decision.existing.flatMap((line) => [line.text, line.id]),
     ...f.decision.missing.flatMap((line) => [line.text, line.id]), SEV_LABEL[severityOf(f)], BAND[bandOf(f)].label, f.subscription_name, scopeOfFinding(f).n,
@@ -920,14 +926,13 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       const k = armKey(sid) || '-';
       if (!groups.has(k)) {
         const sub = subsById.get(k) || {};
-        groups.set(k, { key: 'sub:' + k, sid: sid || '', name: (sid && displayName('/subscriptions/' + sid)) || sub.displayName || '', items: [] });
+        groups.set(k, { key: 'sub:' + k, sid: sid || '', name: (sid && displayName('/subscriptions/' + sid)) || '', name_note: sub.name_note, items: [] });
       }
       return groups.get(k);
     };
     (Array.isArray(R.budget_assessments) ? R.budget_assessments : []).forEach((a) => {
       if (!a || typeof a !== 'object') return;
       const g = group(a.subscription_id);
-      if (!g.name) g.name = a.subscription_name || '';
       const f = COSTF.get(a.assessment_id);
       const kind = String(a.kind || '').toLowerCase();
       g.items.push({ a, f, kind, g, item: COST_KIND[kind] || 'Cost item', band: f ? bandOf(f) : (STATUS_BAND[a.status] || 'VERIFY_DECIDE') });
@@ -935,7 +940,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const order = { 'budget-coverage': 0, budget: 1, 'cost-anomaly': 2 };
     const list = [...groups.values()].filter((g) => g.items.length);
     list.forEach((g) => {
-      g.name = g.name || (g.sid ? 'Display name unavailable' : 'No subscription reported');
+      g.name = g.name || (g.sid ? 'Subscription ' + g.sid : 'No subscription reported');
       g.items.sort((p, q) => (order[p.kind] ?? 3) - (order[q.kind] ?? 3) || BAND[p.band].idx - BAND[q.band].idx || String(p.a.name || '').localeCompare(String(q.a.name || '')));
       g.worst = g.items.map((it) => it.band).sort((p, q) => BAND[p].idx - BAND[q].idx)[0];
     });
@@ -1157,7 +1162,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       const parent = res && sj.parentKey ? RBYREF.get(sj.parentKey) : null;
       const part = res && sj.parentKey ? '<p class="pkr">Part of ' + (parent ? '<a class="lnk" href="#/findings?b=ALL&amp;rn=' + encodeURIComponent(parent.id) + '">' + esc(parent.name) + '</a>' : '<b class="x">' + esc(sj.parentName) + '</b>') + '</p>' : '';
       return '<li class="pk"><p class="pkn"><b class="x">' + esc(sj.name) + '</b> <span class="cvm x">' + esc(res ? sj.pick : sj.type) + '</span></p>' +
-        identifier({ id: sj.ref.id, id_label: res ? 'Resource ID' : 'Object ID', name: sj.name, open: sj.dup }) +
+        identifier({ id: sj.ref.id, id_label: res ? 'Resource ID' : 'Object ID', name: sj.name, name_note: sj.ref.name_note, open: sj.dup }) +
         '<p class="pkc">' + plural(sj.findings.length, 'finding') + ' on this ' + (res ? 'resource' : 'identity') + ' in the report' + (res && sj.cat === 'inv' ? ' \u00b7 In the scan inventory' : '') + '</p>' + part +
         (rel.length ? '<p class="pkr">Related, not counted above: ' + rel.join(' \u00b7 ') + '</p>' : '') + '</li>';
     }).join('');
@@ -1440,9 +1445,9 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     }).join('');
     const rows = m.rows.map((sj) => '<tr><th scope="row"><button type="button" class="rowb"' + fAttr(idsOf(sj.findings), subjectLabel(sj) + ' \u00b7 All findings') + '><span class="nm x">' + esc(sj.name) +
       '</span> <span class="mt x">' + esc(sj.meta) + '</span></button>' + (subjectLabel(sj) !== sj.name ? identifier(sj.ref) : '') + '</th>' + m.cols.map((c) => mapCell(sj, c)).join('') + '</tr>').join('');
-    return '<section class="sec" aria-labelledby="map-h">' + head + '<div class="mapwrap"><table class="map" style="--cols:' + m.cols.length + '"><caption class="sr">Action map, ' +
+    return '<section class="sec" aria-labelledby="map-h">' + head + legend() + '<div class="mapwrap"><table class="map" style="--cols:' + m.cols.length + '"><caption class="sr">Action map, ' +
       esc(KIND[tab].label) + ' by check</caption><colgroup><col class="c-s">' + m.cols.map(() => '<col>').join('') + '</colgroup><thead><tr><th scope="col" class="corner">' + esc(KIND[tab].label) +
-      '</th>' + cols + '</tr></thead><tbody>' + rows + '</tbody></table></div>' + legend() + '</section>';
+      '</th>' + cols + '</tr></thead><tbody>' + rows + '</tbody></table></div></section>';
   }
   // A cell shows every decision band it holds, each with its count, so the digits add up to exactly the findings it opens.
   function mapCell(sj, c) {
@@ -1566,7 +1571,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     return '<tr class="r" data-id="' + esc(f.finding_id) + '"><th scope="row" class="sj"><a class="open" id="' + part + 'finding-' + f._no + '"' +
       (priority ? '' : ' data-rove="reg"') + ' href="' + esc(evHref(f, sc)) + '" aria-label="Finding ' + f._no + ': ' + esc(f._s.name + ', ' + f._m + ', ' + checkName(f)) + '">Finding ' + f._no + '</a>' +
       (rank && !priority ? ' <a class="frank" id="group-for-' + f._no + '" href="#/priorities?p=' + rank + '">Priority ' + rank + '</a>' : '') +
-      '<span class="nm x">' + esc(f._s.name) + '</span><span class="mt x">' + esc(f.subject.kind === 'identity' ? f.subject.type : f._m) +
+      '<span class="nm x">' + esc(f._s.name) + '</span><span class="mt x">' + esc(f.subject.kind === 'identity' ? uniq([f.subject.type, ctxText(f.subject)]).join(' \u00b7 ') : f._m) +
       '</span>' + identifier(f.subject) + '<span class="check x">' + esc(checkName(f)) + '</span>' +
       '<span class="st ' + b + '">' + gl(b) + esc(BAND[b].label) + level + '</span>' +
       (sig.length ? '<span class="mt">Roll-up \u00b7 Signals ' + sig.length + '</span>' : '') +
@@ -1803,7 +1808,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const d = row.scope_display;
     if (!d) return esc(scopeText(row.scope));
     return (d.name ? '<span class="x">' + esc(d.name) + '</span> ' : '') + '<span class="cvm">' + esc(d.type || 'Scope') + '</span>' +
-      identifier({ id: d.id, id_label: d.id_label || 'ID', name: d.name });
+      identifier(d);
   }
   function scopeHtml(s) {
     const sc = META.scope || {};
@@ -1817,10 +1822,13 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const facts = [
       ['Data', META.synthetic === true ? 'Synthetic sample' : 'Report'],
       ['Live scan', META.live_scan === true ? 'Yes' : META.live_scan === false ? 'No' : ''],
-      ['Tenant', META.tenant_id ? x(tenantName || 'Display name unavailable') + (META.cloud ? ' \u00b7 ' + x(META.cloud) : '') +
-        identifier({ id: META.tenant_id, id_label: 'Tenant ID', name: tenantName }) : '', true],
-      ['Subscriptions', subs.map((s) => x(s.displayName || 'Display name unavailable') +
-        identifier({ id: s.subscriptionId, id_label: 'Subscription ID', name: s.displayName })).join(''), true],
+      ['Tenant', META.tenant_id ? x(tenantDisplay.name) + (META.cloud ? ' \u00b7 ' + x(META.cloud) : '') +
+        identifier(tenantDisplay) : '', true],
+      ['Subscriptions', subs.map((s) => {
+        const name = displayName('/subscriptions/' + s.subscriptionId);
+        return x(name || 'Azure subscription') + identifier({ id: s.subscriptionId, id_label: 'Subscription ID', name,
+          name_note: name ? '' : s.name_note });
+      }).join(''), true],
       ['Scope mode', sc.mode || ''],
       ['Assessed subscriptions', sc.assessed_subscription_count != null ? String(sc.assessed_subscription_count) : ''],
       ['Inventory', plural(invKeys.length, 'resource') + (invKeys.length ? ' \u00b7 ' + invDirect + ' with direct findings \u00b7 ' + (invKeys.length - invDirect) + ' without' : '')],
@@ -1995,7 +2003,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
           '<tr><td class="nm"><span class="cvn x">' + esc(it.a.name || 'Anomaly notification') + '</span></td><td colspan="3">' + noneCell(it) + '</td></tr>').join('') +
         '</tbody></table></div><p class="dk">Actual anomaly events are not assessed; a configured rule is not evidence that an anomaly occurred or was received.</p>' : '';
       return '<section class="sec cvs" id="cost-' + i + '" tabindex="-1" aria-labelledby="cost-h-' + i + '"><div class="sech"><h2 id="cost-h-' + i + '"><span class="x">' + esc(g.label) + '</span></h2><span class="sm">' + decisionMarks(items) + '</span></div>' +
-        (g.sid ? identifier({ id: g.sid, id_label: 'Subscription ID', name: g.name }) : '') +
+        (g.sid ? identifier({ id: g.sid, id_label: 'Subscription ID', name: g.name, name_note: g.name_note }) : '') +
         (fs.length ? registerHead('Cost decisions, ' + g.label, 'cvr') + '<tbody>' + fs.map((f) => regRow(f, sc)).join('') + '</tbody></table>' : '') + bt + rt + '</section>';
     }).join('');
     return bar + index + secs;
@@ -2008,7 +2016,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   function accessItem(it, i) {
     const rows = [];
     const row = (dt, html) => { if (html) rows.push('<div class="dr"><dt>' + esc(dt) + '</dt><dd>' + html + '</dd></div>'); };
-    const where = (it.scope_name ? x(it.scope_name) + ' ' : '') + '<span class="cvm">' + esc(it.scope_type || 'Scope') + '</span>' + identifier({ id: it.scope_id, id_label: it.scope_id_label || (it.scope_type === 'Subscriptions' ? 'Subscription IDs' : (it.scope_type || 'Scope') + ' ID'), name: it.scope_name });
+    const where = (it.scope_name ? x(it.scope_name) + ' ' : '') + '<span class="cvm">' + esc(it.scope_type || 'Scope') + '</span>' + identifier({ id: it.scope_id, id_label: it.scope_id_label || (it.scope_type === 'Subscriptions' ? 'Subscription IDs' : (it.scope_type || 'Scope') + ' ID'), name: it.scope_name, name_note: it.scope_name_note });
     row('Read', '<p><b class="x">' + esc(it.component) + '</b></p><p>' + where + '</p>');
     row('Error', '<p>' + x([it.error_code, it.http_status ? 'HTTP ' + it.http_status : ''].filter(Boolean).join(' \u00b7 ') || 'No error code recorded') + (it.records > 1 ? ' <span class="cvm">(' + it.records + ' records of the same read)</span>' : '') + '</p>' + (it.reason ? '<p class="cvm x">' + pathText(it.reason) + '</p>' : ''));
     row('Not verified', x(it.unverified));
@@ -2025,7 +2033,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     }).join('') + '</ul>');
     row('Who decides', it.approver ? x(it.approver) : '');
     if ((it.consequences || []).length) row('Also explains', it.consequences.map((c) => '<p><b class="x">' + esc(c.component) + '</b> ' + (c.scope_name ? x(c.scope_name) + ' ' : '') + (c.scope_type ? '<span class="cvm">' + esc(c.scope_type) + '</span> ' : '') + '<span class="cvm">' + esc(c.error_code || '') + '</span></p>' +
-      (c.scope_id ? identifier({ id: c.scope_id, id_label: c.scope_id_label || (c.scope_type || 'Scope') + ' ID', name: c.scope_name }) : '') + '<p class="cvm x">' + pathText(c.reason || '') + '</p>').join('') + '<p class="cvm">The same route, not a second permission.</p>');
+      (c.scope_id ? identifier({ id: c.scope_id, id_label: c.scope_id_label || (c.scope_type || 'Scope') + ' ID', name: c.scope_name, name_note: c.scope_name_note }) : '') + '<p class="cvm x">' + pathText(c.reason || '') + '</p>').join('') + '<p class="cvm">The same route, not a second permission.</p>');
     if ((it.steps || []).length) row('Steps', '<ol class="ast">' + it.steps.map((st) => '<li><b>' + esc(st.label) + '.</b> ' + x(st.text) + '</li>').join('') + '</ol>');
     else if (it.safe_next_step) row('Next check', x(it.safe_next_step));
     if (it.request) row('Request to send', '<p class="req" id="req-' + i + '">' + esc(it.request) + '</p>' + copyBtn('req-' + i, 'request'));

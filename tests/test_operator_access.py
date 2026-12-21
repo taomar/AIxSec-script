@@ -3,7 +3,7 @@ import unittest
 
 from aixsec.assessment.guidance import enrich_customer_action_payload
 from aixsec.assessment.operator_access import build_operator_access
-from aixsec.scope import describe_reference, principal_name, report_principals, report_scope_names, scope_names
+from aixsec.scope import directory_names, describe_reference, principal_name, report_principals, report_scope_names, scope_names
 
 SIGNED = "10000000-0000-0000-0000-000000000001"
 OTHER = "20000000-0000-0000-0000-000000000002"
@@ -491,6 +491,52 @@ def mfa_finding(finding_id, principal_id, **data):
 
 class NamedReferenceTests(unittest.TestCase):
     """One typed rule names a recorded scope only from evidence about that exact object; the raw ID never changes."""
+
+    def test_directory_read_names_survive_without_access_reviews(self):
+        obj = {"id": GROUP, "principalType": "Group", "displayName": "Platform admins", "other": "not retained"}
+        lookup = {"state": "RESOLVED", "principal_type": "Group"}
+        data = payload(sources=[{"component": "Graph Group Resolution", "scope": GROUP.upper(), "complete": True},
+                                {"component": "Graph Group Owners", "scope": GROUP, "complete": True}])
+        data["graph"] = {"objects": {GROUP: obj}, "object_lookups": {GROUP: lookup}}
+        names = directory_names(data)
+        self.assertEqual(names, {GROUP: {"tenant_id": SIGNED, "principal_id": GROUP,
+                                         "principal_type": "Group", "principal_name": "Platform admins"}})
+        for wrong in ({"id": USER}, {"tenantId": OTHER}, {"principalType": "User"}, {"displayName": GROUP}):
+            data["graph"]["objects"][GROUP] = {**obj, **wrong}
+            self.assertEqual(directory_names(data), {})
+        del data["graph"]
+        data["metadata"]["directory_names"] = names
+        enrich_customer_action_payload(data)
+        self.assertEqual([s["scope_display"]["name"] for s in data["sources"]], ["Platform admins"] * 2)
+        names[GROUP]["tenant_id"] = OTHER
+        enrich_customer_action_payload(data)
+        self.assertEqual(data["sources"][0]["scope_display"]["name"], "")
+        self.assertIn("No group display name", data["sources"][0]["scope_display"]["name_note"])
+
+    def test_owner_labels_require_matching_relationship_tenant_object_and_type(self):
+        record = {"subject_id": GROUP, "tenant_id": SIGNED, "state": "COMPLETE",
+                  "owners": [{"type": "User", "id": USER, "display_name": "Casey"}]}
+        data = payload()
+        evidence = review(GROUP, "Administrators", "Group", owner_lookups={"group": record})
+        data["findings"] = [{"evidence": [{"data": evidence}]}]
+        self.assertEqual(principal_name(report_principals(data), USER, "User"), "Casey")
+        for wrong in ({"subject_id": MIXED}, {"tenant_id": OTHER}, {"state": "DENIED"}):
+            evidence["owner_lookups"]["group"] = {**record, **wrong}
+            self.assertNotIn(USER, report_principals(data))
+
+    def test_tenant_conflict_and_scoped_subscription_denial_are_not_shared(self):
+        data = payload(
+            gaps=[gap("Linked Subscription Visibility", DEST, "InvalidAuthenticationTokenTenant", 401, "Rejected")],
+            sources=[{"component": component, "scope": DEST, "complete": False} for component in
+                     ("Linked Subscription Visibility", "Another read")],
+        )
+        data["metadata"]["tenant_name"] = "Another name"
+        enrich_customer_action_payload(data)
+        self.assertNotIn(f"/tenants/{SIGNED}", data["resolved_scope_names"])
+        self.assertIn("Conflicting", data["tenant_display"]["name_note"])
+        self.assertIn("HTTP 401", data["sources"][0]["scope_display"]["name_note"])
+        self.assertNotIn("401", data["sources"][1]["scope_display"]["name_note"])
+        self.assertNotIn("Another name", json.dumps(data["operator_access"]))
 
     def principals(self):
         return report_principals({

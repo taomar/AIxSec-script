@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from aixsec import __version__
@@ -2387,6 +2387,168 @@ class ConcurrencyTests(unittest.TestCase):
 
 
 class CollectorScopeTests(unittest.TestCase):
+    def _name_collector(self, *, graph=True):
+        collector = LiveAzureCollector(progress=ProgressReporter(stream=io.StringIO()), include_graph=graph)
+        collector.tenant_id = "aaaaaaaa-0000-4000-8000-000000000001"
+        collector.snapshot = {"metadata": {}, "coverage_gaps": [], "sources": []}
+        collector.client = Mock(profile=CloudProfile("Example", "https://arm.example", "https://graph.example", "graph"))
+        return collector
+
+    def test_tenant_names_use_only_the_active_cloud_and_directory(self):
+        c = self._name_collector()
+        match = {"tenantId": c.tenant_id.upper(), "environmentName": "Example", "tenantDisplayName": "Research"}
+        c._collect_tenant_name({"tenantId": c.tenant_id, "tenantDisplayName": c.tenant_id}, [
+            {**match, "environmentName": "Other", "tenantDisplayName": "Wrong cloud"},
+            {**match, "tenantId": "other", "tenantDisplayName": "Other tenant"}, match, match,
+        ])
+        self.assertEqual(c.snapshot["metadata"], {"tenant_name": "Research", "tenant_name_source": "Azure CLI account list"})
+        self.assertFalse(c.client.mock_calls)
+        c = self._name_collector()
+        c._collect_tenant_name(match, [{**match, "tenantDisplayName": "Conflicting label"}])
+        self.assertEqual(c.snapshot["metadata"], {"tenant_name_state": "CONFLICT"})
+        self.assertFalse(c.client.mock_calls)
+
+    def test_exact_organization_then_paged_tenant_fallback_without_saving_other_tenants(self):
+        c = self._name_collector()
+        c.client.request_json.return_value = {"id": c.tenant_id.upper(), "displayName": "Research"}
+        c._collect_tenant_name({}, [])
+        c.client.request_json.assert_called_once_with(
+            "GET", f"https://graph.example/v1.0/organization/{c.tenant_id}?$select=id,displayName", c.tenant_id)
+        c.client.get_paginated.assert_not_called()
+        self.assertEqual(c.snapshot["metadata"]["tenant_name"], "Research")
+        for graph in (True, False):
+            c = self._name_collector(graph=graph)
+            other = {"tenantId": "bbbbbbbb-0000-4000-8000-000000000002", "displayName": "Other tenant"}
+            match = {"tenantId": c.tenant_id.upper(), "id": "/tenants/" + c.tenant_id, "displayName": "Research"}
+            c.client.request_json.return_value = {"id": other["tenantId"], "displayName": other["displayName"]}
+            c.client.get_paginated.return_value = PagedResult([other, match], 2, True)
+            c._collect_tenant_name({}, [])
+            self.assertEqual(c.client.request_json.call_count, int(graph))
+            args, kwargs = c.client.get_paginated.call_args
+            self.assertEqual(args, ("https://arm.example/tenants?api-version=2022-12-01", c.tenant_id))
+            self.assertFalse(kwargs["item_filter"](other))
+            self.assertTrue(kwargs["item_filter"](match))
+            self.assertEqual(c.snapshot["metadata"]["tenant_name_source"], "Azure Resource Manager tenants")
+            self.assertEqual(c.snapshot["metadata"]["tenant_name"], "Research")
+            self.assertNotIn("Other tenant", json.dumps(c.snapshot))
+
+    def test_optional_name_failures_do_not_add_assessment_reads_or_permissions(self):
+        for state in ("PARTIAL", "DENIED", "INVALID_RESPONSE", "CONFLICT"):
+            c = self._name_collector()
+            denied = AzureRequestError("sensitive provider text", status=403)
+            c.client.request_json.side_effect = denied
+            row = {"tenantId": c.tenant_id, "displayName": "Research"}
+            if state == "DENIED":
+                c.client.get_paginated.side_effect = denied
+            elif state == "PARTIAL":
+                c.client.get_paginated.return_value = PagedResult([row], 1, False)
+            elif state == "INVALID_RESPONSE":
+                c.client.get_paginated.return_value = PagedResult([{**row, "id": "/tenants/other"}], 1, True)
+            else:
+                c.client.get_paginated.return_value = PagedResult([row, {**row, "displayName": "Different"}], 2, True)
+            c._collect_tenant_name({}, [])
+            _, _, lookup = c._graph_principal_lookup("https://graph.example",
+                {"principal_type": "User", "principal_id": "bbbbbbbb-0000-4000-8000-000000000002"}, name_only=True)
+            self.assertEqual(lookup["http_status"], 403)
+            self.assertEqual(c.snapshot, {"metadata": {"tenant_name_state": state}, "sources": [], "coverage_gaps": []})
+
+    def test_confirmed_subscription_labels_reuse_only_exact_container_and_cli_rows(self):
+        c = self._name_collector()
+        sid = "bbbbbbbb-0000-4000-8000-000000000002"
+        sub = {"subscriptionId": sid, "tenantId": c.tenant_id, "displayName": sid}
+        row = {"subscriptionId": sid, "id": "/subscriptions/" + sid, "type": "Microsoft.Resources/subscriptions",
+               "name": "Research"}
+        cli = {"tenantId": c.tenant_id, "environmentName": "Example", "id": sid.upper(), "name": "CLI label"}
+        c.snapshot.update(subscriptions=[sub], subscription_containers=[
+            {**row, "id": "/subscriptions/other", "name": "Other"},
+            {**row, "tenantId": "other", "name": "Foreign"}, row])
+        c._fill_subscription_names([{**cli, "environmentName": "Other"}])
+        self.assertEqual(sub["displayName"], "Research")
+        self.assertEqual(sub["displayLabel"], f"Research ({sid})")
+        c.snapshot["subscriptions"] = [{**sub, "displayName": sid}]
+        c._fill_subscription_names([cli])
+        self.assertEqual(c.snapshot["subscriptions"][0]["name_state"], "CONFLICT")
+        c.snapshot.update(subscriptions=[{**sub, "displayName": sid}], subscription_containers=[])
+        c._fill_subscription_names([cli, {**cli, "id": "unconfirmed"}])
+        self.assertEqual([s["displayName"] for s in c.snapshot["subscriptions"]], ["CLI label"])
+
+    def test_service_principal_lookup_keeps_only_managed_identity_arm_references(self):
+        sid = "bbbbbbbb-0000-4000-8000-000000000002"
+        site = f"/subscriptions/{sid}/resourceGroups/rg/providers/Microsoft.Web/sites/app"
+        pid = "cccccccc-0000-4000-8000-000000000003"
+        for subtype, names, kept in (
+            ("ManagedIdentity", ["isExplicit=False", site, site.upper() + "/", "app-alias", "/subscriptions/x/y"], [site]),
+            ("ManagedIdentity", site, None),
+            ("Application", [site], None),
+        ):
+            c = self._name_collector()
+            c.client.request_json.return_value = {
+                "id": pid, "displayName": "0123456789abcdef01234567", "servicePrincipalType": subtype,
+                "appDisplayName": "Example app", "alternativeNames": names,
+            }
+            _, obj, _ = c._graph_principal_lookup("https://graph.example", {"principal_type": "ServicePrincipal",
+                                                                           "principal_id": pid})
+            url = c.client.request_json.call_args[0][1]
+            self.assertIn("appDisplayName", url)
+            self.assertIn("alternativeNames", url)
+            self.assertNotIn("alternativeNames", obj)
+            self.assertEqual(obj.get("armResourceIds"), kept)
+            self.assertEqual((obj["displayName"], obj["appDisplayName"]), ("0123456789abcdef01234567", "Example app"))
+
+    def test_policy_reads_mark_contradictory_assignment_identities(self):
+        sid = "11111111-1111-1111-1111-111111111111"
+        group = "/providers/Microsoft.Management/managementGroups/root"
+        aid = f"{group}/providers/Microsoft.Authorization/policyAssignments/inherited"
+
+        def run(second):
+            reads = {f"/subscriptions/{sid}": {"type": "SystemAssigned", "principalId": "P1", "tenantId": "t"},
+                     group: second}
+
+            class Collector(LiveAzureCollector):
+                def _paged(self, component, scope, url, **kwargs):
+                    items = [] if component != "Azure Policy Assignments" else [
+                        {"id": aid, "properties": {"scope": group}, "identity": reads[scope]}]
+                    return PagedResult(items=items, pages=1, complete=True)
+
+                def _get(self, *args, **kwargs):
+                    return None
+
+                def _resource_graph(self, *args, **kwargs):
+                    return PagedResult(items=[], pages=1, complete=True)
+
+            collector = Collector(progress=ProgressReporter(stream=io.StringIO()), include_graph=False)
+            collector.tenant_id = "t"
+            collector.client = SimpleNamespace(profile=SimpleNamespace(resource_manager="https://management.azure.com"))
+            collector.snapshot = collector._new_snapshot(
+                active_tenant="t", cloud_name="AzureCloud", generated_at="2026-12-17T00:00:00Z",
+                subscriptions=[{"subscriptionId": sid, "displayName": "Synthetic", "state": "Enabled", "tenantId": "t"}],
+                selectors=[], cli_candidates=[],
+            )
+            collector.snapshot["management_groups"] = [{"id": group}]
+            collector._collect_policy()
+            [assignment] = collector.snapshot["policy"]["assignments"]
+            return assignment
+
+        same = run({"type": "systemassigned", "principalId": "p1", "tenantId": "T"})
+        self.assertNotIn("identityConflict", same)
+        self.assertEqual(len(same["observedAtScopes"]), 2)
+        for second in ({"type": "SystemAssigned", "principalId": "P2", "tenantId": "t"}, None):
+            conflict = run(second)
+            self.assertTrue(conflict["identityConflict"])
+            self.assertEqual(len(conflict["observedAtScopes"]), 2)
+
+    def test_normalized_subscription_never_repeats_its_id_as_a_name(self):
+        sid = "bbbbbbbb-0000-4000-8000-000000000002"
+        for item, name, label in (
+            ({"subscriptionId": sid, "displayName": sid}, "", f"Subscription {sid}"),
+            ({"id": "/subscriptions/" + sid, "name": sid.upper()}, "", f"Subscription {sid}"),
+            ({"subscriptionId": sid, "displayName": sid, "name": "Research"}, "Research", f"Research ({sid})"),
+        ):
+            normalized = LiveAzureCollector._normalize_subscription(item)
+            self.assertEqual(normalized["subscriptionId"], sid)
+            self.assertEqual(normalized["displayName"] or "", name)
+            self.assertEqual(normalized["displayLabel"], label)
+
     def setUp(self) -> None:
         self.collector = LiveAzureCollector(
             progress=ProgressReporter(stream=io.StringIO()),

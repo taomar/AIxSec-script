@@ -4,7 +4,7 @@ import re
 from typing import Any, Iterable
 from urllib.parse import unquote_plus
 
-from .identity import canonical_principal_type, directory_id, meaningful_principal_name
+from .identity import canonical_principal_type, directory_id
 
 
 _GUID = re.compile(
@@ -100,13 +100,78 @@ _TENANT_FIELDS = ("tenant_id", "tenantId", "principal_tenant_id")
 
 def outside_tenant(row: dict[str, Any], tenant: Any) -> bool:
     """A record that names its own directory tenant, and that tenant isn't the scan's (or the scan's isn't known)."""
-    return any(row.get(field) and directory_id(row[field]) != directory_id(tenant) for field in _TENANT_FIELDS)
+    return any(row.get(field) and str(row[field]).strip().lower() != str(tenant or "").strip().lower()
+               for field in _TENANT_FIELDS)
 
 
 def principal_family(value: Any) -> str:
     """Directory type family of a principal type or its display label ("Service principal (managed identity)")."""
     text = str(value or "").split(" (", 1)[0].replace(" ", "")
     return _FAMILIES.get(canonical_principal_type(text), "")
+
+
+def display_name(value: Any, identifier: str) -> str:
+    """A display name, not a repeated ID, ARM path or legacy fallback label."""
+    text = value.strip() if isinstance(value, str) else ""
+    if _GUID.fullmatch(text) or text.startswith("/") or text.casefold() in {
+        identifier.casefold(), "name unavailable", "display name unavailable", "scope not reported",
+    }:
+        return ""
+    return text
+
+
+def subscription_label(subscription_id: Any, name: Any) -> str:
+    sid = str(subscription_id or "").strip()
+    label = display_name(name, sid)
+    if not sid:
+        return label or "Subscription"
+    return f"{label} ({sid})" if label else f"Subscription {sid}"
+
+
+def name_note(kind: str, *, code: Any = None, status: Any = None) -> str:
+    """Presentation only: a name lookup is not evidence of a failed security check."""
+    if code == "InvalidAuthenticationTokenTenant":
+        http = f" (HTTP {status})" if status in (401, 403) else ""
+        return f"The subscription read was rejected for this sign-in tenant{http}."
+    if code in {"CONFLICT", "TYPE_CONFLICT"}:
+        return "Conflicting names or types were recorded for this ID."
+    if code == "SKIPPED":
+        return "Directory lookup was skipped."
+    if code == "PARTIAL":
+        return "The name lookup was incomplete."
+    if code == "DENIED" or status in (401, 403):
+        return "The name could not be read with this sign-in."
+    if code in {"UNREADABLE", "UNAVAILABLE"}:
+        return "The display name could not be read."
+    if code == "INVALID_RESPONSE":
+        return "The name lookup did not verify this ID."
+    if code == "NOT_FOUND":
+        return "The object was not found in the signed-in tenant."
+    if kind == "Application":
+        return "This is a client ID, not a directory object ID."
+    return f"No {kind.lower()} display name was recorded in this scan."
+
+
+def reference_note(
+    shown: dict, metadata: dict, *, code: Any = None, status: Any = None, principals: dict | None = None,
+) -> str:
+    if shown.get("name") or not shown.get("id") or shown["type"] == "Azure root scope":
+        return ""
+    if shown["type"] == "Tenant":
+        # An unrelated failure at tenant scope does not explain a missing directory name.
+        state = "INVALID_RESPONSE"
+        if str(metadata.get("tenant_id") or "").lower() == shown["id"].lower():
+            state = metadata.get("tenant_name_state")
+            if display_name(metadata.get("tenant_name"), shown["id"]):
+                state = "CONFLICT"
+        return name_note("Tenant", code=state)
+    if shown["type"] == "Subscription" and code == "InvalidAuthenticationTokenTenant":
+        return name_note("Subscription", code=code, status=status)
+    if shown["type"] == "Subscriptions":
+        return "Not every subscription ID has a verified display name in this scan."
+    if shown.get("id_label") == "Object ID" and directory_id(shown["id"]) in (principals or {}):
+        return name_note(shown["type"], code="CONFLICT")
+    return name_note(shown["type"])
 
 
 def scope_names(snapshot: dict[str, Any]) -> dict[str, str]:
@@ -116,11 +181,12 @@ def scope_names(snapshot: dict[str, Any]) -> dict[str, str]:
     candidates: dict[str, set[str]] = {}
 
     def record(path: str, name: Any) -> None:
-        if isinstance(name, str) and name.strip() and name.strip().lower() != path.lower().rsplit("/", 1)[-1]:
-            candidates.setdefault(path.lower(), set()).add(name.strip())
+        text = display_name(name, path.rsplit("/", 1)[-1])
+        if text:
+            candidates.setdefault(path.lower(), set()).add(text)
 
     def in_tenant(row: dict) -> bool:
-        return not row.get("tenantId") or str(row["tenantId"]).lower() == tenant
+        return not outside_tenant(row, tenant)
 
     if tenant:
         record(f"/tenants/{tenant}", metadata.get("tenant_name"))
@@ -142,7 +208,7 @@ def scope_names(snapshot: dict[str, Any]) -> dict[str, str]:
         subscriptions.add(sid)
         record(f"/subscriptions/{sid}", sub.get("displayName"))
         for parent in sub.get("managementGroupAncestorsChain") or []:
-            if isinstance(parent, dict) and parent.get("name") and in_tenant(parent):
+            if isinstance(parent, dict) and parent.get("name") and "/" not in str(parent["name"]) and in_tenant(parent):
                 record(prefix + str(parent["name"]), parent.get("displayName"))
     for collection in ("resources", "dependencies"):
         for resource in snapshot.get(collection) or []:
@@ -156,7 +222,7 @@ def scope_names(snapshot: dict[str, Any]) -> dict[str, str]:
     ):
         for key, payload in definitions.items() if isinstance(definitions, dict) else ():
             path = str(key or "").strip().rstrip("/").lower()
-            if isinstance(payload, dict) and definition_kind(path) and _same_definition(path, payload.get("id")):
+            if isinstance(payload, dict) and in_tenant(payload) and definition_kind(path) and _same_definition(path, payload.get("id")):
                 record(path, (payload.get("properties") or {}).get(field))
     return {path: next(iter(names)) for path, names in sorted(candidates.items()) if len(names) == 1}
 
@@ -183,8 +249,8 @@ def describe_scope(scope: Any, names: dict[str, str]) -> dict[str, str]:
         kind = "Resource"
     full_path = kind in {"Resource", "Resource group"} or bool(definition)
     name = names.get(key)
-    if not name and full_path and not _GUID.fullmatch(identifier):
-        name = identifier
+    if not name and full_path:
+        name = display_name(identifier, path) if path.startswith("/") else ""
     return {
         "type": kind,
         "id": path if full_path else identifier,
@@ -192,7 +258,7 @@ def describe_scope(scope: Any, names: dict[str, str]) -> dict[str, str]:
     }
 
 
-def report_scope_names(payload: dict[str, Any]) -> dict[str, str]:
+def report_scope_names(payload: dict[str, Any], *, conflicts: set[str] | None = None) -> dict[str, str]:
     """Typed-path names saved with a report, then names its own records pair with that exact path.
 
     Names saved at scan time always win. Older reports kept role and policy definition names only beside their
@@ -201,17 +267,26 @@ def report_scope_names(payload: dict[str, Any]) -> dict[str, str]:
     """
     metadata = payload.get("metadata") or {}
     tenant = directory_id(metadata.get("tenant_id"))
-    saved: dict[str, str] = {}
+    tenant_key = str(metadata.get("tenant_id") or "").strip().lower()
+    tenant_path = f"/tenants/{tenant_key}"
+    saved_names: dict[str, set[str]] = {}
     for path, name in (metadata.get("scope_names") or {}).items():
         key = str(path or "").strip().rstrip("/").lower()
-        if key and isinstance(name, str) and name.strip():
-            saved[key] = name.strip()
+        if not key.startswith("/") or (key.startswith("/tenants/") and key != tenant_path):
+            continue
+        text = display_name(name, key.rsplit("/", 1)[-1])
+        if key and text:
+            saved_names.setdefault(key, set()).add(text)
+    tenant_name = display_name(metadata.get("tenant_name"), tenant_key)
+    if tenant_key and "/" not in tenant_key and tenant_name:
+        saved_names.setdefault(tenant_path, set()).add(tenant_name)
+    saved = {path: next(iter(values)) for path, values in saved_names.items() if len(values) == 1}
     candidates: dict[str, set[str]] = {}
 
     def add(path: Any, name: Any, *, kinds: tuple[str, ...] = ()) -> None:
         key = str(path or "").strip().rstrip("/").lower()
-        text = name.strip() if isinstance(name, str) else ""
-        if not key or key in saved or not text or text.lower() == key.rsplit("/", 1)[-1] or (
+        text = display_name(name, key.rsplit("/", 1)[-1])
+        if not key or key in saved_names or not text or (
             kinds and definition_kind(key) not in kinds
         ):
             return
@@ -220,34 +295,73 @@ def report_scope_names(payload: dict[str, Any]) -> dict[str, str]:
     subscriptions = set()
     for sub in payload.get("subscriptions") or []:
         sid = str(sub.get("subscriptionId") or "").strip().lower() if isinstance(sub, dict) else ""
-        if sid and _GUID.match(sid) and tenant and not (
-            sub.get("tenantId") and directory_id(sub["tenantId"]) != tenant
-        ):
+        if sid and _GUID.match(sid) and tenant and not outside_tenant(sub, tenant):
             subscriptions.add(sid)
             add(f"/subscriptions/{sid}", sub.get("displayName"))
+            for parent in sub.get("managementGroupAncestorsChain") or []:
+                if isinstance(parent, dict) and not outside_tenant(parent, tenant):
+                    group = str(parent.get("name") or "").strip()
+                    if group and "/" not in group:
+                        add(f"/providers/microsoft.management/managementgroups/{group}", parent.get("displayName"))
     for row in payload.get("inventory") or []:
         path = str(row.get("id") or "").strip().rstrip("/").lower() if isinstance(row, dict) else ""
         parts = path.split("/")
-        if len(parts) >= 9 and parts[:2] == ["", "subscriptions"] and parts[2] in subscriptions:
+        if len(parts) >= 9 and parts[:2] == ["", "subscriptions"] and parts[2] in subscriptions and not outside_tenant(row, tenant):
             add(path, row.get("name"))
     for review in payload.get("access_reviews") or []:
-        for assignment in (review.get("assignments") or []) if isinstance(review, dict) else []:
-            if isinstance(assignment, dict) and assignment.get("role_definition_state", "READABLE") == "READABLE":
+        if not isinstance(review, dict) or outside_tenant(review, tenant):
+            continue
+        for assignment in review.get("assignments") or []:
+            if (isinstance(assignment, dict) and not outside_tenant(assignment, tenant)
+                    and assignment.get("role_definition_state", "READABLE") == "READABLE"):
                 add(assignment.get("role_definition_id"), assignment.get("role_name"), kinds=("Role definition",))
     for decision in payload.get("policy_decisions") or []:
-        for trace in (decision.get("traces") or []) if isinstance(decision, dict) else []:
-            if isinstance(trace, dict):
+        if not isinstance(decision, dict) or outside_tenant(decision, tenant):
+            continue
+        for trace in decision.get("traces") or []:
+            if isinstance(trace, dict) and not outside_tenant(trace, tenant):
                 add(trace.get("definition_id"), trace.get("definition_display_name"),
                     kinds=("Policy definition", "Policy set definition"))
+    if conflicts is not None:
+        for index in (saved_names, candidates):
+            conflicts.update(path for path, values in index.items() if len(values) > 1)
     found = {path: next(iter(names)) for path, names in candidates.items() if len(names) == 1}
     return dict(sorted({**found, **saved}.items()))
+
+
+def directory_names(snapshot: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Retain typed Graph names for recorded reads, including objects with no access review."""
+    tenant = directory_id((snapshot.get("metadata") or {}).get("tenant_id"))
+    if not tenant:
+        return {}
+    graph = snapshot.get("graph") or {}
+    objects = graph.get("objects") or {}
+    lookups = graph.get("object_lookups") or {}
+    result = {}
+    for source in snapshot.get("sources") or []:
+        key = directory_id(source.get("scope"))
+        if not key or key in result or not is_microsoft_graph(source.get("component")) or outside_tenant(source, tenant):
+            continue
+        obj = objects.get(key) or {}
+        lookup = lookups.get(key) or {}
+        if (lookup.get("state") != "RESOLVED" or directory_id(obj.get("id")) != key
+                or outside_tenant(obj, tenant) or outside_tenant(lookup, tenant)):
+            continue
+        kind = canonical_principal_type(obj.get("principalType"))
+        family = principal_family(kind)
+        name = display_name(obj.get("displayName"), key)
+        read_family, mismatch = graph_object_family(source.get("component"), key, [source.get("url")])
+        if (name and not mismatch and family and family == read_family
+                and family == principal_family(lookup.get("principal_type"))):
+            result[key] = {"tenant_id": tenant, "principal_id": key, "principal_type": kind, "principal_name": name}
+    return result
 
 
 def report_principals(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
     """Directory objects a report names, by object ID: one name and one type family, or no name at all.
 
-    Names come only from the report's resolved principal records (access reviews and the principal fields on
-    finding evidence) in the scan's tenant; a record naming another tenant is ignored. Different names, or
+    Names come only from the report's resolved principal records (typed directory reads, owner relationships,
+    access reviews and finding evidence) in the scan's tenant. Different names, or
     different type families, for one object ID are a contradiction, so that object keeps only its ID.
     """
     tenant = (payload.get("metadata") or {}).get("tenant_id")
@@ -258,23 +372,54 @@ def report_principals(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
         if not key or row.get("name_resolution") not in (None, "resolved") or outside_tenant(row, tenant):
             return
         entry = seen.setdefault(key, {"names": set(), "families": set()})
-        name = meaningful_principal_name(row.get("principal_name"), key)
+        name = display_name(row.get("principal_name") or row.get("principal_label"), key)
         if name:
             entry["names"].add(name)
-        family = _FAMILIES.get(canonical_principal_type(row.get("principal_type")))
+        family = principal_family(row.get("principal_type") or row.get("principal_type_label"))
         if family:
             entry["families"].add(family)
 
+    for key, row in ((payload.get("metadata") or {}).get("directory_names") or {}).items():
+        if (isinstance(row, dict) and directory_id(key) and directory_id(key) == directory_id(row.get("principal_id"))
+                and directory_id(row.get("tenant_id")) and principal_family(row.get("principal_type"))):
+            add(row)
+
+    def add_with_owners(review: dict) -> None:
+        if outside_tenant(review, tenant):
+            return
+        add(review)
+        for kind, record in (review.get("owner_lookups") or {}).items():
+            if (not isinstance(record, dict) or not directory_id(tenant)
+                    or directory_id(record.get("tenant_id")) != directory_id(tenant)
+                    or record.get("state") not in {"COMPLETE", "PARTIAL"}):
+                continue
+            family = principal_family(review.get("principal_type"))
+            expected = directory_id(review.get("principal_id"))
+            if (kind == "application" and family == "serviceprincipal"
+                    and directory_id(review.get("application_home_tenant_id")) == directory_id(tenant)):
+                expected = directory_id(review.get("application_client_id"))
+            elif (kind, family) not in {("group", "group"), ("service_principal", "serviceprincipal")}:
+                continue
+            if not expected or directory_id(record.get("subject_id")) != expected:
+                continue
+            for owner in record.get("owners") or []:
+                if (isinstance(owner, dict) and not outside_tenant(owner, tenant)
+                        and principal_family(owner.get("type")) and owner.get("display_name")):
+                    add({"principal_id": owner.get("id"), "principal_type": owner["type"],
+                         "principal_name": owner["display_name"]})
+
     for review in payload.get("access_reviews") or []:
         if isinstance(review, dict):
-            add(review)
+            add_with_owners(review)
     for finding in payload.get("findings") or []:
         for evidence in (finding.get("evidence") or []) if isinstance(finding, dict) else []:
             data = evidence.get("data") if isinstance(evidence, dict) else None
-            if isinstance(data, dict) and "principal_name" in data:
-                add(data)
+            if isinstance(data, dict) and ("principal_name" in data or data.get("owner_lookups")):
+                add_with_owners(data)
     result: dict[str, dict[str, str]] = {}
     for key, entry in sorted(seen.items()):
+        if not entry["names"] and len(entry["families"]) < 2:
+            continue
         names = {name.casefold() for name in entry["names"]}
         family = next(iter(entry["families"])) if len(entry["families"]) == 1 else ""
         result[key] = {
@@ -287,7 +432,7 @@ def report_principals(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
 def principal_name(principals: dict[str, dict[str, str]] | None, object_id: Any, principal_type: Any = None) -> str:
     """The report's name for this exact object ID, only when its recorded type family matches (or isn't known)."""
     entry = (principals or {}).get(directory_id(object_id)) or {}
-    family = _FAMILIES.get(canonical_principal_type(principal_type), "")
+    family = principal_family(principal_type)
     known = entry.get("family", "")
     return entry.get("name", "") if entry.get("name") and known and (not family or family == known) else ""
 

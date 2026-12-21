@@ -21,20 +21,27 @@ from ..collection.azure import (
     normalize_diagnostic_category,
 )
 from ..identity import (
+    arm_resource_reference,
     canonical_principal_type,
     directory_id,
     graph_principal_name,
+    in_assessed_scope,
     managed_identity_links,
     meaningful_principal_name,
     normalize_principal_id,
+    policy_assignment_scope,
+    policy_identity_links,
     principal_category,
     principal_type_label,
+    user_assigned_identity_name,
 )
 from ..network import resource_network_posture, service_endpoint_claims, service_endpoint_evidence
 from ..scope import (
     describe_scope,
+    directory_names,
     evidence_applies_to_subscription as _scope_evidence_applies_to_subscription,
     scope_names,
+    subscription_label,
 )
 from ..permissions import (
     allowed_role_actions,
@@ -246,6 +253,9 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
         [] if coverage_only else _build_budget_assessments(snapshot)
     )
     metadata["scope_names"] = scope_names(snapshot)
+    named_objects = directory_names(snapshot)
+    if named_objects:
+        metadata["directory_names"] = named_objects
     identities = {} if coverage_only else _principal_identity_index(snapshot)
     access_reviews = [] if coverage_only else _build_access_reviews(
         snapshot, identities, metadata["scope_names"]
@@ -5261,6 +5271,62 @@ def _principal_identity_index(
                     if link["kind"] == "UserAssigned" else "Azure system-assigned managed identity"),
             priority=30, principal_type="ManagedIdentity", principal_subtype="ManagedIdentity",
         )
+    groups = {
+        str(item.get("id") or "").strip().rstrip("/").lower()
+        for item in snapshot.get("management_groups") or [] if isinstance(item, dict)
+    }
+    ancestors: dict[str, set[str]] = {}
+    for item in snapshot.get("subscriptions") or []:
+        sid = str(item.get("subscriptionId") or "").lower()
+        chain = item.get("managementGroupAncestorsChain")
+        if sid in subscriptions and isinstance(chain, list) and chain:
+            ancestors[sid] = {
+                f"/providers/microsoft.management/managementgroups/{str(ancestor['name']).strip().lower()}"
+                for ancestor in chain if isinstance(ancestor, dict) and str(ancestor.get("name") or "").strip()
+            }
+            groups |= ancestors[sid]
+    groups.discard("")
+    assignments = (snapshot.get("policy") or {}).get("assignments") or []
+    policy_links = policy_identity_links(assignments, tenant, subscriptions, groups, targets, ancestors)
+    # Every principal ARM recorded for an exact assignment, resource or user-assigned identity ID, so context is
+    # shown only for an ID that holds this one identity. Consumers of a user-assigned identity are recorded
+    # separately: they are not that identity's own resource.
+    holders: dict[str, set[str]] = {}
+    consumers: dict[str, set[str]] = {}
+
+    def hold(resource_id: Any, principal: Any) -> None:
+        key = str(resource_id or "").strip().rstrip("/").lower()
+        if key and principal:
+            holders.setdefault(key, set()).add(principal)
+
+    for item in [*assignments, *resources]:
+        if not isinstance(item, dict):
+            continue
+        rid = item.get("id")
+        identity = item.get("identity")
+        if isinstance(identity, dict):
+            hold(rid, normalize_principal_id(identity.get("principalId")))
+            types = {part.strip().lower() for part in str(identity.get("type") or "").split(",") if part.strip()}
+            if types and "systemassigned" not in types:
+                # ARM records no system-assigned identity here, so no principal is this resource's own identity.
+                hold(rid, "no-system-identity")
+            assigned = identity.get("userAssignedIdentities")
+            for uid, value in (assigned.items() if isinstance(assigned, dict) else ()):
+                principal = normalize_principal_id(value.get("principalId")) if isinstance(value, dict) else ""
+                hold(uid, principal)
+                if principal:
+                    consumers.setdefault(str(rid or "").strip().rstrip("/").lower(), set()).add(principal)
+        if user_assigned_identity_name(rid) and isinstance(item.get("properties"), dict):
+            hold(rid, normalize_principal_id(item["properties"].get("principalId")))
+        if item.get("identityConflict"):
+            hold(rid, "conflict")
+    for pid, rows in (supplemental.get("links") or {}).items():
+        for link in rows if isinstance(rows, list) else []:
+            if isinstance(link, dict) and link.get("kind") in {"SystemAssigned", "UserAssigned"}:
+                hold(link.get("resource_id"), normalize_principal_id(pid))
+                for attachment in (link.get("attachments") if link.get("kind") == "UserAssigned" else None) or []:
+                    consumers.setdefault(str(attachment).strip().rstrip("/").lower(), set()).add(
+                        normalize_principal_id(pid))
 
     index: dict[str, dict[str, Any]] = {}
     for principal_id, entry in sorted(evidence.items()):
@@ -5316,6 +5382,12 @@ def _principal_identity_index(
                 "application_home_tenant_id": home or None,
                 "managed_identities": links.get(principal_id, []),
                 "managed_identity_lookup_state": supplemental.get("state", "NOT_RECORDED"),
+                "identity_context": _identity_context(
+                    principal_id, obj, links.get(principal_id, []), policy_links.get(principal_id),
+                    holders, consumers, subscriptions, groups,
+                    managed=principal_id in targets,
+                    application=entry["types"] == {"ServicePrincipal"} and entry["subtypes"] == {"Application"},
+                ),
             })
         index[principal_id]["owner_lookups"] = owner_evidence
         lookup = (graph.get("object_lookups") or {}).get(principal_id) or {}
@@ -5435,8 +5507,63 @@ def _assignment_activity(snapshot: dict[str, Any]) -> dict[str, list[dict[str, s
 _IDENTITY_FIELDS = (
     "owner_lookups", "identity_lookup_state", "identity_lookup_note", "identity_http_status",
     "application_client_id", "application_home_tenant_id", "managed_identities",
-    "managed_identity_lookup_state",
+    "managed_identity_lookup_state", "identity_context",
 )
+
+
+def _identity_context(
+    principal_id: str, obj: dict[str, Any], links: list[dict[str, Any]], policy: dict[str, Any] | None,
+    holders: dict[str, set[str]], consumers: dict[str, set[str]], subscriptions: set[str], groups: set[str],
+    *, managed: bool, application: bool,
+) -> list[dict[str, Any]]:
+    """Verified context shown beside a service principal's own name; never a name source or a decision input.
+
+    ARM-confirmed links come from an exact principal ID on the resource or Azure Policy assignment that holds the
+    system-assigned identity, or on the user-assigned identity resource itself (never its consumers). A managed
+    identity's Graph alternativeNames resource ID stays Graph-reported unless the same exact ID is ARM-confirmed, and
+    is dropped when ARM records that ID holding a different identity or consuming this one. Managed-identity context
+    is only for a managed-identity candidate, application context only for an Application service principal.
+    """
+    rows: list[dict[str, Any]] = []
+    if managed:
+        for link in links:
+            rid = link["resource_id"]
+            if holders.get(rid.lower(), {principal_id}) != {principal_id}:
+                continue
+            if link.get("kind") == "SystemAssigned":
+                rows.append({"kind": "RESOURCE", "evidence": "ARM_CONFIRMED", "id": rid,
+                             "name": _resource_name(rid), "source": "Azure system-assigned managed identity"})
+            elif link.get("kind") == "UserAssigned" and user_assigned_identity_name(rid):
+                rows.append({"kind": "USER_ASSIGNED_IDENTITY", "evidence": "ARM_CONFIRMED", "id": rid,
+                             "name": user_assigned_identity_name(rid),
+                             "source": "Azure user-assigned managed identity resource"})
+        if policy and holders.get(policy["assignment_id"].lower(), {principal_id}) == {principal_id}:
+            rows.append({"kind": "POLICY_ASSIGNMENT", "evidence": "ARM_CONFIRMED", "id": policy["assignment_id"],
+                         "name": policy["display_name"], "scope": policy["scope"],
+                         "source": "Azure Policy assignment identity"})
+    subtype = str(obj.get("servicePrincipalType") or "").casefold()
+    if managed and subtype == "managedidentity":
+        confirmed = {row["id"].lower(): row for row in rows}
+        for ref in obj.get("armResourceIds") or []:
+            ref = arm_resource_reference(ref)
+            if not ref or not in_assessed_scope(ref, subscriptions, groups):
+                continue
+            key = ref.lower()
+            if key in confirmed:
+                confirmed[key]["graph_reported"] = True
+            elif holders.get(key, {principal_id}) == {principal_id} and principal_id not in consumers.get(key, ()):
+                kind = ("POLICY_ASSIGNMENT" if policy_assignment_scope(ref)
+                        else "USER_ASSIGNED_IDENTITY" if user_assigned_identity_name(ref) else "RESOURCE")
+                rows.append({"kind": kind, "evidence": "GRAPH_REPORTED", "id": ref,
+                             "name": None if kind == "POLICY_ASSIGNMENT" else _resource_name(ref),
+                             "source": "Microsoft Graph alternativeNames"})
+                confirmed[key] = rows[-1]
+    elif application and subtype == "application":
+        app = meaningful_principal_name(obj.get("appDisplayName"), principal_id)
+        if app and app.casefold() != str(obj.get("displayName") or "").strip().casefold():
+            rows.append({"kind": "APPLICATION", "evidence": "GRAPH_REPORTED", "id": directory_id(obj.get("appId")) or None,
+                         "name": app, "source": "Microsoft Graph appDisplayName"})
+    return rows
 
 
 def _build_access_reviews(
@@ -15464,7 +15591,7 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     scopes: list[tuple[str | None, str]] = [
         (
             str(subscription.get("subscriptionId")),
-            str(subscription.get("displayLabel") or subscription.get("displayName")),
+            subscription_label(subscription.get("subscriptionId"), subscription.get("displayName")),
         )
         for subscription in snapshot.get("subscriptions", []) or []
     ]

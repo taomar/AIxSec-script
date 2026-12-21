@@ -274,6 +274,7 @@ To look at a report without running anything, [download the synthetic report ZIP
 | Optional sign-ins and authentication registration | Delegated `AuditLog.Read.All` |
 | Optional applied Conditional Access details in sign-ins | Delegated `Policy.Read.All` or `Policy.Read.ConditionalAccess`, in addition to sign-in access |
 | Optional risky users | Delegated `IdentityRiskyUser.Read.All` |
+| Active tenant display name (optional) | Azure CLI account metadata first; delegated `User.Read` for the basic Graph organization profile when Graph is enabled; ARM tenant metadata as fallback |
 | Targeted user display names | Delegated `User.ReadBasic.All` for other users; `User.Read` covers only the signed-in user's own profile |
 | Targeted service-principal / managed-identity display names | Delegated `Application.Read.All` |
 | Enterprise app and same-tenant app registration owners | Delegated `Application.Read.All`; user names can require `User.ReadBasic.All` |
@@ -306,7 +307,15 @@ that naming limitation does not change the assignment's security decision.
 **Azure Owner** is a role at a specific scope, not the owner of an application.
 The report separates enterprise app, app registration and group owners, and
 shows managed identity resources and attachments only from matching Azure
-evidence. An empty owner list does not prove that nobody owns the workload.
+evidence. Beside a service principal's own name and object ID it can show one
+verified context: the resource or Azure Policy assignment that holds its
+system-assigned identity, or the user-assigned identity resource itself
+(ARM-confirmed by exact tenant and principal ID, including an inherited
+management-group assignment), a resource ID that Microsoft Graph reports for a
+managed identity (labelled as not ARM-confirmed), or an application's Graph
+`appDisplayName`. Names alone never link an identity to a resource or policy,
+contradictory links show nothing, and this context never changes a decision.
+An empty owner list does not prove that nobody owns the workload.
 An Activity Log operation attributed to one grant does not prove a need for
 the full role. If Graph was skipped, rerun without `--skip-graph` only when
 authorized. No other tenant is queried for an app registration.
@@ -365,6 +374,13 @@ Approved opt-in policy route inspection:
 This is a starting scope, not a promise that linked log-destination subscriptions will be excluded.
 
 ## Output files
+
+The Action map legend sits above the table, outside its horizontal scroll area.
+If a display name cannot be verified, use the object type, full ID and note
+shown in the report. A tenant and its root management group can share an ID
+but have different names. An offline rebuild cannot fetch missing names.
+Run the updated scanner while signed in to the intended tenant to collect
+fresh name evidence. A missing name by itself is not a security finding.
 
 AIxSec creates a new timestamped `aixsec-output-...` directory for each run and prints its absolute paths only after successful report generation.
 

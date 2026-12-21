@@ -28,6 +28,154 @@ FIXTURE = ROOT / "samples" / "synthetic-input.json"
 
 
 class ReportingTests(unittest.TestCase):
+    def test_saved_report_keeps_tenant_id_distinct_from_root_group_across_exports(self):
+        saved = evaluate_snapshot(load_fixture(FIXTURE)).to_dict()
+        metadata = saved["metadata"]
+        tenant = metadata["tenant_id"]
+        metadata.pop("tenant_name")
+        metadata.pop("tenant_name_source", None)
+        metadata["scope_names"].pop(f"/tenants/{tenant}", None)
+        metadata["scope_names"][f"/providers/Microsoft.Management/managementGroups/{tenant}"] = "Tenant Root Group"
+        for f in saved["findings"]:
+            if f["subject"]["kind"] == "tenant":
+                f["subject"]["name"] = f["guidance"]["customer_subject_label"] = "Name unavailable"
+        saved["access_events"].append({"source": "Tenant check", "scope": "/tenants/" + tenant})
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = write_payload_bundle(saved, Path(temporary), create_zip=False)
+            report = json.loads(paths["json"].read_text(encoding="utf-8"))
+            self.assertEqual(report, enrich_customer_action_payload(copy.deepcopy(report)))
+            subject = report["tenant_display"]
+            self.assertEqual((subject["id"], subject["name"]), (tenant, "Microsoft Entra tenant"))
+            self.assertIn("No tenant display name", subject["name_note"])
+            affected = [f for f in report["findings"] if f["subject"]["kind"] == "tenant"]
+            self.assertTrue(affected)
+            self.assertTrue(all(f["subject"] == subject for f in affected))
+            for key in ("html", "classic_html"):
+                page = paths[key].read_text(encoding="utf-8")
+                embedded = re.search(r'<script id="report-data" type="application/json">(.*?)</script>', page, re.S)
+                self.assertEqual(json.loads(embedded.group(1))["tenant_display"], subject)
+            with paths["findings_csv"].open(encoding="utf-8-sig", newline="") as stream:
+                rows = [r for r in csv.DictReader(stream) if r["subject_type"] == "Tenant"]
+                self.assertEqual(len(rows), len(affected))
+                for row in rows:
+                    self.assertEqual(row["subject_id"], tenant)
+                    self.assertEqual(row["subject_name"], subject["name"])
+                    self.assertEqual(row["guidance_customer_subject_label"], subject["name"])
+                    self.assertEqual(row["subject_name_note"], subject["name_note"])
+            with paths["access_events_csv"].open(encoding="utf-8-sig", newline="") as stream:
+                event = list(csv.DictReader(stream))[-1]
+                self.assertEqual(event["scope_name"], "")
+                self.assertEqual(event["scope_name_note"], subject["name_note"])
+        metadata["tenant_name"] = "Research"
+        self.assertEqual(enrich_customer_action_payload(saved)["tenant_display"]["name"], "Research")
+
+    def test_saved_sign_in_marker_resolves_only_for_the_scanned_log_directory(self):
+        saved = evaluate_snapshot(load_fixture(FIXTURE)).to_dict()
+        tenant = saved["metadata"]["tenant_id"]
+        foreign = "bbbbbbbb-0000-4000-8000-000000000002"
+        sign_in = {"origin": "HISTORICAL_SIGN_IN", "source": "Microsoft Graph sign-ins"}
+        saved["access_events"] += [
+            {**sign_in, "event_id": "legacy", "scope": "/tenants/current"},
+            {**sign_in, "event_id": "explicit", "scope": f"/tenants/{foreign}"},
+            {"origin": "COVERAGE_GAP", "source": "Tenant check", "event_id": "other", "scope": "/tenants/current"},
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = write_payload_bundle(saved, Path(temporary), create_zip=False)
+            report = json.loads(paths["json"].read_text(encoding="utf-8"))
+            events = {e["event_id"]: e for e in report["access_events"]}
+            with paths["access_events_csv"].open(encoding="utf-8-sig", newline="") as stream:
+                rows = {r["event_id"]: r for r in csv.DictReader(stream)}
+        legacy = events["legacy"]
+        self.assertEqual(legacy["scope"], "/tenants/current")
+        self.assertEqual((legacy["scope_display"]["id"], legacy["scope_display"]["name"]),
+                         (tenant, saved["metadata"]["tenant_name"]))
+        self.assertNotIn("name_note", legacy["scope_display"])
+        self.assertEqual(events["explicit"]["scope_display"]["id"], foreign)
+        self.assertEqual(events["other"]["scope_display"]["id"], "current")
+        self.assertEqual((rows["legacy"]["scope"], rows["legacy"]["scope_id"]), ("/tenants/current", tenant))
+        self.assertEqual((rows["explicit"]["scope_id"], rows["other"]["scope_id"]), (foreign, "current"))
+
+    def test_identity_context_is_exported_and_older_reports_use_saved_resource_links(self):
+        snapshot = load_fixture(FIXTURE)
+        pid, twin = "60000000-0000-4000-8000-00000000000a", "60000000-0000-4000-8000-00000000000b"
+        for key in (pid, twin):
+            grant = copy.deepcopy(next(r for r in snapshot["role_assignments"]
+                                       if r["properties"]["principalType"] == "ServicePrincipal"))
+            grant["id"] = grant["id"][:-1] + key[-1]
+            grant["properties"]["principalId"] = key
+            snapshot["role_assignments"].append(grant)
+            snapshot["graph"]["objects"][key] = {"id": key, "principalType": "ServicePrincipal",
+                                                 "servicePrincipalType": "ManagedIdentity", "displayName": key[-24:]}
+        saved = evaluate_snapshot(snapshot).to_dict()
+        reviews = {r["principal_id"]: r for r in saved["access_reviews"]}
+        self.assertEqual(reviews[pid]["principal_subtype"], "ManagedIdentity")
+        sub = f"/subscriptions/{saved['subscriptions'][0]['subscriptionId']}/resourceGroups/rg/providers"
+        site, other = f"{sub}/Microsoft.Web/sites/synthetic-app", f"{sub}/Microsoft.Web/sites/other-app"
+        uami, consumer = f"{sub}/Microsoft.ManagedIdentity/userAssignedIdentities/uami-shared", f"{sub}/Microsoft.Web/sites/consumer"
+        # An older report: saved ARM links only. A known Application, user or group cannot acquire managed-identity
+        # context from conflicting saved data, and one resource saved for two principals is shown for neither.
+        for key, links in ((pid, [{"kind": "SystemAssigned", "resource_id": site, "attachments": []}]),
+                           (twin, [{"kind": "UserAssigned", "resource_id": uami, "attachments": [consumer]}]),
+                           ("50000000-0000-0000-0000-000000000003", [{"kind": "SystemAssigned", "resource_id": other,
+                                                                       "attachments": []}])):
+            reviews[key].pop("identity_context", None)
+            reviews[key]["managed_identities"] = links
+        for key in ("50000000-0000-0000-0000-000000000001", "50000000-0000-0000-0000-000000000002"):
+            reviews[key]["identity_context"] = [{"kind": "RESOURCE", "evidence": "ARM_CONFIRMED", "id": f"{other}-{key[-1]}"}]
+        before = {f["finding_id"]: (f["status"], f["severity"]) for f in saved["findings"]}
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = write_payload_bundle(copy.deepcopy(saved), Path(temporary), create_zip=False)
+            report = json.loads(paths["json"].read_text(encoding="utf-8"))
+            with paths["access_csv"].open(encoding="utf-8-sig", newline="") as stream:
+                access = list(csv.DictReader(stream))
+            with paths["findings_csv"].open(encoding="utf-8-sig", newline="") as stream:
+                findings = [r for r in csv.DictReader(stream) if r["subject_id"] == pid]
+            pages = [paths[key].read_text(encoding="utf-8") for key in ("html", "classic_html")]
+        text = "Identity of resource synthetic-app (ARM-confirmed)"
+        shown = {r["principal_id"]: r.get("principal_display") or {} for r in report["access_reviews"]}
+        self.assertEqual((shown[pid]["context"]["text"], shown[pid]["context"]["id"]), (text, site))
+        self.assertEqual(shown[pid]["name"], reviews[pid]["principal_name"])
+        self.assertEqual(shown[twin]["context"]["text"], "User-assigned identity resource uami-shared (ARM-confirmed)")
+        self.assertEqual({key for key, value in shown.items() if value.get("context")}, {pid, twin})
+        rows = [r for r in access if r["principal_id"] == pid]
+        self.assertTrue(rows and all((r["principal_context"], r["principal_context_id"]) == (text, site) for r in rows))
+        self.assertFalse([r for r in access if r["principal_id"] not in {pid, twin} and r["principal_context"]])
+        self.assertTrue(findings and all((r["subject_context"], r["subject_context_id"]) == (text, site) for r in findings))
+        for page in pages:
+            embedded = re.search(r'<script id="report-data" type="application/json">(.*?)</script>', page, re.S)
+            self.assertIn(text, embedded.group(1))
+        self.assertEqual({f["finding_id"]: (f["status"], f["severity"]) for f in report["findings"]}, before)
+        reviews[twin]["managed_identities"] = [{"kind": "SystemAssigned", "resource_id": site, "attachments": []}]
+        rebuilt = enrich_customer_action_payload(copy.deepcopy(saved))
+        self.assertFalse([r for r in rebuilt["access_reviews"] if (r.get("principal_display") or {}).get("context")])
+
+    def test_unnamed_subscriptions_show_one_typed_id_everywhere(self):
+        snapshot = load_fixture(FIXTURE)
+        sub = snapshot["subscriptions"][1]
+        sid = sub["subscriptionId"]
+        stale = f"{sid} ({sid})"
+        sub.update(displayName=sid, displayLabel=stale)
+        sub.pop("managementGroupAncestorsChain", None)
+        for path in list((snapshot["metadata"].get("scope_names") or {})):
+            if path.lower() == f"/subscriptions/{sid}":
+                snapshot["metadata"]["scope_names"].pop(path)
+        named = snapshot["subscriptions"][0]
+        report = evaluate_snapshot(snapshot).to_dict()
+        rows = {s["subscriptionId"]: s for s in report["subscriptions"]}
+        self.assertEqual(rows[sid]["displayLabel"], f"Subscription {sid}")
+        self.assertEqual(rows[named["subscriptionId"]]["displayLabel"], named["displayLabel"])
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = write_payload_bundle(report, Path(temporary), create_zip=False)
+            rebuilt = json.loads(paths["json"].read_text(encoding="utf-8"))
+            exports = [paths[key].read_text(encoding="utf-8") for key in paths if key != "directory"]
+        self.assertEqual(rebuilt, enrich_customer_action_payload(copy.deepcopy(rebuilt)))
+        self.assertEqual({s["subscriptionId"] for s in rebuilt["subscriptions"]}, set(rows))
+        for text in [json.dumps(rebuilt), *exports]:
+            self.assertNotIn(stale, text)
+            self.assertNotIn(f"{sid} ({sid})".upper(), text.upper())
+        labels = {r.get("subscription_label") for r in rebuilt["coverage_matrix"] if r.get("subscription_id") == sid}
+        self.assertEqual(labels, {f"Subscription {sid}"})
+
     def test_offline_rebuild_keeps_the_collector_version_it_was_given(
         self,
     ) -> None:

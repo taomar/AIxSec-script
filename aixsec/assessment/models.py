@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-from ..scope import evidence_subscription_scope
+from ..scope import evidence_subscription_scope, subscription_label
 from .guidance import (
     build_priority_actions,
     enrich_customer_action_payload,
@@ -173,8 +173,7 @@ class ScanReport:
         subscriptions = [
             {
                 **item,
-                "displayLabel": item.get("displayLabel")
-                or f"{item.get('displayName') or item.get('subscriptionId')} ({item.get('subscriptionId')})",
+                "displayLabel": subscription_label(item.get("subscriptionId"), item.get("displayName")),
             }
             for item in self.subscriptions
         ]

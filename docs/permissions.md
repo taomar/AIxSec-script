@@ -67,6 +67,7 @@ Cross-subscription or centralized workspaces need access at the destination. Exp
 | Applied CA policy details in sign-ins | `Policy.Read.All` or `Policy.Read.ConditionalAccess` in addition to sign-in access |
 | Risky users | `IdentityRiskyUser.Read.All` |
 | Authentication registration | `AuditLog.Read.All` plus a supported delegated Microsoft Entra role; AIxSec uses the tenant list report once and keeps only targeted privileged-user evidence |
+| Active tenant name (optional) | Delegated `User.Read` can read the basic organization profile; no directory-wide read is required for this label |
 | Targeted user display names | `User.ReadBasic.All` for other users' basic profile; `User.Read` covers only the signed-in user |
 | Targeted service-principal / managed-identity display names | `Application.Read.All` |
 | Enterprise app and same-tenant app registration owners | `Application.Read.All` |
@@ -95,7 +96,11 @@ required by AIxSec nor proof that a specific Graph read succeeded.
 AIxSec uses exact typed object-ID reads for referenced principals only:
 `/users/{id}`, `/groups/{id}`, `/servicePrincipals/{id}`, and `/devices/{id}`.
 The `$select` list is limited to object ID, display name, and the minimum
-type-specific context. It never uses the application/client ID as the
+type-specific context. For a service principal that context includes
+`appDisplayName` and `alternativeNames` on the same read, so no extra call or
+permission is needed; only a managed identity's exact ARM resource IDs from
+`alternativeNames` are kept, never its other alias strings. It never uses the
+application/client ID as the
 service-principal object ID and never enumerates the whole directory.
 `Directory.Read.All` can satisfy several reads as a broader fallback, but
 AIxSec does not require or request it when narrower type-specific permissions
@@ -114,6 +119,17 @@ some Exchange, distribution and synchronized groups do not expose owners.
 An empty result is not a declaration that an object is unowned. Denied,
 incomplete, skipped and unavailable reads remain distinct. `--skip-graph`
 excludes these Graph calls, not Azure management-plane evidence.
+
+For the active tenant label, AIxSec first checks `tenantDisplayName` on the
+active CLI account and matching account-list entries in the same cloud. If
+absent it tries [the exact organization](https://learn.microsoft.com/graph/api/organization-get)
+(`GET /v1.0/organization/{tenantId}?$select=id,displayName`, omitted with
+`--skip-graph`), then the paged
+[ARM tenants list](https://learn.microsoft.com/rest/api/resources/tenants/list)
+(`GET /tenants?api-version=2022-12-01`). Only the active tenant's matching
+label is kept. Failure to read this label or an optional owner name is not
+a coverage gap or a request to grant access. Owner relationships and
+assessment reads are evaluated separately.
 
 AIxSec reuses the active Azure CLI cloud and tenant. It does not install a
 Graph PowerShell module, start `Connect-MgGraph`, prompt for consent, or change
