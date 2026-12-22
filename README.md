@@ -417,8 +417,12 @@ collapsible bands; with none, it says why. Expand or collapse any **Priority N**
 **Priorities**; leave several open to compare them. A priority groups work.
 **Finding N** opens one specific record, including its role and assignment
 scope when applicable. **Open N findings** opens the group's list.
-**Existing**, **Missing**, and **Next action** separate observations from
-confirmed gaps, unanswered questions and instructions. Counts and map cells
+**Findings** shows the evidence path directly on checks with distinct stages.
+For logging, follow the diagnostic setting, enabled types, destination and
+matching records. Missing settings and incomplete reads remain visible even
+without a route. A quiet log type may simply have been unused. **Evidence**
+keeps the full **Existing**, **Missing**, and **Next action** details.
+Checks without stages keep those columns in the list. Counts and map cells
 open exactly the matching findings, search covers
 subjects, scopes, and checks, browser Back/Forward returns to the previous
 scope, and **Reset to Fix now** (shown on a narrowed Findings or Evidence

@@ -2,6 +2,8 @@ import copy
 import csv
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -19,12 +21,127 @@ from aixsec.reporting.bundle import (
     _with_budget_assessment_ids,
     _with_landing_zone_findings,
 )
-from aixsec.reporting.html import render_html
+from aixsec.reporting.html import render_html, render_review_html
 from aixsec.scanner import load_fixture, run_fixture_scan
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "samples" / "synthetic-input.json"
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js is needed to execute the offline report renderer")
+class FindingsPathTests(unittest.TestCase):
+    def render_rows(self, snapshot, change=None):
+        page = render_review_html(evaluate_snapshot(snapshot).to_dict())
+        data = json.loads(re.search(r'<script id="report-data" type="application/json">(.*?)</script>', page, re.S)[1])
+        if change:
+            change(data["findings"])
+        # Run the generated model and HTML functions up to DOM event wiring.
+        script = page.split("<script>")[1].split("  const POP = document.createElement")[0]
+        program = (
+            "const document = {getElementById: () => ({textContent: " + json.dumps(json.dumps(data)) + "})};\n"
+            + script + """
+            const all = findingsHtml(fresh({v: 'findings', b: 'ALL'}));
+            const rows = [...all.matchAll(/<tr class="r" data-id="([^"]+)">([\\s\\S]*?)<\\/tr>/g)];
+            console.log(JSON.stringify(rows.map(([, id, html]) => [id, html])));
+          })();
+        """
+        )
+        result = subprocess.run(["node", "-"], input=program, text=True, encoding="utf-8",
+                                capture_output=True, check=True)
+        rows = json.loads(result.stdout)
+        self.assertCountEqual([row[0] for row in rows], [f["finding_id"] for f in data["findings"]])
+        by_id = dict(rows)
+        return [(f, by_id[f["finding_id"]]) for f in data["findings"]]
+
+    def test_findings_keep_one_scoped_graphic_per_check_in_mixed_results(self):
+        rows = self.render_rows(load_fixture(FIXTURE))
+        logs = [(f, row) for f, row in rows if f["guidance"]["customer_action_family"] == "Logging and telemetry"]
+        self.assertTrue(logs)
+        for f, row in logs:
+            with self.subTest(finding=f["finding_id"]):
+                self.assertIn('class="mini"', row)
+                self.assertNotIn('data-label="Next action"', row)
+                self.assertEqual(row.count("Evidence for finding "), 1)
+                self.assertIn('id=' + f["finding_id"], row)
+                self.assertIn('class="st ' + f["guidance"]["customer_action_band"] + '"', row)
+
+        def find(control, status):
+            return next(row for f, row in rows if f["control"] == control and f["status"] == status)
+
+        missing = find("Security logging", "FAIL")
+        for label in ("No diagnostic setting", "Audit logs", "Required", "RequestResponse", "Recommended"):
+            self.assertIn(label, missing)
+        quiet = find("Sentinel ingestion", "INFO")
+        self.assertIn("No matching records", quiet)
+        self.assertIn("might not have been used", quiet)
+        self.assertNotIn("Not exported", quiet)
+        self.assertIn("Unreadable", find("Sentinel ingestion", "UNKNOWN"))
+        self.assertIn("2 failed", find("Sentinel analytics", "FAIL"))
+        self.assertIn("Not verified", find("Cost Management", "PASS"))
+        self.assertTrue(any('data-label="Next action"' in row for _, row in rows))
+
+    def test_partial_and_competing_routes_never_borrow_delivery(self):
+        snapshot = load_fixture(FIXTURE)
+        settings = snapshot["monitor"]["diagnostic_settings"]
+        target = next(k for k in settings if k.endswith("/aoai-public"))
+        settings[target] = None
+
+        def change(findings):
+            route = next(f for f in findings if f["control"] == "Sentinel ingestion" and f["status"] == "PASS")
+            conflicting = copy.deepcopy(route)
+            conflicting["finding_id"] += "-other"
+            conflicting["finding_number"] = len(findings) + 1
+            findings.append(conflicting)
+            self.source = route["resource_id"]
+            tenant = next(f for f in findings if f["control"] == "Identity logging"
+                          and "category_ingestion" in f["evidence"][0]["data"])
+            categories = tenant["evidence"][0]["data"]["category_ingestion"]
+            for category in categories.values():
+                category["destinations"][0]["aggregate_query_completed"] = False
+
+        rows = self.render_rows(snapshot, change)
+        partial = next(row for f, row in rows if f["control"] == "Security logging" and f["resource_id"] == target)
+        self.assertIn("Settings not fully read", partial)
+        self.assertNotIn("No diagnostic setting", partial)
+        self.assertNotIn("Not exported", partial)
+        source = next(row for f, row in rows if f["control"] == "Security logging" and f["resource_id"] == self.source)
+        self.assertNotIn("Logs found", source)
+        tenant = next(row for f, row in rows if f["control"] == "Identity logging" and "category_ingestion" in f["evidence"][0]["data"])
+        self.assertIn("Not checked", tenant)
+        self.assertNotIn("Logs found", tenant)
+
+    def test_one_source_with_two_destinations_shows_only_matching_records(self):
+        def change(findings):
+            source = next(f for f in findings if f["control"] == "Security logging" and f["subject"]["name"] == "foundry-private")
+            data = source["evidence"][0]["data"]
+            route = copy.deepcopy(data["enabled_log_destinations"][0])
+            route["destination"] += "-secondary"
+            data["enabled_log_destinations"].append(route)
+            data["setting_details"][0]["destinations"].append(route)
+
+        rows = self.render_rows(load_fixture(FIXTURE), change)
+        row = next(html for f, html in rows if f["control"] == "Security logging" and f["subject"]["name"] == "foundry-private")
+        _, first, second = row.split('class="mini"')
+        self.assertIn("Logs found", first)
+        self.assertIn("security-secondary", second)
+        self.assertIn("No delivery check", second)
+        self.assertNotIn("Logs found", second)
+
+    def test_mixed_measurements_are_not_interpreted_as_a_quiet_or_missing_export(self):
+        def change(findings):
+            route = next(f for f in findings if f["control"] == "Sentinel ingestion" and f["subject"]["name"] == "foundry-private")
+            zero, shared, incomplete = route["guidance"]["customer_route_categories"]
+            zero.update(state="ZERO", event_count=0)
+            shared.update(state="SHARED_TABLE", shared_result="ZERO")
+            incomplete.update(state="NOT_CHECKED", reason="Table plan <unavailable>")
+
+        rows = self.render_rows(load_fixture(FIXTURE), change)
+        row = next(html for f, html in rows if f["control"] == "Sentinel ingestion" and f["subject"]["name"] == "foundry-private")
+        for label in ("0 records measured", "Table-level 0", "Not checked", "Table plan &lt;unavailable&gt;"):
+            self.assertIn(label, row)
+        for label in ("Logs found", "No matching records", "Not exported"):
+            self.assertNotIn(label, row)
 
 
 class ReportingTests(unittest.TestCase):

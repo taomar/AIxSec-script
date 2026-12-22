@@ -364,9 +364,17 @@ open a finding, then returns to the last finding you viewed. Counts and map
 cells open exactly the matching items. Filters stay in the address for Back
 and Forward. **Clear filters** removes only that list's filters, and **Reset
 to Fix now** reopens Findings at **Fix now** with no search, selection, or
-filters. Each finding separates **Existing**, **Missing**, and **Next action**
-for its named subject and check.
+filters. **Evidence** separates **Existing**, **Missing**, and **Next action**
+for each named subject and check.
 
+- **Findings** shows connected evidence stages inline, including in filtered
+  and mixed lists. Each check counts once, even with multiple destinations.
+  Logging distinguishes automatic recording, export configuration, matching
+  records and evidence that could not be checked. A quiet window isn't
+  evidence of a missing setting. Rule execution, connector health, cost
+  notifications, gateway and access checks use their own recorded stages;
+  these are not percentages or proof of end-to-end operation. Other checks
+  keep the three decision columns. Open **Evidence** for the full procedure.
 - **Overview** maps affected subjects against checks, with **Filter findings
   by resource** and **Filter findings by identity**. The **Resource** picker
   (Findings, Priorities, Log paths, Scope and coverage) lists resources by
