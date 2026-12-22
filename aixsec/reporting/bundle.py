@@ -750,6 +750,7 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
                     "scope_name": (assignment.get("assignment_scope_display") or {}).get("name"),
                     "scope_name_note": (assignment.get("assignment_scope_display") or {}).get("name_note"),
                     "authorization_events": assignment.get("authorization_events"),
+                    "authorization_scope": assignment.get("authorization_scope"),
                     "observed_at_scopes": assignment.get(
                         "observed_at_scopes"
                     ),
@@ -793,6 +794,8 @@ def _write_access_csv(path: Path, reviews: list[dict[str, Any]]) -> None:
                     "narrowing_suggestion": review.get("narrowing_suggestion"),
                 }
             )
+    if any(row.get("authorization_scope") for row in rows):
+        columns.append("authorization_scope")
     _write_rows_csv(path, rows, columns)
 
 

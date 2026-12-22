@@ -563,6 +563,22 @@ AIxSec does not invent an ETA or percentage when the remaining work is unknown.
 `--workers 1` preserves serial behavior, and `--quiet` suppresses progress
 without changing stdout report paths.
 
+In the terminal and redirected logs, slow reads show the endpoint, subscription
+name or ID where applicable, pages and records received, last-page age and
+the current request attempt or retry wait. An empty page advances the page
+counter, not the completed-job counter.
+
+**Classic Windows console:** Clicking inside the window can enter Select mode and pause the program. Press **Esc** to resume.
+
+Activity Log history is filtered at Azure to `Microsoft.Authorization`,
+`Microsoft.CognitiveServices`, `Microsoft.MachineLearningServices`, `Microsoft.Search`
+and exact in-scope VMs attached to inventoried Azure ML computes. GPU and
+scale-set inventory alone do not qualify. Denials and grant use are observations
+in this scope, not a complete history or proof of non-use. Resource Graph
+returns only visible AI service assessments; an empty result does not establish
+health. Pricing reads request only `CloudPosture` and `AI`. Cost alerts and
+referenced action groups are read only when a budget was returned.
+
 Start from the current active subscription:
 
 ```bash

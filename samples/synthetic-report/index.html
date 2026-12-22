@@ -2253,6 +2253,8 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       ['Resources with findings outside the inventory', outside],
       ['Generated', when(META.generated_at)],
       ['Lookback', LOOKBACK ? LOOKBACK + ' days' : ''],
+      ['Activity evidence', (META.activity_window || {}).scope],
+      ['Defender evidence', META.defender_assessment_scope],
       ['Scan state', META.scan_state || ''],
       ['Scanner', META.scanner_version ? 'AIxSec ' + META.scanner_version : ''],
       ['Report schema', R.schema_version || ''],
@@ -2469,7 +2471,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     let n = 0;
     const groups = (OA.groups || []).filter((g) => g.count).map((g) => '<section class="sec" aria-labelledby="oag-' + g.key + '"><div class="sech"><h2 id="oag-' + g.key + '">' + esc(g.label) + '</h2>' + kv('Reads', g.count) + '</div><p class="sdesc">' + esc(g.description) + '</p>' +
       OA.items.filter((it) => it.group === g.key).map((it) => accessItem(it, n++)).join('') + '</section>').join('');
-    const hist = OA.historical_event_count ? '<p class="dk">' + OA.historical_event_count + ' historical access ' + (OA.historical_event_count === 1 ? 'event' : 'events') + ' from the Activity Log or sign-in logs are customer activity, not this scan\u2019s reads, and are not listed here.</p>' : '';
+    const hist = OA.historical_event_count ? '<p class="dk">' + OA.historical_event_count + ' historical access ' + (OA.historical_event_count === 1 ? 'event' : 'events') + ' from the Activity Log or sign-in logs are customer activity, not this scan\u2019s reads, and are not listed here.' + ((META.activity_window || {}).scope ? ' ' + esc(META.activity_window.scope) : '') + '</p>' : '';
     if (!OA.items.length) {
       const reads = Number(OA.read_count) || 0;
       const complete = Number(OA.complete_read_count) || 0;

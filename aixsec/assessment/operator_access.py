@@ -35,6 +35,7 @@ from ..scope import (
     reference_note, subscription_list,
 )
 from .access import _gap_category
+from .defender import DEFENDER_ASSESSMENTS_ARG
 from .guidance import _merged_evidence_data, access_guidance, least_privilege_read
 
 GROUPS = (
@@ -107,6 +108,7 @@ _READ_NAMESPACES = (
 # and Reader has no data actions.
 _LOG_DATA = ("aggregate ingestion", "log analytics query", "sentinel health")
 _RESOURCE_GRAPH = frozenset({
+    DEFENDER_ASSESSMENTS_ARG.lower(),
     "subscription container inventory", "ai resource inventory", "resource group inventory", "ai dependency inventory",
     "foundry app insights connections", "application insights components", "azure policy states",
     "azure policy enablement states",

@@ -9,6 +9,7 @@ from ..scope import (
     reference_note, report_principals, report_scope_names, subscription_label,
 )
 from ..scope import principal_name as _report_principal_name
+from .defender import DEFENDER_ASSESSMENTS_ARG
 
 QUIET_EXPLANATION = (
     "The feature may not have been used, or no relevant activity occurred in this period. "
@@ -5973,6 +5974,8 @@ def _enrich_security_monitoring_action(
         return
     if "event_count" in data:
         count = data.get("event_count")
+        if data.get("partial"):
+            count = f"At least {count}"
         action = (
             "Match these management operations to approved change records and "
             "identity context; investigate only the operations that remain "
@@ -5983,7 +5986,7 @@ def _enrich_security_monitoring_action(
             result=(
                 f"{count} privileged, policy, or AI management operation(s) "
                 "were retained for change review. This is not an alert count "
-                "or proof of an incident."
+                "or proof of an incident." + (f" {data['activity_scope']}" if data.get("activity_scope") else "")
             ),
             action=action,
             steps=[action],
@@ -6555,6 +6558,8 @@ def _enrich_access_action(
         facts.extend(_line(operation, "Data action") for operation in data.get("data_actions") or [])
     facts.extend(principal_facts)
     activity = assignment.get("authorization_events") or []
+    if assignment.get("authorization_scope"):
+        facts.append(_line(assignment["authorization_scope"], "Evidence scope"))
     for event in activity:
         facts.append(_line(f"{event['operation']} on {_resource_tail(event['resource_id'])}",
                            "Activity Log · " + event["timestamp"], event["resource_id"], "Resource ID"))
@@ -9050,8 +9055,12 @@ def _apply_exact_coverage_blocker(
             finding.get("finding_id") or ""
         ).startswith("defender-unavailable-")
     ):
-        component = "Defender for Cloud Assessments"
-        operation = "Microsoft.Security/assessments/read"
+        if data.get("assessment_scope"):
+            component = DEFENDER_ASSESSMENTS_ARG
+            operation = "the Azure Resource Graph assessment query"
+        else:
+            component = "Defender for Cloud Assessments"
+            operation = "Microsoft.Security/assessments/read"
         owner = "an authorized security owner"
     elif (
         control == "AI policy guardrails"
@@ -9201,7 +9210,7 @@ def _apply_exact_coverage_blocker(
             f"Have {owner} repeat {operation} at {scope_label}"
             + (
                 "; keep Defender pricing as separate evidence."
-                if component == "Defender for Cloud Assessments"
+                if component.startswith("Defender for Cloud Assessments")
                 else "; do not broaden access on another gateway."
             )
         )
@@ -9727,6 +9736,8 @@ def _attach_decision(finding: dict, context: dict) -> None:
         facts.extend([_line("0 Activity Log alerts"), _line("0 scheduled-query rules")])
         gaps.extend(_line(name) for name in ("Role changes", "Policy changes", "AI resource creation"))
     elif control == "Security monitoring" and status == "REVIEW":
+        if data.get("activity_scope"):
+            facts.append(_line(data["activity_scope"], "Evidence scope"))
         gaps.append(_line("Approval for the observed changes needs review." if "event_count" in data
                           else "Rule coverage, enabled state and alert delivery not verified."))
     elif control == "AI gateway relationship":
@@ -11155,6 +11166,7 @@ def least_privilege_read(component: str) -> str:
 # Collector reads that run as Azure Resource Graph queries across the selected
 # subscriptions, and what each one queries.
 _RESOURCE_GRAPH_READS = {
+    DEFENDER_ASSESSMENTS_ARG.lower(): "Microsoft.Security/assessments for AI services",
     "subscription container inventory": "subscription records",
     "ai resource inventory": "AI resources",
     "resource group inventory": "resource groups",

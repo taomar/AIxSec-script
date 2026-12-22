@@ -15,6 +15,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from ..progress import ProgressReporter
 from .safety import AzCommandGuard, KqlGuard, SafetyViolation, UrlRequestGuard
 
 
@@ -298,6 +299,7 @@ class AzureHttpClient:
         sleep: Callable[[float], None] = time.sleep,
         opener: Callable[..., Any] = urllib.request.urlopen,
         activity: Callable[[str], None] | None = None,
+        progress: ProgressReporter | None = None,
     ) -> None:
         if request_timeout <= 0:
             raise ValueError("request_timeout must be positive")
@@ -309,7 +311,8 @@ class AzureHttpClient:
         self.max_retries = max_retries
         self._sleep = sleep
         self._opener = opener
-        self._activity = activity
+        self._progress = progress
+        self._activity = activity or (progress.activity if progress else None)
 
     def request_json(
         self,
@@ -329,6 +332,9 @@ class AzureHttpClient:
         )
 
         for attempt in range(self.max_retries + 1):
+            number = f"{attempt + 1}/{self.max_retries + 1}"
+            if self._progress:
+                self._progress.read_state(f"preparing request {number}")
             token = self.token_provider.get_token(audience, tenant_id)
             request_headers = {
                 "Accept": "application/json",
@@ -348,6 +354,8 @@ class AzureHttpClient:
             )
             http_retry_activity: str | None = None
             http_retry_delay: float | None = None
+            if self._progress:
+                self._progress.read_state(f"request open (attempt {number})")
             try:
                 try:
                     with self._opener(
@@ -461,9 +469,7 @@ class AzureHttpClient:
                 raise AssertionError(
                     "HTTP retry state was not selected"
                 )
-            self._report_activity(http_retry_activity)
-            if http_retry_delay is not None:
-                self._sleep(http_retry_delay)
+            self._retry_wait(http_retry_activity, http_retry_delay)
             continue
 
         raise AssertionError("retry loop exited unexpectedly")
@@ -479,21 +485,25 @@ class AzureHttpClient:
     ) -> None:
         if attempt < self.max_retries:
             delay = float(2**attempt)
-            self._report_activity(
+            self._retry_wait(
                 f"{label} retry "
                 f"{attempt + 2}/{self.max_retries + 1}; "
-                f"waiting {delay:g}s"
+                f"waiting {delay:g}s",
+                delay,
             )
-            self._sleep(delay)
             return
         raise AzureRequestError(
             message,
             code=code,
         ) from error
 
-    def _report_activity(self, message: str) -> None:
+    def _retry_wait(self, message: str, delay: float | None) -> None:
+        if self._progress:
+            self._progress.read_state(message)
         if self._activity is not None:
             self._activity(message)
+        if delay is not None:
+            self._sleep(delay)
 
     def get_paginated(
         self,
@@ -645,6 +655,8 @@ class AzureHttpClient:
                 for item in page_items
                 if isinstance(item, dict)
             ]
+            if self._progress:
+                self._progress.page_received(len(valid_page_items))
             for item in valid_page_items:
                 if item_filter is None or item_filter(item):
                     items.append(item)
@@ -804,6 +816,8 @@ class AzureHttpClient:
             valid_data = [
                 item for item in data if isinstance(item, dict)
             ]
+            if self._progress:
+                self._progress.page_received(len(valid_data))
             items.extend(valid_data)
             invalid_item_count = len(data) - len(valid_data)
             if invalid_item_count:

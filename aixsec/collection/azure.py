@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, TypeVar
 from urllib.parse import quote, urlencode, urlsplit
 
+from ..assessment.defender import DEFENDER_ASSESSMENTS_ARG
 from ..assessment.models import ControlStatus, __version__, utc_now
 from ..assessment.policy import POLICY_CHECKS, enablement_definition_ids
 from ..inventory import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES, linked_dependency_ids
@@ -69,6 +70,33 @@ APIM_API = "2024-05-01"
 DATA_EXPORT_API = "2025-07-01"
 METRICS_API = "2023-10-01"
 DEFAULT_WORKERS = 16
+ACTIVITY_PROVIDERS = (
+    "Microsoft.Authorization",
+    "Microsoft.CognitiveServices",
+    "Microsoft.MachineLearningServices",
+    "Microsoft.Search",
+)
+ACTIVITY_SCOPE = (
+    "Activity Log: " + ", ".join(ACTIVITY_PROVIDERS) +
+    " and exact VMs attached to inventoried Azure ML computes only. "
+    "Denials and grant use are observations, not a complete history or proof of non-use."
+)
+DEFENDER_SCOPE = (
+    "Defender assessments: Resource Graph visibility for AI services in subscriptions "
+    "with inventoried AI resources. Missing rows do not establish coverage."
+)
+DEFENDER_QUERY = """
+SecurityResources
+| where type =~ 'microsoft.security/assessments'
+| extend target = coalesce(tostring(properties.resourceDetails.id),
+                           tostring(properties.resourceDetails.Id),
+                           tostring(properties.resourceDetails.resourceId))
+| where target contains '/providers/Microsoft.CognitiveServices/accounts/'
+     or target contains '/providers/Microsoft.MachineLearningServices/workspaces/'
+     or target contains '/providers/Microsoft.Search/searchServices/'
+| project id, name, type, properties
+| order by id asc
+""".strip()
 
 APIM_SAFE_ROUTE_METADATA_QUERY = r"""
 Resources
@@ -751,6 +779,7 @@ class LiveAzureCollector:
         self.workers = workers
         self.cli = cli or AzCli(default_timeout=request_timeout)
         self.snapshot: dict[str, Any] = {}
+        self._subscription_names: dict[str, str] = {}
         self._telemetry_lock = threading.RLock()
         self.client: AzureHttpClient
         self.tenant_id: str
@@ -785,7 +814,7 @@ class LiveAzureCollector:
                 token_provider,
                 request_timeout=self.request_timeout,
                 max_retries=self.max_retries,
-                activity=self.progress.activity,
+                progress=self.progress,
             )
             self.explicit_subscription_scope = bool(selectors)
             cli_candidates = self.cli.run_json(
@@ -857,6 +886,7 @@ class LiveAzureCollector:
         subscriptions = self._expand_linked_subscriptions(subscriptions)
         self.snapshot["subscriptions"] = subscriptions
         self._fill_subscription_names(cli_candidates)
+        self._refresh_read_names()
         self.selected_subscription_ids = {
             str(item["subscriptionId"]).lower()
             for item in subscriptions
@@ -1000,9 +1030,10 @@ class LiveAzureCollector:
         # Prefer an exact object GET; use the existing paged ARM client if Graph is off or inconclusive.
         if self.include_graph:
             try:
-                org = self.client.request_json(
-                    "GET", f"{profile.graph_endpoint}/v1.0/organization/{tenant}?$select=id,displayName", self.tenant_id,
-                )
+                with self.progress.read("Graph tenant display name"):
+                    org = self.client.request_json(
+                        "GET", f"{profile.graph_endpoint}/v1.0/organization/{tenant}?$select=id,displayName", self.tenant_id,
+                    )
             except AzureCliError:
                 state = "UNREADABLE"
             except AzureRequestError as exc:
@@ -1019,10 +1050,11 @@ class LiveAzureCollector:
                 else:
                     state = "INVALID_RESPONSE"
         try:
-            result = self.client.get_paginated(
-                self._arm_url("/tenants", {"api-version": "2022-12-01"}), self.tenant_id,
-                item_filter=lambda row: directory_id(row.get("tenantId")) == tenant,
-            )
+            with self.progress.read("ARM tenant display name"):
+                result = self.client.get_paginated(
+                    self._arm_url("/tenants", {"api-version": "2022-12-01"}), self.tenant_id,
+                    item_filter=lambda row: directory_id(row.get("tenantId")) == tenant,
+                )
         except AzureCliError:
             state = "UNREADABLE"
         except AzureRequestError as exc:
@@ -3646,8 +3678,9 @@ class LiveAzureCollector:
         now = datetime.now(timezone.utc)
         start = now - timedelta(days=self.lookback_days)
         self.snapshot["metadata"]["activity_window"] = {
-            "start": start.isoformat(), "end": now.isoformat(),
+            "start": start.isoformat(), "end": now.isoformat(), "scope": ACTIVITY_SCOPE,
         }
+        self.snapshot["metadata"]["defender_assessment_scope"] = DEFENDER_SCOPE
         activity_filter = (
             f"eventTimestamp ge '{start.isoformat().replace('+00:00', 'Z')}' "
             f"and eventTimestamp le '{now.isoformat().replace('+00:00', 'Z')}'"
@@ -3664,6 +3697,12 @@ class LiveAzureCollector:
         ]
         dependency_ids = sorted(linked_dependency_ids(self.snapshot))
         diagnostic_targets = sorted(set(ai_resource_ids).union(dependency_ids))
+        ai_subscriptions = {
+            (_resource_subscription_id(item["id"]) or "").lower()
+            for item in self.snapshot["resources"]
+            if self._is_primary_ai_resource(item) and item.get("id")
+        }
+        attached_vms = _attached_vm_ids(self.snapshot["resources"])
 
         endpoint_jobs: list[tuple[str, str, str, str, str]] = []
         subscription_diagnostic_jobs: list[tuple[str, str, str]] = []
@@ -3688,22 +3727,6 @@ class LiveAzureCollector:
                     ),
                 ),
                 (
-                    "cost.alerts",
-                    "Cost Management Alerts",
-                    self._arm_url(
-                        f"{scope}/providers/Microsoft.CostManagement/alerts",
-                        {"api-version": "2025-03-01"},
-                    ),
-                ),
-                (
-                    "monitor.action_groups",
-                    "Monitor Action Groups",
-                    self._arm_url(
-                        f"{scope}/providers/Microsoft.Insights/actionGroups",
-                        {"api-version": "2021-09-01"},
-                    ),
-                ),
-                (
                     "monitor.activity_log_alerts",
                     "Activity Log Alerts",
                     self._arm_url(
@@ -3720,39 +3743,11 @@ class LiveAzureCollector:
                     ),
                 ),
                 (
-                    "monitor.activity_events",
-                    "Azure Activity Log",
-                    self._arm_url(
-                        (
-                            f"{scope}/providers/Microsoft.Insights/"
-                            "eventtypes/management/values"
-                        ),
-                        {
-                            "api-version": "2015-04-01",
-                            "$filter": activity_filter,
-                            "$select": (
-                                "eventName,operationName,status,eventTimestamp,"
-                                "correlationId,level,resourceId,resourceGroupName,"
-                                "resourceProviderName,authorization,subStatus,"
-                                "eventDataId"
-                            ),
-                        },
-                    ),
-                ),
-                (
-                    "defender.assessments",
-                    "Defender for Cloud Assessments",
-                    self._arm_url(
-                        f"{scope}/providers/Microsoft.Security/assessments",
-                        {"api-version": "2020-01-01"},
-                    ),
-                ),
-                (
                     "defender.pricings",
                     "Defender for Cloud Plans",
                     self._arm_url(
                         f"{scope}/providers/Microsoft.Security/pricings",
-                        {"api-version": "2024-01-01"},
+                        {"api-version": "2024-01-01", "$filter": "name in (CloudPosture,AI)"},
                     ),
                 ),
             )
@@ -3760,6 +3755,29 @@ class LiveAzureCollector:
                 (target, subscription_id, component, scope, url)
                 for target, component, url in endpoints
             )
+            if subscription_id.lower() in ai_subscriptions:
+                endpoint_jobs.append((
+                    "defender.assessments", subscription_id, DEFENDER_ASSESSMENTS_ARG, scope, DEFENDER_QUERY,
+                ))
+            # The Activity Logs API permits exactly one selector in addition to the interval.
+            selectors = [("resourceProvider", provider) for provider in ACTIVITY_PROVIDERS]
+            selectors.extend(("resourceUri", vm) for vm in attached_vms.get(subscription_id.lower(), []))
+            for field, value in selectors:
+                url = self._arm_url(
+                    f"{scope}/providers/Microsoft.Insights/eventtypes/management/values",
+                    {
+                        "api-version": "2015-04-01",
+                        "$filter": f"{activity_filter} and {field} eq '{value}'",
+                        "$select": (
+                            "eventName,operationName,status,eventTimestamp,"
+                            "correlationId,level,resourceId,resourceGroupName,"
+                            "resourceProviderName,authorization,subStatus,eventDataId"
+                        ),
+                    },
+                )
+                endpoint_jobs.append((
+                    "monitor.activity_events", subscription_id, f"Azure Activity Log ({value})", scope, url,
+                ))
 
             if scope not in self.snapshot["monitor"]["diagnostic_settings"]:
                 subscription_diagnostics = self._arm_url(
@@ -3773,9 +3791,15 @@ class LiveAzureCollector:
         def collect_endpoint(
             job: tuple[str, str, str, str, str],
         ) -> tuple[str, str, PagedResult | None]:
-            target, subscription_id, component, scope, url = job
-            return target, subscription_id, self._paged(component, scope, url)
+            target, subscription_id, component, scope, request = job
+            if target == "defender.assessments":
+                result = self._resource_graph(component, [subscription_id], request, scope=scope)
+            else:
+                result = self._paged(component, scope, request)
+            return target, subscription_id, result
 
+        seen_events: dict[str, set[str]] = {}
+        events: dict[str, list[dict[str, Any]] | None] = {}
         for target, subscription_id, result in self._parallel_map(
             "Subscription monitoring and security reads",
             endpoint_jobs,
@@ -3784,9 +3808,25 @@ class LiveAzureCollector:
         ):
             section, name = target.split(".", 1)
             items = result.items if result else None
-            if name == "activity_events" and items is not None:
-                items = [_activity_projection(item) for item in items]
+            if name == "activity_events":
+                events.setdefault(subscription_id, None)
+                if items is not None:
+                    retained = events[subscription_id]
+                    if retained is None:
+                        retained = events[subscription_id] = []
+                    seen = seen_events.setdefault(subscription_id, set())
+                    for item in items:
+                        event_id = str(item.get("eventDataId") or "").strip().lower()
+                        if event_id and event_id in seen:
+                            continue
+                        if event_id:
+                            seen.add(event_id)
+                        retained.append(_activity_projection(item))
+                continue
             self.snapshot[section][name][subscription_id] = items
+
+        self.snapshot["monitor"]["activity_events"] = events
+        self._collect_budget_dependencies()
 
         def collect_subscription_diagnostics(
             job: tuple[str, str, str],
@@ -3864,6 +3904,38 @@ class LiveAzureCollector:
                 self.snapshot["monitor"]["diagnostic_categories"][
                     resource_id
                 ] = result.items if result else None
+
+    def _collect_budget_dependencies(self) -> None:
+        jobs = []
+        self.snapshot["cost"]["alerts"] = {}
+        self.snapshot["monitor"]["action_groups"] = {}
+        for sid, budgets in self.snapshot["cost"]["budgets"].items():
+            if not budgets:
+                continue
+            scope = f"/subscriptions/{sid}"
+            jobs.append((sid, scope, self._arm_url(
+                f"{scope}/providers/Microsoft.CostManagement/alerts", {"api-version": "2025-03-01"},
+            )))
+            for group in _budget_action_groups(scope, budgets):
+                jobs.append((sid, group, self._arm_url(quote(group, safe="/"), {"api-version": "2021-09-01"})))
+
+        def collect(job: tuple[str, str, str]) -> tuple[str, str, list[dict] | None, bool]:
+            sid, scope, url = job
+            if scope == f"/subscriptions/{sid}":
+                result = self._paged("Cost Management Alerts", scope, url)
+                return sid, "alerts", result.items if result else None, bool(result and result.complete)
+            group = self._get("Monitor Action Groups", scope, url, not_found_is_empty=True, require_scope_id=True)
+            if group is None:
+                return sid, "action_groups", None, False
+            return sid, "action_groups", [group] if group else [], True
+
+        for sid, name, items, _ in self._parallel_map(
+            "Budget alert and action group reads", jobs, collect, succeeded=lambda item: item[3],
+        ):
+            if name == "alerts":
+                self.snapshot["cost"][name][sid] = items
+            elif items is not None:
+                self.snapshot["monitor"][name].setdefault(sid, []).extend(items)
 
     def _collect_sentinel(self) -> None:
         with self.progress.phase(
@@ -5226,7 +5298,7 @@ class LiveAzureCollector:
         component = "Managed identity resource links"
         collected_at = utc_now()
         result = None
-        with self.progress.phase(component, workers=1):
+        with self.progress.phase(component, workers=1), self.progress.read(component):
             try:
                 result = self.client.query_resource_graph(
                     self.tenant_id, subscriptions, MANAGED_IDENTITY_QUERY
@@ -5617,11 +5689,12 @@ class LiveAzureCollector:
                 self._source(component, principal_id, "GET", url, collected_at, complete=False, error=reason)
 
         try:
-            response = self.client.request_json(
-                "GET",
-                url,
-                self.tenant_id,
-            )
+            with self.progress.read(component):
+                response = self.client.request_json(
+                    "GET",
+                    url,
+                    self.tenant_id,
+                )
         except AzureCliError:
             reason = (
                 "The current Azure CLI session could not provide a "
@@ -5815,7 +5888,8 @@ class LiveAzureCollector:
             pages = 0
             http_status = None
             try:
-                result = self.client.get_paginated(url, self.tenant_id, headers=headers)
+                with self.progress.read(f"Graph {kind.replace('_', ' ').title()} Owners"):
+                    result = self.client.get_paginated(url, self.tenant_id, headers=headers)
             except AzureCliError:
                 state = "UNAVAILABLE"
             except AzureRequestError as exc:
@@ -5962,25 +6036,19 @@ class LiveAzureCollector:
                 "groups remain unresolved."
             )
             try:
-                result = self.client.get_paginated(
-                    url,
-                    self.tenant_id,
-                    headers={
-                        "ConsistencyLevel": "eventual"
-                    },
-                    item_filter=lambda item: (
-                        not normalize_principal_id(
-                            item.get("id")
-                        )
-                        or normalize_principal_id(
-                            item.get("id")
-                        )
-                        in policy_groups
-                    ),
-                    require_item_key=True,
-                    strict_items=True,
-                    strict_next_link=True,
-                )
+                with self.progress.read(component):
+                    result = self.client.get_paginated(
+                        url,
+                        self.tenant_id,
+                        headers={"ConsistencyLevel": "eventual"},
+                        item_filter=lambda item: (
+                            not normalize_principal_id(item.get("id"))
+                            or normalize_principal_id(item.get("id")) in policy_groups
+                        ),
+                        require_item_key=True,
+                        strict_items=True,
+                        strict_next_link=True,
+                    )
             except AzureCliError:
                 self._source(
                     component,
@@ -6170,17 +6238,15 @@ class LiveAzureCollector:
             "unmatched targets remain UNKNOWN."
         )
         try:
-            result = self.client.get_paginated(
-                url,
-                self.tenant_id,
-                item_filter=lambda item: (
-                    str(item.get("id") or "").strip().lower()
-                    in targets
-                ),
-                require_item_key=True,
-                strict_items=True,
-                strict_next_link=True,
-            )
+            with self.progress.read(component):
+                result = self.client.get_paginated(
+                    url,
+                    self.tenant_id,
+                    item_filter=lambda item: str(item.get("id") or "").strip().lower() in targets,
+                    require_item_key=True,
+                    strict_items=True,
+                    strict_next_link=True,
+                )
         except AzureCliError:
             self._source(
                 component,
@@ -6288,6 +6354,26 @@ class LiveAzureCollector:
         }
         return True
 
+    def _refresh_read_names(self) -> None:
+        names: dict[str, set[str]] = {}
+        for row in self.snapshot.get("subscriptions", []):
+            sid = str(row.get("subscriptionId") or "").lower()
+            if not sid or (row.get("tenantId") and str(row["tenantId"]).lower() != self.tenant_id.lower()):
+                continue
+            name = display_name(row.get("displayName"), sid)
+            if name:
+                names.setdefault(sid, set()).add(name)
+        self._subscription_names = {sid: next(iter(labels)) for sid, labels in names.items() if len(labels) == 1}
+
+    def _read_label(self, component: str, scope: str) -> str:
+        sid = _resource_subscription_id(scope)
+        if not sid:
+            return component
+        if component.startswith("Azure Activity Log (/"):
+            vm = component[:-1].rsplit("/", 1)[-1]
+            component = f"Azure Activity Log (VM {vm})"
+        return f"{component} / {self._subscription_names.get(sid.lower()) or sid}"
+
     def _get(
         self,
         component: str,
@@ -6295,10 +6381,16 @@ class LiveAzureCollector:
         url: str,
         *,
         not_found_is_empty: bool = False,
+        require_scope_id: bool = False,
     ) -> Any | None:
         collected_at = utc_now()
         try:
-            payload = self.client.request_json("GET", url, self.tenant_id)
+            with self.progress.read(self._read_label(component, scope)):
+                payload = self.client.request_json("GET", url, self.tenant_id)
+            if require_scope_id and (
+                not isinstance(payload, dict) or _normalized_resource_id(payload.get("id")) != scope.lower()
+            ):
+                raise AzureRequestError("Response ID did not match the requested resource.", code="MISMATCHED_RESOURCE_ID")
         except AzureRequestError as exc:
             if not_found_is_empty and exc.status == 404:
                 self._source(
@@ -6355,11 +6447,12 @@ class LiveAzureCollector:
                 if request_headers
                 else {}
             )
-            result = self.client.get_paginated(
-                url,
-                self.tenant_id,
-                **pagination_options,
-            )
+            with self.progress.read(self._read_label(component, scope)):
+                result = self.client.get_paginated(
+                    url,
+                    self.tenant_id,
+                    **pagination_options,
+                )
         except AzureRequestError as exc:
             if not_found_is_empty and exc.status == 404:
                 result = PagedResult(
@@ -6386,6 +6479,7 @@ class LiveAzureCollector:
                 url,
                 collected_at,
                 complete=False,
+                page_count=0,
                 error=str(exc),
             )
             self._gap(
@@ -6422,18 +6516,19 @@ class LiveAzureCollector:
         component: str,
         subscriptions: list[str],
         query: str,
+        *,
+        scope: str | None = None,
     ) -> PagedResult | None:
         collected_at = utc_now()
-        scope = ",".join(subscriptions)
+        scope = scope or ",".join(subscriptions)
         url = (
             f"{self.client.profile.resource_manager}/providers/"
             f"Microsoft.ResourceGraph/resources?api-version={RESOURCE_GRAPH_API}"
         )
         try:
-            with self.progress.phase(
-                f"{component} Resource Graph query",
-                workers=1,
-            ):
+            label = component if component == DEFENDER_ASSESSMENTS_ARG else f"{component} Resource Graph query"
+            read_scope = f"/subscriptions/{subscriptions[0]}" if len(subscriptions) == 1 else scope
+            with self.progress.read(self._read_label(label, read_scope)):
                 result = self.client.query_resource_graph(
                     self.tenant_id,
                     subscriptions,
@@ -6447,6 +6542,7 @@ class LiveAzureCollector:
                 url,
                 collected_at,
                 complete=False,
+                page_count=0,
                 error=str(exc),
             )
             self._gap(
@@ -6570,6 +6666,12 @@ class LiveAzureCollector:
         ordered_items = list(items)
         if not ordered_items:
             return []
+        self._refresh_read_names()
+
+        def run(index: int, item: T) -> R:
+            with self.progress.read(f"{label} #{index + 1}"):
+                return function(item)
+
         is_success = succeeded or (lambda result: result is not None)
         self.progress.start_batch(
             label,
@@ -6581,7 +6683,7 @@ class LiveAzureCollector:
         try:
             if self.workers == 1 or len(ordered_items) == 1:
                 for index, item in enumerate(ordered_items):
-                    result = function(item)
+                    result = run(index, item)
                     results[index] = result
                     self.progress.advance_batch(succeeded=is_success(result))
             else:
@@ -6590,7 +6692,7 @@ class LiveAzureCollector:
                     thread_name_prefix="aixsec-collect",
                 ) as executor:
                     future_indexes = {
-                        executor.submit(function, item): index
+                        executor.submit(run, index, item): index
                         for index, item in enumerate(ordered_items)
                     }
                     for future in as_completed(future_indexes):
@@ -6670,11 +6772,12 @@ class LiveAzureCollector:
             else "unsupported://log-analytics"
         )
         try:
-            query_result = self.client.query_log_analytics(
-                customer_id,
-                self.tenant_id,
-                query,
-            )
+            with self.progress.read(self._read_label(component, workspace_id)):
+                query_result = self.client.query_log_analytics(
+                    customer_id,
+                    self.tenant_id,
+                    query,
+                )
         except AzureRequestError as exc:
             self._source(
                 component,
@@ -7343,6 +7446,52 @@ def _resource_specific_ai_endpoint_host(
 
 def _status_code(status: int | None) -> str | None:
     return f"HTTP_{status}" if status is not None else None
+
+
+def _linked_resource(value: Any, resource_type: str) -> str | None:
+    reference = arm_resource_reference(value)
+    if not reference:
+        return None
+    parts = reference.split("/")
+    if (len(parts) != 9 or parts[3].lower() != "resourcegroups" or
+            "/".join(parts[6:8]).lower() != resource_type or
+            any(segment in {".", ".."} for segment in parts)):
+        return None
+    return reference
+
+
+def _attached_vm_ids(resources: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """An Azure ML compute attachment is a link; a GPU SKU alone is not."""
+    targets: dict[str, list[str]] = {}
+    for resource in resources:
+        if str(resource.get("type")).lower() != "microsoft.machinelearningservices/workspaces/computes":
+            continue
+        properties = resource.get("properties")
+        if not isinstance(properties, dict) or str(properties.get("computeType")).lower() != "virtualmachine":
+            continue
+        vm = _linked_resource(properties.get("resourceId"), "microsoft.compute/virtualmachines")
+        if not vm or "'" in vm:
+            continue
+        targets.setdefault(vm.split("/")[2].lower(), []).append(vm)
+    return {sid: _casefold_unique(ids) for sid, ids in targets.items()}
+
+
+def _budget_action_groups(scope: str, budgets: list[dict[str, Any]]) -> list[str]:
+    groups = []
+    for budget in budgets:
+        properties = budget.get("properties")
+        notifications = properties.get("notifications") if isinstance(properties, dict) else None
+        if not isinstance(notifications, dict):
+            continue
+        for notification in notifications.values():
+            refs = notification.get("contactGroups") if isinstance(notification, dict) else None
+            if not isinstance(refs, list):
+                continue
+            for ref in refs:
+                group = _linked_resource(ref, "microsoft.insights/actiongroups")
+                if group and group.lower().startswith(scope.lower() + "/"):
+                    groups.append(group)
+    return _casefold_unique(groups)
 
 
 def _activity_projection(item: dict[str, Any]) -> dict[str, Any]:

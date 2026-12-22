@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+DEFENDER_ASSESSMENTS_ARG = "Defender for Cloud Assessments (AI services via ARG)"
+
 
 def _normalized_resource_id(value: Any) -> str:
     return str(value or "").strip().rstrip("/").lower()

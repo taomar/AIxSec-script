@@ -8,6 +8,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -1123,6 +1125,7 @@ class _CostCollector(LiveAzureCollector):
         self.deny_categories = deny_categories
         self.paged_calls = []
         self.client = SimpleNamespace(
+            query_resource_graph=lambda *_: PagedResult(items=[], pages=1, complete=True),
             profile=SimpleNamespace(
                 resource_manager="https://management.azure.com",
             )
@@ -1147,6 +1150,7 @@ class _ConcurrentPathCollector(LiveAzureCollector):
         )
         self.tenant_id = "tenant"
         self.client = SimpleNamespace(
+            query_resource_graph=lambda *_: PagedResult(items=[], pages=1, complete=True),
             profile=SimpleNamespace(
                 resource_manager="https://management.azure.com",
             )
@@ -1433,7 +1437,314 @@ class _DelayedGovernanceCollector(LiveAzureCollector):
         )
 
 
+class _MonitoringFeed:
+    """Offline ARM/Resource Graph responder, including unwanted pages on broad requests."""
+
+    sid = "11111111-1111-1111-1111-111111111111"
+    tenant = "22222222-2222-2222-2222-222222222222"
+    scope = "/subscriptions/" + sid
+    base = scope + "/resourceGroups/ml/providers/"
+    account = base + "Microsoft.CognitiveServices/accounts/assistant"
+    vm = base + "Microsoft.Compute/virtualMachines/training"
+    group = base + "Microsoft.Insights/actionGroups/finance"
+    grant = scope + "/providers/Microsoft.Authorization/roleAssignments/33333333-3333-3333-3333-333333333333"
+    principal = "44444444-4444-4444-4444-444444444444"
+
+    def __init__(self, workers=4, stream=None):
+        self.urls = []
+        self.queries = []
+        self.budgets = []
+        self.defender = [{"id": self.account + "/providers/Microsoft.Security/assessments/one",
+                          "properties": {"resourceDetails": {"id": self.account},
+                                         "status": {"code": "Unhealthy"}, "displayName": "Example"}}]
+        self.events = []
+        self.denied = set()
+        self.partial = None
+        self.group_response = {"id": self.group, "properties": {"enabled": True}}
+        reporter = ProgressReporter(stream=stream or io.StringIO())
+        self.collector = LiveAzureCollector(progress=reporter, workers=workers, include_graph=False)
+        self.collector.tenant_id = self.tenant
+        self.collector.client = AzureHttpClient(
+            CloudProfile("AzureCloud", "https://management.azure.com", "https://graph.microsoft.com",
+                         "https://graph.microsoft.com"),
+            SimpleNamespace(get_token=lambda *_: "synthetic"), opener=self.respond, progress=reporter,
+        )
+        self.snapshot = self.collector.snapshot = self.collector._new_snapshot(
+            active_tenant=self.tenant, cloud_name="AzureCloud", generated_at=datetime.now(timezone.utc).isoformat(),
+            subscriptions=[{"subscriptionId": self.sid, "displayName": "Research", "tenantId": self.tenant}],
+            selectors=[], cli_candidates=[],
+        )
+        self.snapshot["metadata"].update(synthetic=True, live_scan=False)
+        self.snapshot["role_assignments"] = [{"id": self.grant, "properties": {
+            "principalId": self.principal, "scope": self.scope, "principalType": "User",
+        }}]
+        self.snapshot["resources"] = [
+            {"id": self.account, "type": "Microsoft.CognitiveServices/accounts", "properties": {}},
+            {"id": self.base + "Microsoft.MachineLearningServices/workspaces/lab/computes/attached",
+             "type": "Microsoft.MachineLearningServices/workspaces/computes",
+             "properties": {"computeType": "VirtualMachine", "resourceId": self.vm}},
+        ]
+        for resource in self.snapshot["resources"]:
+            resource.update(subscriptionId=self.sid, name=resource["id"].split("/")[-1])
+        self.add_event(self.account, "Microsoft.CognitiveServices/accounts/write")
+        self.add_event(self.account, "Microsoft.CognitiveServices/accounts/listKeys/action")
+        self.add_event(self.grant, "Microsoft.Authorization/roleAssignments/write", status="Denied")
+        self.add_event(self.vm, "Microsoft.Compute/virtualMachines/write")
+        self.add_event(self.base + "Microsoft.Search/searchServices/index", "Microsoft.Search/searchServices/delete")
+        self.add_event(self.base + "Microsoft.MachineLearningServices/workspaces/lab",
+                       "Microsoft.MachineLearningServices/workspaces/write")
+
+    def add_event(self, resource, operation, status="Succeeded"):
+        self.events.append({
+            "eventDataId": f"event-{len(self.events)}", "resourceId": resource,
+            "operationName": {"value": operation}, "status": {"value": status},
+            "resourceProviderName": {"value": operation.split("/")[0]},
+            "eventTimestamp": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
+            "authorization": {"evidence": {"roleAssignmentId": self.grant, "principalId": self.principal}},
+        })
+
+    def respond(self, request, timeout):
+        url = request.full_url
+        self.urls.append(url)
+        path = urlsplit(url).path
+        query = parse_qs(urlsplit(url).query)
+        selector = query.get("$filter", [""])[0]
+        page = int(query.get("page", ["0"])[0])
+        payload = {"value": []}
+        if path.endswith("/eventtypes/management/values"):
+            rows = self.events
+            if "resourceProvider eq " in selector:
+                provider = selector.split("'")[-2]
+                rows = [row for row in rows if row["resourceProviderName"]["value"] == provider]
+            elif "resourceUri eq " in selector:
+                rows = [row for row in rows if row["resourceId"] == selector.split("'")[-2]]
+            if "*" in self.denied or selector.split("'")[-2] in self.denied or (
+                page and self.partial and self.partial in selector
+            ):
+                raise AzureRequestError("Denied by test feed", status=403, code="AuthorizationFailed")
+            payload["value"] = [
+                {**row, "resourceId": row["resourceId"].replace(self.sid, path.split("/")[2])}
+                for row in rows[page * 2:page * 2 + 2]
+            ]
+            if len(rows) > page * 2 + 2:
+                payload["nextLink"] = url.split("&page=")[0] + f"&page={page + 1}"
+        elif path.endswith("/Microsoft.ResourceGraph/resources"):
+            self.queries.append(json.loads(request.data))
+            if "assessments" in self.denied:
+                raise AzureRequestError("Denied by test feed", status=403, code="AuthorizationFailed")
+            payload = {"data": self.defender, "resultTruncated": self.partial == "assessments"}
+        elif path.endswith("/Microsoft.Security/assessments"):
+            payload["value"] = self.defender
+        elif path.endswith("/budgets"):
+            payload["value"] = self.budgets
+        elif path.lower() == self.group.lower():
+            payload = self.group_response
+        return io.BytesIO(json.dumps(payload).encode())
+
+    def collect(self):
+        self.collector._collect_cost_monitor_defender()
+        return evaluate_snapshot(self.snapshot).to_dict()
+
+
+class MonitoringReadTests(unittest.TestCase):
+    def test_targeted_reads_skip_noise_and_keep_exact_grant_key_denial_and_changes(self):
+        feed = _MonitoringFeed()
+        for index in range(200):
+            feed.add_event(feed.base + f"Microsoft.Compute/virtualMachineScaleSets/pool-{index}",
+                           "Microsoft.Compute/virtualMachineScaleSets/write")
+        feed.snapshot["resources"].append({
+            "type": "Microsoft.Compute/virtualMachines", "id": feed.vm + "-gpu",
+            "subscriptionId": feed.sid, "properties": {"hardwareProfile": {"vmSize": "Standard_NC6"}},
+        })
+        feed.events.append({**feed.events[0], "eventDataId": "EVENT-0"})
+        feed.events.extend([{**feed.events[1], "eventDataId": None}] * 2)
+        report = feed.collect()
+        requests = [parse_qs(urlsplit(u).query) for u in feed.urls if "/eventtypes/" in u]
+        expressions = [q["$filter"][0] for q in requests if "page" not in q]
+        self.assertEqual({
+            "resourceProvider eq 'Microsoft.Authorization'", "resourceProvider eq 'Microsoft.Search'",
+            "resourceProvider eq 'Microsoft.CognitiveServices'",
+            "resourceProvider eq 'Microsoft.MachineLearningServices'", f"resourceUri eq '{feed.vm}'",
+        }, {expression.split(" and ")[-1] for expression in expressions})
+        window = report["metadata"]["activity_window"]
+        self.assertEqual(timedelta(days=30), datetime.fromisoformat(window["end"]) - datetime.fromisoformat(window["start"]))
+        prefix = f"eventTimestamp ge '{window['start']}' and eventTimestamp le '{window['end']}' and ".replace("+00:00", "Z")
+        self.assertTrue(all(exp.startswith(prefix) and exp.count(" and ") == 2 for exp in expressions))
+        self.assertTrue(all("eventDataId" in q["$select"][0] for q in requests))
+        self.assertEqual(7, len(requests))
+        self.assertEqual(8, len(feed.snapshot["monitor"]["activity_events"][feed.sid]))
+        self.assertFalse(any("/alerts?" in u or "/actionGroups" in u or "/Microsoft.Security/assessments" in u
+                             for u in feed.urls))
+        self.assertEqual(["name in (CloudPosture,AI)"], next(
+            parse_qs(urlsplit(u).query)["$filter"] for u in feed.urls if "/pricings?" in u))
+        self.assertEqual([feed.sid], feed.queries[0]["subscriptions"])
+        self.assertIn("SecurityResources", feed.queries[0]["query"])
+        self.assertIn("Microsoft.Search/searchServices/", feed.queries[0]["query"])
+        changes = next(f for f in report["findings"] if f["finding_id"].startswith("activity-review-"))
+        self.assertEqual(5, changes["evidence"][0]["data"]["event_count"])
+        self.assertTrue(any(f["finding_id"].startswith("defender-ai-unhealthy-") for f in report["findings"]))
+        self.assertIn(window["scope"], next(e["unassessed"] for e in report["access_events"]
+                                            if e["origin"] == "HISTORICAL_ACTIVITY_LOG"))
+        assignment = report["access_reviews"][0]["assignments"][0]
+        self.assertEqual(window["scope"], assignment["authorization_scope"])
+        self.assertEqual({"event-0", "event-1", "event-3", "event-4", "event-5", ""},
+                         {e["event_id"] for e in assignment["authorization_events"]})
+        self.assertTrue(any(f["evidence"][0]["data"].get("observed_key_operation_use") for f in report["findings"]
+                            if f.get("evidence")))
+
+    def test_partial_and_failed_reads_preserve_only_observed_evidence(self):
+        feed = _MonitoringFeed()
+        feed.denied.update({"Microsoft.Search", "assessments"})
+        feed.partial = "Microsoft.CognitiveServices"
+        feed.add_event(feed.account, "Microsoft.CognitiveServices/accounts/write")
+        report = feed.collect()
+        sources = {row["component"]: row for row in report["sources"]}
+        partial = sources["Azure Activity Log (Microsoft.CognitiveServices)"]
+        self.assertEqual((False, 1, 2), (partial["complete"], partial["page_count"], partial["item_count"]))
+        self.assertEqual(0, sources["Azure Activity Log (Microsoft.Search)"]["page_count"])
+        findings = report["findings"]
+        self.assertIn("at least 4", next(f["title"] for f in findings if f["finding_id"].startswith("activity-review-")))
+        self.assertEqual("UNKNOWN", next(f["status"] for f in findings if f["finding_id"].startswith("defender-unavailable-")))
+        coverage = {row["control"]: row for row in report["coverage_matrix"] if row["subscription_id"] == feed.sid}
+        self.assertEqual("PARTIAL", coverage["Monitoring"]["state"])
+        self.assertIn(report["metadata"]["activity_window"]["scope"], coverage["Monitoring"]["reasons"])
+        self.assertIn(report["metadata"]["defender_assessment_scope"], coverage["Defender for Cloud"]["reasons"])
+        self.assertIn("Resource Graph", next(g["least_privilege_read"] for g in report["coverage_gaps"]
+                                             if g["component"].startswith("Defender for Cloud Assessments")))
+        failed = _MonitoringFeed()
+        failed.denied.add("*")
+        failed.defender[0]["properties"]["status"]["code"] = "Healthy"
+        failed.partial = "assessments"
+        report = failed.collect()
+        self.assertIsNone(failed.snapshot["monitor"]["activity_events"][failed.sid])
+        self.assertEqual("UNKNOWN", next(f["status"] for f in report["findings"]
+                                         if f["finding_id"].startswith("defender-ai-readable-")))
+
+    def test_exact_budget_references_and_no_defender_query_without_ai(self):
+        feed = _MonitoringFeed()
+        feed.snapshot["resources"] = []
+        feed.budgets = [{"name": "monthly", "properties": {"notifications": {"spend": {
+            "enabled": True, "contactGroups": [feed.group, feed.group.lower(), feed.group + "?other=1",
+                                               feed.group.replace(feed.sid, feed.tenant), feed.group + "/child"],
+        }}}}]
+        feed.group_response = {"id": feed.group + "-other"}
+        report = feed.collect()
+        self.assertFalse(feed.queries)
+        self.assertEqual(1, sum("/alerts?" in url for url in feed.urls))
+        self.assertEqual([feed.group], [urlsplit(u).path for u in feed.urls if "/actiongroups" in u.lower()])
+        self.assertFalse(next(s for s in report["sources"] if s["component"] == "Monitor Action Groups")["complete"])
+        self.assertEqual(feed.group, next(g["scope"] for g in report["coverage_gaps"]
+                                          if g["error_code"] == "MISMATCHED_RESOURCE_ID"))
+        self.assertFalse(feed.snapshot["monitor"]["action_groups"])
+
+    def test_subscription_scoped_dedup_and_only_explicit_vm_attachments(self):
+        feed = _MonitoringFeed()
+        other = "55555555-5555-5555-5555-555555555555"
+        feed.snapshot["subscriptions"].append({"subscriptionId": other, "tenantId": feed.tenant})
+        attachment = feed.snapshot["resources"][1]
+        for vm in (feed.vm, feed.vm + "/child", feed.vm.replace("virtualMachines", "virtualMachineScaleSets"),
+                   feed.vm.replace(feed.sid, feed.tenant), feed.vm.replace("/ml/", "/../"), feed.vm + "'"):
+            feed.snapshot["resources"].append({**attachment, "properties": {
+                "computeType": "VirtualMachine", "resourceId": vm,
+            }})
+        feed.collector._collect_cost_monitor_defender()
+        events = feed.snapshot["monitor"]["activity_events"]
+        self.assertEqual(1, sum("resourceUri" in u for u in feed.urls))
+        self.assertCountEqual([row["eventDataId"] for row in feed.events],
+                              [row["eventDataId"] for row in events[feed.sid]])
+        self.assertEqual([row["eventDataId"] for row in events[feed.sid] if row["resourceId"] != feed.vm],
+                         [row["eventDataId"] for row in events[other]])
+
+
 class ConcurrencyTests(unittest.TestCase):
+    def test_slow_page_chain_and_retry_are_visible_in_both_output_modes(self):
+        for stream in (io.StringIO(), _TtyStream()):
+            with self.subTest(stream=type(stream)):
+                feed = _MonitoringFeed(stream=stream)
+                collector = feed.collector
+                reporter = collector.progress
+                reporter._heartbeat_interval = 0.01
+                url = "https://management.azure.com/items?api-version=1"
+                second = url + "&skipToken=not-for-export"
+                third = url + "&skipToken=third"
+                calls = []
+
+                def wait_for(text):
+                    stop = time.monotonic() + 2
+                    while text not in stream.getvalue() and time.monotonic() < stop:
+                        time.sleep(0.005)
+                    self.assertIn(text, stream.getvalue())
+
+                def respond(request, timeout):
+                    if request.full_url.endswith("quick"):
+                        return io.BytesIO(b'{"value":[]}')
+                    calls.append(request.full_url)
+                    if len(calls) == 1:
+                        return io.BytesIO(json.dumps({"value": [], "nextLink": second}).encode())
+                    if len(calls) == 2:
+                        wait_for("pages=1, records=0 (pages +1, records +0)")
+                        return io.BytesIO(json.dumps({"value": [{"id": "one"}], "nextLink": third}).encode())
+                    if len(calls) == 3:
+                        wait_for("pages=2, records=1 (pages +1, records +1)")
+                        raise urllib.error.HTTPError(third, 429, "retry", {"Retry-After": "3"}, io.BytesIO(b"{}"))
+                    wait_for("request open (attempt 2/6)")
+                    return io.BytesIO(b'{"value":[{"id":"two"}]}')
+
+                collector.client._opener = respond
+                collector.client._sleep = lambda _: wait_for("HTTP 429 retry 2/6; waiting 3s, elapsed=")
+                results = collector._parallel_map(
+                    "Monitoring", [url, url + "&quick"],
+                    lambda endpoint: collector._paged("Activity", feed.scope, endpoint),
+                )
+                self.assertEqual([url, second, third, third], calls)
+                self.assertEqual(3, results[0].pages)
+                self.assertEqual(2, len(results[0].items))
+                output = stream.getvalue()
+                self.assertIn("Activity / Research: HTTP 429 retry 2/6", output)
+                self.assertIn("last page", output)
+                self.assertIn("Monitoring: finished at 2/2 (2 succeeded", output)
+                self.assertNotIn("skipToken", output)
+                self.assertNotIn("https:", output)
+                self.assertFalse(reporter._reads)
+                self.assertIsNone(reporter._heartbeat_thread)
+
+    def test_active_read_summary_tracks_oldest_then_all_remaining_workers(self):
+        stream = io.StringIO()
+        reporter = ProgressReporter(stream=stream, heartbeat_interval=0.01)
+        collector = LiveAzureCollector(progress=reporter, workers=4)
+        collector.tenant_id = "tenant"
+        collector.snapshot = {"subscriptions": [{"subscriptionId": "unlabelled", "tenantId": "elsewhere",
+                                                  "displayName": "Wrong directory"}]}
+        started = threading.Event()
+        release = threading.Event()
+        ready = threading.Barrier(4, timeout=3)
+
+        def job(index):
+            if index:
+                self.assertTrue(started.wait(3))
+            with reporter.read(collector._read_label(f"Check {index}", "/subscriptions/unlabelled")):
+                started.set()
+                ready.wait()
+                if index == 3:
+                    stop = time.monotonic() + 2
+                    while "+3 more active" not in stream.getvalue() and time.monotonic() < stop:
+                        time.sleep(0.005)
+                    return True
+                if not index:
+                    stop = time.monotonic() + 2
+                    while "Check 2 / unlabelled:" not in stream.getvalue().partition("+3 more active")[2] and time.monotonic() < stop:
+                        time.sleep(0.005)
+                    release.set()
+                self.assertTrue(release.wait(3))
+                return True
+
+        collector._parallel_map("Four checks", range(4), job)
+        output = stream.getvalue()
+        self.assertRegex(output, r"Check 0 / unlabelled: [^\n]+\+3 more active")
+        for index in range(3):
+            self.assertIn(f"Check {index} / unlabelled:", output.split("+3 more active")[-1])
+        self.assertNotIn("Wrong directory", output)
+
     def _collector(self, workers: int, stream=None) -> LiveAzureCollector:
         return LiveAzureCollector(
             progress=ProgressReporter(stream=stream or io.StringIO()),
@@ -2235,7 +2546,7 @@ class ConcurrencyTests(unittest.TestCase):
             collector._collect_management_groups,
             lambda: collector._resource_graph(
                 "Inventory",
-                ["subscription"],
+                [_MonitoringFeed.sid],
                 "Resources",
             ),
             collector._collect_sentinel,
@@ -2248,7 +2559,7 @@ class ConcurrencyTests(unittest.TestCase):
         output = stream.getvalue()
         for label in (
             "Enumerating accessible management groups",
-            "Inventory Resource Graph query",
+            f"Inventory Resource Graph query / {_MonitoringFeed.sid}",
             "Collecting workspaces and Microsoft Sentinel evidence",
             "Collecting Microsoft Graph identity evidence",
             "Collecting Microsoft Entra diagnostic metadata",

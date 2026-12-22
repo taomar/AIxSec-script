@@ -10,6 +10,7 @@ from .guidance import access_guidance, least_privilege_read
 
 def build_access_events(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
+    activity_scope = ((snapshot.get("metadata") or {}).get("activity_window") or {}).get("scope")
     for gap in snapshot.get("coverage_gaps", []) or []:
         events.append(_gap_event(gap))
     for subscription_id, items in (
@@ -18,6 +19,8 @@ def build_access_events(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         for item in items or []:
             event = _activity_event(str(subscription_id), item)
             if event:
+                if activity_scope:
+                    event["unassessed"] = f"{activity_scope} {event['unassessed']}"
                 events.append(event)
     log_tenant = directory_id((snapshot.get("metadata") or {}).get("tenant_id"))
     for item in snapshot.get("graph", {}).get("sign_ins", []) or []:

@@ -4,9 +4,22 @@ import shutil
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Iterator, TextIO
+
+
+@dataclass
+class _Read:
+    label: str
+    started: float
+    state: str = "running"
+    pages: int = 0
+    records: int = 0
+    last_page: float | None = None
+    reported_pages: int = 0
+    reported_records: int = 0
 
 
 class ProgressReporter:
@@ -22,6 +35,7 @@ class ProgressReporter:
         self._enabled = enabled
         self._step = 0
         self._lock = threading.RLock()
+        self._reads: dict[int, _Read] = {}
         self._batch: dict[str, int | float | str | bool] | None = None
         self._heartbeat_interval = max(0.01, heartbeat_interval)
         self._clock = clock
@@ -199,7 +213,66 @@ class ProgressReporter:
             self._start_heartbeat()
 
     def activity(self, message: str) -> None:
-        self.emit(message)
+        with self._lock:
+            read = self._reads.get(threading.get_ident())
+            self.emit(f"{read.label}: {message}" if read else message)
+
+    @contextmanager
+    def read(self, label: str) -> Iterator[None]:
+        """A worker can issue several consecutive reads within one batch item."""
+        if not self._enabled:
+            yield
+            return
+        label = "".join(c if c.isprintable() else " " for c in label)
+        with self.phase(label) if self._batch is None else nullcontext():
+            worker = threading.get_ident()
+            with self._lock:
+                previous = self._reads.get(worker)
+                self._reads[worker] = _Read(label, self._clock())
+            try:
+                yield
+            finally:
+                with self._lock:
+                    if previous is None:
+                        del self._reads[worker]
+                    else:
+                        self._reads[worker] = previous
+
+    def read_state(self, state: str) -> None:
+        with self._lock:
+            read = self._reads.get(threading.get_ident())
+            if read:
+                read.state = state
+                read.started = self._clock()
+
+    def page_received(self, records: int) -> None:
+        with self._lock:
+            read = self._reads.get(threading.get_ident())
+            if read:
+                read.pages += 1
+                read.records += records
+                read.last_page = self._clock()
+                read.state = "processing"
+                read.started = read.last_page
+
+    def _read_details(self) -> list[str]:
+        now = self._clock()
+        reads = sorted(self._reads.values(), key=lambda read: read.started)
+        lines = []
+        for read in reads if len(reads) <= 3 else reads[:1]:
+            change = read.pages - read.reported_pages
+            detail = f"{read.label}: pages={read.pages}, records={read.records}"
+            if change:
+                detail += f" (pages +{change}, records +{read.records - read.reported_records})"
+            if read.last_page is not None:
+                detail += f"; last page {self._duration(now - read.last_page)} ago"
+            detail += f"; {read.state}, elapsed={self._duration(now - read.started)}"
+            read.reported_pages = read.pages
+            read.reported_records = read.records
+            lines.append(detail)
+        if len(reads) > len(lines):
+            lines[-1] += f"; +{len(reads) - len(lines)} more active"
+        return lines
 
     def close(self) -> None:
         self._stop_heartbeat()
@@ -297,14 +370,11 @@ class ProgressReporter:
     def _elapsed_text(self) -> str:
         if self._batch is None:
             return "0s"
-        elapsed = max(
-            0,
-            int(
-                self._clock()
-                - float(self._batch["started_at"])
-            ),
-        )
-        minutes, seconds = divmod(elapsed, 60)
+        return self._duration(self._clock() - float(self._batch["started_at"]))
+
+    @staticmethod
+    def _duration(elapsed: float) -> str:
+        minutes, seconds = divmod(max(0, int(elapsed)), 60)
         return (
             f"{minutes}m{seconds:02d}s"
             if minutes
@@ -331,9 +401,8 @@ class ProgressReporter:
                 with self._lock:
                     if self._batch is None:
                         return
-                    if self._interactive():
-                        self._render_batch()
-                    else:
+                    details = self._read_details()
+                    if not self._interactive():
                         kind = str(self._batch["kind"])
                         label = str(self._batch["label"])
                         if kind == "batch":
@@ -353,6 +422,12 @@ class ProgressReporter:
                                 f"workers={self._batch['workers']})"
                             )
                         self._emit_locked(message)
+                    elif details:
+                        self._clear_interactive_line()
+                    for detail in details:
+                        self._emit_locked(detail)
+                    if self._interactive():
+                        self._render_batch()
 
         thread = threading.Thread(
             target=heartbeat,

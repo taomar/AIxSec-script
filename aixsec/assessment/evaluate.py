@@ -1927,7 +1927,7 @@ def _finding_specific_result(
         if "event_count" in data:
             count = data.get("event_count")
             return (
-                f"Retained {count if isinstance(count, int) else 'an unreported number of'} "
+                f"Retained {'at least ' if data.get('partial') else ''}{count if isinstance(count, int) else 'an unreported number of'} "
                 "privileged, policy, or AI management operation(s) for "
                 "change review; this is not an alert or incident count."
             )
@@ -5572,6 +5572,7 @@ def _build_access_reviews(
     definitions = snapshot.get("role_definitions", {}) or {}
     pim = snapshot.get("pim", {}) or {}
     activity = _assignment_activity(snapshot)
+    activity_scope = ((snapshot.get("metadata") or {}).get("activity_window") or {}).get("scope")
     object_lookups = {
         normalize_principal_id(principal_id): value
         for principal_id, value in (
@@ -5656,6 +5657,7 @@ def _build_access_reviews(
                 "scope": scope,
                 "assignment_scope_display": describe_scope(scope, names),
                 "authorization_events": activity.get(assignment_id.lower().rstrip("/"), []),
+                **({"authorization_scope": activity_scope} if activity_scope else {}),
                 "observed_at_scopes": observed_scopes,
                 "inherited_scope_count": sum(
                     item.lower() != scope.lower() for item in observed_scopes
@@ -6750,6 +6752,11 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     action_groups_by_subscription = (
         snapshot.get("monitor", {}).get("action_groups", {}) or {}
     )
+    group_reads = {
+        _normalized_resource_id(item.get("scope")): item.get("complete")
+        for item in snapshot.get("sources", []) or []
+        if item.get("component") == "Monitor Action Groups"
+    }
     generated_at = _parse_datetime(snapshot.get("metadata", {}).get("generated_at"))
     now = generated_at or datetime.now(timezone.utc)
 
@@ -6773,7 +6780,7 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             "not-assessed-by-cost-management-alerts"
         )
         action_group_index = {
-            str(item.get("id", "")).lower(): item for item in action_groups or []
+            _normalized_resource_id(item.get("id")): item for item in action_groups or []
         }
         if budgets is None:
             result.append(
@@ -6887,7 +6894,7 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     )
                     group_details = []
                     for group_id in contact_groups:
-                        group = action_group_index.get(group_id.lower())
+                        group = action_group_index.get(_normalized_resource_id(group_id))
                         if group is None:
                             group_details.append(
                                 {
@@ -6895,6 +6902,9 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                                     "readable": (
                                         action_groups is not None
                                         and not action_groups_partial
+                                        and (not group_reads or group_reads.get(
+                                            _normalized_resource_id(group_id), group_reads.get(scope.lower(), False)
+                                        ))
                                     ),
                                     "enabled": None,
                                     "receiver_count": None,
@@ -9232,11 +9242,14 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
             event for event in events or [] if _interesting_activity_event(event)
         ]
         if interesting:
+            activity_scope = ((snapshot.get("metadata") or {}).get("activity_window") or {}).get("scope")
+            partial = _has_gap(snapshot, "Azure Activity Log (", scope)
+            count = f"at least {len(interesting)}" if partial else str(len(interesting))
             findings.append(
                 Finding(
                     finding_id=_id("activity-review", subscription_id),
                     control="Security monitoring",
-                    title=f"Review {len(interesting)} privileged or AI-related Activity Log event(s)",
+                    title=f"Review {count} privileged or AI-related Activity Log event(s)",
                     status=ControlStatus.REVIEW,
                     severity=Severity.MEDIUM,
                     scope=scope,
@@ -9252,6 +9265,7 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
                             "Azure Activity Log",
                             {
                                 "event_count": len(interesting),
+                                **({"activity_scope": activity_scope, "partial": partial} if activity_scope else {}),
                                 "events": [
                                     {
                                         "timestamp": item.get("eventTimestamp"),
@@ -14417,11 +14431,12 @@ def _evaluate_workspace_data_exports(
 
 def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
     findings: list[Finding] = []
+    assessment_scope = (snapshot.get("metadata") or {}).get("defender_assessment_scope")
     defender = snapshot.get("defender", {}) or {}
     assessments_by_subscription = defender.get("assessments", {}) or {}
     pricings_by_subscription = defender.get("pricings", {}) or {}
     ai_ids = {
-        str(item.get("id", "")).lower()
+        _normalized_resource_id(item.get("id"))
         for item in snapshot.get("resources", []) or []
         if str(item.get("type", "")).lower() in AI_PRIMARY_TYPES
     }
@@ -14435,7 +14450,7 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
         subscription_ai_ids = {
             resource_id
             for resource_id in ai_ids
-            if _subscription_id(resource_id) == subscription_id
+            if _subscription_id(resource_id) == subscription_id.lower()
         }
         if not subscription_ai_ids:
             status = (
@@ -14632,6 +14647,7 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
                             snapshot,
                             "The Defender assessments collector did not return a readable result.",
                             "Microsoft.Security/assessments",
+                            {"assessment_scope": assessment_scope} if assessment_scope else {},
                         )
                     ],
                     references=[REFERENCES[10]["url"], REFERENCES[14]["url"]],
@@ -14639,18 +14655,16 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
                 )
             )
             continue
-        exact_linked = [
-            item
-            for item in assessments
-            if _assessment_resource_id(item).lower()
-            in subscription_ai_ids
-        ]
-        unattributed_ai = [
-            item
-            for item in assessments
-            if item not in exact_linked
-            and _assessment_looks_ai_related(item)
-        ]
+        exact_linked = []
+        unattributed_ai = []
+        for item in assessments:
+            if _assessment_resource_id(item) in subscription_ai_ids:
+                exact_linked.append(item)
+            elif _assessment_looks_ai_related(item):
+                unattributed_ai.append(item)
+        assessment_context = (
+            {"assessment_scope": assessment_scope, "partial": assessments_partial} if assessment_scope else {}
+        )
         unhealthy = [
             item
             for item in exact_linked
@@ -14661,7 +14675,7 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
                 Finding(
                     finding_id=_id("defender-ai-unhealthy", subscription_id),
                     control="Defender for Cloud",
-                    title=f"{len(unhealthy)} AI-related Defender assessment(s) are unhealthy",
+                    title=("At least " if assessments_partial else "") + f"{len(unhealthy)} AI-related Defender assessment(s) are unhealthy",
                     status=ControlStatus.FAIL,
                     severity=Severity.HIGH,
                     scope=f"/subscriptions/{subscription_id}",
@@ -14678,6 +14692,7 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
                             "Microsoft.Security/assessments",
                             {
                                 "assessment_ids": [item.get("id") for item in unhealthy],
+                                **assessment_context,
                                 "display_names": [
                                     _defender_assessment_display_name(
                                         item
@@ -14761,6 +14776,7 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
                                 "linked_assessment_count": len(
                                     exact_linked
                                 ),
+                                **assessment_context,
                                 "healthy_assessment_count": sum(
                                     code == "healthy"
                                     for code in status_codes
@@ -14810,6 +14826,7 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
                             "Microsoft.Security/assessments",
                             {
                                 "assessment_count": len(assessments),
+                                **assessment_context,
                                 "unattributed_ai_assessment_count": len(
                                     unattributed_ai
                                 ),
@@ -15213,13 +15230,14 @@ def _index_activity_events_by_resource(
 def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
     findings: list[Finding] = []
     diagnostics = snapshot.get("monitor", {}).get("diagnostic_settings", {}) or {}
-    assessments = [
-        item
+    unhealthy_targets = {
+        target
         for values in (
             snapshot.get("defender", {}).get("assessments", {}) or {}
         ).values()
         for item in values or []
-    ]
+        if _defender_assessment_status(item) == "unhealthy" and (target := _assessment_resource_id(item))
+    }
     routes = snapshot.get("sentinel", {}).get("routes", []) or []
     ingestion = snapshot.get("sentinel", {}).get("ingestion", {}) or {}
     skipped_ingestion_tables = (
@@ -15307,11 +15325,7 @@ def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
             )
         elif not enabled_destinations:
             signals.append("no enabled diagnostic log destination was observed")
-        if any(
-            _assessment_resource_id(item).lower() == resource_id.lower()
-            and _defender_assessment_status(item) == "unhealthy"
-            for item in assessments
-        ):
+        if normalized_resource_id in unhealthy_targets:
             signals.append("Defender reported an unhealthy assessment")
         resource_routes = [
             item
@@ -15579,6 +15593,12 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     }
     sources = snapshot.get("sources", []) or []
     gaps = snapshot.get("coverage_gaps", []) or []
+    metadata = snapshot.get("metadata") or {}
+    if metadata.get("defender_assessment_scope"):
+        least_privilege["Defender for Cloud"] = (
+            "Microsoft.Security/pricings/read, Microsoft.ResourceGraph/resources/read "
+            "and read access to the queried Microsoft.Security/assessments."
+        )
     known_subscription_ids = [
         str(subscription.get("subscriptionId"))
         for subscription in snapshot.get(
@@ -15641,6 +15661,11 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 state = "UNREADABLE"
             else:
                 state = "UNASSESSED"
+            boundary = None
+            if subscription_id and control == "Monitoring":
+                boundary = (metadata.get("activity_window") or {}).get("scope")
+            elif subscription_id and control == "Defender for Cloud":
+                boundary = metadata.get("defender_assessment_scope")
             rows.append(
                 {
                     "subscription_id": subscription_id,
@@ -15650,7 +15675,7 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     "successful_source_count": len(successes),
                     "incomplete_source_count": len(incomplete),
                     "coverage_gap_count": len(relevant_gaps),
-                    "reasons": list(
+                    "reasons": ([boundary] if boundary else []) + list(
                         dict.fromkeys(
                             str(item.get("reason") or item.get("error"))
                             for item in [*relevant_gaps, *incomplete]
@@ -19323,7 +19348,8 @@ def _assessment_resource_id(item: dict[str, Any]) -> str:
     details = properties.get("resourceDetails")
     if not isinstance(details, dict):
         return ""
-    return str(details.get("id") or details.get("resourceId") or "")
+    ids = {_normalized_resource_id(details[key]) for key in ("id", "Id", "resourceId") if details.get(key)}
+    return ids.pop() if len(ids) == 1 else ""
 
 
 def _defender_assessment_status(item: dict[str, Any]) -> str:
@@ -19493,7 +19519,7 @@ def _source_record(item: dict[str, Any]) -> SourceRecord:
         collected_at=str(item.get("collected_at") or utc_now()),
         complete=bool(item.get("complete")),
         item_count=int(item.get("item_count", 0) or 0),
-        page_count=int(item.get("page_count", 1) or 1),
+        page_count=int(item["page_count"]) if item.get("page_count") is not None else 1,
         error=str(item["error"]) if item.get("error") else None,
     )
 
