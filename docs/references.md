@@ -109,3 +109,27 @@ API shapes, versions, permissions, and recommendations were grounded against cur
 Additional advisory benchmark:
 
 - [CIS Control 8: Audit Log Management](https://cas.docs.cisecurity.org/en/latest/source/Controls8/) — Safeguard 8.10 is displayed as an advisory 90-day comparison, not as a universal AIxSec policy.
+
+## Landscape architecture icons
+
+The offline architectural diagram uses Microsoft artwork, not AIxSec branding.
+These icons remain Microsoft's property and are subject to Microsoft's terms,
+not the repository's MIT license.
+
+- [Azure architecture icons and terms](https://learn.microsoft.com/en-us/azure/architecture/icons/):
+  [Azure Public Service Icons V25](https://arch-center.azureedge.net/icons/Azure_Public_Service_Icons_V25.zip)
+  for Azure scopes, services and principal types.
+- [Microsoft Entra architecture icons and terms](https://learn.microsoft.com/en-us/entra/architecture/architecture-icons):
+  [October 2023 package](https://download.microsoft.com/download/3/1/a/31a56038-856a-4489-88e4-ee5a1c4352be/Microsoft%20Entra%20architecture%20icons%20-%20Oct%202023.zip)
+  for the Microsoft Entra ID tenant.
+
+Use the icons in architectural diagrams, training materials or documentation.
+Keep the product name near the icon and its appearance as in Azure. Do not
+crop, flip, rotate, distort, change the shape or use them to represent your
+own product. Do not use Entra icons in marketing communications.
+
+`aixsec/reporting/landscape/icons.js` embeds selected SVGs with namespaced
+identifiers. Rings indicate assessment state without recoloring the artwork.
+Mapping uses ARM type and kind, scope or principal type and subtype, not a
+display name. Deployments and unmapped types use a neutral AIxSec glyph.
+Neither the scanner nor the generated report downloads icons.

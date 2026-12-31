@@ -47,7 +47,17 @@ def render_html(payload: dict[str, Any]) -> str:
 def render_review_html(payload: dict[str, Any]) -> str:
     """Render the security review workspace (index.html) from the same embedded payload."""
     raw_json, safe_json = _embedded_payload(payload)
-    template = files(__package__).joinpath("review.html").read_text(encoding="utf-8")
-    return template.replace(
-        "__SOURCE_HASH__", hashlib.sha256(raw_json).hexdigest()
-    ).replace("__REPORT_DATA__", safe_json)
+    package = files(__package__)
+    template = package.joinpath("review.html").read_text(encoding="utf-8")
+    assets = package.joinpath("landscape")
+    styles = assets.joinpath("landscape.css").read_text(encoding="utf-8")
+    scripts = "\n".join(
+        assets.joinpath(name).read_text(encoding="utf-8")
+        for name in ("icons.js", "map.js", "access.js", "atlas.js", "motion.js", "estate.js")
+    )
+    return (
+        template.replace("__LANDSCAPE_CSS__", styles)
+        .replace("__LANDSCAPE_JS__", scripts.replace("</script", "<\\/script"))
+        .replace("__SOURCE_HASH__", hashlib.sha256(raw_json).hexdigest())
+        .replace("__REPORT_DATA__", safe_json)
+    )

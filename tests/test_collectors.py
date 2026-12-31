@@ -4966,9 +4966,11 @@ class CollectorScopeTests(unittest.TestCase):
                     },
                     {
                         "id": new_project_id,
-                        "name": "new",
                         "type": "Microsoft.CognitiveServices/accounts/projects",
                     },
+                    {"id": account_id + "-other/projects/unrelated"},
+                    {"id": account_id + "/projects/new/children/unrelated"},
+                    {"id": account_id + "/projects/not-project", "type": "Microsoft.Search/searchServices"},
                 ],
                 pages=2,
                 complete=True,
@@ -4994,6 +4996,26 @@ class CollectorScopeTests(unittest.TestCase):
         )
         self.assertEqual(subscription_id, new_project["subscriptionId"])
         self.assertEqual(account_id, new_project["parentAccountId"])
+        self.assertEqual("new", new_project["name"])
+        gap = collector.snapshot["coverage_gaps"][-1]
+        self.assertEqual(("Foundry Projects", account_id, "INVALID_ACCOUNT_CHILD"),
+                         (gap["component"], gap["scope"], gap["error_code"]))
+
+    def test_invalid_deployments_do_not_create_empty_or_cross_account_evidence(self):
+        collector = LiveAzureCollector(progress=ProgressReporter(stream=io.StringIO()), include_graph=False)
+        collector.client = SimpleNamespace(profile=SimpleNamespace(resource_manager="https://management.azure.com"))
+        collector.snapshot = {"coverage_gaps": []}
+        account = "/subscriptions/a/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/owner"
+        rows = [{"id": account + "-other/deployments/outside"}, {"name": "no-id"}]
+        collector._paged = lambda *args: PagedResult(items=rows.copy(), pages=1, complete=True)
+        result = collector._account_children("AI Model Deployments", account, "deployments", "test")
+        self.assertFalse(result.complete)
+        self.assertEqual([], result.items)
+        self.assertEqual(account, collector.snapshot["coverage_gaps"][0]["scope"])
+        rows.append({"id": account.upper() + "/deployments/current"})
+        result = collector._account_children("AI Model Deployments", account, "deployments", "test")
+        self.assertFalse(result.complete)
+        self.assertEqual(["current"], [row["name"] for row in result.items])
 
     def test_foundry_connection_projection_excludes_targets_and_credentials(self):
         self.assertNotIn("properties.target", FOUNDRY_CONNECTION_QUERY)

@@ -1632,6 +1632,39 @@ class LiveAzureCollector:
                 else dependencies.items
             )
 
+    def _account_children(
+        self, component: str, account_id: str, collection: str, api_version: str,
+    ) -> PagedResult | None:
+        result = self._paged(
+            component, account_id,
+            self._arm_url(f"{account_id}/{collection}", {"api-version": api_version}),
+        )
+        if result is None:
+            return None
+        expected_type = f"Microsoft.CognitiveServices/accounts/{collection}"
+        children = {}
+        invalid = 0
+        for item in result.items:
+            child_id = _direct_child_id(item.get("id"), account_id, collection) if isinstance(item, dict) else None
+            if not child_id or str(item.get("type") or expected_type).lower() != expected_type.lower():
+                invalid += 1
+                continue
+            children[child_id.lower()] = {
+                **item,
+                "id": child_id,
+                "name": item.get("name") or child_id.rsplit("/", 1)[1],
+                "type": item.get("type") or expected_type,
+            }
+        if invalid:
+            self._gap(
+                component, account_id,
+                f"{invalid} malformed or wrong-parent record(s) excluded; valid children retained.",
+                "INVALID_ACCOUNT_CHILD",
+            )
+            result.complete = False
+        result.items = list(children.values())
+        return result
+
     def _collect_account_projects(
         self,
         subscription_ids: list[str],
@@ -1656,13 +1689,8 @@ class LiveAzureCollector:
             account: dict[str, Any],
         ) -> tuple[dict[str, Any], PagedResult | None]:
             account_id = str(account["id"])
-            return account, self._paged(
-                "Foundry Projects",
-                account_id,
-                self._arm_url(
-                    f"{account_id}/projects",
-                    {"api-version": FOUNDRY_API},
-                ),
+            return account, self._account_children(
+                "Foundry Projects", account_id, "projects", FOUNDRY_API,
             )
 
         discovered: list[dict[str, Any]] = []
@@ -1675,24 +1703,11 @@ class LiveAzureCollector:
             if result is None:
                 continue
             for project in result.items:
-                project_id = str(project.get("id") or "")
-                if not project_id:
-                    continue
                 discovered.append(
                     {
                         **project,
-                        "type": (
-                            project.get("type")
-                            or "Microsoft.CognitiveServices/accounts/projects"
-                        ),
-                        "subscriptionId": (
-                            project.get("subscriptionId")
-                            or account.get("subscriptionId")
-                        ),
-                        "resourceGroup": (
-                            project.get("resourceGroup")
-                            or account.get("resourceGroup")
-                        ),
+                        "subscriptionId": account["subscriptionId"],
+                        "resourceGroup": account.get("resourceGroup") or project.get("resourceGroup"),
                         "parentAccountId": account.get("id"),
                     }
                 )
@@ -4540,11 +4555,9 @@ class LiveAzureCollector:
             account: dict[str, Any],
         ) -> tuple[str, PagedResult | None, PagedResult | None]:
             resource_id = str(account["id"])
-            deployments_url = self._arm_url(
-                f"{resource_id}/deployments",
-                {"api-version": COGNITIVE_API},
+            deployments = self._account_children(
+                "AI Model Deployments", resource_id, "deployments", COGNITIVE_API,
             )
-            deployments = self._paged("AI Model Deployments", resource_id, deployments_url)
             rai_url = self._arm_url(
                 f"{resource_id}/raiPolicies",
                 {"api-version": COGNITIVE_API},
@@ -4698,7 +4711,7 @@ class LiveAzureCollector:
                         invalid_api_metadata_counts.get(service_id, 0) + 1
                     )
                     continue
-                api_id = _apim_direct_child_id(
+                api_id = _direct_child_id(
                     api.get("id"),
                     service_id,
                     "apis",
@@ -4772,7 +4785,7 @@ class LiveAzureCollector:
                         + 1
                     )
                     continue
-                operation_id = _apim_direct_child_id(
+                operation_id = _direct_child_id(
                     operation.get("id"),
                     read["api_id"],
                     "operations",
@@ -6898,7 +6911,7 @@ def _safe_https_host(value: Any) -> str | None:
     return safe_https_host(value)
 
 
-def _apim_direct_child_id(
+def _direct_child_id(
     value: Any,
     parent_id: str,
     collection: str,
@@ -7195,7 +7208,7 @@ def _parse_apim_policy_collection(
     payload = result.items[0]
     if not isinstance(payload, dict):
         return _invalid_apim_policy_parse()
-    policy_id = _apim_direct_child_id(
+    policy_id = _direct_child_id(
         payload.get("id"),
         parent_id,
         "policies",

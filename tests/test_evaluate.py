@@ -6365,6 +6365,34 @@ class EvaluateTests(unittest.TestCase):
             complete_no_match["recommendation"],
         )
 
+    def test_endpoint_inventory_reconciles_each_exact_service_independently(self):
+        snapshot = load_fixture(FIXTURE)
+        rows = {row["name"]: row for row in snapshot["resources"]}
+        gateway = rows["private-gateway"]
+        endpoint = rows["apim-gateway-pe"]
+        search = rows["search-pe"]["properties"]["privateLinkServiceConnections"][0]
+        search_id = search["properties"]["privateLinkServiceId"]
+        props = endpoint["properties"]
+
+        def links():
+            row = next(r for r in _build_inventory(snapshot) if r["id"] == endpoint["id"])
+            return {r["resource_id"]: r["connection_state"] for r in row["linked_resources"]}
+
+        self.assertEqual({gateway["id"]: "approved"}, links())
+        props["manualPrivateLinkServiceConnections"] = [
+            {"properties": {"privateLinkServiceId": search_id.upper() + "/"}},
+            {"properties": {"privateLinkServiceId": gateway["id"] + "-other"}},
+        ]
+        self.assertEqual({gateway["id"]: "approved", search_id: "unverified"}, links())
+        nested = gateway["properties"]["privateEndpointConnections"][0]["properties"]
+        nested["privateEndpoint"] = {"id": endpoint["id"].upper()}
+        nested["privateLinkServiceConnectionState"]["status"] = "Pending"
+        self.assertEqual("conflicting", links()[gateway["id"]])
+        nested["privateEndpoint"]["id"] += "-other"
+        self.assertEqual("approved", links()[gateway["id"]])
+        props["privateLinkServiceConnections"][0]["properties"]["groupIds"] = []
+        self.assertEqual("unverified", links()[gateway["id"]])
+
     def test_disabled_apim_with_pending_private_path_is_review(self) -> None:
         snapshot = load_fixture(FIXTURE)
         resource = next(

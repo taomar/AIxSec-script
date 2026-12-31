@@ -83,7 +83,7 @@
   ],
   "summary": {
     "subscription_count": 2,
-    "inventory_count": 15,
+    "inventory_count": 16,
     "resource_group_count": 5,
     "finding_count": 105,
     "coverage_gap_count": 4,
@@ -642,7 +642,7 @@
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
-      "inventory_count": 10,
+      "inventory_count": 11,
       "finding_count": 39,
       "coverage_gap_count": 3,
       "status_counts": {
@@ -1023,6 +1023,20 @@
       }
     },
     {
+      "resource_family": "Private endpoints",
+      "resource_count": 2,
+      "resources_with_findings": 0,
+      "direct_finding_count": 0,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "INFO": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
       "resource_family": "AKS discovery boundary",
       "resource_count": 1,
       "resources_with_findings": 0,
@@ -1118,20 +1132,6 @@
         "INFO": 0,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 1
-      }
-    },
-    {
-      "resource_family": "Private endpoints",
-      "resource_count": 1,
-      "resources_with_findings": 0,
-      "direct_finding_count": 0,
-      "status_counts": {
-        "PASS": 0,
-        "FAIL": 0,
-        "REVIEW": 0,
-        "INFO": 0,
-        "UNKNOWN": 0,
-        "NOT_APPLICABLE": 0
       }
     }
   ],
@@ -1578,6 +1578,7 @@
         {
           "relationship": "privateLinkServiceId",
           "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-ai-research/providers/Microsoft.Search/searchServices/search-with-private-endpoint",
+          "connection_state": "approved",
           "claim": "OBSERVED"
         }
       ],
@@ -1812,6 +1813,45 @@
         "PASS": 1,
         "FAIL": 0,
         "REVIEW": 1,
+        "INFO": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.Network/privateEndpoints/apim-gateway-pe",
+      "name": "apim-gateway-pe",
+      "type": "Microsoft.Network/privateEndpoints",
+      "kind": null,
+      "location": "westus3",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_group": "rg-gateway",
+      "resource_family": "Private endpoints",
+      "classification": "Private endpoint linked to API Management",
+      "classification_claim": "OBSERVED",
+      "boundary": null,
+      "sku": null,
+      "identity": null,
+      "linked_resources": [
+        {
+          "relationship": "privateLinkServiceId",
+          "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
+          "connection_state": "approved",
+          "claim": "OBSERVED"
+        }
+      ],
+      "service_endpoint_hosts": [],
+      "apim_network": null,
+      "ai_gateway_relationship": null,
+      "identity_ai_resource_ids": [],
+      "related_finding_ids": [],
+      "related_finding_count": 0,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 0,
         "INFO": 0,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0

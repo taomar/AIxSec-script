@@ -351,8 +351,12 @@ enabled state and recipient path remain separate fields. A public-Azure daily
 InsightAlert establishes notification-rule configuration only; Cost Management
 alerts are not treated as an anomaly-event feed, and delivery is not inferred.
 
-`index.html` is the security review workspace. Its left navigation lists
-**Overview**, **Priorities**, **Findings** with the customer action bands
+`index.html` is the security review workspace. On desktop, use the button
+beside **Security review** or press `[` to collapse or expand the menu.
+The browser remembers this choice when local storage is available. Press `/`
+or select the search icon on the collapsed menu to open and focus search.
+Its left navigation lists
+**Overview**, **Landscape**, **Priorities**, **Findings** with the customer action bands
 (**Fix now**, **Gain access or evidence**, **Verify or decide**, **Information
 only**, **Already configured**, **Not applicable**) and, when present, **Scan
 coverage summary** (an `UNKNOWN` roll-up of read and access records, not
@@ -367,6 +371,24 @@ to Fix now** reopens Findings at **Fix now** with no search, selection, or
 filters. **Evidence** separates **Existing**, **Missing**, and **Next action**
 for each named subject and check.
 
+- **Landscape** is built into the same offline `index.html` as **Overview**
+  (still the default). Choose a map lens or the keyboard-friendly **List**,
+  enter an exact name or ID, and expand a counted group to search its members.
+  **Direct** findings belong to the selected subject; **Related** findings
+  are context, not extra failures. **Evidence** opens the selected record.
+  **Explain** changes chapters only on request. Pause or replay the current
+  graphic; reduced motion shows a static result.
+- No additional permissions or network requests are required. Keep
+  `reporting/landscape/` with the scanner; its style, scripts and Microsoft
+  architecture icons are embedded during rendering. See [icon sources and
+  terms](../docs/references.md#landscape-architecture-icons).
+  Project and deployment list rows must identify a direct child of the
+  requested account. Invalid rows leave coverage gaps; valid rows remain.
+  Endpoint links include in-scope API Management and carry per-target
+  `connection_state`. Missing or conflicting approval remains unconfirmed,
+  including in older reports. Neither approval nor a configured backend
+  establishes network reachability, isolation or traffic. Logging separates
+  enabled categories from checked categories and matching records.
 - **Findings** shows connected evidence stages inline, including in filtered
   and mixed lists. Each check counts once, even with multiple destinations.
   Logging distinguishes automatic recording, export configuration, matching

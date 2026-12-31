@@ -40,7 +40,8 @@ b{font-weight:600}
 /* Frame: persistent rail, sticky location bar, one view at a time. */
 .app{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-height:100vh}
 .rail{position:sticky;top:0;height:100vh;overflow:hidden;display:flex;flex-direction:column;padding:1.25rem .875rem 1rem;background:var(--nav);color:var(--nav-ink)}
-.rail > .nav{flex:1 1 auto;min-height:0;overflow-y:auto;margin:0 -.375rem;padding:0 .375rem;scrollbar-width:thin;scrollbar-color:#2c4a65 transparent}
+.rail-menu{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.rail-menu > .nav{flex:1 1 auto;min-height:0;overflow-y:auto;margin:0 -.375rem;padding:0 .375rem;scrollbar-width:thin;scrollbar-color:#2c4a65 transparent}
 .work{min-width:0;display:flex;flex-direction:column}
 .top{position:sticky;top:0;z-index:8;display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:var(--top);padding:.625rem var(--pad);background:var(--paper);border-bottom:1px solid var(--rule)}
 main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline:none}
@@ -49,6 +50,25 @@ main{flex:1;width:100%;max-width:96rem;padding:1.75rem var(--pad) 4.5rem;outline
 .brand{display:flex;align-items:baseline;gap:.5rem;padding:0 .625rem}
 .brand .mk{font:700 1.25rem/1 var(--num);letter-spacing:.01em;color:#fff}
 .brand .nm{font:500 1rem/1 var(--ui);color:var(--nav-mute)}
+.rail-head{display:flex;align-items:center;justify-content:space-between}
+.rail-btn{display:none;align-items:center;justify-content:center;gap:.25rem;height:2.25rem;min-width:2.25rem;padding:0 .375rem;background:transparent;color:var(--nav-ink);border:1px solid #456886;border-radius:6px;cursor:pointer}
+.rail-btn:hover,.rail-btn:focus-visible{background:var(--nav-3);color:#fff}
+.rail-btn svg{width:1.25rem;height:1.25rem;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rail-btn kbd{font:600 .875rem var(--mono);color:var(--nav-mute)}
+@media screen and (min-width:901px){
+  .app{transition:grid-template-columns .18s var(--ease)}
+  .rail-head{margin-block:-.5rem;white-space:nowrap}
+  .brand{padding-right:0}
+  .brand .nm{font-size:.9375rem}
+  #rail-toggle{display:inline-flex}
+  .app.rail-closed{grid-template-columns:3.5rem minmax(0,1fr)}
+  .rail-closed .rail{align-items:center;padding-inline:0}
+  .rail-closed .rail-menu,.rail-closed .brand,.rail-closed kbd{display:none}
+  .rail-closed #rail-search{display:inline-flex;margin-top:1.25rem}
+  .rail-closed main{max-width:none}
+  .rail-closed #rail-toggle .arrow{transform:translateX(31px) scaleX(-1)}
+}
+@media screen and (max-width:1180px){.rail-btn kbd{display:none}.brand .nm{font-size:.875rem}}
 .syn{align-self:flex-start;margin:.75rem .625rem 0;padding:.1875rem .5rem;border:1px solid #3a5975;border-radius:4px;font:600 .75rem/1.2 var(--num);letter-spacing:.06em;text-transform:uppercase;color:#d5e3ef}
 .srch{position:relative;margin:1.125rem 0 .875rem}
 .srch input{width:100%;height:2.5rem;padding:0 2.25rem 0 .75rem;border:1px solid #2e4b66;border-radius:6px;background:#0f2539;color:var(--nav-ink);font-size:1rem;transition:border-color .15s var(--ease)}
@@ -128,10 +148,9 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 .g.CONFIGURED{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.75 6.5 4.75 9.25 10.25 2.75' fill='none' stroke='%232e7d4f' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
 .g.NOT_APPLICABLE{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6h8' stroke='%236b7785' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E")}
 .g.COVERAGE_SUMMARY{border-radius:2px;border:1.5px dashed var(--na)}
-.g.none{width:.4375rem;height:.4375rem;border-radius:50%;background-color:var(--rule-2)}
+.g.none,.map td.none::before{width:.4375rem;height:.4375rem;border-radius:50%;background-color:var(--rule-2)}
 .g.lg{width:1.125rem;height:1.125rem}
 .g.lg.VERIFY_DECIDE{border-width:3px}
-.g.lg.none{width:.4375rem;height:.4375rem}
 .rail .g.FIX_NOW{background-color:#f06d5e}
 .rail .g.GET_EVIDENCE{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='.75' y='.75' width='10.5' height='10.5' rx='1.5' fill='none' stroke='%23bcb0ee' stroke-width='1.5'/%3E%3Cpath d='M1.5 6.5 6.5 1.5M1.5 10.5 10.5 1.5M5.5 10.5 10.5 5.5' stroke='%23bcb0ee' stroke-width='1.4'/%3E%3C/svg%3E")}
 .rail .g.VERIFY_DECIDE{border-color:#ebb24e}
@@ -175,8 +194,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 .cell .alt{display:inline-flex;align-items:center;gap:.25rem;margin-left:.25rem;padding-left:.5rem;border-left:1px solid var(--rule-2)}
 .cell .alt .c{font-size:.875rem;color:var(--ink-3)}
 .cell.hl{background:var(--act-bg);box-shadow:inset 0 0 0 2px var(--act)}
-.cell.none{cursor:default}
-.cell.none:hover{background:none}
+.map td.none::before{content:"";display:block;margin:auto}
 .legend{display:flex;flex-wrap:wrap;gap:.375rem 1.25rem;margin:.75rem 0 0;padding:0;list-style:none;font-size:.875rem;color:var(--ink-2)}
 .legend li{display:inline-flex;align-items:center;gap:.4375rem}
 .legend + .mapwrap{margin-top:.75rem}
@@ -555,7 +573,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 .trail .dr dd .entry .lead::after{content:": "}
 
 @media (max-width:1180px){:root{--rail:14.5rem;--pad:1.75rem}.evr{padding-left:1.75rem}.pqr{grid-template-columns:6.75rem 1fr 1fr}.pqr .st{grid-column:2}}
-@media (max-width:900px){.app{display:block}.rail{position:static;height:auto;overflow:visible}.rail > .nav{overflow:visible}.evgrid{grid-template-columns:minmax(0,1fr)}.evr{padding-left:0;border-left:0}}
+@media (max-width:900px){.app{display:block}.rail{position:static;height:auto;overflow:visible}.rail-menu > .nav{overflow:visible}.evgrid{grid-template-columns:minmax(0,1fr)}.evr{padding-left:0;border-left:0}}
 @media (max-width:1366px){.map{--lab:15rem;--colw:6rem}}
 @media (max-width:720px){
   :root{--pad:1rem}.top{position:static;flex-wrap:wrap}.fbar.stk{top:0}.tools{flex-wrap:wrap;max-width:100%}.btn .lbl{max-width:12rem}
@@ -588,6 +606,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 @media (max-height:800px){.srch{margin:.75rem 0 .5rem}.nav a{min-height:2.125rem;padding-top:.25rem;padding-bottom:.25rem}.nav .bands a{min-height:1.75rem}.nav a{min-height:2rem}.keys{display:none}.rfoot{padding-top:.25rem}.rfoot .pin{margin-bottom:.25rem}.rfoot .scan{margin-bottom:0}.rfoot .ver{margin-top:0;line-height:1.25}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{.rail,.top .tools,.skip,.fpop{display:none}.app{display:block}.top{position:static}.reg thead th,.fbar.stk{position:static}}
+__LANDSCAPE_CSS__
 </style>
 </head>
 <body>
@@ -1061,10 +1080,18 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     sj.kids = [];
   });
   RESALL.forEach((sj) => { const p = RBYREF.get(sj.parentKey); if (p && p !== sj) p.kids.push(sj); });
+  const accessAt = new Map();
+  for (const f of ORDERED) {
+    if (f._s.kind !== 'identity') continue;
+    for (const key of uniq([armKey(f.resource_id), armKey(f.scope)])) {
+      if (!accessAt.has(key)) accessAt.set(key, []);
+      accessAt.get(key).push(f);
+    }
+  }
   RESALL.forEach((sj) => {
     const key = armKey(sj.ref.id);
     sj.kidFs = sj.kids.flatMap((k) => k.findings).sort(byOrder);
-    sj.accessFs = FINDINGS.filter((f) => f._s.kind === 'identity' && (armKey(f.resource_id) === key || armKey(f.scope) === key)).sort(byOrder);
+    sj.accessFs = accessAt.get(key) || [];
   });
   // Two subjects that would read the same in a picker are told apart by their exact ID.
   const sameLabel = (list, label) => { const n = new Map(); list.forEach((sj) => n.set(label(sj), (n.get(label(sj)) || 0) + 1)); list.forEach((sj) => { sj.dup = n.get(label(sj)) > 1; }); };
@@ -1283,8 +1310,8 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     return s;
   }
 
-  const VIEWS = ['overview', 'priorities', 'findings', 'evidence', 'logs', 'cost', 'policies', 'scope', 'access'];
-  const VIEW_LABEL = { overview: 'Overview', priorities: 'Priorities', findings: 'Findings', evidence: 'Evidence', logs: 'Log paths', cost: 'Cost', policies: 'Policies', scope: 'Scope and coverage', access: 'Missing permissions' };
+  const VIEWS = ['overview', 'landscape', 'priorities', 'findings', 'evidence', 'logs', 'cost', 'policies', 'scope', 'access'];
+  const VIEW_LABEL = { overview: 'Overview', landscape: 'Landscape', priorities: 'Priorities', findings: 'Findings', evidence: 'Evidence', logs: 'Log paths', cost: 'Cost', policies: 'Policies', scope: 'Scope and coverage', access: 'Missing permissions' };
   const DEF = { v: 'overview', b: 'FIX_NOW', q: '', f: null, id: null, p: null, t: null, x: null, k: null, pol: null, c: null };
   const fresh = (o) => Object.assign({}, DEF, o);
   let state = fresh({});
@@ -1295,6 +1322,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const p = new URLSearchParams(m[2] || '');
     const b = p.get('b');
     const s = fresh({ v: m[1], b: b === 'ALL' || BAND[b] ? b : DEF.b, q: (p.get('q') || '').trim() });
+    if (s.v === 'landscape') return mParse(p);
     const ids = uniq((p.get('f') || '').split(',')).filter((id) => FBYID.has(id));
     if (ids.length) s.f = { ids, label: p.get('l') || 'Selection' };
     if (s.q && !s.f && !b) s.b = 'ALL';
@@ -1328,6 +1356,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     return s;
   }
   function toHash(s) {
+    if (s.v === 'landscape') return mHash(s);
     const p = new URLSearchParams();
     if (s.v === 'findings' || s.v === 'evidence') {
       if (s.f) { p.set('f', s.f.ids.join(',')); p.set('l', s.f.label); } else { if (s.b !== DEF.b) p.set('b', s.b); if (s.q) p.set('q', s.q); }
@@ -1396,10 +1425,17 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const facts = [['Scan state', META.scan_state ? cap(String(META.scan_state).toLowerCase()) : ''],
       ['Coverage gaps', (R.coverage_gaps || []).length], ['Subscriptions', (R.subscriptions || []).length]]
       .filter(([, v]) => v !== '' && v != null).map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('');
-    return '<div class="brand"><span class="mk">AIxSec</span><span class="nm">Security review</span></div>' +
+    return '<div class="rail-head"><div class="brand"><span class="mk">AIxSec</span><span class="nm">Security review</span></div>' +
+      '<button type="button" class="rail-btn" id="rail-toggle" aria-controls="rail-menu" aria-keyshortcuts="[">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M9 3v18"/><path class="arrow" d="m17 9-3 3 3 3"/></svg><kbd aria-hidden="true">[</kbd></button></div>' +
+      '<button type="button" class="rail-btn" id="rail-search" aria-label="Search findings" title="Search findings (/)" aria-keyshortcuts="/" aria-controls="q">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button>' +
+      '<div class="rail-menu" id="rail-menu">' +
       (META.synthetic === true ? '<p class="syn">Synthetic sample</p>' : '') +
       '<div class="srch" role="search"><label class="sr" for="q">Search subjects, scopes and checks</label><input id="q" type="search" placeholder="Search findings" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></div>' +
-      '<ul class="nav"><li>' + link('overview', 'Overview') + '</li><li>' + link('priorities', 'Priorities', PRIO.items.length) + '</li>' +
+      '<ul class="nav"><li>' + link('overview', 'Overview') + '</li>' +
+      '<li>' + link('landscape', 'Landscape', null, null, '<span class="m-nav">' + mIcon('mesh') + '</span>') + '</li>' +
+      '<li>' + link('priorities', 'Priorities', PRIO.items.length) + '</li>' +
       '<li>' + link('findings', 'Findings', FINDINGS.length, '#/findings?b=ALL') + (bands ? '<ul class="bands" aria-label="Findings by decision">' + bands + '</ul>' : '') + '</li>' +
       '<li>' + link('logs', 'Log paths', ROUTES.length) + '</li>' +
       '<li>' + link('cost', 'Cost', COST_ITEMS.length, null, fxMark(costFs)) + '</li>' +
@@ -1407,7 +1443,28 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       '<li><a id="nav-ev" class="off" aria-disabled="true" data-view="evidence"><span>Evidence</span> <span class="n" id="nav-ev-n"></span></a></li>' +
       (areas ? '<li class="grp"><span class="nh" id="nav-areas">Review areas</span><ul class="areas" aria-labelledby="nav-areas">' + areas + '</ul></li>' : '') +
       '<li>' + link('scope', 'Scope and coverage') + '</li><li class="ext"><a href="classic.html">Classic report</a></li></ul>' +
-      '<div class="rfoot"><ul class="nav pin"><li>' + link('access', 'Missing permissions', OA.missing_permission_count) + '</li></ul>' + (META.generated_at ? '<p class="scan">Scanned <span class="x">' + esc(when(META.generated_at)) + '</span></p>' : '') + '<dl>' + facts + '</dl><p class="keys"><span><kbd>/</kbd>Search</span><span><kbd>Esc</kbd>Back</span><span><kbd>\u2191</kbd><kbd>\u2193</kbd>Move</span></p><p class="ver">' + esc(COLLECTOR) + '</p></div>';
+      '<div class="rfoot"><ul class="nav pin"><li>' + link('access', 'Missing permissions', OA.missing_permission_count) + '</li></ul>' + (META.generated_at ? '<p class="scan">Scanned <span class="x">' + esc(when(META.generated_at)) + '</span></p>' : '') + '<dl>' + facts + '</dl><p class="keys"><span><kbd>/</kbd>Search</span><span><kbd>Esc</kbd>Back</span><span><kbd>\u2191</kbd><kbd>\u2193</kbd>Move</span></p><p class="ver">' + esc(COLLECTOR) + '</p></div></div>';
+  }
+  const railKey = 'aixsec.review.menuCollapsed';
+  function setRail(closed) {
+    const toggle = $('rail-toggle');
+    if (closed && $('rail-menu').contains(document.activeElement)) toggle.focus({ preventScroll: true });
+    toggle.closest('.app').classList.toggle('rail-closed', closed);
+    toggle.setAttribute('aria-expanded', String(!closed));
+    const label = closed ? 'Expand menu' : 'Collapse menu';
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label + ' (press [)';
+  }
+  function toggleRail() {
+    const closed = $('rail-toggle').getAttribute('aria-expanded') === 'true';
+    setRail(closed);
+    try { localStorage.setItem(railKey, String(closed)); }
+    catch (err) { console.warn('Could not save the menu preference in this browser.', err.name); }
+  }
+  function focusSearch() {
+    setRail(false);
+    $('q').focus();
+    $('q').select();
   }
   function syncRail(o) {
     const v = state.v;
@@ -1447,6 +1504,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   };
   const resetBtn = (cls, id) => '<button type="button" class="btn' + (cls ? ' ' + cls : '') + '" data-act="reset"' + (id ? ' id="' + id + '"' : '') + '>Reset to ' + esc(BAND[DEF.b].label) + '</button>';
   function topHtml(s) {
+    if (s.v === 'landscape') return mHeader(s);
     let ctx = '';
     if (s.v === 'findings' || s.v === 'evidence') ctx = chip(s) + ' ' + kv('Findings', rowsFor(s).length);
     else if (s.v === 'priorities') { const ps = facetModel('priorities', PRIO.items, X(s)).rows; ctx = kv('Items', ps.length) + ' ' + kv('Findings', uniq(ps.flatMap((p) => p.ids)).length); }
@@ -1500,7 +1558,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   // A cell shows every decision band it holds, each with its count, so the digits add up to exactly the findings it opens.
   function mapCell(sj, c) {
     const fs = sj.findings.filter((f) => f.control === c).sort(byOrder);
-    if (!fs.length) return '<td><span class="cell none">' + gl('none', 'lg') + '<span class="sr">No finding</span></span></td>';
+    if (!fs.length) return '<td class="none" aria-label="No finding"></td>';
     const parts = BANDS.map((b) => [b.key, fs.filter((f) => bandOf(f) === b.key).length]).filter(([, n]) => n);
     const ids = idsOf(fs);
     const label = subjectLabel(sj) + ' \u00b7 ' + c;
@@ -1954,7 +2012,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
           d.aggregate_query_completed === true && d.aad_tenant_id_filter_used === true;
         const state = { VERIFIED: 'SEEN', NO_RECENT_EXACT_ROWS: 'NONE_SEEN', MEASURED_ZERO: 'ZERO' }[d.status];
         const reason = state && !checked ? 'tenant query or route not verified' : String(d.status || 'not checked').toLowerCase().replace(/_/g, ' ');
-        routes.get(key).br.push({ ...type, state: checked && state || 'NOT_CHECKED', reason,
+        routes.get(key).br.push({ ...type, reportedStatus: d.status, state: checked && state || 'NOT_CHECKED', reason,
           attribution: d.status === 'AMBIGUOUS_ROUTE_ATTRIBUTION' ? 'AMBIGUOUS' : '', alternate: d.status === 'ALTERNATE_SINK_CONFIGURED' });
       }
     }
@@ -1982,8 +2040,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       return (paths || noSettingPath(f, complete)) + detailsGrid(sourceLines(f, complete) || (f.status !== 'PASS' ? readingLine(f) : ''));
     }
     const { routes, unrouted, unchecked } = tenantDeliveries.get(f);
-    const paths = [...routes.values()].map(({ d, br }) => settingPath({ id: d.setting_id, enabled: br.map((c) => c.category) },
-      { destination: d.workspace_id, destination_type: d.destination_type }, br, false)).join('');
+    const paths = mxIdentityPaths(f, routes);
     const absent = f.status === 'NOT_APPLICABLE';
     const noRoute = () => miniPath([absent ? idleStop(logHeads[0], 'No applicable route') : unknownStop(logHeads[0]),
       idleStop(logHeads[1], 'Not established'), idleStop(logHeads[2], 'No route checked'), idleStop(logHeads[3], absent ? 'Not applicable' : 'Not checked')]);
@@ -2714,7 +2771,8 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
       ])) : '') + '</section>' : '';
     return notice + polList(s, 'pv', lim) + notListed() + hidden + states;
   }
-  const VIEW = { overview: overviewHtml, policies: policiesHtml, priorities: prioritiesHtml, findings: findingsHtml, evidence: evidenceHtml, logs: logsHtml, cost: costHtml, scope: scopeHtml, access: accessHtml };
+__LANDSCAPE_JS__
+  const VIEW = { landscape: landscapeHtml, overview: overviewHtml, policies: policiesHtml, priorities: prioritiesHtml, findings: findingsHtml, evidence: evidenceHtml, logs: logsHtml, cost: costHtml, scope: scopeHtml, access: accessHtml };
   function rove() {
     document.querySelectorAll('[data-rove="reg"]').forEach((el, i) => { el.tabIndex = i === 0 ? 0 : -1; });
   }
@@ -2731,9 +2789,19 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     if (state.v === 'evidence') lastEvidence = fresh(Object.assign({ v: 'evidence', id: state.id }, scopeOf(state)));
     document.body.dataset.view = state.v;
     document.title = (state.v === 'overview' ? '' : labelOf(state) + ' \u00b7 ') + 'AIxSec security review' + (META.synthetic === true ? ' \u00b7 Synthetic sample' : '');
+    mStop();
     $('top').innerHTML = topHtml(state);
-    $('main').innerHTML = VIEW[state.v](state);
-    measureHeaders();
+    // The action map has no sticky filter bar. Set inherited offsets before
+    // inserting the table to avoid restyling every cell after layout.
+    const actionMap = state.v === 'overview' && state.t !== 'policy';
+    if (actionMap) {
+      mainEl.replaceChildren();
+      measureHeaders();
+    }
+    mainEl.innerHTML = VIEW[state.v](state);
+    if (state.v === 'landscape') mMount(state);
+    mxMount(state);
+    if (!actionMap) measureHeaders();
     syncRail(o);
     rove();
     if (state.v === 'overview') highlight(P1 ? P1.ids : []);
@@ -2768,6 +2836,7 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 
   // Filter panel: one floating list of options for the facet being edited; changes apply at once.
   const POP = document.createElement('div');
+  bindLandscape();
   POP.id = 'fpop';
   POP.className = 'fpop';
   POP.hidden = true;
@@ -2919,7 +2988,10 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     setTimeout(() => { if (!popBusy && !POP.contains(document.activeElement) && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('.fb'))) closePop(false); }, 0);
   });
   window.addEventListener('scroll', () => { if (popAt) placePop(); }, { passive: true });
-  window.addEventListener('resize', () => { measureHeaders(); if (popAt) placePop(); });
+  function resizeView() { measureHeaders(); if (popAt) placePop(); }
+  window.addEventListener('resize', resizeView);
+  // The sticky header spans the work area, which can resize without a window resize.
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resizeView).observe($('top'));
 
   // Interaction
   function onSearch(e) {
@@ -3032,7 +3104,14 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
     const t = e.target;
     const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
     if (e.key === 'ArrowDown' && t && t.classList && t.classList.contains('fb') && !t.disabled) { e.preventDefault(); openPop(t.dataset.fbar, t.dataset.fk); return; }
-    if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); const q = $('q'); q.focus(); q.select(); return; }
+    if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && !e.defaultPrevented) {
+      if (e.key === '[' && t.tagName !== 'SELECT' && $('rail-toggle').offsetWidth) {
+        e.preventDefault();
+        if (!e.repeat) toggleRail();
+        return;
+      }
+      if (e.key === '/') { e.preventDefault(); focusSearch(); return; }
+    }
     if (e.key === 'Escape') {
       const q = $('q');
       if (t === q && q.value) { e.preventDefault(); q.value = ''; onSearch({ target: q }); return; }
@@ -3073,6 +3152,12 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
   });
 
   $('rail').innerHTML = railHtml();
+  let railClosed = false;
+  try { railClosed = localStorage.getItem(railKey) === 'true'; }
+  catch (err) { console.warn('Could not read the menu preference in this browser.', err.name); }
+  setRail(railClosed);
+  $('rail-toggle').addEventListener('click', toggleRail);
+  $('rail-search').addEventListener('click', focusSearch);
   $('q').addEventListener('input', onSearch);
   state = parseHash(location.hash) || fresh({});
   setHistory(false, history.state && typeof history.state.n === 'number' ? history.state : { n: 0, prev: null }, toHash(state));

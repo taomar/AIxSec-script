@@ -397,8 +397,12 @@ AIxSec creates a new timestamped `aixsec-output-...` directory for each run and 
 
 AIxSec does not upload or serve these files.
 
-`index.html` opens the security review workspace. Its left navigation has a
-search box (`/`), then **Overview**, **Priorities**, **Findings** with each
+`index.html` opens the security review workspace. On desktop, use the button
+beside **Security review** or press `[` to collapse or expand the menu.
+The browser remembers this choice when local storage is available. Press `/`
+or select the search icon on the collapsed menu to open and focus search.
+Its left navigation has a
+search box (`/`), then **Overview**, **Landscape**, **Priorities**, **Findings** with each
 decision band that has findings (**Fix now**, **Gain access or evidence**,
 **Verify or decide**, **Information only**, **Already configured**, **Not
 applicable**) and, when present, **Scan coverage summary**: an `UNKNOWN`
@@ -412,6 +416,25 @@ viewed. The very bottom of the navigation shows the AIxSec version that
 collected the data, such as **Collected by AIxSec v0.4.4**, or **Collector
 version not recorded** when the saved report has none; `classic.html` shows the
 same line at the end of its left rail.
+
+**Landscape** opens an offline map without changing the default **Overview**.
+Choose Risk, Workloads, Identities, Logging or Network, or switch to **List**
+for a keyboard-friendly view including Azure scope. Enter an exact name or ID
+to jump to a subject. Select a group count to search its distinct members
+without leaving the current finding. **Direct** means the finding is about
+the selected subject; **Related** shows other findings for context.
+**Explain**, **Pause** and **Replay** operate on the current evidence.
+Motion never selects the next finding and respects reduced motion.
+
+Lines describe recorded relationships, not traffic. A dashed link is
+unconfirmed. An approved private endpoint does not prove reachability or
+isolation; a role does not prove use. Enabled log types, required types and
+matching records are separate: an unused service can have no matching records.
+Landscape adds no Azure calls or permissions. Existing reads now retain
+private endpoint connections to in-scope API Management gateways and flag
+invalid project or deployment rows as coverage gaps. Older reports without
+connection state do not receive approval credit.
+
 **Overview** maps affected resources, subscriptions, identities, and tenant
 subjects against checks. Its **Policies** tab, just before **Tenant**, lists
 the same assigned policies with a confirmed gap as **Policies**, from the

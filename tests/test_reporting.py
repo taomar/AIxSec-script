@@ -31,8 +31,7 @@ FIXTURE = ROOT / "samples" / "synthetic-input.json"
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is needed to execute the offline report renderer")
 class FindingsPathTests(unittest.TestCase):
-    def render_rows(self, snapshot, change=None):
-        page = render_review_html(evaluate_snapshot(snapshot).to_dict())
+    def run_model(self, page, checks, change=None):
         data = json.loads(re.search(r'<script id="report-data" type="application/json">(.*?)</script>', page, re.S)[1])
         if change:
             change(data["findings"])
@@ -40,19 +39,108 @@ class FindingsPathTests(unittest.TestCase):
         script = page.split("<script>")[1].split("  const POP = document.createElement")[0]
         program = (
             "const document = {getElementById: () => ({textContent: " + json.dumps(json.dumps(data)) + "})};\n"
-            + script + """
-            const all = findingsHtml(fresh({v: 'findings', b: 'ALL'}));
-            const rows = [...all.matchAll(/<tr class="r" data-id="([^"]+)">([\\s\\S]*?)<\\/tr>/g)];
-            console.log(JSON.stringify(rows.map(([, id, html]) => [id, html])));
-          })();
-        """
+            + script + checks + "\n})();"
         )
         result = subprocess.run(["node", "-"], input=program, text=True, encoding="utf-8",
                                 capture_output=True, check=True)
-        rows = json.loads(result.stdout)
+        return data, json.loads(result.stdout)
+
+    def render_rows(self, snapshot, change=None):
+        page = render_review_html(evaluate_snapshot(snapshot).to_dict())
+        data, rows = self.run_model(page, """
+            const all = findingsHtml(fresh({v: 'findings', b: 'ALL'}));
+            const rows = [...all.matchAll(/<tr class="r" data-id="([^"]+)">([\\s\\S]*?)<\\/tr>/g)];
+            console.log(JSON.stringify(rows.map(([, id, html]) => [id, html])));
+        """, change)
         self.assertCountEqual([row[0] for row in rows], [f["finding_id"] for f in data["findings"]])
         by_id = dict(rows)
         return [(f, by_id[f["finding_id"]]) for f in data["findings"]]
+
+    def test_overview_map_keeps_empty_cells_named_and_drilldowns_exact(self):
+        page = render_review_html(evaluate_snapshot(load_fixture(FIXTURE)).to_dict())
+        _, result = self.run_model(page, r"""
+            const {rows, cols} = MAPS[DEFAULT_TAB];
+            let empty = 0, populated = 0;
+            for (const subject of rows) for (const control of cols) {
+              const expected = idsOf(subject.findings.filter(f => f.control === control));
+              const cell = mapCell(subject, control);
+              if (expected.length) {
+                const ids = cell.match(/data-ids="([^"]+)"/)[1].split(' ');
+                if (JSON.stringify(ids) !== JSON.stringify(expected)) throw Error(control);
+                populated++;
+              } else if (/^<td [^>]*aria-label="No finding"[^>]*><\/td>$/.test(cell)) empty++;
+            }
+            console.log(JSON.stringify({empty, populated, total: rows.length * cols.length}));
+        """)
+        self.assertGreater(result["empty"], 0)
+        self.assertGreater(result["populated"], 0)
+        self.assertEqual(result["empty"] + result["populated"], result["total"])
+
+    def test_landscape_owns_each_finding_once_and_opens_its_evidence(self):
+        page = render_review_html(evaluate_snapshot(load_fixture(FIXTURE)).to_dict())
+        data, model = self.run_model(page, r"""
+            const selected = [];
+            for (const node of mNodes) {
+              for (const f of node.fs) {
+                const s = parseHash(mHash(fresh({v:'landscape', path:[node], no:f._no})));
+                const {f:chosen, related, course} = mxReading(s);
+                const panel = mPanel(s, node, ORDERED);
+                const href = panel.match(/href="([^"]+)" id="m-evidence"/)[1].replaceAll('&amp;', '&');
+                const evidence = parseHash(href);
+                if (chosen !== f || related.includes(f) || mSource(f) !== node ||
+                    (course && course.f !== f && !course.route?.fs.includes(f)) ||
+                    evidence.id !== f.finding_id || !rowsFor(evidence).includes(f)) continue;
+                selected.push(f.finding_id);
+              }
+            }
+            const links = mEdges.filter(e=>e.kind==='pe' && e.confirmed).map(e=>[e.a.id,e.b.id]);
+            console.log(JSON.stringify({selected,links}));
+        """)
+        self.assertCountEqual(model["selected"], [f["finding_id"] for f in data["findings"]])
+        self.assertCountEqual(model["links"], [
+            [row["id"], link["resource_id"]]
+            for row in data["inventory"] for link in row["linked_resources"]
+            if link.get("connection_state") == "approved"
+        ])
+
+    def test_landscape_old_references_are_not_approvals_or_missing_subjects(self):
+        payload = evaluate_snapshot(load_fixture(FIXTURE)).to_dict()
+        payload.pop("subscriptions")
+        payload["access_reviews"][0].pop("assignments")
+        for row in payload["inventory"]:
+            for link in row["linked_resources"]:
+                link.pop("connection_state", None)
+        data, result = self.run_model(render_review_html(payload), """
+            const links = mEdges.filter(e=>e.kind==='pe');
+            const grouped = mNodes.every(n=>{
+              const s = fresh({v:'landscape',path:[n],ms:'FAIL'});
+              const {count,peers} = mNeighborhood(s);
+              const members = peers.flatMap(peer=>peer.members||[peer]);
+              const expected = new Set(n.links.map(e=>mOther(e,n)).filter(p=>p.fs.some(f=>f.status==='FAIL')));
+              return count===expected.size && members.length===count && new Set(members).size===count &&
+                members.every(p=>expected.has(p));
+            });
+            console.log(JSON.stringify({grouped,confirmed:links.map(e=>e.confirmed),
+              reachable:ORDERED.filter(f=>mSource(f)?.fs.includes(f)).length}));
+        """)
+        self.assertTrue(result["grouped"])
+        self.assertEqual([False, False], result["confirmed"])
+        self.assertEqual(len(data["findings"]), result["reachable"])
+
+    def test_landscape_lists_show_selected_evidence_and_preserve_scope(self):
+        page = render_review_html(evaluate_snapshot(load_fixture(FIXTURE)).to_dict())
+        _, results = self.run_model(page, """
+            const innerHeight = 768;
+            const lenses = ['risk', 'work', 'people', 'scope'];
+            console.log(JSON.stringify(lenses.map(lens=>{
+              const s=parseHash('#/landscape?list=1&lens='+lens+'&ms=FAIL');
+              const html=landscapeHtml(s);
+              const {root,n,f}=mxBranch(s);
+              return root.fs.every(item=>item.status==='FAIL') && html.includes('id="mx-board"') &&
+                html.includes(esc(n.name)) && (!f || html.includes('Evidence #'+f._no));
+            })));
+        """)
+        self.assertEqual([True] * 4, results)
 
     def test_findings_keep_one_scoped_graphic_per_check_in_mixed_results(self):
         rows = self.render_rows(load_fixture(FIXTURE))

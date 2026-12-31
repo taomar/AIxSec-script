@@ -4172,6 +4172,7 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         boundary = None
         apim_relationship = None
         apim_network = None
+        linked_targets = {}
         identity_ai_resource_ids: list[str] = []
         if resource_type in AI_PRIMARY_TYPES:
             classification = "Azure AI service"
@@ -4206,17 +4207,13 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             usage_claim = ControlStatus.UNKNOWN.value
             boundary = "Management-plane metadata cannot establish whether AKS hosts AI inference."
         elif resource_type == "microsoft.network/privateendpoints":
-            linked_targets = [
-                target
-                for target in private_links.get(
-                    _normalized_resource_id(resource.get("id")),
-                    [],
-                )
-                if _normalized_resource_id(target) in primary_ids
-            ]
+            linked_targets = private_links.get(_normalized_resource_id(resource.get("id")), {})
             if linked_targets:
-                classification = "Private endpoint linked to an AI resource"
-                resource = {**resource, "linkedAiResources": linked_targets}
+                classification = (
+                    "Private endpoint linked to an AI resource"
+                    if any(_normalized_resource_id(t) in primary_ids for t in linked_targets)
+                    else "Private endpoint linked to API Management"
+                )
         if not classification:
             continue
 
@@ -4235,7 +4232,7 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 "boundary": boundary,
                 "sku": resource.get("sku"),
                 "identity": resource.get("identity"),
-                "linked_resources": _linked_resources(resource),
+                "linked_resources": _linked_resources(resource, linked_targets),
                 "service_endpoint_hosts": (
                     service_endpoint_evidence(resource, endpoint_claims)["service_endpoint_hosts"]
                     if resource_type in AI_PRIMARY_TYPES
@@ -4571,9 +4568,7 @@ def _apim_network_evidence(
     }
     effective_state_counts: dict[str, int] = {}
     for states in effective_connections.values():
-        effective_state = (
-            next(iter(states)) if len(states) == 1 else "conflicting"
-        )
+        effective_state = _connection_consensus(states)
         effective_state_counts[effective_state] = (
             effective_state_counts.get(effective_state, 0) + 1
         )
@@ -4660,17 +4655,24 @@ def _apim_network_evidence(
     }
 
 
+def _connection_consensus(states: set[str]) -> str:
+    return next(iter(states)) if len(states) == 1 else "conflicting"
+
+
+def _connection_state(properties: dict[str, Any]) -> str:
+    state = properties.get("privateLinkServiceConnectionState")
+    status = state.get("status") if isinstance(state, dict) else None
+    return str(status or "unverified").strip().lower()
+
+
 def _apim_gateway_connection_state(
     connection: dict[str, Any],
 ) -> str | None:
     properties = connection.get("properties", {}) or {}
-    state = (
-        properties.get("privateLinkServiceConnectionState", {}) or {}
-    ).get("status")
     group_ids = properties.get("groupIds") or connection.get("groupIds") or []
     if not any(str(group).lower() == "gateway" for group in group_ids):
         return None
-    return str(state or "unverified").lower()
+    return _connection_state(properties)
 
 
 def _attach_inventory_findings(
@@ -7959,19 +7961,14 @@ def _evaluate_network_auth_and_models(snapshot: dict[str, Any]) -> list[Finding]
     findings: list[Finding] = []
     resources = snapshot.get("resources", []) or []
     private_link_map = _private_link_map(resources)
-    private_targets = {
-        target.lower()
-        for targets in private_link_map.values()
-        for target in targets
-    }
     private_endpoints_by_target: dict[str, list[str]] = {}
     endpoint_names = {
-        str(item.get("id") or "").lower(): str(item.get("id") or "")
+        _normalized_resource_id(item.get("id")): str(item.get("id") or "")
         for item in resources
     }
     for endpoint_id, targets in private_link_map.items():
         for target in targets:
-            bucket = private_endpoints_by_target.setdefault(target.lower(), [])
+            bucket = private_endpoints_by_target.setdefault(_normalized_resource_id(target), [])
             original = endpoint_names.get(endpoint_id, endpoint_id)
             if original not in bucket:
                 bucket.append(original)
@@ -7996,7 +7993,7 @@ def _evaluate_network_auth_and_models(snapshot: dict[str, Any]) -> list[Finding]
         )
         network = resource_network_posture(resource)
         posture = str(network["posture"])
-        has_private_endpoint = resource_id.lower() in private_targets
+        has_private_endpoint = _normalized_resource_id(resource_id) in private_endpoints_by_target
         if posture == "public-disabled":
             network_status = ControlStatus.PASS
             network_severity = Severity.INFO
@@ -8037,7 +8034,7 @@ def _evaluate_network_auth_and_models(snapshot: dict[str, Any]) -> list[Finding]
                             "private_endpoint_observed": has_private_endpoint,
                             **service_endpoint_evidence(resource, endpoint_claims),
                             "private_endpoint_ids": sorted(
-                                private_endpoints_by_target.get(resource_id.lower(), []),
+                                private_endpoints_by_target.get(_normalized_resource_id(resource_id), []),
                                 key=str.lower,
                             ),
                         },
@@ -18797,21 +18794,58 @@ def _private_endpoint_connections(properties: Any) -> list[dict[str, Any]]:
     return connections
 
 
-def _private_link_map(resources: list[dict[str, Any]]) -> dict[str, list[str]]:
-    result: dict[str, list[str]] = {}
-    for resource in resources:
-        if str(resource.get("type", "")).lower() != "microsoft.network/privateendpoints":
+def _private_link_map(resources: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
+    """Only an endpoint's own service ID creates a link; reverse evidence can qualify it."""
+    targets = {
+        _normalized_resource_id(row["id"]): row
+        for row in resources
+        if row.get("id") and str(row.get("type", "")).lower() in AI_PRIMARY_TYPES | AI_GATEWAY_TYPES
+    }
+    reverse: dict[tuple[str, str], set[str]] = {}
+    for target_id, row in targets.items():
+        props = row.get("properties") or {}
+        if not isinstance(props, dict):
             continue
-        targets = []
+        for connection in props.get("privateEndpointConnections") or []:
+            detail = connection.get("properties") if isinstance(connection, dict) else None
+            if not isinstance(detail, dict):
+                continue
+            endpoint = detail.get("privateEndpoint")
+            endpoint_id = _normalized_resource_id(endpoint.get("id")) if isinstance(endpoint, dict) else ""
+            if endpoint_id:
+                reverse.setdefault((endpoint_id, target_id), set()).add(_connection_state(detail))
+
+    states: dict[tuple[str, str], set[str]] = {}
+    for resource in resources:
+        endpoint_id = _normalized_resource_id(resource.get("id"))
+        if not endpoint_id or str(resource.get("type", "")).lower() != "microsoft.network/privateendpoints":
+            continue
         for connection in _private_endpoint_connections(resource.get("properties")):
-            target = (connection.get("properties") or {}).get("privateLinkServiceId")
-            if target and str(target) not in targets:
-                targets.append(str(target))
-        result[str(resource.get("id", "")).lower()] = targets
+            detail = connection.get("properties")
+            if not isinstance(detail, dict):
+                continue
+            target_id = _normalized_resource_id(detail.get("privateLinkServiceId"))
+            target = targets.get(target_id)
+            if not target:
+                continue
+            state = (
+                _apim_gateway_connection_state(connection) or "unverified"
+                if str(target["type"]).lower() in AI_GATEWAY_TYPES
+                else _connection_state(detail)
+            )
+            states.setdefault((endpoint_id, target_id), set()).add(state)
+    result: dict[str, dict[str, str]] = {}
+    for pair, observed in states.items():
+        endpoint_id, target_id = pair
+        result.setdefault(endpoint_id, {})[targets[target_id]["id"]] = _connection_consensus(
+            observed | reverse.get(pair, set())
+        )
     return result
 
 
-def _linked_resources(resource: dict[str, Any]) -> list[dict[str, str]]:
+def _linked_resources(
+    resource: dict[str, Any], private_links: dict[str, str],
+) -> list[dict[str, str]]:
     properties = resource.get("properties", {}) or {}
     relationships = []
     for key in (
@@ -18831,12 +18865,13 @@ def _linked_resources(resource: dict[str, Any]) -> list[dict[str, str]]:
                 }
             )
     # A private endpoint's own connection target, read from its privateLinkServiceId only.
-    for target in resource.get("linkedAiResources") or []:
+    for target, state in private_links.items():
         if isinstance(target, str) and target.startswith("/"):
             relationships.append(
                 {
                     "relationship": "privateLinkServiceId",
                     "resource_id": target,
+                    "connection_state": state,
                     "claim": EvidenceKind.OBSERVED.value,
                 }
             )
