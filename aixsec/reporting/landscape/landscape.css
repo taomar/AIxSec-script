@@ -427,6 +427,7 @@ body[data-view="landscape"] .top .lbl{max-width:15rem}
 .me-people h3 b,.me-dests h3 b{font:600 .9rem/1 var(--num);color:var(--ink-3)}
 #me-tiers,#me-sinks,#me-scroll{overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;min-height:0;flex:1}
 .me-tier{padding:.65rem 0 .72rem}
+.me-tier-note{margin:.55rem 0 .15rem;color:var(--ink-2);font:.82rem/1.35 var(--ui)}
 .me-tier+.me-tier,#mesh .me-sink+.me-sink{border-top:1px solid var(--rule)}
 #mesh #me-tiers [data-tier]{text-align:left;width:100%;color:var(--ink)}
 .me-tier-head{display:flex;align-items:center;gap:.35rem;font-size:.8rem;line-height:1.18}
@@ -639,6 +640,8 @@ i[data-g=std]{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.
 .m-case>span:first-child{display:flex;align-items:center;gap:.3rem;font-weight:600;font-size:.8rem}
 .m-case b,.m-member b,.m-scroll small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .m-case b{font-weight:500}
+.m-direct [aria-selected=true] .m-case{padding-block:.3rem}
+.m-direct [aria-selected=true] .m-case b{white-space:normal;overflow-wrap:anywhere}
 .m-scroll [aria-selected=true] b{font-weight:650}
 .m-scroll small{font-size:.76rem;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .m-member{grid-template-columns:auto minmax(0,1fr) auto}

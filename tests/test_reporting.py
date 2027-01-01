@@ -76,6 +76,24 @@ class FindingsPathTests(unittest.TestCase):
         self.assertGreater(result["populated"], 0)
         self.assertEqual(result["empty"] + result["populated"], result["total"])
 
+    def test_overview_opens_review_only_subjects_without_action_rows_or_large_urls(self):
+        page = render_review_html(evaluate_snapshot(load_fixture(FIXTURE)).to_dict())
+        def review_only(findings):
+            for f in findings:
+                if f["subject"]["kind"] == "resource":
+                    f["guidance"]["customer_action_band"] = "VERIFY_DECIDE"
+        data, result = self.run_model(page, """
+            const tab = parseHash('#/overview?t=resource');
+            const html = mapSection(tab.t, tab);
+            const scope = parseHash('#/findings?subjects=resource&review=only');
+            const href = evHref(rowsFor(scope)[0], scopeOf(scope));
+            console.log(JSON.stringify([tab.t, MAPS.resource.rows.length, html.includes('Review only:'),
+              href, idsOf(rowsFor(parseHash(href)))]));
+        """, review_only)
+        self.assertEqual(result[:3], ["resource", 0, True])
+        self.assertNotIn("f=", result[3])
+        self.assertCountEqual(result[4], [f["finding_id"] for f in data["findings"] if f["subject"]["kind"] == "resource"])
+
     def test_landscape_owns_each_finding_once_and_opens_its_evidence(self):
         page = render_review_html(evaluate_snapshot(load_fixture(FIXTURE)).to_dict())
         data, model = self.run_model(page, r"""
@@ -3050,7 +3068,7 @@ class ReportingTests(unittest.TestCase):
             by_id["non-apim-timestamp"]["recommendation"],
         )
         self.assertIn(
-            "Foundry account",
+            "Azure AI Services account",
             by_id["non-apim-timestamp"]["recommendation"],
         )
         self.assertIn(
@@ -3639,6 +3657,67 @@ class ReportingTests(unittest.TestCase):
             {lettered: named, lettered.upper(): subscriptions[second]},
         )
         self.assertEqual((None, lettered.title()), (ambiguous["subscription_name"], ambiguous["subscription_label"]))
+
+    def test_external_visibility_gap_exports_exact_route_without_expanding_scope(self):
+        snapshot = load_fixture(FIXTURE)
+        route = next(r for r in snapshot["sentinel"]["routes"] if r["external_destination"])
+        destination = route["workspace_id"].split("/resourceGroups/")[0]
+        source = route["source_id"]
+        snapshot["coverage_gaps"] = [
+            dict(snapshot["coverage_gaps"][0], component=component, scope=scope, error_code=code,
+                 http_status=status, reason="The monitoring workspace is in a different tenant.")
+            for component, scope, code, status in [
+                ("Linked Subscription Visibility", destination, "InvalidAuthenticationTokenTenant", 401),
+                ("Cross-subscription Log Analytics Route", source, "LINKED_DESTINATION_NOT_INCLUDED", None),
+            ]
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            paths = write_bundle(evaluate_snapshot(snapshot), Path(temp), create_zip=False)
+            payload = json.loads(paths["json"].read_text(encoding="utf-8"))
+            with paths["coverage_csv"].open(encoding="utf-8-sig") as file:
+                rows = list(csv.DictReader(file))
+        self.assertEqual(sum(int(r["coverage_gap_count"]) for r in rows), 2)
+        external, = [r for r in rows if r["external_subscription_scopes"]]
+        self.assertEqual(json.loads(external["external_subscription_scopes"]), [destination])
+        self.assertFalse(external["subscription_id"])
+        self.assertNotIn(destination.split("/")[-1], {r["subscription_id"] for r in rows})
+        findings = {f["finding_id"]: f for f in payload["findings"]}
+        linked = json.loads(external["linked_finding_ids"])
+        self.assertCountEqual([findings[k]["control"] for k in linked], ["Security logging", "Sentinel ingestion"])
+        self.assertTrue(all(findings[k]["scope"] == source for k in linked))
+        self.assertTrue(all(g["linked_finding_ids"] == linked for g in payload["coverage_gaps"]))
+        self.assertEqual(payload["operator_access"]["missing_permission_count"], 0)
+        tenant, = [item for item in payload["operator_access"]["items"] if item["kind"] == "TENANT"]
+        self.assertEqual([c["scope"] for c in tenant["consequences"]], [source])
+        self.assertNotIn("Cross-subscription Log Analytics Route", [item["component"] for item in payload["operator_access"]["items"]])
+        self.assertEqual(next(findings[k]["status"] for k in linked if findings[k]["control"] == "Sentinel ingestion"), "UNKNOWN")
+
+    def test_defender_assessments_link_only_same_target_failures_and_do_not_create_direct_findings(self):
+        snapshot = load_fixture(FIXTURE)
+        assessment = next(a for rows in snapshot["defender"]["assessments"].values() for a in rows)
+        resource = assessment["properties"]["resourceDetails"]["id"]
+        assessment["properties"]["resourceDetails"]["id"] = resource.upper()
+        payload = evaluate_snapshot(snapshot).to_dict()
+        findings = {f["finding_id"]: f for f in payload["findings"]}
+        rollup = next(f for k, f in findings.items() if k.startswith("defender-ai-unhealthy-"))
+        target, = rollup["guidance"]["customer_assessment_targets"]
+        self.assertEqual(target["resource_id"], resource)
+        related = [findings[k] for k in rollup["related_finding_ids"]]
+        self.assertCountEqual([f["control"] for f in related],
+                              ["Security logging", "AI network exposure", "Correlated AI risk"])
+        for item in related:
+            self.assertEqual(item["resource_id"], resource)
+            self.assertIn(rollup["finding_id"], item["related_finding_ids"])
+        inventory = next(item for item in payload["inventory"] if item["id"] == resource)
+        self.assertNotIn(rollup["finding_id"], inventory["related_finding_ids"])
+        data = rollup["evidence"][0]["data"]
+        data.pop("assessment_resource_ids")
+        data["assessment_ids"] = [resource + "/providers/Microsoft.Security/assessments/legacy"]
+        enrich_customer_action_payload(payload)
+        self.assertEqual(rollup["guidance"]["customer_assessment_targets"], [target])
+        data["assessment_ids"] = [resource + "-other/providers/Microsoft.Security/assessments/legacy"]
+        enrich_customer_action_payload(payload)
+        self.assertEqual(rollup["related_finding_ids"], [])
 
     def test_summary_counts_distinct_subscription_ids(self) -> None:
         snapshot = load_fixture(FIXTURE)

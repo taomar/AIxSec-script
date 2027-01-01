@@ -3697,7 +3697,7 @@
         return {
           finding,
           name: finding.title.replace(
-            /^(Diagnostic logging|Foundry account diagnostic logging|Foundry project diagnostic logging|Activity Log export):\s*/,
+            /^(Diagnostic logging|Azure AI Services account diagnostic logging|Foundry account diagnostic logging|Foundry project diagnostic logging|Activity Log export):\s*/,
             "",
           ),
           scope: finding.scope,

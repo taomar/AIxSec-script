@@ -258,6 +258,11 @@ def _gap_category(
             )
             else "LINKED_DESTINATION_UNVERIFIED"
         )
+    if status == 400:
+        if component.lower() in {"pim roleassignmentscheduleinstances", "pim roleeligibilityscheduleinstances"} and code.lower() == "insufficientpermissions":
+            return "PIM_SCHEDULE_REFUSED"
+        if component.lower() == "pim rolemanagementpolicyassignments" and code.lower() == "invalidresource":
+            return "PIM_INVALID_RESOURCE"
     if (
         status == 400
         and "filternotfound" in lowered
@@ -319,6 +324,8 @@ def _safe_gap_reason(category: str, code: str) -> str:
         "LINKED_DESTINATION_UNVERIFIED": "The linked destination was not included, but the retained evidence does not establish a deliberate scope exclusion or a completed destination read.",
         "SCANNER_REQUEST_ERROR": "The scanner request shape was rejected; no permission conclusion follows from this client-side request defect.",
         "PROVIDER_MANAGEMENT_ERROR": "The provider management API rejected the request; this does not establish an RBAC denial.",
+        "PIM_SCHEDULE_REFUSED": "PIM reported insufficient permissions for the schedule read without identifying a missing grant.",
+        "PIM_INVALID_RESOURCE": "PIM rejected the resource for the policy assignment read. This does not establish a permission issue.",
         "BAD_REQUEST_UNCLASSIFIED": "The provider returned a bad request, but the safe metadata does not establish whether the request, API version, resource shape, or service state was responsible.",
         "GRAPH_PERMISSION_OR_SCOPE": "Microsoft Graph rejected the read; verify the exact Graph token scope, delegated/application permission, role, license, and tenant context without treating this as Azure RBAC evidence.",
         "UNKNOWN_READ_FAILURE": "The read did not complete and the safe metadata is insufficient to classify why.",

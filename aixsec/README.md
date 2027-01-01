@@ -371,6 +371,14 @@ to Fix now** reopens Findings at **Fix now** with no search, selection, or
 filters. **Evidence** separates **Existing**, **Missing**, and **Next action**
 for each named subject and check.
 
+- **Overview** counts subjects with a fix or evidence request out of all
+  subjects with findings. **Review only** lists subjects with only **Verify
+  or decide** findings. Policy gap kinds can overlap; impact counts policies
+  separately from distinct resources.
+- **Landscape** groups each identity by its strongest assignment state and
+  counts all its assignments, including unknown durations. Principals with
+  assignments need not have identity findings. Select an identity for the
+  state breakdown and a Direct finding for the full title.
 - **Landscape** is built into the same offline `index.html` as **Overview**
   (still the default). Choose a map lens or the keyboard-friendly **List**,
   enter an exact name or ID, and expand a counted group to search its members.
@@ -493,6 +501,22 @@ for each named subject and check.
   can still receive a request), and historical Activity Log or sign-in
   denials are not listed. See
   [Missing permissions in the report](../docs/permissions.md#missing-permissions-in-the-report).
+- **Directory lookup misses** are typed Graph lookups without a match, not
+  proof of deletion. At Azure root (`/`, not a management group), PIM
+  schedule refusals and invalid policy scope responses have separate next
+  steps. Neither HTTP 400 identifies a grant to request.
+- **Scope and coverage** and `coverage.csv` retain an external subscription
+  visibility failure and link the log route findings. The destination is
+  not assessed; configured export does not prove delivery.
+
+Only `OpenAI` and `AIServices` accounts receive model deployment and
+responsible AI policy checks. Other kinds retain applicable diagnostics
+and protections. After retries on a Defender pricing list HTTP 5xx, the
+scanner reads only `CloudPosture` and `AI` individually at the same
+subscription. No extra permission is needed. See
+`metadata.defender_pricing_recovery` for the original attempt. Unverified
+plans remain unknown. Open Defender assessment evidence to check related
+failures by exact resource before creating new work.
 
 The [project README](../README.md#output-files) describes each view in more
 detail. Keep `classic.html` in the same folder as `index.html`; the ZIP does.

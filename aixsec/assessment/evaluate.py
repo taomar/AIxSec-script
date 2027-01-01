@@ -35,11 +35,13 @@ from ..identity import (
     principal_type_label,
     user_assigned_identity_name,
 )
+from ..inventory import is_model_account
 from ..network import resource_network_posture, service_endpoint_claims, service_endpoint_evidence
 from ..scope import (
     describe_scope,
     directory_names,
     evidence_applies_to_subscription as _scope_evidence_applies_to_subscription,
+    evidence_subscription_scope,
     scope_names,
     subscription_label,
 )
@@ -69,7 +71,7 @@ from .models import (
     SourceRecord,
     utc_now,
 )
-from .defender import _defender_plan_evidence, _defender_plan_tier
+from .defender import DEFENDER_PLANS, _defender_plan_evidence, _defender_plan_tier
 from .policy import build_policy_decisions, build_policy_evidence
 
 DIAGNOSTIC_CATEGORY_TABLES = {
@@ -197,7 +199,7 @@ REFERENCES = [
         "url": "https://cyphora.io/blog/microsoft-foundry/microsoft-foundry-logging-overview/",
     },
     {
-        "title": "Foundry account supported logs",
+        "title": "Azure AI Services account supported logs",
         "url": "https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-cognitiveservices-accounts-logs",
     },
     {
@@ -551,7 +553,7 @@ def _attach_finding_guidance(findings: list[Finding]) -> None:
         "Security logging": {
             "owner": "Service owner and SOC logging owner",
             "where": "Named resource/subscription > Diagnostic settings",
-            "why": "Each resource, Foundry project, and subscription needs its own supported routed categories.",
+            "why": "Each resource, project, and subscription needs its own supported routed categories.",
             "steps": [
                 "Compare required, advertised, enabled, and routed categories/groups on the same setting.",
                 "Confirm the approved destination, retention, and source-specific ingestion.",
@@ -2630,9 +2632,8 @@ def _finding_specific_first_action(
             "defender-ai-unhealthy-"
         ):
             return (
-                "Open the retained unhealthy Defender assessments, assign the "
-                "resource/security owner, and verify each recommendation's "
-                "disposition separately."
+                "Review unhealthy Defender assessments with the resource owner. "
+                "Reuse matching fixes and verify each recommendation separately."
             )
         if finding.finding_id.startswith(
             "defender-unavailable-"
@@ -2663,6 +2664,11 @@ def _finding_specific_first_action(
                     "Compare the confirmed Free plan row with the approved "
                     "subscription baseline, then change pricing only through "
                     "the owning security process if required."
+                )
+            if data.get("pricing_collection_partial"):
+                return (
+                    "Retry the unresolved subscription pricing reads. Retain verified tiers "
+                    "and make no plan change from unreadable evidence."
                 )
             return (
                 "Review the exact subscription CloudPosture and AI plan "
@@ -8136,7 +8142,7 @@ def _evaluate_network_auth_and_models(snapshot: dict[str, Any]) -> list[Finding]
             )
         )
 
-        if resource_type == "microsoft.cognitiveservices/accounts":
+        if is_model_account(resource):
             account_deployments = deployments.get(resource_id)
             account_policies = rai_policies.get(resource_id)
             findings.extend(
@@ -8605,6 +8611,12 @@ def _evaluate_model_account(
     return findings
 
 
+def _is_foundry_diagnostic_scope(resource: dict[str, Any]) -> bool:
+    return is_model_account(resource) or (
+        str(resource.get("type", "")).lower() == "microsoft.cognitiveservices/accounts/projects"
+    )
+
+
 def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
     findings: list[Finding] = []
     monitor = snapshot.get("monitor", {}) or {}
@@ -8672,17 +8684,24 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
         else:
             status = ControlStatus.PASS
             severity = Severity.INFO
-        is_foundry_diagnostic_scope = resource_type in {
-            "microsoft.cognitiveservices/accounts",
-            "microsoft.cognitiveservices/accounts/projects",
-        }
+        is_foundry_scope = _is_foundry_diagnostic_scope(resource)
+        references = [REFERENCES[9]["url"]]
         if resource_type == "microsoft.cognitiveservices/accounts":
-            title_prefix = "Foundry account diagnostic logging"
-        elif (
-            resource_type
-            == "microsoft.cognitiveservices/accounts/projects"
-        ):
+            title_prefix = (
+                "Foundry account diagnostic logging"
+                if is_foundry_scope
+                else "Azure AI Services account diagnostic logging"
+            )
+            references.append(
+                "https://learn.microsoft.com/azure/azure-monitor/reference/"
+                "supported-logs/microsoft-cognitiveservices-accounts-logs"
+            )
+        elif resource_type == "microsoft.cognitiveservices/accounts/projects":
             title_prefix = "Foundry project diagnostic logging"
+            references.append(
+                "https://learn.microsoft.com/azure/azure-monitor/reference/"
+                "supported-logs/microsoft-cognitiveservices-accounts-projects-logs"
+            )
         else:
             title_prefix = "Diagnostic logging"
         recommendation = (
@@ -8692,28 +8711,16 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
             "AzureOpenAIRequestUsage and AllMetrics as operational context and Trace "
             "optional. Confirm retention, access, source-specific ingestion, and alerts. "
             "AIxSec never collects prompt, response, document, or custom-dimension content."
-            if is_foundry_diagnostic_scope
+            if is_foundry_scope
             else (
                 "Route each supported security-relevant log category to an approved "
                 "destination on the same diagnostic setting. Confirm retention, access "
                 "controls, source-specific ingestion, and alert queries."
             )
         )
-        references = [REFERENCES[9]["url"]]
         tags = ["monitoring", "diagnostics"]
-        if is_foundry_diagnostic_scope:
-            references.extend(
-                [
-                    (
-                        "https://learn.microsoft.com/azure/azure-monitor/reference/"
-                        "supported-logs/microsoft-cognitiveservices-accounts-projects-logs"
-                        if resource_type.endswith("/projects")
-                        else "https://learn.microsoft.com/azure/azure-monitor/reference/"
-                        "supported-logs/microsoft-cognitiveservices-accounts-logs"
-                    ),
-                    "https://learn.microsoft.com/azure/foundry/how-to/diagnostic-logging",
-                ]
-            )
+        if is_foundry_scope:
+            references.append("https://learn.microsoft.com/azure/foundry/how-to/diagnostic-logging")
             tags.append(
                 "foundry-project"
                 if resource_type.endswith("/projects")
@@ -9405,10 +9412,7 @@ def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
     foundry_audit_workspace_ids: set[str] = set()
     foundry_alignment_unresolved_scopes: list[str] = []
     for resource in snapshot.get("resources", []) or []:
-        if str(resource.get("type", "")).lower() not in {
-            "microsoft.cognitiveservices/accounts",
-            "microsoft.cognitiveservices/accounts/projects",
-        }:
+        if not _is_foundry_diagnostic_scope(resource):
             continue
         resource_settings = _mapping_value(
             diagnostics,
@@ -14518,29 +14522,28 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
             )
             continue
         pricings = pricings_by_subscription.get(subscription_id)
+        plans_partial = _has_gap(snapshot, DEFENDER_PLANS, f"/subscriptions/{subscription_id}")
         cspm_plan = _defender_plan_evidence(
             pricings,
             subscription_id,
             "CloudPosture",
+            incomplete=plans_partial,
         )
         ai_plan = _defender_plan_evidence(
             pricings,
             subscription_id,
             "AI",
-        )
-        plans_partial = _has_gap(
-            snapshot,
-            "Defender for Cloud Plans",
-            f"/subscriptions/{subscription_id}",
+            incomplete=plans_partial,
         )
         explicit_free = (
             _defender_plan_tier(cspm_plan) == "free"
             or _defender_plan_tier(ai_plan) == "free"
         )
-        conflicting_or_malformed = any(
+        invalid_or_unreadable = any(
             plan["state"] in {
                 "CONFLICTING",
                 "MALFORMED",
+                "UNREADABLE",
             }
             for plan in (cspm_plan, ai_plan)
         )
@@ -14560,10 +14563,7 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
         if explicit_free:
             plan_status = ControlStatus.FAIL
             plan_severity = Severity.HIGH
-        elif conflicting_or_malformed:
-            plan_status = ControlStatus.UNKNOWN
-            plan_severity = Severity.HIGH
-        elif pricings is None or plans_partial:
+        elif invalid_or_unreadable or plans_partial:
             plan_status = ControlStatus.UNKNOWN
             plan_severity = Severity.HIGH
         elif both_standard and coverage_states == {
@@ -14689,6 +14689,7 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
                             "Microsoft.Security/assessments",
                             {
                                 "assessment_ids": [item.get("id") for item in unhealthy],
+                                "assessment_resource_ids": [_assessment_resource_id(item) for item in unhealthy],
                                 **assessment_context,
                                 "display_names": [
                                     _defender_assessment_display_name(
@@ -15229,11 +15230,12 @@ def _evaluate_correlated_risks(snapshot: dict[str, Any]) -> list[Finding]:
     diagnostics = snapshot.get("monitor", {}).get("diagnostic_settings", {}) or {}
     unhealthy_targets = {
         target
-        for values in (
+        for sid, values in (
             snapshot.get("defender", {}).get("assessments", {}) or {}
-        ).values()
+        ).items()
         for item in values or []
         if _defender_assessment_status(item) == "unhealthy" and (target := _assessment_resource_id(item))
+        and _subscription_id(target) == str(sid).lower()
     }
     routes = snapshot.get("sentinel", {}).get("routes", []) or []
     ingestion = snapshot.get("sentinel", {}).get("ingestion", {}) or {}
@@ -15604,6 +15606,14 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         )
         if subscription.get("subscriptionId")
     ]
+    # A linked subscription that failed validation is outside the assessment.
+    # Retain its visibility read under shared inventory, not as another subscription.
+    def external_visibility(item: dict[str, Any]) -> bool:
+        if item.get("component") != "Linked Subscription Visibility":
+            return False
+        matches, scoped = evidence_subscription_scope(item, known_subscription_ids)
+        return scoped and not matches
+
     rows = []
     scopes: list[tuple[str | None, str]] = [
         (
@@ -15641,6 +15651,14 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     known_subscription_ids,
                 )
             ]
+            external_scopes = []
+            if subscription_id is None and control == "Inventory":
+                relevant_sources.extend(item for item in sources if external_visibility(item) and not item.get("complete"))
+                for gap in gaps:
+                    if external_visibility(gap):
+                        relevant_gaps.append(gap)
+                        if gap.get("scope"):
+                            external_scopes.append(gap["scope"])
             successes = [item for item in relevant_sources if item.get("complete")]
             incomplete = [item for item in relevant_sources if not item.get("complete")]
             excluded = [
@@ -15672,6 +15690,7 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     "successful_source_count": len(successes),
                     "incomplete_source_count": len(incomplete),
                     "coverage_gap_count": len(relevant_gaps),
+                    **({"external_subscription_scopes": sorted(set(external_scopes))} if external_scopes else {}),
                     "reasons": ([boundary] if boundary else []) + list(
                         dict.fromkeys(
                             str(item.get("reason") or item.get("error"))

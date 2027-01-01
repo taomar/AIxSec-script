@@ -9,10 +9,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, TypeVar
 from urllib.parse import quote, urlencode, urlsplit
 
-from ..assessment.defender import DEFENDER_ASSESSMENTS_ARG
+from ..assessment.defender import (
+    DEFENDER_ASSESSMENTS_ARG,
+    DEFENDER_PLAN_NAMES,
+    DEFENDER_PLANS,
+    _defender_plan_evidence,
+)
 from ..assessment.models import ControlStatus, __version__, utc_now
 from ..assessment.policy import POLICY_CHECKS, enablement_definition_ids
-from ..inventory import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES, linked_dependency_ids
+from ..inventory import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES, is_model_account, linked_dependency_ids
 from ..identity import (
     arm_resource_reference,
     canonical_principal_type,
@@ -62,6 +67,7 @@ SEARCH_API = "2025-05-01"
 MACHINE_LEARNING_API = "2025-07-01-preview"
 KEY_VAULT_API = "2024-11-01"
 DIAGNOSTIC_API = "2021-05-01-preview"
+DEFENDER_PRICING_API = "2024-01-01"
 ENTRA_DIAGNOSTIC_API = "2017-04-01"
 SENTINEL_API = "2024-03-01"
 WORKSPACE_API = "2023-09-01"
@@ -3269,7 +3275,7 @@ class LiveAzureCollector:
                 if operation != "roleManagementPolicyAssignments":
                     parameters["$filter"] = "atScope()"
                 url = self._arm_url(
-                    f"{scope}/providers/Microsoft.Authorization/{operation}",
+                    f"{scope.rstrip('/')}/providers/Microsoft.Authorization/{operation}",
                     parameters,
                 )
                 jobs.append((scope, bucket, operation, url))
@@ -3689,6 +3695,61 @@ class LiveAzureCollector:
         self.snapshot["policy"]["enrollments"] = list(enrollments.values())
         self.snapshot["policy"]["assignment_instances"] = instances
 
+    def _recover_defender_pricings(
+        self, scope: str, list_url: str, collected_at: str, failed: PagedResult,
+    ) -> PagedResult | None:
+        subscription_id = scope.rsplit("/", 1)[-1]
+        rows = list(failed.items)
+        recovered = []
+        for plan in DEFENDER_PLAN_NAMES:
+            component = f"{DEFENDER_PLANS} ({plan})"
+            url = self._arm_url(
+                f"{scope}/providers/Microsoft.Security/pricings/{plan}",
+                {"api-version": DEFENDER_PRICING_API},
+            )
+            started = utc_now()
+            error = None
+            before = len(rows)
+            try:
+                with self.progress.read(self._read_label(component, scope)):
+                    row = self.client.request_json("GET", url, self.tenant_id)
+                # Validate in isolation: a response for the other plan must never supply its tier.
+                if _defender_plan_evidence([row], subscription_id, plan)["state"] != "READABLE":
+                    raise AzureRequestError(
+                        f"The {plan} GET did not return a valid exact subscription pricing row.",
+                        code="INVALID_PRICING_RESPONSE",
+                    )
+                rows.append(row)
+                if failed.items and _defender_plan_evidence(rows, subscription_id, plan)["state"] != "READABLE":
+                    raise AzureRequestError(
+                        f"The {plan} GET conflicts with earlier subscription pricing evidence.",
+                        code="CONFLICTING_PRICING_RESPONSE",
+                    )
+                recovered.append(plan)
+            except AzureRequestError as exc:
+                error = str(exc)
+                self._gap(component, scope, error, exc.code or _status_code(exc.status), http_status=exc.status)
+            self._source(
+                component, scope, "GET", url, started, complete=error is None,
+                item_count=len(rows) - before, error=error,
+            )
+
+        # The failed list is provenance, not a third outstanding read in coverage or operator access.
+        with self._telemetry_lock:
+            self.snapshot["metadata"].setdefault("defender_pricing_recovery", {})[subscription_id] = {
+                "component": DEFENDER_PLANS, "scope": scope,
+                "method": "GET", "url": redact_url(list_url), "collected_at": collected_at,
+                "http_status": failed.error_status, "error_code": failed.error_code,
+                "reason": failed.error, "page_count": failed.pages, "item_count": len(failed.items),
+                "recovered_plans": recovered,
+            }
+        if not rows:
+            return None
+        return PagedResult(
+            items=rows, pages=failed.pages + len(recovered),
+            complete=len(recovered) == len(DEFENDER_PLAN_NAMES),
+        )
+
     def _collect_cost_monitor_defender(self) -> None:
         now = datetime.now(timezone.utc)
         start = now - timedelta(days=self.lookback_days)
@@ -3759,10 +3820,10 @@ class LiveAzureCollector:
                 ),
                 (
                     "defender.pricings",
-                    "Defender for Cloud Plans",
+                    DEFENDER_PLANS,
                     self._arm_url(
                         f"{scope}/providers/Microsoft.Security/pricings",
-                        {"api-version": "2024-01-01", "$filter": "name in (CloudPosture,AI)"},
+                        {"api-version": DEFENDER_PRICING_API, "$filter": f"name in ({','.join(DEFENDER_PLAN_NAMES)})"},
                     ),
                 ),
             )
@@ -4541,12 +4602,7 @@ class LiveAzureCollector:
                     )
 
     def _collect_ai_details(self) -> None:
-        accounts = [
-            item
-            for item in self.snapshot["resources"]
-            if str(item.get("type", "")).lower() == "microsoft.cognitiveservices/accounts"
-            and str(item.get("kind", "")).lower() in {"openai", "aiservices"}
-        ]
+        accounts = [item for item in self.snapshot["resources"] if is_model_account(item)]
         self.progress.emit(
             f"Inspecting model deployments and RAI policies for {len(accounts)} AI Services account(s)"
         )
@@ -6467,6 +6523,12 @@ class LiveAzureCollector:
                     **pagination_options,
                 )
         except AzureRequestError as exc:
+            if component == DEFENDER_PLANS and 500 <= (exc.status or 0) < 600:
+                failed = PagedResult(
+                    items=[], pages=0, complete=False, error=str(exc),
+                    error_code=exc.code or _status_code(exc.status), error_status=exc.status,
+                )
+                return self._recover_defender_pricings(scope, url, collected_at, failed)
             if not_found_is_empty and exc.status == 404:
                 result = PagedResult(
                     items=[],
@@ -6503,6 +6565,8 @@ class LiveAzureCollector:
                 http_status=exc.status,
             )
             return None
+        if component == DEFENDER_PLANS and not result.complete and 500 <= (result.error_status or 0) < 600:
+            return self._recover_defender_pricings(scope, url, collected_at, result)
         self._source(
             component,
             scope,

@@ -8,7 +8,7 @@ from typing import Any
 
 from ..inventory import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES, linked_dependency_ids
 from ..network import resource_network_posture
-from .defender import _defender_plan_evidence, _defender_plan_tier
+from .defender import DEFENDER_PLAN_NAMES, DEFENDER_PLANS, _defender_plan_evidence, _defender_plan_tier
 
 
 POLICY_IDS = {
@@ -3646,7 +3646,7 @@ def _read_status(snapshot: dict[str, Any], component: str, scope: str) -> str:
 def _enablement_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
     """What the enablement checks are judged on, kept apart from the AI evidence.
 
-    - per assessed subscription, each Defender plan's tier as read from its Microsoft.Security/pricings list;
+    - per assessed subscription, each Defender plan's tier as read from Microsoft.Security/pricings;
     - the Log Analytics workspaces configured for the assessed AI resources' diagnostic logs or backing their Application
       Insights, with their Microsoft Sentinel onboarding as read; whether every AI resource's diagnostic settings were
       read, since an unread one may send logs to a workspace not listed;
@@ -3660,15 +3660,23 @@ def _enablement_evidence(snapshot: dict[str, Any]) -> dict[str, Any]:
         if not sid:
             continue
         listed = pricings.get(sid)
+        scope = "/subscriptions/" + sid
+        read = _read_status(snapshot, DEFENDER_PLANS, scope)
+        reads = {plan: read for plan in DEFENDER_PLAN_NAMES}
+        if read == "unknown":
+            reads = {plan: _read_status(snapshot, f"{DEFENDER_PLANS} ({plan})", scope) for plan in DEFENDER_PLAN_NAMES}
+            if any(status != "unknown" for status in reads.values()):
+                read = "complete" if all(status == "complete" for status in reads.values()) else "incomplete"
         plans = {}
-        for plan in ("AI", "CloudPosture"):
-            evidence = _defender_plan_evidence(listed, sid, plan) if listed is not None else None
+        for plan, status in reads.items():
+            evidence = _defender_plan_evidence(listed, sid, plan, incomplete=read == "incomplete")
             plans[plan] = {
-                "state": evidence["state"] if evidence else "UNREADABLE",
-                "tier": _defender_plan_tier(evidence) or None if evidence else None,
-                "extensions": ((evidence or {}).get("summary") or {}).get("extensions"),
+                "read": status,
+                "state": evidence["state"],
+                "tier": _defender_plan_tier(evidence) or None,
+                "extensions": (evidence.get("summary") or {}).get("extensions"),
             }
-        subscriptions[sid] = {"pricings_read": _read_status(snapshot, "Defender for Cloud Plans", "/subscriptions/" + sid), "plans": plans}
+        subscriptions[sid] = {"pricings_read": read, "plans": plans}
 
     sentinel = snapshot.get("sentinel") or {}
     assessed = {str(key).lower(): (key, value) for key, value in (sentinel.get("workspaces") or {}).items() if isinstance(value, dict)}

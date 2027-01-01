@@ -94,6 +94,7 @@ API shapes, versions, permissions, and recommendations were grounded against cur
 - [Defender for Cloud assessments](https://learn.microsoft.com/rest/api/defenderforcloud/assessments/list)
 - [Defender for Cloud Resource Graph queries](https://learn.microsoft.com/azure/defender-for-cloud/resource-graph-samples)
 - [Defender plan name filters](https://learn.microsoft.com/rest/api/defenderforcloud/pricings/list?view=rest-defenderforcloud-2024-01-01)
+- [Read an individual Defender pricing plan](https://learn.microsoft.com/rest/api/defenderforcloud/pricings/get?view=rest-defenderforcloud-2024-01-01)
 - [Activity Log interval and selector syntax](https://learn.microsoft.com/rest/api/monitor/activity-logs/list?view=rest-monitor-2015-04-01)
 - [Azure ML compute types and linked resource IDs](https://learn.microsoft.com/azure/templates/microsoft.machinelearningservices/workspaces/computes)
 - [Read an action group by ID](https://learn.microsoft.com/rest/api/monitor/action-groups/get?view=rest-monitor-2021-09-01)

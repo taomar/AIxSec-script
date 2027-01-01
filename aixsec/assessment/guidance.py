@@ -4,6 +4,7 @@ import re
 from urllib.parse import parse_qs, urlparse
 
 from ..identity import canonical_principal_type, directory_id, principal_type_label
+from ..inventory import is_model_account
 from ..scope import (
     describe_reference, describe_scope, display_name, graph_object_family, name_note, outside_tenant, principal_family,
     reference_note, report_principals, report_scope_names, subscription_label,
@@ -289,7 +290,8 @@ def _friendly_scope(value: object) -> str:
 
 
 def _scope_key(value: object) -> str:
-    return str(value or "").strip().rstrip("/").lower()
+    text = str(value or "").strip()
+    return "/" if text == "/" else text.rstrip("/").lower()
 
 
 def _is_nonnegative_int(value: object) -> bool:
@@ -439,6 +441,9 @@ def _finding_relationship_facts(
                     )
                 )
             for child_key, child_value in value.items():
+                if child_key == "assessment_resource_ids":
+                    # The subscription roll-up links only to relevant checks, not every finding at a target.
+                    continue
                 visit(
                     child_value,
                     str(child_key),
@@ -528,6 +533,13 @@ def _attach_related_finding_ids(
 
     primary = index("primary")
     references = index("references")
+    by_id = {f["finding_id"]: i for i, f in enumerate(findings) if f.get("finding_id")}
+    for i, finding in enumerate(findings):
+        for target in (finding.get("guidance") or {}).get("customer_assessment_targets", []):
+            for fid in target["finding_ids"]:
+                j = by_id[fid]
+                relations[i].add(j)
+                relations[j].add(i)
     for resource_id, positions in primary.items():
         for position in positions:
             relations[position].update(
@@ -3605,12 +3617,8 @@ def _customer_short_action(finding: dict) -> str:
     )
 
 
-def _resource_kind(finding: dict) -> str:
-    resource_id = str(
-        finding.get("resource_id")
-        or finding.get("scope")
-        or ""
-    ).lower()
+def _resource_kind(finding: dict, context: dict | None = None) -> str:
+    resource_id = _scope_key(_finding_source(finding))
     if "microsoft.search/searchservices" in resource_id:
         return "Search service"
     if (
@@ -3619,7 +3627,10 @@ def _resource_kind(finding: dict) -> str:
     ):
         return "Foundry project"
     if "microsoft.cognitiveservices/accounts" in resource_id:
-        return "Foundry account"
+        resource = (context or {}).get("resource_index", {}).get(resource_id)
+        if resource is not None and is_model_account(resource):
+            return "Foundry account"
+        return "Azure AI Services account"
     if "microsoft.apimanagement/service" in resource_id:
         return "API Management service"
     if "microsoft.costmanagement/scheduledactions" in resource_id:
@@ -3670,14 +3681,7 @@ def _set_customer_action(
     finding["recommendation"] = action
 
 
-def _logging_portal(finding: dict) -> str:
-    kind = _resource_kind(finding)
-    if kind == "Search service":
-        return "Search service > Monitoring > Diagnostic settings"
-    if kind == "Foundry account":
-        return "Foundry account > Monitoring > Diagnostic settings"
-    if kind == "Foundry project":
-        return "Foundry project > Monitoring > Diagnostic settings"
+def _logging_portal(kind: str) -> str:
     if kind == "subscription":
         return "Subscription > Activity log > Export Activity Logs"
     return f"{kind} > Monitoring > Diagnostic settings"
@@ -3689,7 +3693,7 @@ def _logging_verification(finding: dict, categories: list) -> str:
     names = sorted({table for category in categories for table in tables.get(category) or []})
     table_text = _human_list(names) if names else {
         "subscription": "AzureActivity", "Search service": "AzureDiagnostics",
-        "Foundry account": "AzureDiagnostics", "Foundry project": "AzureDiagnostics",
+        "Azure AI Services account": "AzureDiagnostics", "Foundry project": "AzureDiagnostics",
     }.get(_resource_kind(finding), "the configured table")
     period = (finding.get("guidance") or {}).get("diagnostic_window") or "the scan window"
     if finding.get("control") == "Identity logging":
@@ -4421,8 +4425,8 @@ def _enrich_security_logging_action(
             and data.get("category_inventory_well_formed", True)
         )
     )
-    kind = _resource_kind(finding)
-    portal = _logging_portal(finding)
+    kind = _resource_kind(finding, context)
+    portal = _logging_portal(kind)
     owner = "Service owner and SOC logging owner"
     reason = (
         "Without the required diagnostic categories, the SOC cannot verify "
@@ -5014,7 +5018,7 @@ def _enrich_sentinel_route_core(
             if_unmet=summary,
         )
         return
-    kind = _resource_kind(finding)
+    kind = _resource_kind(finding, context)
     event_description = (
         "subscription Azure Activity Log events"
         if kind == "subscription"
@@ -6649,11 +6653,11 @@ def _network_endpoint_lines(data: dict) -> list[dict]:
     return lines
 
 
-def _enrich_network_action(finding: dict) -> None:
+def _enrich_network_action(finding: dict, context: dict) -> None:
     if finding.get("control") != "AI network exposure":
         return
     data = _merged_evidence_data(finding)
-    kind = _resource_kind(finding)
+    kind = _resource_kind(finding, context)
     posture = str(data.get("posture") or "unresolved")
     public = data.get("public_network_access")
     default_action = data.get("network_acl_default_action")
@@ -8520,6 +8524,42 @@ def _enrich_manual_action(finding: dict) -> None:
     )
 
 
+def _defender_targets(finding: dict, data: dict, context: dict) -> list[dict]:
+    """Use exact resourceDetails targets; older reports retained only the extension resource IDs."""
+    inventory = context.get("resource_index", {})
+    related = context.get("related_findings_by_resource", {})
+    sid = _finding_subscription_id(finding)
+    targets = {}
+    ids = data.get("assessment_resource_ids")
+    if ids is None:
+        ids = []
+        for value in data.get("assessment_ids") or []:
+            match = re.fullmatch(r"(.+)/providers/microsoft\.security/assessments/[^/?#]+", _scope_key(value))
+            ids.append(match[1] if match else "")
+    names = data.get("display_names") or []
+    if not sid or not isinstance(ids, list) or len(ids) != len(names):
+        return []
+    for rid, name in zip(ids, names):
+        key = _concrete_arm_resource_id(rid)
+        resource = inventory.get(key)
+        if not resource or not key.startswith(f"/subscriptions/{sid}/"):
+            continue
+        if key not in targets:
+            targets[key] = {
+                "resource_id": resource["id"],
+                "name": resource.get("name") or _resource_tail(key),
+                "assessments": [],
+                "finding_ids": [
+                    f["finding_id"] for f in related.get(key, [])
+                    if f.get("finding_id") and f.get("status") == "FAIL"
+                    and f.get("control") in {"AI network exposure", "Security logging", "Correlated AI risk"}
+                    and _scope_key(f.get("resource_id")) == key
+                ],
+            }
+        targets[key]["assessments"].append(name or "Unhealthy assessment")
+    return list(targets.values())
+
+
 def _enrich_context_action(
     finding: dict,
     context: dict,
@@ -9305,7 +9345,7 @@ def _subject_display(finding: dict, data: dict, context: dict) -> dict:
     name = display.get("name") or display_name(inventory.get("name"), display["id"])
     note = context.get("scope_notes", {}).get(_scope_key(path))
     if kind == "Resource":
-        kind = inventory.get("resource_family") or _resource_kind(finding)
+        kind = inventory.get("resource_family") or _resource_kind(finding, context)
         if finding.get("control") == "Sentinel analytics" and data.get("kind"):
             kind = "Sentinel rule"
             name = str(finding.get("title") or "").partition(": ")[2] or name
@@ -9323,7 +9363,7 @@ def _subject_display(finding: dict, data: dict, context: dict) -> dict:
             "name": name or kind, **({} if name else {"name_note": note or name_note(kind)}),
             "resource_group": parent_row.get("resource_group") or inventory.get("resource_group"),
             "parent_id": parent_id, "parent_name": parent_row.get("name") or _resource_tail(parent_id),
-            "parent_type": parent_row.get("resource_family") or _resource_kind({"resource_id": parent_id}),
+            "parent_type": parent_row.get("resource_family") or _resource_kind({"resource_id": parent_id}, context),
         }
     return {
         "kind": {"Subscription": "subscription", "Tenant": "tenant"}.get(kind, "resource"),
@@ -9592,6 +9632,7 @@ def _attach_decision(finding: dict, context: dict) -> None:
     data = _merged_evidence_data(finding)
     control = finding.get("control")
     guidance = finding["guidance"]
+    guidance.pop("customer_assessment_targets", None)
     subject = _subject_display(finding, data, context)
     finding["subject"] = subject
     guidance["customer_subject_label"] = subject["name"]
@@ -9697,8 +9738,20 @@ def _attach_decision(finding: dict, context: dict) -> None:
         if status not in {"PASS", "NOT_APPLICABLE"}:
             gaps.append(_line(summary.replace(data["destination_resource_id"], _resource_tail(data["destination_resource_id"]))))
     elif control == "Defender for Cloud" and data.get("display_names"):
-        facts.append(_line("Defender returned unhealthy assessments."))
-        gaps.extend(_line(name) for name in data["display_names"])
+        targets = _defender_targets(finding, data, context)
+        guidance["customer_assessment_targets"] = targets
+        if targets and sum(len(t["assessments"]) for t in targets) == len(data["display_names"]):
+            count = len(data["display_names"])
+            qualifier = "At least " if data.get("partial") else ""
+            facts.append(_line(
+                f"{qualifier}{count} unhealthy assessment{'s' if count != 1 else ''} "
+                f"on {len(targets)} distinct resource{'s' if len(targets) != 1 else ''}."
+            ))
+            for target in targets:
+                gaps.append(_line("; ".join(map(str, target["assessments"])), target["name"], target["resource_id"], "Resource ID"))
+        else:
+            facts.append(_line("Defender returned unhealthy assessments."))
+            gaps.extend(_line(name) for name in data["display_names"])
     elif control == "Defender for Cloud" and "pricing_api_readable" in data:
         for key in ("cloud_posture_plan", "ai_threat_protection_plan"):
             plan = data.get(key) or {}
@@ -9848,7 +9901,7 @@ def enrich_customer_action_findings(
             finding,
             context,
         )
-        _enrich_network_action(finding)
+        _enrich_network_action(finding, context)
         _enrich_gateway_relationship_action(finding)
         _enrich_policy_action(finding)
         _enrich_model_action(finding)
@@ -10622,6 +10675,8 @@ def _annotate_scope_displays(payload: dict, names: dict, principals: dict, scope
 
 
 _READ_CAUSES = {
+    "PIM_SCHEDULE_REFUSED": "PIM reported insufficient permissions without naming a missing grant",
+    "PIM_INVALID_RESOURCE": "PIM rejected the resource for the policy assignment read",
     "TOKEN_SCOPE": "Microsoft Graph said the token is missing a required scope",
     "AZURE_ROLE": "Azure's standard authorization error named the missing read",
     "TENANT": "the subscription belongs to another tenant",
@@ -10845,6 +10900,50 @@ def _enrich_risky_user_read(finding: dict, context: dict) -> None:
     finding["guidance"]["customer_read_status_label"] = label
 
 
+def _link_external_coverage(payload: dict, gaps: list[dict]) -> None:
+    """Link a visibility failure to delivery and configuration, without converting either into a grant request."""
+    routes = {
+        route["finding_id"] for item in payload["operator_access"]["items"]
+        if item["kind"] == "TENANT" for route in item["routes"]
+    }
+    if not routes:
+        return
+    exports = {}
+    deliveries = []
+    for finding in payload.get("findings") or []:
+        fid = finding.get("finding_id")
+        if fid in routes:
+            deliveries.append(finding)
+        elif finding.get("control") == "Security logging" and fid:
+            for dest in _first_observed_data(finding).get("enabled_log_destinations") or []:
+                if isinstance(dest, dict):
+                    key = _route_key(_finding_source(finding), dest.get("setting_id"), dest.get("destination"))
+                    if all(key):
+                        exports.setdefault(key, set()).add(fid)
+    links = {}
+    for delivery in deliveries:
+        data = _first_observed_data(delivery)
+        key = _route_key(_finding_source(delivery), data.get("diagnostic_setting_id") or data.get("setting_id"),
+                         data.get("workspace_id"))
+        if not key[0] or not key[2]:
+            continue
+        for component, scope in (("Linked Subscription Visibility", _subscription_scope(key[2])),
+                                 ("Cross-subscription Log Analytics Route", key[0])):
+            ids = links.setdefault((component, scope), set())
+            ids.add(delivery["finding_id"])
+            ids.update(exports.get(key, ()))
+    for gap in gaps:
+        ids = links.get((gap.get("component"), _scope_key(gap.get("scope"))))
+        if ids:
+            gap["linked_finding_ids"] = sorted(ids)
+    for row in payload.get("coverage_matrix") or []:
+        if row.get("external_subscription_scopes"):
+            row["linked_finding_ids"] = sorted({
+                fid for scope in row["external_subscription_scopes"]
+                for fid in links.get(("Linked Subscription Visibility", _scope_key(scope)), ())
+            })
+
+
 def _apply_coverage_records(payload: dict) -> None:
     """One row per coverage gap in the scan coverage summary, classified exactly as Missing permissions shows it.
 
@@ -10861,6 +10960,7 @@ def _apply_coverage_records(payload: dict) -> None:
             key = (str(consequence.get("component") or "").lower(), _scope_key(consequence.get("scope")))
             owners[key] = (item, consequence)
     gaps = [gap for gap in payload.get("coverage_gaps") or [] if isinstance(gap, dict)]
+    _link_external_coverage(payload, gaps)
     for finding in payload.get("findings") or []:
         if finding.get("control") != "Coverage" or not gaps or not _merged_evidence_data(finding).get("gap_count"):
             continue
@@ -10878,6 +10978,8 @@ def _apply_coverage_records(payload: dict) -> None:
             elif item:
                 reads[item["id"]] = item["group"]
                 outcome = labels.get(item["group"], "Incomplete read") + status
+                if item["kind"] in {"PIM_SCHEDULE_REFUSED", "PIM_INVALID_RESOURCE"}:
+                    outcome += ": " + _READ_CAUSES[item["kind"]]
             else:
                 outcome = "Incomplete read" + status
             lines.append(_line(f"{where} \u00b7 {outcome}" if where else outcome, component,
@@ -11184,6 +11286,22 @@ _RESOURCE_GRAPH_READS = {
 
 def access_guidance(component: str, category: str) -> dict[str, str]:
     lowered = component.lower()
+    if category == "PIM_SCHEDULE_REFUSED":
+        return {
+            "portal_path": "Microsoft Entra > Privileged Identity Management > Azure resources",
+            "safe_next_step": (
+                f"Have an authorized operator verify {component.removeprefix('PIM ')} at the exact recorded scope "
+                "and retry that read. Do not assume a specific role is missing or infer assignment duration."
+            ),
+        }
+    if category == "PIM_INVALID_RESOURCE":
+        return {
+            "portal_path": "Microsoft Entra > Privileged Identity Management > Azure resources > Settings",
+            "safe_next_step": (
+                "Check that roleManagementPolicyAssignments supports the recorded ARM scope and API version. "
+                "Verify the policy there independently if the read is rejected. Do not request a role from this error."
+            ),
+        }
     if category == "OUT_OF_SCOPE":
         return {
             "portal_path": "Review the scan scope and the named relationship in the report.",

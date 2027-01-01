@@ -13,7 +13,7 @@ import hashlib
 import re
 from typing import Any
 
-from ..inventory import AI_PRIMARY_TYPES
+from ..inventory import AI_PRIMARY_TYPES, is_model_account
 from .policy import (
     ENABLEMENT_CONTROLS,
     POLICY_CHECK_BY_ID,
@@ -1621,7 +1621,7 @@ def _targets(
         accounts = {_lower(key): value for key, value in ctx.deployments.items()}
         # Accounts the collector lists deployments for, even when this report has no entry for them.
         for item in ctx.inventory:
-            if _lower(item.get("type")) == "microsoft.cognitiveservices/accounts" and _lower(item.get("kind")) in {"openai", "aiservices"}:
+            if is_model_account(item):
                 accounts.setdefault(_lower(item["id"]), None)
         for account_id, items in sorted(accounts.items()):
             sid = _sub_of(account_id)
@@ -1783,7 +1783,7 @@ def _enablement_targets(ctx: _Context, spec: dict[str, Any]) -> tuple[list[dict[
                     "kind": None, "location": None, "resource_group": None, "subscription_id": sid,
                     "id_label": "Subscription ID", "relevance": f"Holds {_plural(count, 'AI resource')}",
                     "actual": {
-                        "state": state, "complete": evidence.get("pricings_read") == "complete",
+                        "state": state, "complete": plan.get("read", evidence.get("pricings_read")) == "complete",
                         "text": {
                             "on": f"{control['label']} plan is on (Standard)",
                             "off": f"{control['label']} plan is off (Free)",

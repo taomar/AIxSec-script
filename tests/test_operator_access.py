@@ -165,6 +165,25 @@ class OperatorAccessTests(unittest.TestCase):
         self.assertIn(f"Graph Risky Users row for scope /tenants/{SIGNED} must show Assessed", item["confirm"])
         self.assert_no_commands(result)
 
+    def test_pim_provider_responses_are_not_grant_requests(self):
+        records = [
+            gap("PIM roleAssignmentScheduleInstances", "/", "InsufficientPermissions", 400, "Schedule blocked"),
+            gap("PIM roleEligibilityScheduleInstances", "/", "InsufficientPermissions", 400, "Schedule blocked"),
+            gap("PIM roleManagementPolicyAssignments", "/", "InvalidResource", 400, "Resource rejected"),
+            gap("Other read", SUB, "InsufficientPermissions", 400, "Unclassified"),
+        ]
+        result = build_operator_access(payload(gaps=records))
+        self.assertEqual(result["missing_permission_count"], 0)
+        self.assertCountEqual([it["category"] for it in result["items"]], [
+            "PIM_SCHEDULE_REFUSED", "PIM_SCHEDULE_REFUSED", "PIM_INVALID_RESOURCE", "BAD_REQUEST_UNCLASSIFIED",
+        ])
+        for item in result["items"]:
+            if item["scope"] == "/":
+                self.assertEqual(item["scope_type"], "Azure root scope")
+                self.assertIn("not the tenant root management group", " ".join(item["notes"]))
+                self.assertFalse(item["request"] or item["permission"])
+                self.assertIn("scope", item["safe_next_step"])
+
     def test_wrong_tenant_subscription_carries_its_exact_routes_to_the_destination_operator(self):
         result = build_operator_access(payload(
             gaps=[tenant_gap(), skip_gap(), skip_gap(SPARE),

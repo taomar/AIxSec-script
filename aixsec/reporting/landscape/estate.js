@@ -666,7 +666,7 @@
       const counts=mCases.map(()=>0);
       for(const n of visible)for(const f of n.fs)if(mMatch(s,f))counts[mCases.indexOf(f.status)]++;
       const desc=counts.map((v,j)=>v?mNames(mCases[j],v):'').filter(Boolean).join(', ')||'No direct findings';
-      const assignments=visible.reduce((n,v)=>n+v.links.filter(e=>e.kind==='grant').length,0);
+      const assignments=visible.reduce((n,v)=>n+(v.review?.assignments?.length||0),0);
       return `<section class="me-tier"><button data-m="tier-${i}" id="me-tier-${i}" data-tier="${i}" data-port="${tier.key}" data-side="right" aria-expanded="false" aria-controls="me-roster" title="${esc(tier.label+' · '+desc)}">
         <span class="me-tier-head"><b>${mFmt(visible.length)}</b>${tier.lines[0]}${mIcon('next')}</span>
         <span class="me-bar" role="img" aria-label="${esc(desc)}">${counts.map((v,j)=>v?`<i style="flex:${v};background:var(${mStatuses[mCases[j]][1]})"></i>`:'').join('')}</span>
@@ -684,7 +684,8 @@
       return `<button class="me-sink" data-port="sink${n.i}" data-side="left" data-peer="${n.i}" data-m="pick-${n.i}" title="${esc([label,service,rule?n.name:null,count,n.id].filter(Boolean).join(' · '))}">
         ${meGlyph(glyph)}<span><b>${esc(label)}</b>${rule?`<span>${esc(n.name)}</span>`:''}<small>${esc(service)} · ${esc(count)}</small></span></button>`;
     }).join('');
-    return `<aside class="me-people" aria-label="Identity tiers"><h3>Identities <b>${mFmt(total)}</b></h3><div id="me-tiers">${tiers||'No matching identities'}</div><div id="me-roster" hidden></div></aside>
+    const note=total?'<p class="me-tier-note">Each identity appears once, by strongest assignment state. Totals include all its assignments, not just standing ones.</p>':'';
+    return `<aside class="me-people" aria-label="Identity tiers"><h3>Identities <b>${mFmt(total)}</b></h3><div id="me-tiers">${note}${tiers||'No matching identities'}</div><div id="me-roster" hidden></div></aside>
       <div id="me-field"></div>
       <aside class="me-dests" aria-label="Log destinations"><h3>Log destinations <b>${mFmt(M.sinks.length)}</b></h3><div id="me-sinks">${sinks||'None recorded'}</div></aside>`;
   }

@@ -1560,6 +1560,17 @@ class EnablementPolicyTests(unittest.TestCase):
             result = _register([assignment], [AI_PLAN_DEFINITION], [ACCOUNT_A], snapshot_extra=_enablement({SUB_A: prices}), extra_sources=sources)
             self.assertEqual(_row(result, AI_PLAN_AUDIT)["gap"]["impact"]["status"], "unknown")
 
+    def test_individual_pricing_reads_establish_only_the_recovered_plan(self):
+        sources = [
+            {"component": f"Defender for Cloud Plans ({plan})", "scope": f"/subscriptions/{SUB_A}", "complete": plan == "AI"}
+            for plan in ("AI", "CloudPosture")
+        ]
+        for definition, expected in ((AI_PLAN_DEFINITION, "none"), (CSPM_DEFINITION, "unknown")):
+            assignment = _assignment("disabled", definition, ROOT, "Disabled")
+            result = _register([assignment], [definition], [ACCOUNT_A], extra_sources=sources,
+                               snapshot_extra=_enablement({SUB_A: [_pricing(SUB_A, "AI", "Standard")]}))
+            self.assertEqual(_row(result, definition["name"])["gap"]["impact"]["status"], expected)
+
     def test_configured_destinations_use_only_ai_linked_sources_including_cross_subscription(self):
         other = WORKSPACE.replace(SUB_A, SUB_B)
         gateway = _resource("gateway", "Microsoft.ApiManagement/service", SUB_A)

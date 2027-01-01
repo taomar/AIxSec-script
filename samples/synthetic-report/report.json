@@ -306,7 +306,7 @@
       "status": "FAIL",
       "severity": "HIGH",
       "control": "Defender for Cloud",
-      "action": "Open the retained unhealthy Defender assessments, assign the resource/security owner, and verify each recommendation's disposition separately.",
+      "action": "Review unhealthy Defender assessments with the resource owner. Reuse matching fixes and verify each recommendation separately.",
       "finding_ids": [
         "defender-ai-unhealthy-bafde89c041e"
       ],
@@ -2381,6 +2381,7 @@
       },
       "related_finding_ids": [
         "key-access-8a47cd256461",
+        "defender-ai-unhealthy-bafde89c041e",
         "diagnostics-8a47cd256461",
         "local-auth-8a47cd256461",
         "network-8a47cd256461",
@@ -2986,7 +2987,7 @@
       "scope": "/subscriptions/11111111-1111-1111-1111-111111111111",
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "resource_id": null,
-      "recommendation": "Open the retained unhealthy Defender assessments, assign the resource/security owner, and verify each recommendation's disposition separately.",
+      "recommendation": "Review unhealthy Defender assessments with the resource owner. Reuse matching fixes and verify each recommendation separately.",
       "evidence": [
         {
           "kind": "OBSERVED",
@@ -2996,6 +2997,9 @@
           "data": {
             "assessment_ids": [
               "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Security/assessments/90000000-0000-0000-0000-000000000001"
+            ],
+            "assessment_resource_ids": [
+              "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-ai-prod/providers/microsoft.cognitiveservices/accounts/aoai-public"
             ],
             "display_names": [
               "SYNTHETIC Azure OpenAI account should disable public network access"
@@ -3019,7 +3023,7 @@
         "responsible_role": "Cloud security posture owner",
         "where_to_go": "Defender for Cloud > Environment settings and Recommendations",
         "next_steps": [
-          "Open the retained unhealthy Defender assessments, assign the resource/security owner, and verify each recommendation's disposition separately.",
+          "Review unhealthy Defender assessments with the resource owner. Reuse matching fixes and verify each recommendation separately.",
           "Review the affected resource, recommendation context, and compensating controls.",
           "Retain the later assessment status and owner disposition after approved remediation or acceptance."
         ],
@@ -3035,7 +3039,7 @@
         "consequence": "Plan state and recommendation health determine the available posture evidence.",
         "suggested_owner": "Cloud security posture owner",
         "inspect_destination": "Defender for Cloud > Environment settings and Recommendations",
-        "first_action": "Open the retained unhealthy Defender assessments, assign the resource/security owner, and verify each recommendation's disposition separately.",
+        "first_action": "Review unhealthy Defender assessments with the resource owner. Reuse matching fixes and verify each recommendation separately.",
         "closure_evidence": "Each unhealthy assessment has an owner/disposition and a later assessment state or approved acceptance.",
         "evidence_state": "READABLE_CONTRADICTION",
         "evidence_context": {},
@@ -3045,9 +3049,23 @@
         "customer_status_reason": "Defender returned unhealthy AI-linked assessments.",
         "customer_missing_label": "Gap",
         "customer_missing_summary": "Defender reported unhealthy recommendation(s): SYNTHETIC Azure OpenAI account should disable public network access.",
-        "customer_short_action": "Open the retained unhealthy Defender assessments, assign the resource/security owner, and verify each recommendation's disposition separately.",
+        "customer_short_action": "Review unhealthy Defender assessments with the resource owner. Reuse matching fixes and verify each recommendation separately.",
         "customer_subject_label": "SYNTHETIC-AI-Production",
-        "customer_subject_type": "Subscription"
+        "customer_subject_type": "Subscription",
+        "customer_assessment_targets": [
+          {
+            "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+            "name": "aoai-public",
+            "assessments": [
+              "SYNTHETIC Azure OpenAI account should disable public network access"
+            ],
+            "finding_ids": [
+              "correlated-risk-8a47cd256461",
+              "diagnostics-8a47cd256461",
+              "network-8a47cd256461"
+            ]
+          }
+        ]
       },
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
@@ -3062,21 +3080,28 @@
       "decision": {
         "existing": [
           {
-            "text": "Defender returned unhealthy assessments."
+            "text": "1 unhealthy assessment on 1 distinct resource."
           }
         ],
         "missing": [
           {
-            "text": "SYNTHETIC Azure OpenAI account should disable public network access"
+            "text": "SYNTHETIC Azure OpenAI account should disable public network access",
+            "label": "aoai-public",
+            "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+            "id_label": "Resource ID"
           }
         ],
         "action": [
           {
-            "text": "Open the retained unhealthy Defender assessments, assign the resource/security owner, and verify each recommendation's disposition separately."
+            "text": "Review unhealthy Defender assessments with the resource owner. Reuse matching fixes and verify each recommendation separately."
           }
         ]
       },
-      "related_finding_ids": [],
+      "related_finding_ids": [
+        "correlated-risk-8a47cd256461",
+        "diagnostics-8a47cd256461",
+        "network-8a47cd256461"
+      ],
       "finding_number": 8,
       "priority_number": 13
     },
@@ -3831,6 +3856,7 @@
       "related_finding_ids": [
         "key-access-8a47cd256461",
         "correlated-risk-8a47cd256461",
+        "defender-ai-unhealthy-bafde89c041e",
         "local-auth-8a47cd256461",
         "network-8a47cd256461",
         "activity-review-bafde89c041e",
@@ -4488,6 +4514,7 @@
       "related_finding_ids": [
         "key-access-8a47cd256461",
         "correlated-risk-8a47cd256461",
+        "defender-ai-unhealthy-bafde89c041e",
         "diagnostics-8a47cd256461",
         "local-auth-8a47cd256461",
         "activity-review-bafde89c041e",
@@ -5880,7 +5907,7 @@
             "pricing_api_readable": false,
             "pricing_collection_partial": false,
             "cloud_posture_plan": {
-              "state": "MISSING",
+              "state": "UNREADABLE",
               "expected_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/microsoft.security/pricings/cloudposture",
               "expected_name": "CloudPosture",
               "matching_row_count": 0,
@@ -5893,7 +5920,7 @@
               "summary": null
             },
             "ai_threat_protection_plan": {
-              "state": "MISSING",
+              "state": "UNREADABLE",
               "expected_id": "/subscriptions/22222222-2222-2222-2222-222222222222/providers/microsoft.security/pricings/ai",
               "expected_name": "AI",
               "matching_row_count": 0,
@@ -23036,12 +23063,8 @@
         "11111111-1111-1111-1111-111111111111": {
           "pricings_read": "complete",
           "plans": {
-            "AI": {
-              "state": "READABLE",
-              "tier": "free",
-              "extensions": []
-            },
             "CloudPosture": {
+              "read": "complete",
               "state": "READABLE",
               "tier": "standard",
               "extensions": [
@@ -23050,18 +23073,26 @@
                   "is_enabled": "true"
                 }
               ]
+            },
+            "AI": {
+              "read": "complete",
+              "state": "READABLE",
+              "tier": "free",
+              "extensions": []
             }
           }
         },
         "22222222-2222-2222-2222-222222222222": {
           "pricings_read": "unknown",
           "plans": {
-            "AI": {
+            "CloudPosture": {
+              "read": "unknown",
               "state": "UNREADABLE",
               "tier": null,
               "extensions": null
             },
-            "CloudPosture": {
+            "AI": {
+              "read": "unknown",
               "state": "UNREADABLE",
               "tier": null,
               "extensions": null
@@ -25027,7 +25058,7 @@
       "url": "https://cyphora.io/blog/microsoft-foundry/microsoft-foundry-logging-overview/"
     },
     {
-      "title": "Foundry account supported logs",
+      "title": "Azure AI Services account supported logs",
       "url": "https://learn.microsoft.com/azure/azure-monitor/reference/supported-logs/microsoft-cognitiveservices-accounts-logs"
     },
     {
@@ -25109,8 +25140,8 @@
       },
       {
         "key": "NOT_FOUND",
-        "label": "Looked up, not found",
-        "description": "AIxSec ran this optional lookup in the signed-in tenant and the object wasn't there. No permission request, retry or new sign-in is indicated.",
+        "label": "Directory lookup misses",
+        "description": "Microsoft Graph did not return an object of the requested type at that ID in this tenant. This does not prove deletion or a missing permission.",
         "count": 0
       },
       {

@@ -347,6 +347,8 @@ def write_payload_bundle(
             "coverage_gap_count",
             "reasons",
             "least_privilege_read",
+            "external_subscription_scopes",
+            "linked_finding_ids",
         ],
     )
     _write_rows_csv(

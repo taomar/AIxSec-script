@@ -44,6 +44,53 @@ from aixsec.scanner import load_fixture
 FIXTURE = Path(__file__).resolve().parents[1] / "samples" / "synthetic-input.json"
 
 
+class CognitiveAccountTests(unittest.TestCase):
+    def test_diagnostics_and_protections_are_not_limited_to_model_accounts(self):
+        account_type = "Microsoft.CognitiveServices/accounts"
+        root = f"/subscriptions/sub/resourceGroups/rg/providers/{account_type}"
+        document = f"{root}/documents"
+        speech = f"{root}/speech"
+        account = f"{root}/models"
+        project = f"{account}/projects/one"
+        snapshot = {
+            "resources": [
+                {
+                    "id": document, "name": "documents", "type": account_type, "kind": "FormRecognizer",
+                    "properties": {"disableLocalAuth": False, "publicNetworkAccess": "Disabled"},
+                },
+                {"id": speech, "name": "speech", "type": account_type, "kind": "SpeechServices"},
+                {"id": account, "name": "models", "type": account_type, "kind": "AIServices"},
+                {"id": project, "name": "one", "type": account_type + "/projects"},
+            ],
+            "monitor": {
+                "diagnostic_settings": {document: []},
+                "diagnostic_categories": {document: [{"name": "Audit", "properties": {"categoryType": "Logs"}}]},
+            },
+        }
+        findings = evaluate_snapshot(snapshot).to_dict()["findings"]
+        controls = {row["control"]: row for row in findings if row["resource_id"] == document}
+        self.assertEqual("FAIL", controls["Keyless authentication"]["status"])
+        self.assertEqual("PASS", controls["AI network exposure"]["status"])
+        self.assertIn("Encryption", controls)
+        logging = controls["Security logging"]
+        self.assertEqual("FAIL", logging["status"])
+        self.assertEqual(["Audit"], logging["evidence"][0]["data"]["missing_security_categories"])
+        self.assertIn("Azure AI Services account > Monitoring", logging["recommendation"])
+        self.assertNotIn("foundry", json.dumps(logging).lower())
+        self.assertNotIn("Foundry", controls["AI network exposure"]["guidance"]["where_to_go"])
+        diagnostics = {row["resource_id"]: row for row in findings if row["control"] == "Security logging"}
+        self.assertEqual("UNKNOWN", diagnostics[speech]["status"])
+        self.assertNotIn("foundry", json.dumps(diagnostics[speech]).lower())
+        for resource_id, label in ((account, "Foundry account"), (project, "Foundry project")):
+            self.assertEqual("UNKNOWN", diagnostics[resource_id]["status"])
+            self.assertIn(label, diagnostics[resource_id]["title"])
+            self.assertIn(label, diagnostics[resource_id]["guidance"]["where_to_go"])
+        routing = next(row for row in findings if row["finding_id"].startswith("entra-diagnostic-routing-"))
+        self.assertCountEqual(
+            [account, project], routing["evidence"][0]["data"]["foundry_alignment_unresolved_scopes"]
+        )
+
+
 class EvaluateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

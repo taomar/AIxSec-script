@@ -417,7 +417,17 @@ collected the data, such as **Collected by AIxSec v0.4.4**, or **Collector
 version not recorded** when the saved report has none; `classic.html` shows the
 same line at the end of its left rail.
 
+**Overview** shows how many subjects in each group have a **Fix now** or
+**Gain access or evidence** finding, out of all subjects with findings.
+**Review only** opens subjects whose findings are all **Verify or decide**.
+Policy gap kinds can overlap. The impact breakdown counts policies; the
+distinct resource count counts each affected resource once.
+
 **Landscape** opens an offline map without changing the default **Overview**.
+It includes principals with assignments even if they have no findings.
+Each identity appears in its strongest assignment tier. Its total includes
+all assignments, not just standing ones. Open the identity to see individual
+states; an unknown duration stays unknown.
 Choose Risk, Workloads, Identities, Logging or Network, or switch to **List**
 for a keyboard-friendly view including Azure scope. Enter an exact name or ID
 to jump to a subject. Select a group count to search its distinct members
@@ -669,8 +679,8 @@ onboarding as read).
 **Missing permissions**, always the last item, is for the person running
 AIxSec: the reads this scan could not complete, grouped as **Permissions to
 request**, **Sign-in and tenant**, **Blocked by a deny assignment**,
-**Blocked, cause not confirmed**, **Incomplete reads to retry**, **Looked up,
-not found**, and **Not attempted**. Its count is only **Permissions to
+**Blocked, cause not confirmed**, **Incomplete reads to retry**, **Directory
+lookup misses**, and **Not attempted**. Its count is only **Permissions to
 request**: reads where Azure named the missing read action, or Microsoft Graph
 reported a missing token scope for a check whose permission is documented (the
 check supplies the permission name). A count of 0 does not mean every read
@@ -686,6 +696,23 @@ tenant, then confirm in **Classic report** > **Governance & evidence** >
 **Source manifest** > **Show all source records** that the same component and
 scope shows **Assessed**. See
 [Missing permissions in the report](docs/permissions.md#missing-permissions-in-the-report).
+
+A Graph lookup miss means no match for that type and ID in this tenant, not
+proof of deletion. At Azure root (`/`, not the tenant root management group),
+a PIM schedule refusal and an invalid policy scope are separate outcomes.
+Neither HTTP 400 identifies a specific grant. **Scope and coverage** and
+`coverage.csv` include a failed linked-subscription visibility check without
+counting the destination as assessed. Follow the route links to distinguish
+configured export from unverified delivery.
+
+The scanner reads model deployments and responsible AI policies only on
+`OpenAI` and `AIServices` accounts. Other account kinds keep applicable
+diagnostics and protection checks. If the filtered Defender pricing list
+still returns HTTP 5xx after retries, AIxSec reads `CloudPosture` and `AI`
+individually in that subscription with the same read permission. The report
+retains the failed attempt and verified tiers; an unreadable plan is not a
+disabled plan. Open an unhealthy Defender finding for related failed checks
+on its exact resources before scheduling duplicate work.
 
 For each route, **Log paths** leads with the decision: required log types that
 no diagnostic setting on the source sends (named, with the Security logging

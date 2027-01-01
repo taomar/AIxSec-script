@@ -255,6 +255,7 @@
     const sid=armKey(f.subscription_id);
     if(!mDirectByScope.has(sid))mDirectByScope.set(sid,[]);
     mDirectByScope.get(sid).push(f);
+    for(const target of gd(f).customer_assessment_targets || [])mLookup(target.resource_id)?.ids.add(f.finding_id);
   }
   for(const n of mNodes){
     n.search=[n.name,n.id,n.subjectLabel,...(n.review?.identity_context||[]).map(x=>x.name)].filter(Boolean).join(' ').toLowerCase();
@@ -466,10 +467,11 @@
     return `<button type="button" class="m-node${n===center?' m-selected':''}${pos.size>=60?' m-hub':''}${pos.side?' m-'+pos.side:''}" id="mn${n.i}" ${target} style="${style}" title="${esc(title)}" aria-label="${esc(title.replaceAll('\n',' · '))}" ${n===center?'aria-current="true"':''}>
       ${mRing(n,fs)}<span class="m-title"><b>${group?meGlyph(n.members[0],'m-cz'):''}${esc(label)}</b><span>${esc(meta)}${group?' +':''}</span>${destSub&&destSub!==n?`<span>${esc(destSub.name)}</span>`:''}</span></button>`;
   }
-  let mDrawn=[],mResize=null,mPlace=null;
+  let mDrawn=[],mResize=null,mCaseResize=null,mPlace=null;
   let mQuiet;
   function mStop(){
     mResize?.disconnect();mResize=null;mDrawn=[];
+    mCaseResize?.disconnect();mCaseResize=null;
     meUnmount();
     mxUnmount();
   }
@@ -521,19 +523,27 @@
     return n.links.length?`<details class="m-links" id="m-connections"><summary>All recorded links (${mFmt(n.links.length)})</summary><div></div></details>`:'';
   }
   // The scroll range and keyboard indices cover the entire result, independently of mounted rows.
-  function mRows(host,items,{label,height,row,activate,selected,search,position}){
+  function mRows(host,items,{label,height,row,activate,selected,search,position,wrapSelected=false}){
     const prefix=host.id;
     host.innerHTML=`${search?`<div class="m-query"><input type="search" aria-label="${esc(search)}" placeholder="${esc(search)}" spellcheck="false"><span role="status"></span></div>`:''}
       <div class="m-scroll" id="${prefix}-list" tabindex="0" aria-label="${esc(label)}" role="listbox"><div></div></div>`;
     const input=host.querySelector('input'),box=host.querySelector('.m-scroll'),pad=box.firstElementChild;
     let list=items,current=Math.max(0,items.indexOf(selected));
     const id=i=>prefix+'-opt-'+i;
+    // Only the selected Direct finding can grow. Keep the other rows virtual and fixed-height.
+    const expanded=wrapSelected?items.indexOf(selected):-1;
+    let extra=0;
+    const offset=i=>i*height+(i>expanded?extra:0);
+    const indexAt=y=>Math.floor((y-Math.min(extra,Math.max(0,y-expanded*height)))/height);
     function paint(){
-      const from=Math.max(0,Math.floor(box.scrollTop/height)-2);
-      const to=Math.min(list.length,Math.ceil((box.scrollTop+box.clientHeight)/height)+3);
-      pad.innerHTML=list.slice(from,to).map((item,j)=>{
-        const i=from+j;
-        return `<div role="option" id="${id(i)}" data-row="${i}" aria-setsize="${list.length}" aria-posinset="${i+1}" aria-selected="${item===selected}" class="${i===current?'m-cursor':''}" style="top:${i*height}px;height:${height}px">${row(item)}</div>`;
+      const from=Math.max(0,indexAt(box.scrollTop)-2);
+      const to=Math.min(list.length,indexAt(box.scrollTop+box.clientHeight)+4);
+      const indices=Array.from({length:to-from},(_,j)=>from+j);
+      if(expanded>=0&&expanded<from)indices.unshift(expanded);
+      if(expanded>=to)indices.push(expanded);
+      pad.innerHTML=indices.map(i=>{
+        const item=list[i];
+        return `<div role="option" id="${id(i)}" data-row="${i}" aria-setsize="${list.length}" aria-posinset="${i+1}" aria-selected="${item===selected}" class="${i===current?'m-cursor':''}" style="top:${offset(i)}px;height:${offset(i+1)-offset(i)}px">${row(item)}</div>`;
       }).join('');
       if(current>=from&&current<to)box.setAttribute('aria-activedescendant',id(current));else box.removeAttribute('aria-activedescendant');
       if(position)position.top=box.scrollTop;
@@ -543,8 +553,8 @@
     };
     function jump(i){
       current=Math.min(list.length-1,Math.max(i,0));
-      if(current*height<box.scrollTop)box.scrollTop=current*height;
-      else if((current+1)*height>box.scrollTop+box.clientHeight)box.scrollTop=(current+1)*height-box.clientHeight;
+      if(offset(current)<box.scrollTop)box.scrollTop=offset(current);
+      else if(offset(current+1)>box.scrollTop+box.clientHeight)box.scrollTop=Math.min(offset(current),offset(current+1)-box.clientHeight);
       paint();
     }
     function filter(initial=false){
@@ -575,6 +585,22 @@
       if(e.key==='Enter'||e.key===' '){e.preventDefault();jump(current);choose(list[current])}
     };
     filter(true);
+    if(expanded>=0){
+      const measure=()=>{
+        const option=$(id(expanded));
+        if(!option)return;
+        const needed=Math.max(0,option.firstElementChild.offsetHeight-height);
+        if(needed===extra)return;
+        extra=needed;
+        pad.style.height=offset(list.length)+'px';
+        box.style.height=`max(var(--list-height),${height+extra+1}px)`;
+        if(current===expanded&&box.scrollTop<=offset(current+1)&&box.scrollTop+box.clientHeight>=offset(current))jump(current);
+        else paint();
+      };
+      measure();
+      mCaseResize=new ResizeObserver(measure);
+      mCaseResize.observe(box);
+    }
   }
   function mMemberRow(n){
     return `<span class="m-member" data-member="${n.i}" title="${esc(n.name+' · '+meTypeName(n)+'\n'+n.id)}">${meGlyph(n)}
@@ -619,10 +645,11 @@
         seen.add(item.control);
       }
       $('m-findings').style.setProperty('--list-height',Math.min(all.length,isRelated?4:7)*rowHeight+'px');
-      mRows($('m-findings'),all,{label:isRelated?'Related findings':'Direct findings',height:rowHeight,selected:f,
+      $('m-findings').classList.toggle('m-direct',!isRelated);
+      mRows($('m-findings'),all,{label:isRelated?'Related findings':'Direct findings',height:rowHeight,selected:f,wrapSelected:!isRelated,
         row:item=>{
           const [label,color,glyph]=mStatuses[item.status];
-          const title=repeated.has(item.control)?item.title:item.control;
+          const title=(!isRelated&&item===f)||repeated.has(item.control)?item.title:item.control;
           return `<span class="m-case" data-no="${item._no}" title="${esc(item.control+' · '+item.title)}"><span style="color:var(${color==='--ver-g'?'--ver':color})">${gl(glyph)}${label}</span>
             <span><b>${esc(title)}</b>${isRelated?`<small>${esc(mSource(item).name)}</small>`:''}</span><small>#${item._no}</small></span>`;
         },activate:item=>{

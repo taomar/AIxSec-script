@@ -16,6 +16,14 @@ AI_PRIMARY_TYPES = {
 AI_GATEWAY_TYPES = {"microsoft.apimanagement/service"}
 
 
+def is_model_account(resource: dict[str, Any]) -> bool:
+    """Accounts for which AIxSec reads model deployments and RAI policies."""
+    return (
+        str(resource.get("type", "")).lower() == "microsoft.cognitiveservices/accounts"
+        and str(resource.get("kind", "")).lower() in {"openai", "aiservices"}
+    )
+
+
 def linked_dependency_ids(snapshot: dict[str, Any]) -> set[str]:
     dependency_ids = {
         str(item["id"]).lower(): str(item["id"])

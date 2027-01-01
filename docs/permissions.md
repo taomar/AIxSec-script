@@ -234,16 +234,16 @@ older `report.json` adds it without a rescan.
   subscription doesn't show that. The source's skipped-route record is shown
   under the same item only when every skipped route from that source goes into
   that subscription; it is never counted as a second permission.
-- **Looked up, not found** is an optional Microsoft Graph display-name lookup
-  that ran in the signed-in tenant and didn't find that object ID. It asks for
+- **Directory lookup misses** are optional Microsoft Graph display-name lookups
+  that didn't match that object type and ID in the signed-in tenant. They ask for
   no grant, retry or new sign-in. AIxSec doesn't search other tenants, so it
   doesn't show whether the object was deleted or belongs to another tenant;
   the report keeps the principal type and object ID that Azure returned.
 - **Not attempted** comes from how the read was recorded (a skipped read,
   `--skip-graph`, explicit-subscription scope, or a linked destination that
   wasn't included), never from the wording of an error.
-- **Blocked, cause not confirmed**, **Incomplete reads to retry**, **Looked
-  up, not found** and **Not attempted** never ask for access. A 401, 403 or
+- **Blocked, cause not confirmed**, **Incomplete reads to retry**, **Directory
+  lookup misses** and **Not attempted** never ask for access. A 401, 403 or
   `UNKNOWN` alone does not prove a missing grant. A read recorded as
   incomplete with no error is listed under **Blocked, cause not confirmed**,
   so it is never reported as complete.

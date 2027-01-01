@@ -1,6 +1,6 @@
 """Defender for Cloud plan evidence read from Microsoft.Security/pricings, shared by findings and policy checks.
 
-One parser decides what a subscription's pricing list proves about one plan, so an operational finding and a policy
+One parser decides what a subscription's pricing rows prove about one plan, so an operational finding and a policy
 check never read the same evidence two ways.
 """
 
@@ -10,6 +10,8 @@ import json
 from typing import Any
 
 DEFENDER_ASSESSMENTS_ARG = "Defender for Cloud Assessments (AI services via ARG)"
+DEFENDER_PLANS = "Defender for Cloud Plans"
+DEFENDER_PLAN_NAMES = ("CloudPosture", "AI")
 
 
 def _normalized_resource_id(value: Any) -> str:
@@ -20,11 +22,17 @@ def _defender_plan_evidence(
     pricings: list[dict[str, Any]] | None,
     subscription_id: str,
     plan_name: str,
+    *,
+    incomplete: bool = False,
 ) -> dict[str, Any]:
     expected_id = _normalized_resource_id(
         f"/subscriptions/{subscription_id}/providers/"
         f"Microsoft.Security/pricings/{plan_name}"
     )
+    sibling_ids = {
+        expected_id.rsplit("/", 1)[0] + "/" + name.lower()
+        for name in DEFENDER_PLAN_NAMES if name.lower() != plan_name.lower()
+    }
     if pricings is not None and not isinstance(
         pricings,
         list,
@@ -48,6 +56,7 @@ def _defender_plan_evidence(
     ignored_row_count = 0
     other_scope_count = 0
     unverified_identity_count = 0
+    sibling_rows = 0
     for item in pricings or []:
         if not isinstance(item, dict):
             unattributed_malformed_count += 1
@@ -64,6 +73,8 @@ def _defender_plan_evidence(
                 unverified_identity_count += 1
             else:
                 ignored_row_count += 1
+                if row_id in sibling_ids and (not name or name.lower() == row_id.rsplit("/", 1)[-1]):
+                    sibling_rows += 1
             continue
         if name and not name_matches:
             candidate_malformed_count += 1
@@ -108,8 +119,13 @@ def _defender_plan_evidence(
     elif candidate_malformed_count:
         state = "MALFORMED"
         summary = None
-    else:
+    elif not incomplete and pricings is not None and len(pricings) == sibling_rows:
+        # An empty filtered list, or just the exact other plan, is a readable omission.
         state = "MISSING"
+        summary = None
+    else:
+        # An incomplete read or rows that cannot establish this exact identity do not prove absence.
+        state = "UNREADABLE"
         summary = None
     return {
         "state": state,

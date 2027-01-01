@@ -1546,7 +1546,135 @@ class _MonitoringFeed:
         return evaluate_snapshot(self.snapshot).to_dict()
 
 
+class _PricingFeed(_MonitoringFeed):
+    def __init__(self):
+        super().__init__()
+        self.collector.client.max_retries = 1
+        self.collector.client._sleep = lambda _: None
+        self.path = self.scope + "/providers/Microsoft.Security/pricings"
+        self.reads = []
+        self.responses = {
+            "pricings": 500,
+            "CloudPosture": self.row("CloudPosture"),
+            "AI": self.row("AI"),
+        }
+
+    def row(self, plan, tier="Standard"):
+        return {
+            "id": (self.path + "/" + plan).upper(), "name": plan, "type": "Microsoft.Security/pricings",
+            "properties": {"pricingTier": tier, "resourcesCoverageStatus": "FullyCovered"},
+        }
+
+    def respond(self, request, timeout):
+        url = urlsplit(request.full_url)
+        if "/pricings" not in url.path:
+            return super().respond(request, timeout)
+        self.reads.append((request.get_method(), url.path, parse_qs(url.query)))
+        key = "page2" if "page" in parse_qs(url.query) else url.path.rsplit("/", 1)[-1]
+        response = self.responses[key]
+        if isinstance(response, int):
+            body = io.BytesIO(b'{"error":{"code":"SyntheticError","message":"Synthetic pricing error"}}')
+            raise urllib.error.HTTPError(request.full_url, response, "Pricing error", {}, body)
+        return io.BytesIO(json.dumps(response).encode())
+
+
 class MonitoringReadTests(unittest.TestCase):
+    def test_defender_complete_list_distinguishes_omitted_plan_from_unverified_identity(self):
+        for name, state in (("CloudPosture", "MISSING"), ("AI-Legacy", "UNREADABLE")):
+            with self.subTest(name=name):
+                feed = _PricingFeed()
+                feed.responses["pricings"] = {"value": [feed.row(name)]}
+                report = feed.collect()
+                finding = next(f for f in report["findings"] if f["finding_id"].startswith("defender-plans-"))
+                self.assertEqual(state, finding["evidence"][0]["data"]["ai_threat_protection_plan"]["state"])
+                self.assertEqual("REVIEW" if state == "MISSING" else "UNKNOWN", finding["status"])
+                self.assertEqual(len(feed.reads), 1)
+
+    def test_defender_pricing_recovery_replaces_failed_list_only_after_retries(self):
+        feed = _PricingFeed()
+        report = feed.collect()
+        version = {"api-version": ["2024-01-01"]}
+        listing = ("GET", feed.path, {**version, "$filter": ["name in (CloudPosture,AI)"]})
+        self.assertEqual(feed.reads, [
+            listing, listing, ("GET", feed.path + "/CloudPosture", version), ("GET", feed.path + "/AI", version),
+        ])
+        recovery = report["metadata"]["defender_pricing_recovery"][feed.sid]
+        self.assertEqual((500, "SyntheticError", "Synthetic pricing error"),
+                         (recovery["http_status"], recovery["error_code"], recovery["reason"]))
+        self.assertEqual(["CloudPosture", "AI"], recovery["recovered_plans"])
+        self.assertEqual(feed.path, urlsplit(recovery["url"]).path)
+        self.assertEqual("PASS", next(f["status"] for f in report["findings"] if f["finding_id"].startswith("defender-plans-")))
+        self.assertEqual("complete", report["policy_evidence"]["enablement"]["subscriptions"][feed.sid]["pricings_read"])
+        coverage = next(c for c in report["coverage_matrix"] if c["control"] == "Defender for Cloud" and c["subscription_id"])
+        self.assertEqual(("ASSESSED", 0, 0), (coverage["state"], coverage["coverage_gap_count"], coverage["incomplete_source_count"]))
+        self.assertFalse(report["operator_access"]["items"])
+        self.assertEqual(report["operator_access"]["read_count"], report["operator_access"]["complete_read_count"])
+
+    def test_defender_pricing_partial_recovery_never_uses_unverified_rows(self):
+        for case in ("not_found", "wrong_plan", "wrong_scope", "malformed", "free"):
+            with self.subTest(case=case):
+                feed = _PricingFeed()
+                feed.responses["pricings"] = 503
+                feed.responses["AI"] = {
+                    "not_found": 404,
+                    "wrong_plan": feed.row("CloudPosture", "Free"),
+                    "wrong_scope": {**feed.row("AI", "Free"), "id": feed.path.replace(feed.sid, feed.tenant) + "/AI"},
+                    "malformed": feed.row("AI", "Unknown"),
+                    "free": 403,
+                }[case]
+                if case == "free":
+                    feed.responses["CloudPosture"] = feed.row("CloudPosture", "Free")
+                report = feed.collect()
+                finding = next(f for f in report["findings"] if f["finding_id"].startswith("defender-plans-"))
+                self.assertEqual("FAIL" if case == "free" else "UNKNOWN", finding["status"])
+                data = finding["evidence"][0]["data"]
+                self.assertTrue(data["pricing_collection_partial"])
+                self.assertEqual("UNREADABLE", data["ai_threat_protection_plan"]["state"])
+                self.assertNotIn("did not contain", finding["guidance"]["concrete_result"])
+                policy = report["policy_evidence"]["enablement"]["subscriptions"][feed.sid]
+                self.assertEqual("incomplete", policy["pricings_read"])
+                self.assertEqual("complete", policy["plans"]["CloudPosture"]["read"])
+                self.assertEqual("UNREADABLE", policy["plans"]["AI"]["state"])
+                self.assertIsNone(policy["plans"]["AI"]["tier"])
+                coverage = next(c for c in report["coverage_matrix"] if c["control"] == "Defender for Cloud" and c["subscription_id"])
+                self.assertEqual(("PARTIAL", 1, 1), (coverage["state"], coverage["coverage_gap_count"], coverage["incomplete_source_count"]))
+                self.assertEqual(["Defender for Cloud Plans (AI)"], [r["component"] for r in report["operator_access"]["items"]])
+
+    def test_defender_pricing_no_valid_get_is_not_an_empty_inventory(self):
+        feed = _PricingFeed()
+        feed.responses.update(CloudPosture=404, AI={"name": "AI", "properties": {"pricingTier": "Free"}})
+        report = feed.collect()
+        self.assertIsNone(feed.snapshot["defender"]["pricings"][feed.sid])
+        finding = next(f for f in report["findings"] if f["finding_id"].startswith("defender-plans-"))
+        self.assertEqual("UNKNOWN", finding["status"])
+        self.assertFalse(finding["evidence"][0]["data"]["pricing_api_readable"])
+        self.assertEqual(2, len(report["operator_access"]["items"]))
+        self.assertEqual(0, report["operator_access"]["missing_permission_count"])
+
+    def test_defender_pricing_later_page_error_preserves_conflicting_evidence(self):
+        feed = _PricingFeed()
+        feed.responses["pricings"] = {
+            "value": [feed.row("AI", "Free")],
+            "nextLink": f"https://management.azure.com{feed.path}?api-version=2024-01-01&page=2",
+        }
+        feed.responses["page2"] = 502
+        report = feed.collect()
+        finding = next(f for f in report["findings"] if f["finding_id"].startswith("defender-plans-"))
+        self.assertEqual("UNKNOWN", finding["status"])
+        self.assertEqual("CONFLICTING", finding["evidence"][0]["data"]["ai_threat_protection_plan"]["state"])
+        self.assertEqual(1, report["metadata"]["defender_pricing_recovery"][feed.sid]["page_count"])
+        self.assertIsNone(report["policy_evidence"]["enablement"]["subscriptions"][feed.sid]["plans"]["AI"]["tier"])
+
+    def test_defender_pricing_denial_throttle_or_invalid_list_never_fans_out(self):
+        for response in (403, 429, {"value": "invalid"}):
+            with self.subTest(response=response):
+                feed = _PricingFeed()
+                feed.responses["pricings"] = response
+                report = feed.collect()
+                self.assertEqual({feed.path}, {path for _, path, _ in feed.reads})
+                self.assertNotIn("defender_pricing_recovery", report["metadata"])
+                self.assertEqual(["Defender for Cloud Plans"], [r["component"] for r in report["operator_access"]["items"]])
+
     def test_targeted_reads_skip_noise_and_keep_exact_grant_key_denial_and_changes(self):
         feed = _MonitoringFeed()
         for index in range(200):
@@ -3866,6 +3994,36 @@ class CollectorScopeTests(unittest.TestCase):
         self.assertNotIn("user-two", progress)
         self.assertNotIn("user-three", progress)
 
+    def test_pim_root_paths_and_provider_errors_stay_distinct_from_management_group(self):
+        collector = self._name_collector(graph=False)
+        collector.explicit_subscription_scope = False
+        group = f"/providers/Microsoft.Management/managementGroups/{collector.tenant_id}"
+        collector.snapshot.update(
+            role_assignments=[{"properties": {"scope": "/"}}],
+            role_definitions={}, management_groups=[{"id": group}], pim={},
+        )
+        collector._is_privileged_assignment = Mock(return_value=True)
+
+        def schedules(url, tenant):
+            path = urlsplit(url).path
+            if path.startswith(group + "/"):
+                return PagedResult(items=[], pages=1, complete=True)
+            code = "InvalidResource" if path.endswith("roleManagementPolicyAssignments") else "InsufficientPermissions"
+            raise AzureRequestError("Request refused", status=400, code=code)
+
+        collector.client.get_paginated.side_effect = schedules
+        collector._collect_pim()
+        self.assertCountEqual(
+            [(scope, scope.rstrip("/") + "/providers/Microsoft.Authorization/" + operation)
+             for scope in ("/", group) for operation in (
+                 "roleEligibilityScheduleInstances", "roleAssignmentScheduleInstances", "roleManagementPolicyAssignments")],
+            [(s["scope"], urlsplit(s["url"]).path) for s in collector.snapshot["sources"]],
+        )
+        self.assertCountEqual(
+            [(g["scope"], g["http_status"], g["error_code"]) for g in collector.snapshot["coverage_gaps"]],
+            [("/", 400, "InsufficientPermissions")] * 2 + [("/", 400, "InvalidResource")],
+        )
+
     def test_pim_collects_eligible_only_scopes_and_deduplicates(self) -> None:
         subscription_id = "11111111-1111-1111-1111-111111111111"
         subscription_scope = f"/subscriptions/{subscription_id}"
@@ -5000,6 +5158,44 @@ class CollectorScopeTests(unittest.TestCase):
         gap = collector.snapshot["coverage_gaps"][-1]
         self.assertEqual(("Foundry Projects", account_id, "INVALID_ACCOUNT_CHILD"),
                          (gap["component"], gap["scope"], gap["error_code"]))
+
+    def test_skipped_model_reads_are_not_missing_evidence(self):
+        account_type = "Microsoft.CognitiveServices/accounts"
+        root = f"/subscriptions/sub/resourceGroups/rg/providers/{account_type}"
+        documents, models, services = (f"{root}/{name}" for name in ("docs", "models", "services"))
+        self.collector.client = SimpleNamespace(profile=SimpleNamespace(resource_manager="https://management.azure.com"))
+        self.collector.snapshot = {
+            "resources": [
+                {"id": documents, "type": account_type, "kind": "FormRecognizer"},
+                {"id": models, "type": account_type, "kind": "OpenAI"},
+                {"id": services, "type": account_type.lower(), "kind": "aiSERVICES"},
+                {"id": services + "/projects/one", "type": account_type + "/projects", "kind": "AIServices"},
+            ],
+            "ai_details": {"deployments": {}, "rai_policies": {}},
+        }
+
+        def read(component, scope, url):
+            if component == "AI Model Deployments" and scope == services:
+                return PagedResult(items=[{"id": services + "/deployments/one"}], pages=1, complete=True)
+            return None
+
+        self.collector._paged = Mock(side_effect=read)
+        self.collector._collect_ai_details()
+        self.assertCountEqual(
+            [(component, scope) for scope in (models, services)
+             for component in ("AI Model Deployments", "AI RAI Policies")],
+            [call.args[:2] for call in self.collector._paged.call_args_list],
+        )
+        findings = evaluate_snapshot(self.collector.snapshot).to_dict()["findings"]
+        self.assertCountEqual(
+            [
+                (models, "AI model lifecycle", "UNKNOWN"),
+                (services, "AI model lifecycle", "REVIEW"),
+                (services, "Responsible AI configuration", "UNKNOWN"),
+            ],
+            [(row["scope"], row["control"], row["status"]) for row in findings
+             if row["control"] in {"AI model lifecycle", "Responsible AI configuration"}],
+        )
 
     def test_invalid_deployments_do_not_create_empty_or_cross_account_evidence(self):
         collector = LiveAzureCollector(progress=ProgressReporter(stream=io.StringIO()), include_graph=False)

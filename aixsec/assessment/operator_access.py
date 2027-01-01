@@ -44,7 +44,7 @@ GROUPS = (
     ("DENIED", "Blocked by a deny assignment", "Azure says a role allows this read, but a deny assignment blocks it. A new role assignment won't change that."),
     ("UNCONFIRMED", "Blocked, cause not confirmed", "The read failed or stopped, but the record does not prove a missing permission. Don't request access from this alone."),
     ("RETRY", "Incomplete reads to retry", "Throttling, a timeout or paging stopped the read. No permission change is indicated."),
-    ("NOT_FOUND", "Looked up, not found", "AIxSec ran this optional lookup in the signed-in tenant and the object wasn't there. No permission request, retry or new sign-in is indicated."),
+    ("NOT_FOUND", "Directory lookup misses", "Microsoft Graph did not return an object of the requested type at that ID in this tenant. This does not prove deletion or a missing permission."),
     ("NOT_ATTEMPTED", "Not attempted", "AIxSec did not run this read. No permission change is indicated."),
 )
 _SCOPE_MARKER = re.compile(
@@ -200,7 +200,8 @@ def _distinct_texts(texts: list[str]) -> str:
 
 
 def _key(value: Any) -> str:
-    return str(value or "").strip().rstrip("/").lower()
+    text = str(value or "").strip()
+    return "/" if text == "/" else text.rstrip("/").lower()
 
 
 def _tail(value: Any) -> str:
@@ -322,6 +323,8 @@ def _classify(
         return "NOT_FOUND", "", ""
     if category in {"THROTTLED", "TRANSIENT"}:
         return "RETRY", "", ""
+    if category in {"PIM_SCHEDULE_REFUSED", "PIM_INVALID_RESOURCE"}:
+        return "UNCONFIRMED", category, ""
     if category in _NOT_SENT:
         return "NOT_ATTEMPTED", "", ""
     if not graph and not arg and upper in {"", "AUTHORIZATIONFAILED"} and _safe_status(status) in (None, 403):
@@ -388,6 +391,8 @@ _CATEGORY_SUMMARY = {
     "UNSUPPORTED_OR_MISSING": "The provider reported the operation or resource as unsupported or not found.",
     "SCANNER_REQUEST_ERROR": "The service rejected the scanner's request format. That isn't a permission problem.",
     "PROVIDER_MANAGEMENT_ERROR": "The provider's management API rejected the request. That doesn't show a missing role.",
+    "PIM_SCHEDULE_REFUSED": "PIM reported insufficient permissions to read the schedule here. It did not identify a specific missing grant.",
+    "PIM_INVALID_RESOURCE": "PIM rejected the resource for this policy assignment read. This is not evidence of a missing permission.",
     "BAD_REQUEST_UNCLASSIFIED": "The provider returned a bad request, and the record doesn't show why.",
     "REQUEST_REJECTED_AMBIGUOUS": "The management API rejected the read, and the record doesn't show why.",
     "THROTTLED": "The service throttled the read.",
@@ -436,7 +441,7 @@ def _summary(group: str, kind: str, detail: str, category: str, record: dict, ar
         return "Earlier pages were read and kept, but paging stopped before the last page."
     if group == "NOT_FOUND":
         return (
-            "AIxSec looked up this exact object ID in the signed-in tenant, and Microsoft Graph didn't find it. "
+            "AIxSec looked up this exact object ID in the signed-in tenant, and Microsoft Graph didn't find it under the requested type. "
             "AIxSec doesn't search other tenants."
         )
     if arg and group == "UNCONFIRMED" and kind in {"", "DENIAL_NOT_ESTABLISHED"}:
@@ -661,7 +666,11 @@ def build_operator_access(
                 permission=documented if group == "UNCONFIRMED" and documented not in _GENERIC_READS else "",
                 confirm=confirm if group in {"UNCONFIRMED", "RETRY"} else "",
             )
-            if group == "NOT_FOUND":
+            if kind in {"PIM_SCHEDULE_REFUSED", "PIM_INVALID_RESOURCE"}:
+                item["permission"] = ""
+                if item["scope"] == "/":
+                    item["notes"].append("The Azure root scope (/) is not the tenant root management group. A read there cannot verify this scope.")
+            elif group == "NOT_FOUND":
                 item["safe_next_step"] = (
                     "Nothing to request, retry or sign in again for. AIxSec searched only the signed-in tenant, so this doesn't show "
                     "whether the object was deleted or belongs to another tenant. Its role assignments stay in the report under the "

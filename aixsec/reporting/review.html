@@ -198,6 +198,8 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 .legend{display:flex;flex-wrap:wrap;gap:.375rem 1.25rem;margin:.75rem 0 0;padding:0;list-style:none;font-size:.875rem;color:var(--ink-2)}
 .legend li{display:inline-flex;align-items:center;gap:.4375rem}
 .legend + .mapwrap{margin-top:.75rem}
+.map-scope,.gap-note{margin:0 0 .75rem;font-size:.875rem;line-height:1.5;color:var(--ink-2)}
+.map-scope .lnk{margin-left:.7rem}
 
 /* Priority group headings and their independently disclosed finding rows. */
 .pd{padding:.375rem 0 .75rem}
@@ -826,11 +828,12 @@ __LANDSCAPE_CSS__
     const colF = new Map();
     rows.forEach((s) => actOf(s).forEach((f) => { if (!colF.has(f.control)) colF.set(f.control, []); colF.get(f.control).push(f); }));
     const cols = [...colF.entries()].map(([c, fs]) => ({ c, r: rankFirst(fs) })).sort((a, b) => a.r - b.r || a.c.localeCompare(b.c)).map((v) => v.c);
-    return { kind, rows, cols };
+    const reviewOnly = byKind[kind].filter((sj) => sj.nb.VERIFY_DECIDE === sj.findings.length);
+    return { kind, rows, cols, reviewOnly };
   }
   const MAPS = {};
   KINDS.forEach((k) => { MAPS[k.key] = mapModel(k.key); });
-  const firstMapKind = (KINDS.find((k) => MAPS[k.key].rows.length) || KINDS[0]).key;
+  const firstMapKind = (KINDS.find((k) => MAPS[k.key].rows.length) || KINDS.find((k) => byKind[k.key].length) || KINDS[0]).key;
   const DEFAULT_TAB = P1 && P1.subjects.length && MAPS[P1.subjects[0].kind].rows.length ? P1.subjects[0].kind : firstMapKind;
 
   // Log paths: one row per logging route (subject, diagnostic setting, destination), leading with the delivery
@@ -1325,6 +1328,12 @@ __LANDSCAPE_CSS__
     if (s.v === 'landscape') return mParse(p);
     const ids = uniq((p.get('f') || '').split(',')).filter((id) => FBYID.has(id));
     if (ids.length) s.f = { ids, label: p.get('l') || 'Selection' };
+    // Keep whole subject populations out of the URL and each finding's Evidence link.
+    const kind = p.get('subjects');
+    if (!s.f && Array.isArray(byKind[kind])) {
+      const review = p.get('review') === 'only';
+      s.f = { kind, review, label: KIND[kind].label + (review ? ' · Review only' : ' · All findings') };
+    }
     if (s.q && !s.f && !b) s.b = 'ALL';
     const id = p.get('id');
     if (id && FBYID.has(id)) s.id = id;
@@ -1332,7 +1341,7 @@ __LANDSCAPE_CSS__
     const pr = Number(p.get('p'));
     if (PRIO.byRank.has(pr)) s.p = pr;
     const t = p.get('t');
-    if (t && (t === 'policy' ? POL.rows.length : MAPS[t] && MAPS[t].rows.length)) s.t = t;
+    if (t && (t === 'policy' ? POL.rows.length : byKind[t]?.length)) s.t = t;
     if (polScope(s)) {
       // Filter keys from earlier reports (gap, assigned, unassigned, unverified) aren't kept: they open all gaps, and
       // with no gap there's no filter to keep.
@@ -1359,7 +1368,8 @@ __LANDSCAPE_CSS__
     if (s.v === 'landscape') return mHash(s);
     const p = new URLSearchParams();
     if (s.v === 'findings' || s.v === 'evidence') {
-      if (s.f) { p.set('f', s.f.ids.join(',')); p.set('l', s.f.label); } else { if (s.b !== DEF.b) p.set('b', s.b); if (s.q) p.set('q', s.q); }
+      if (s.f?.kind) { p.set('subjects', s.f.kind); if (s.f.review) p.set('review', 'only'); }
+      else if (s.f) { p.set('f', s.f.ids.join(',')); p.set('l', s.f.label); } else { if (s.b !== DEF.b) p.set('b', s.b); if (s.q) p.set('q', s.q); }
       if (s.v === 'evidence') p.set('id', s.id);
     } else if (s.v === 'priorities' && s.p) p.set('p', String(s.p));
     else if (s.v === 'overview' && s.t && s.t !== DEFAULT_TAB) p.set('t', s.t);
@@ -1378,6 +1388,7 @@ __LANDSCAPE_CSS__
   }
   // The current section, search or selection, before filters.
   function baseRows(s) {
+    if (s.f?.kind) return (s.f.review ? MAPS[s.f.kind].reviewOnly : byKind[s.f.kind]).flatMap((sj) => sj.findings);
     if (s.f) return s.f.ids.map((id) => FBYID.get(id)).filter(Boolean).sort(byOrder);
     let rows = ORDERED;
     if (s.q) {
@@ -1514,7 +1525,7 @@ __LANDSCAPE_CSS__
       kv('Findings', FINDINGS.length) + ' ' + kv('Subjects', subjects.size);
     else if (s.v === 'scope') ctx = kv('Coverage gaps', (R.coverage_gaps || []).length);
     else if (s.v === 'policies') { const g = (POL.reg.counts || {}).gaps || {}; ctx = kv('Policies with gaps', POL.gaps.length) + ' ' + kv('Impacted resources', g.impacted_resources || 0) + (g.impacted_subscriptions ? ' ' + kv('Impacted subscriptions', g.impacted_subscriptions) : '') + ' ' + kv('Subscriptions', (POL.reg.counts || {}).subscriptions || 0); }
-    else if (s.v === 'access') ctx = (OA.groups || []).filter((g) => g.count).map((g) => kv(g.label, g.count)).join(' ') || kv('Permissions to request', 0);
+    else if (s.v === 'access') ctx = kv('Read items', OA.items.length) + ' ' + kv('Permissions to request', OA.missing_permission_count) + ' ' + kv('Directory lookup misses', lookupMisses);
     const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset')
       : s.v === 'policies' && polActive(s) ? '<button type="button" class="btn ghost" data-fclear="policies" id="reset">Clear filters</button>' : '';
     return '<div class="loc"><h1 id="vh" tabindex="-1">' + esc(VIEW_LABEL[s.v]) + '</h1> ' + ctx + '</div><div class="tools">' + backBtn('prev') + reset + '</div>';
@@ -1522,7 +1533,7 @@ __LANDSCAPE_CSS__
 
   // Overview and the filtered list share the same inline priority disclosures.
   function overviewHtml(s) {
-    const tab = s.t === 'policy' ? (POL.rows.length ? 'policy' : DEFAULT_TAB) : s.t && MAPS[s.t] && MAPS[s.t].rows.length ? s.t : DEFAULT_TAB;
+    const tab = s.t === 'policy' ? (POL.rows.length ? 'policy' : DEFAULT_TAB) : s.t && MAPS[s.t] && byKind[s.t].length ? s.t : DEFAULT_TAB;
     return mapSection(tab, s) + overviewPriorities();
   }
   const legend = () => '<ul class="legend" aria-label="Legend">' + BANDS.filter((b) => FINDINGS.some((f) => bandOf(f) === b.key)).map((b) => '<li>' + gl(b.key) + esc(b.label) + '</li>').join('') +
@@ -1534,8 +1545,9 @@ __LANDSCAPE_CSS__
     const tabs = KINDS.flatMap((k) => k.key === 'tenant' ? [{ key: 'policy', label: 'Policies' }, k] : [k]).map((k) => {
       const n = k.key === 'policy' ? POL.gaps.length : MAPS[k.key].rows.length;
       // With policy checks, the Policies tab opens even at zero gaps, to say why none is listed.
-      const open = k.key === 'policy' ? POL.rows.length : n;
-      return '<button type="button" class="tab" data-tab="' + k.key + '" aria-pressed="' + (k.key === tab) + '"' + (open ? '' : ' disabled') + '>' + esc(k.label) + ' <span class="n">' + n + '</span></button>';
+      const open = k.key === 'policy' ? POL.rows.length : byKind[k.key].length;
+      const total = k.key === 'policy' ? ' with gaps' : ' of ' + open;
+      return '<button type="button" class="tab" data-tab="' + k.key + '" aria-pressed="' + (k.key === tab) + '"' + (open ? '' : ' disabled') + '>' + esc(k.label) + ' <span class="n">' + n + '</span>' + total + '</button>';
     }).join('');
     const picks = tab === 'policy' ? '' : [['rn', 'resource', RESALL], ['ip', 'identity', byKind.identity]].filter(([, , list]) => list.length)
       .map(([f, k]) => '<button type="button" class="btn ghost" data-pick="' + f + '">Filter findings by ' + k + '</button>').join('');
@@ -1544,14 +1556,20 @@ __LANDSCAPE_CSS__
       return '<section class="sec" aria-labelledby="map-h">' + head + polList(s, 'ov') + notListed() + '</section>';
     }
     const m = MAPS[tab];
-    if (!m.rows.length) return '<section class="sec" aria-labelledby="map-h">' + head + noneAction() + '</section>';
+    const reviewOnly = m.reviewOnly;
+    const assigned = tab === 'identity' ? new Set((R.access_reviews || []).filter((p) => p.principal_id && p.assignments?.length).map((p) => armKey(p.principal_id))).size : 0;
+    const note = '<p class="map-scope">Rows show subjects with <b>Fix now</b> or <b>Gain access or evidence</b>. Totals count all subjects with findings.' +
+      (assigned ? ' Landscape counts <b>' + assigned + '</b> principals with assignments, whether or not they have findings.' : '') +
+      (reviewOnly.length ? '<a class="lnk" href="#/findings?subjects=' + tab + '&amp;review=only">Review only: ' + reviewOnly.length + '</a>' : '') +
+      (m.rows.length < byKind[tab].length ? '<a class="lnk" href="#/findings?subjects=' + tab + '">Show all ' + KIND[tab].label.toLowerCase() + '</a>' : '') + '</p>';
+    if (!m.rows.length) return '<section class="sec" aria-labelledby="map-h">' + head + note + '<p>No subjects in this group need a fix or more evidence.</p></section>';
     const cols = m.cols.map((c) => {
       const fs = m.rows.flatMap((sj) => sj.findings.filter((f) => f.control === c));
       return '<th scope="col"><button type="button" class="colb"' + fAttr(idsOf(fs), c + ' \u00b7 ' + KIND[tab].label) + '><span class="x">' + esc(c) + '</span></button></th>';
     }).join('');
     const rows = m.rows.map((sj) => '<tr><th scope="row"><button type="button" class="rowb"' + fAttr(idsOf(sj.findings), subjectLabel(sj) + ' \u00b7 All findings') + '><span class="nm x">' + esc(sj.name) +
       '</span> <span class="mt x">' + esc(sj.meta) + '</span></button>' + (subjectLabel(sj) !== sj.name ? identifier(sj.ref) : '') + '</th>' + m.cols.map((c) => mapCell(sj, c)).join('') + '</tr>').join('');
-    return '<section class="sec" aria-labelledby="map-h">' + head + legend() + '<div class="mapwrap"><table class="map" style="--cols:' + m.cols.length + '"><caption class="sr">Action map, ' +
+    return '<section class="sec" aria-labelledby="map-h">' + head + note + legend() + '<div class="mapwrap"><table class="map" style="--cols:' + m.cols.length + '"><caption class="sr">Action map, ' +
       esc(KIND[tab].label) + ' by check</caption><colgroup><col class="c-s">' + m.cols.map(() => '<col>').join('') + '</colgroup><thead><tr><th scope="col" class="corner">' + esc(KIND[tab].label) +
       '</th>' + cols + '</tr></thead><tbody>' + rows + '</tbody></table></div></section>';
   }
@@ -1698,6 +1716,10 @@ __LANDSCAPE_CSS__
     (n.id ? identifier({ id: n.id, name: n.v || n.l, id_label: n.idLabel || n.head + ' ID' }) : '') + '</div>';
   const miniPath = (nodes) => '<div class="mini" style="--stops:' + nodes.length + '">' +
     nodes.map((n, k) => '<div class="nd' + conn(nodes, k) + '">' + nodeHtml(n, k, true) + '</div>').join('') + '</div>';
+  function linkedChecks(ids, label) {
+    const fs = (ids || []).map((id) => FBYID.get(id)).filter(Boolean).sort(byOrder);
+    return fs.length ? '<button type="button" class="lnk x"' + fAttr(idsOf(fs), label) + '>' + esc(label) + ' (' + fs.length + ')</button>' : '';
+  }
   function evidenceHtml(s) {
     const f = FBYID.get(s.id);
     const g = f.guidance || {};
@@ -1720,7 +1742,9 @@ __LANDSCAPE_CSS__
     const sums = uniq((f.evidence || []).map((e) => e && e.summary));
     const ev0 = (f.evidence || [])[0] || {};
     const refs = (f.references || []).filter((u) => /^https:\/\//.test(String(u)));
+    const affected = (g.customer_assessment_targets || []).map((t) => linkedChecks(t.finding_ids, t.name)).filter(Boolean);
     const left = blk('Existing', entries(d.existing)) + blk('Missing', entries(d.missing), 'lead') +
+      (affected.length ? blk('Related checks by resource', '<p>These findings concern the same resources. Check for shared remediation before opening new work.</p><ul>' + affected.map((link) => '<li>' + link + '</li>').join('') + '</ul>') : '') +
       blk('Next action', entries(d.action), 'lead') +
       (steps.length && !g.customer_route_source_missing ? blk('Procedure', '<ol>' + steps.map((v) => '<li>' + x(pluralize(v)) + '</li>').join('') + '</ol>') : '') +
       dl([['Suggested team', g.suggested_owner || g.responsible_role], ['Where', g.where_to_go || g.inspect_destination], ['Closed when', g.closure_evidence || g.expected_outcome], ['If unmet', g.if_unmet]]);
@@ -2331,11 +2355,12 @@ __LANDSCAPE_CSS__
     const gm = facetModel('gaps', gaps, X(s));
     const gapT = !gaps.length ? '' : !gm.rows.length ? noMatch('gaps', 'Coverage gaps', gm) :
       '<div class="ixw"><table class="idx"><colgroup><col class="c-nm"><col class="c-sc"><col><col class="c-h"></colgroup><thead><tr><th scope="col">Component</th><th scope="col">Scope</th><th scope="col">Reason</th><th scope="col">HTTP</th></tr></thead><tbody>' +
-      gm.rows.map((c) => '<tr><td class="nm x">' + esc(c.component) + '</td><td class="ty x">' + scopeCell(c) + '</td><td class="x">' + esc(c.reason) + '</td><td class="x">' + esc(c.http_status || '') + '</td></tr>').join('') + '</tbody></table></div>';
+      gm.rows.map((c) => '<tr><td class="nm x">' + esc(c.component) + '</td><td class="ty x">' + scopeCell(c) + '</td><td class="x">' + esc(c.reason) +
+        (c.linked_finding_ids?.length ? '<br>' + linkedChecks(c.linked_finding_ids, 'Log route findings') : '') + '</td><td class="x">' + esc(c.http_status || '') + '</td></tr>').join('') + '</tbody></table></div>';
     const idxT = (m, head, body, label) => !m.rows.length ? noMatch(m.bar, label, m) : '<div class="ixw"><table class="idx">' + cg + '<thead><tr>' + head + nHead + '</tr></thead><tbody>' + body + '</tbody></table></div>';
     return '<section class="sec" aria-labelledby="sc-f"><div class="sech"><h2 id="sc-f">Report facts</h2></div><dl class="facts">' +
       facts.map(([k, v, html]) => '<dt>' + esc(k) + '</dt><dd>' + (html ? v : x(v)) + '</dd>').join('') + '</dl></section>' +
-      '<section class="sec" aria-labelledby="sc-g"><div class="sech"><h2 id="sc-g">Coverage gaps</h2>' + kv('Reads', gaps.length) + '</div>' + (gaps.length ? barHtml(gm, false) : '') + gapT + '</section>' +
+      '<section class="sec" aria-labelledby="sc-g"><div class="sech"><h2 id="sc-g">Coverage gaps</h2>' + kv('Records', gaps.length) + '</div>' + (gaps.length ? '<p class="sdesc">One blocked read can affect several findings or routes. A gap is not a permission request. <a class="lnk" href="#/access">Review access</a></p>' + barHtml(gm, false) : '') + gapT + '</section>' +
       (FINDINGS.length ? '<section class="sec" aria-labelledby="sc-s"><div class="sech"><h2 id="sc-s">Findings by subject</h2>' + kv('Subjects', subjects.size) + '</div>' + barHtml(sm, false) +
         idxT(sm, '<th scope="col">Subject</th><th scope="col">Type</th>', bySubj, 'Subjects') + '</section>' +
         '<section class="sec" aria-labelledby="sc-c"><div class="sech"><h2 id="sc-c">Findings by check</h2>' + kv('Checks', CHECKS.length) + '</div>' + barHtml(cm, false) +
@@ -2489,17 +2514,20 @@ __LANDSCAPE_CSS__
   // Rendering
   // Missing permissions: this scan's own blocked reads, for the person running AIxSec. Never the customer's resources.
   const OA = R.operator_access && Array.isArray(R.operator_access.items) ? R.operator_access : { items: [], groups: [], missing_permission_count: 0, historical_event_count: 0 };
+  const lookupMisses = OA.items.filter((it) => it.group === 'NOT_FOUND').length;
   const copyBtn = (id, what) => '<button type="button" class="btn ghost cpy" data-copy="' + id + '">Copy ' + esc(what) + '</button>';
   function accessItem(it, i) {
     const rows = [];
     const row = (dt, html) => { if (html) rows.push('<div class="dr"><dt>' + esc(dt) + '</dt><dd>' + html + '</dd></div>'); };
     const where = (it.scope_name ? x(it.scope_name) + ' ' : '') + '<span class="cvm">' + esc(it.scope_type || 'Scope') + '</span>' + identifier({ id: it.scope_id, id_label: it.scope_id_label || (it.scope_type === 'Subscriptions' ? 'Subscription IDs' : (it.scope_type || 'Scope') + ' ID'), name: it.scope_name, name_note: it.scope_name_note });
     row('Read', '<p><b class="x">' + esc(it.component) + '</b></p><p>' + where + '</p>');
-    row('Error', '<p>' + x([it.error_code, it.http_status ? 'HTTP ' + it.http_status : ''].filter(Boolean).join(' \u00b7 ') || 'No error code recorded') + (it.records > 1 ? ' <span class="cvm">(' + it.records + ' records of the same read)</span>' : '') + '</p>' + (it.reason ? '<p class="cvm x">' + pathText(it.reason) + '</p>' : ''));
+    const outcome = [it.error_code, it.http_status ? 'HTTP ' + it.http_status : ''].filter(Boolean).join(' \u00b7 ');
+    row(it.group === 'NOT_FOUND' ? 'Lookup' : 'Error', '<p>' + x(outcome || (it.group === 'NOT_FOUND' ? 'No match for this object type and ID' : 'No error code recorded')) + (it.records > 1 ? ' <span class="cvm">(' + it.records + ' records of the same read)</span>' : '') + '</p>' + (it.reason ? '<p class="cvm x">' + pathText(it.reason) + '</p>' : ''));
     row('Not verified', x(it.unverified));
     const notes = (it.notes || []).map((t) => '<p class="cvm">' + x(t) + '</p>').join('');
     if (it.group === 'MISSING_PERMISSION') row('Needed', '<p><b class="x">' + esc(it.permission) + '</b></p>' + notes);
     else if (it.group === 'UNCONFIRMED' && it.permission) row('Needed', '<p>Not established by this error. If an administrator confirms a missing read, the documented read is: ' + x(it.permission) + '</p>');
+    else if (notes) row('Scope note', notes);
     if ((it.prerequisites || []).length) row('Also required', '<ul class="ds">' + it.prerequisites.map((p) => '<li>' + x(p) + '</li>').join('') + '</ul><p class="cvm">Microsoft documents these too. This error does not show them missing.</p>');
     if ((it.routes || []).length) row('Routes not checked', '<ul class="ds">' + it.routes.map((r) => {
       const period = r.lookback_days && r.window_end ? 'the ' + r.lookback_days + ' days before ' + r.window_end : r.lookback_days ? 'the last ' + r.lookback_days + ' days' : 'the scan window';
@@ -2537,7 +2565,10 @@ __LANDSCAPE_CSS__
         ' Checks this scan didn\u2019t run, for example Microsoft Graph checks when Graph is skipped, leave no record and aren\u2019t covered by this.';
       return intro + '<div class="empty" role="status"><p class="t">Nothing to request</p><p>' + body + '</p></div>' + hist;
     }
-    return intro + groups + hist;
+    const counts = '<p class="gap-note">Read items requiring a permission request: <b>' + OA.missing_permission_count + ' of ' + OA.items.length + '</b>.' +
+      (lookupMisses ? ' The ' + lookupMisses + ' directory lookup ' + (lookupMisses === 1 ? 'miss does' : 'misses do') + ' not prove deletion or missing access.' : '') +
+      ' <a class="lnk" href="#/scope">Coverage gaps</a> count affected reads and their consequences separately.</p>';
+    return counts + intro + groups + hist;
   }
   const DEF_STATUS = { FOUND: 'Exists', NOT_FOUND: 'Not found', UNREADABLE: 'Not verified', NOT_CHECKED: 'Not checked' };
   const ASG_STATUS = { ASSIGNED: 'Assigned', NOT_ASSIGNED: 'Not assigned', NOT_VERIFIED: 'Not verified' };
@@ -2637,9 +2668,12 @@ __LANDSCAPE_CSS__
     const g = (POL.reg.counts || {}).gaps || {};
     const k = g.by_kind || {};
     const im = g.by_impact || {};
-    return '<p class="pintro">' + kv('Policies with gaps', POL.gaps.length) + ' ' + Object.keys(GAP_KIND).map((key) => kv(GAP_KIND[key], k[key] || 0)).join(' ') + ' ' +
-      kv('Impacted resources', g.impacted_resources || 0) + (g.impacted_subscriptions ? ' ' + kv('Impacted subscriptions', g.impacted_subscriptions) : '') + ' ' + kv('Gaps with zero impact', im.none || 0) +
-      (im.unknown ? ' ' + kv('Impact not fully known', im.unknown) : '') + link + '</p>';
+    const overlap = POL.gaps.filter((r) => r.gap.kinds.length > 1).length;
+    const impact = (key) => im[key] ?? POL.gaps.filter((r) => impactOf(r) === key).length;
+    return '<p class="pintro">' + kv('Policies with gaps', POL.gaps.length) + ' ' + Object.keys(GAP_KIND).map((key) => kv(GAP_KIND[key], k[key] || 0)).join(' ') +
+      (overlap ? '<span>' + overlap + (overlap === 1 ? ' policy has' : ' policies have') + ' more than one gap kind.</span>' : '') + link + '</p>' +
+      '<p class="pintro">Policies by impact: ' + kv('Affected', impact('affected')) + ' ' + kv('None', impact('none')) + ' ' + kv('Unknown', impact('unknown')) +
+      ' &middot; ' + kv('Distinct impacted resources', g.impacted_resources || 0) + (g.impacted_subscriptions ? ' ' + kv('Distinct impacted subscriptions', g.impacted_subscriptions) : '') + '</p>';
   }
   // The Overview's link to the Policies page carries the same gap kind, filters and closed bands.
   const polPageHref = (s) => toHash(fresh({ v: 'policies', k: s.k, x: s.x, c: s.c }));
