@@ -123,7 +123,7 @@
   }
   function mxRowText(v,j,lens){
     if(lens==='people'&&j===0)return `${plural(v.items.length,'identity','identities')} · ${mFmt(v.assignments||0)} assignments`;
-    if(lens==='scope'&&j===1)return `${v.own?.length||0} direct · ${mFmt(v.items.length)} resources`;
+    if(lens==='scope'&&j===1)return `${v.own?.length||0} direct · ${inventoryUnknownFor(v.n?.sub)?'resource count unknown':mFmt(v.items.length)+' resources'}`;
     if(v.note)return v.note;
     const metrics=v.scores.map((v,i)=>v?`${mFmt(v)} ${mStatuses[mCases[i]][0].toLowerCase()}`:'').filter(Boolean);
     return metrics.slice(0,2).join(' · ')||plural(v.items.length,'subject');
@@ -142,7 +142,7 @@
         const symbol=v.assignment?mIcon('group'):leaf?meGlyph(v.n,'mx-az'):mFmt(v.fs.length);
         return `<button data-m="row-${j}-${k}" id="mx-r${j}-${k}" data-i="${k}" aria-pressed="${on}" aria-label="${esc(detail)}" title="${esc(detail)}">
           <span class="mx-disc ${v.assignment?'mx-icon':leaf?'mx-icon mx-azd':v.fs.length>=1000?'mx-long':''}">${symbol}</span><span class="mx-label"><b>${esc(v.name)}</b><small>${esc(leaf&&!v.note?meTypeName(v.n)+' · '+txt:txt)}</small></span>
-        </button>`}).join('')||`<p>${lens==='people'?'No saved assignment in this selection.':'No resources in this selection.'}</p>`}</div>${pager}</section>`;
+        </button>`}).join('')||`<p>${lens==='people'?'No saved assignment in this selection.':unknownResources?'No matching records in the partial inventory.':'No resources in this selection.'}</p>`}</div>${pager}</section>`;
   }
   function mxDetail(s,{lens,n,c,b,f,fs}){
     if(!n)return '';

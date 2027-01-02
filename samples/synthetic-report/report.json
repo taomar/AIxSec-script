@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0",
   "metadata": {
-    "scanner_version": "0.4.4",
+    "scanner_version": "0.4.5",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "tenant_name": "SYNTHETIC AI Directory",
@@ -5189,6 +5189,7 @@
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
             "principal_id": "50000000-0000-0000-0000-000000000001",
+            "policy_read_state": "READABLE",
             "matching_enabled_policy_ids": [],
             "matching_mfa_policy_ids": [],
             "matching_required_mfa_policy_ids": [],
@@ -23501,7 +23502,7 @@
       "scope_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
       "control": "Inventory",
       "state": "ASSESSED",
-      "successful_source_count": 2,
+      "successful_source_count": 5,
       "incomplete_source_count": 0,
       "coverage_gap_count": 0,
       "reasons": [],

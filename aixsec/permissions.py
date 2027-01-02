@@ -1,7 +1,44 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 from typing import Any, Iterable
+
+
+def parse_datetime(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def pim_instance_is_current(item: dict[str, Any], snapshot: dict[str, Any]) -> bool:
+    properties = item.get("properties") or {}
+    status = str(properties.get("status") or "").lower()
+    if status and status not in {"accepted", "granted", "provisioned", "schedulecreated"}:
+        return False
+    now = parse_datetime(snapshot.get("metadata", {}).get("generated_at")) or datetime.now(timezone.utc)
+    start = parse_datetime(properties.get("startDateTime"))
+    end = parse_datetime(
+        properties.get("endDateTime")
+        or (properties.get("scheduleInfo") or {}).get("expiration", {}).get("endDateTime")
+    )
+    return not (start is not None and start > now or end is not None and end < now)
+
+
+def identity_access_records(snapshot: dict[str, Any]) -> Iterable[dict[str, Any]]:
+    """Identity targets only: current eligibility is not evidence of an active grant."""
+    yield from snapshot.get("role_assignments") or []
+    pim = snapshot.get("pim") or {}
+    for bucket in ("eligibility_instances", "assignment_instances"):
+        for item in pim.get(bucket) or []:
+            if pim_instance_is_current(item, snapshot):
+                yield item
 
 
 PRIVILEGED_ROLE_NAMES = {

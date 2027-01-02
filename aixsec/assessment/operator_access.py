@@ -31,8 +31,8 @@ from typing import Any
 
 from ..identity import directory_id
 from ..scope import (
-    describe_reference, is_microsoft_graph, outside_tenant, principal_family, report_principals, report_scope_names,
-    reference_note, subscription_list,
+    describe_reference, graph_object_family, is_microsoft_graph, outside_tenant, principal_family, report_principals, report_scope_names,
+    reference_note, safe_error_code, subscription_list,
 )
 from .access import _gap_category
 from .defender import DEFENDER_ASSESSMENTS_ARG
@@ -62,7 +62,6 @@ _ISSUER_TENANT = re.compile(r"wrong issuer '?https://sts\.windows\.net/([0-9a-f-
 # The collector's own wording for a linked subscription that Azure reports in another tenant.
 _OWNER_TENANT = re.compile(r"belongs to tenant ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", re.IGNORECASE)
 _GRAPH_PERMISSION = re.compile(r"\b([A-Z][A-Za-z]+(?:\.[A-Za-z]+){1,3})\b")
-_CODE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,79}$")
 # The collector's wording for a typed Microsoft Graph lookup that returned 404 in the signed-in tenant.
 _NOT_FOUND = re.compile(r"not found in the active tenant", re.IGNORECASE)
 # One subscription, resource group, resource or management group: a scope a role can be assigned at.
@@ -88,6 +87,7 @@ _READ_NAMESPACES = (
     ("diagnostic", ("microsoft.insights",)),
     ("action groups", ("microsoft.insights",)),
     ("activity log", ("microsoft.insights",)),
+    ("metric alerts", ("microsoft.insights",)),
     ("scheduled query rules", ("microsoft.insights",)),
     ("data export metrics", ("microsoft.insights",)),
     ("aggregate ingestion", ("microsoft.operationalinsights",)),
@@ -234,11 +234,6 @@ def _first_permission(component: str) -> str:
     return match.group(1) if match else ""
 
 
-def _safe_code(code: Any) -> str:
-    text = str(code or "").strip()
-    return text if _CODE.match(text) else ""
-
-
 def _safe_status(status: Any) -> int | None:
     try:
         value = int(status)
@@ -305,15 +300,17 @@ def _classify(
     graph = _is_graph(component)
     lowered = component.lower()
     partial = category == "PARTIAL_READ"
+    if category == "TENANT_MISMATCH":
+        return "SIGN_IN", "TENANT", ""
+    if category == "GRAPH_INTERACTION_REQUIRED":
+        return "SIGN_IN", "INTERACTION_REQUIRED", ""
+    if category == "AUTHENTICATION_REQUIRED":
+        return "SIGN_IN", "SESSION", ""
     if graph and not partial and _SCOPE_MARKER.search(text):
         # A named scope is requested only where Microsoft documents one for this read.
         return ("MISSING_PERMISSION", "TOKEN_SCOPE", "") if _first_permission(component) else ("UNCONFIRMED", "SCOPE_UNNAMED", "")
     if "DENYASSIGNMENT" in upper or _DENY_ASSIGNMENT.search(text):
         return "DENIED", "DENY_ASSIGNMENT", ""
-    if "INVALIDAUTHENTICATIONTOKENTENANT" in upper or "FOREIGNTENANT" in upper:
-        return "SIGN_IN", "TENANT", ""
-    if category == "AUTHENTICATION_REQUIRED" or _safe_status(status) == 401:
-        return "SIGN_IN", "SESSION", ""
     if partial:
         # Earlier pages were read with the same sign-in, so a refusal on a later page is not proof of a missing grant.
         denied = _safe_status(status) == 403 or "AUTHORIZ" in upper or "FORBIDDEN" in upper
@@ -377,10 +374,35 @@ def _records(payload: dict) -> list[dict]:
         if key in merged:
             merged[key]["methods"].add(str(source.get("method") or "").upper())
             merged[key]["urls"].append(str(source.get("url") or ""))
+            if source.get("http_status") and not any(merged[key]["statuses"]):
+                merged[key]["statuses"].append(source["http_status"])
+            if source.get("error_code") and not any(merged[key]["codes"]):
+                merged[key]["codes"].append(safe_error_code(source["error_code"]))
             count = source.get("item_count")
             if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
                 # Rows the read retained before it stopped (0 is a recorded none); None means no count was recorded.
                 merged[key]["kept"] = (merged[key]["kept"] or 0) + count
+    # Older manifests dropped the HTTP status on optional name lookups.
+    # It belongs to this typed object read only, never to a sign-in or owner read.
+    tenant = (payload.get("metadata") or {}).get("tenant_id")
+    lookups: dict[tuple[str, str], set[int]] = {}
+    for review in payload.get("access_reviews") or []:
+        if not isinstance(review, dict):
+            continue
+        pid = directory_id(review.get("principal_id"))
+        family = principal_family(review.get("principal_type"))
+        status = _safe_status(review.get("identity_http_status"))
+        if pid and family and status and not outside_tenant(review, tenant):
+            lookups.setdefault((pid, family), set()).add(status)
+    for item in merged.values():
+        if not item["component"].lower().endswith(" resolution") or not _is_graph(item["component"]):
+            continue
+        if any(item["statuses"]) or "GET" not in item["methods"]:
+            continue
+        family, conflict = graph_object_family(item["component"], item["scope"], item["urls"])
+        statuses = lookups.get((directory_id(item["scope"]), family), set())
+        if not conflict and len(statuses) == 1:
+            item["statuses"].extend(statuses)
     return list(merged.values())
 
 
@@ -435,6 +457,8 @@ def _summary(group: str, kind: str, detail: str, category: str, record: dict, ar
         return _distinct_texts(record["own"]) or "This subscription belongs to a different tenant than the one AIxSec signed in to."
     if kind == "SESSION":
         return _CATEGORY_SUMMARY["AUTHENTICATION_REQUIRED"]
+    if kind == "INTERACTION_REQUIRED":
+        return "Microsoft Graph required a fresh interactive sign-in for this read."
     if kind == "PARTIAL_DENIED":
         return "Earlier pages were read and kept; a later page was refused."
     if kind == "PARTIAL":
@@ -488,13 +512,13 @@ def classify_reads(payload: dict) -> list[dict]:
         graph = _is_graph(component)
         arg = not graph and _is_resource_graph(component, record["urls"])
         group, kind, detail = (
-            ("UNCONFIRMED", "NO_ERROR", "") if record["no_error"] and not skipped
+            ("UNCONFIRMED", "NO_ERROR", "") if record["no_error"] and not skipped and not status and not raw_code
             else _classify(category, raw_code, status, text, component, record["scope"], skipped, arg)
         )
         profile = _GRAPH_READS.get(component.lower()) or {}
         reads.append({
             "record": record, "component": component, "scope": record["scope"], "urls": record["urls"],
-            "code": _safe_code(raw_code), "status": status, "text": text, "category": category, "skipped": skipped,
+            "code": safe_error_code(raw_code), "status": status, "text": text, "category": category, "skipped": skipped,
             "graph": graph, "arg": arg, "group": group, "kind": kind, "detail": detail, "kept": record["kept"],
             "permission": _first_permission(component) if kind == "TOKEN_SCOPE" else "",
             "documented": _first_permission(component) if graph else "",
@@ -506,6 +530,7 @@ def classify_reads(payload: dict) -> list[dict]:
 
 def build_operator_access(
     payload: dict, *, names: dict | None = None, principals: dict | None = None, scope_notes: dict | None = None,
+    classified_reads: list[dict] | None = None,
 ) -> dict:
     metadata = payload.get("metadata") or {}
     if names is None:
@@ -518,7 +543,9 @@ def build_operator_access(
     controls = {f.get("control") for f in payload.get("findings") or [] if isinstance(f, dict)}
     rerun = f"Run AIxSec again with the same options as this scan, signed in to tenant {tenant_text}."
     items: list[dict] = []
-    for read in classify_reads(payload):
+    if classified_reads is None:
+        classified_reads = classify_reads(payload)
+    for read in classified_reads:
         record, component, code, status, text = read["record"], read["component"], read["code"], read["status"], read["text"]
         category, skipped, arg = read["category"], read["skipped"], read["arg"]
         group, kind, detail = read["group"], read["kind"], read["detail"]
@@ -635,10 +662,11 @@ def build_operator_access(
                 destination_tenant=dest, signed_in_tenant=signed,
                 approver=f"No role change is indicated for the account that ran this scan, and AIxSec doesn't switch tenants. People in tenant {dest or 'that owns this subscription'} decide.",
             )
-        elif kind == "SESSION":
+        elif kind in {"SESSION", "INTERACTION_REQUIRED"}:
             item.update(
                 approver="No role change is indicated.",
-                steps=[{"label": "Sign in again", "text": _SIGN_IN_AGAIN}, {"label": "Rerun", "text": rerun}],
+                steps=[{"label": "Sign in again", "text": guidance["safe_next_step"] if kind == "INTERACTION_REQUIRED" else _SIGN_IN_AGAIN},
+                       {"label": "Rerun", "text": rerun}],
                 confirm=confirm,
             )
         elif kind == "DENY_ASSIGNMENT":
@@ -866,6 +894,7 @@ def _finish_tenant(item: dict, tenant: str, tenant_text: str) -> None:
     detail = ", ".join(v for v in (item["error_code"], f"HTTP {item['http_status']}" if item["http_status"] else "") if v)
     other = f"tenant {dest}" if dest else "the tenant that owns it"
     if item["routes"]:
+        item["safe_next_step"] = access_guidance(item["component"], "TENANT_ROUTE_UNVERIFIED")["safe_next_step"]
         item["request"] = "\n".join([
             f"My AIxSec scan, signed in to tenant {signed_text}, couldn't read {where}, which belongs to {other}"
             + (f" ({detail})" if detail else "") + ". These log routes send to a workspace in that subscription, so whether their records arrived wasn't checked:",

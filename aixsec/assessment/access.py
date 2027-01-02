@@ -4,7 +4,8 @@ import hashlib
 import re
 from typing import Any
 
-from ..identity import directory_id
+from ..identity import directory_id, graph_interaction_required
+from ..scope import is_microsoft_graph
 from .guidance import access_guidance, least_privilege_read
 
 
@@ -231,6 +232,12 @@ def _gap_category(
         status = int(http_status) if http_status is not None else None
     except (TypeError, ValueError):
         status = None
+    if code.upper().replace("_", "") in {"INVALIDAUTHENTICATIONTOKENTENANT", "FOREIGNTENANT", "LINKEDSUBSCRIPTIONFOREIGNTENANT"}:
+        return "TENANT_MISMATCH"
+    if is_microsoft_graph(component) and graph_interaction_required(status, f"{code} {reason}"):
+        return "GRAPH_INTERACTION_REQUIRED"
+    if status == 401:
+        return "AUTHENTICATION_REQUIRED"
     if any(
         token in lowered
         for token in (
@@ -283,7 +290,7 @@ def _gap_category(
         return "UNSUPPORTED_OR_MISSING"
     if status == 400:
         return "BAD_REQUEST_UNCLASSIFIED"
-    if status == 401 or any(
+    if any(
         token in lowered for token in ("authenticationrequired", "invalidauthenticationtoken")
     ):
         return "AUTHENTICATION_REQUIRED"
@@ -315,6 +322,8 @@ def _safe_gap_reason(category: str, code: str) -> str:
         "AUTHORIZATION_DENIED": "The service reported a stable authorization-denial code for this read.",
         "FORBIDDEN_AMBIGUOUS": "The service reported Forbidden, but the safe metadata doesn't establish the cause.",
         "AUTHENTICATION_REQUIRED": "The request wasn't authenticated with a valid current session.",
+        "GRAPH_INTERACTION_REQUIRED": "Microsoft Graph required a fresh interactive sign-in for this read.",
+        "TENANT_MISMATCH": "The subscription belongs to another tenant and was not assessed.",
         "THROTTLED": "The service throttled the read.",
         "TRANSIENT": "The read was interrupted by a transient network, timeout, or service condition.",
         "PARTIAL_READ": "One or more pages were retained, but the complete result set was not read.",

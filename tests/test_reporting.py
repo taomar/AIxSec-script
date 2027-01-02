@@ -76,6 +76,35 @@ class FindingsPathTests(unittest.TestCase):
         self.assertGreater(result["populated"], 0)
         self.assertEqual(result["empty"] + result["populated"], result["total"])
 
+    def test_inventory_failure_is_visible_in_the_workspace_and_bundle(self):
+        sid = "11111111-1111-1111-1111-111111111111"
+        snapshot = {
+            "subscriptions": [{"subscriptionId": sid, "displayName": "Synthetic"}],
+            "sources": [{"component": "Activity Log Alerts", "scope": f"/subscriptions/{sid}", "complete": True}],
+            "coverage_gaps": [
+                {"component": name, "scope": sid, "reason": "connection interrupted", "error_code": "NETWORK_ERROR"}
+                for name in ("AI Resource Inventory", "Resource Group Inventory")
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            paths = write_bundle(evaluate_snapshot(snapshot), Path(directory))
+            data, views = self.run_model(paths["html"].read_text(encoding="utf-8"), """
+                const overview = fresh({v:'overview'});
+                console.log(JSON.stringify([inventoryNotice() + mapSection(DEFAULT_TAB, overview),
+                    mFilterBar(fresh({v:'landscape'})), scopeHtml(fresh({v:'scope'}))]));
+            """)
+            self.assertIsNone(data["summary"]["inventory_count"])
+            for html in views:
+                self.assertIn("Resource and resource-group totals unknown", html)
+                self.assertNotIn("0 resources", html)
+            self.assertIn("resource diagnostic settings", views[-1])
+            with paths["coverage_csv"].open(encoding="utf-8-sig", newline="") as stream:
+                rows = {r["control"]: r for r in csv.DictReader(stream) if r["subscription_id"] == sid}
+            self.assertEqual("PARTIAL", rows["Monitoring"]["state"])
+            self.assertIn("AI Resource Inventory", rows["Monitoring"]["reasons"])
+            self.assertIn("Resource Group Inventory", rows["RBAC and PIM"]["reasons"])
+            self.assertEqual(2, sum(int(r["coverage_gap_count"]) for r in rows.values()))
+
     def test_overview_opens_review_only_subjects_without_action_rows_or_large_urls(self):
         page = render_review_html(evaluate_snapshot(load_fixture(FIXTURE)).to_dict())
         def review_only(findings):

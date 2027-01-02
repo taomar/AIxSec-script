@@ -181,6 +181,69 @@ class EvaluateTests(unittest.TestCase):
         snapshot["sources"] = []
         return snapshot
 
+    def test_interrupted_inventory_propagates_only_to_dependent_scopes(self):
+        snapshot = self._minimal_snapshot()
+        sid = snapshot["subscriptions"][0]["subscriptionId"]
+        other = "eeeeeeee-ffff-4444-8888-999999999999"
+        snapshot["subscriptions"].append({"subscriptionId": other, "displayName": "Empty"})
+        snapshot["metadata"]["scan_state"] = "COMPLETE"
+        snapshot["monitor"]["entra_diagnostic_settings"] = None
+        parents = ["RBAC Assignments", "Azure Policy Assignments", "Activity Log Alerts",
+                   "Defender Plans", "Cost Budgets"]
+        for sub in (sid, other):
+            for name in parents:
+                snapshot["sources"].append({"component": name, "scope": f"/subscriptions/{sub}", "complete": True})
+            for name in ("AI Resource Inventory", "Resource Group Inventory"):
+                snapshot["sources"].append({"component": name, "scope": sub, "complete": sub == other})
+                if sub == sid:
+                    snapshot["coverage_gaps"].append({"component": name, "scope": sub,
+                                                      "reason": "connection interrupted", "error_code": "NETWORK_ERROR"})
+        payload = evaluate_snapshot(snapshot).to_dict()
+        self.assertEqual("PARTIAL", payload["metadata"]["scan_state"])
+        self.assertIsNone(payload["summary"]["inventory_count"])
+        self.assertIsNone(payload["summary"]["resource_group_count"])
+        self.assertEqual(2, payload["summary"]["coverage_gap_count"])
+        self.assertEqual({sid: None, other: 0}, {
+            sub["subscription_id"]: sub["inventory_count"] for sub in payload["subscription_summary"]
+        })
+        rows = {(r["subscription_id"], r["control"]): r for r in payload["coverage_matrix"]}
+        for control in ("RBAC and PIM", "Azure Policy", "Monitoring", "Defender for Cloud"):
+            self.assertEqual("PARTIAL", rows[sid, control]["state"])
+            self.assertIn("AI Resource Inventory", " ".join(rows[sid, control]["reasons"]))
+            self.assertEqual(0, rows[sid, control]["coverage_gap_count"])
+            self.assertEqual("ASSESSED", rows[other, control]["state"])
+        self.assertIn("Resource Group Inventory", rows[sid, "RBAC and PIM"]["inventory_limits"])
+        self.assertEqual("UNASSESSED", rows[sid, "Microsoft Sentinel"]["state"])
+        self.assertEqual("ASSESSED", rows[sid, "Cost Management"]["state"])
+        findings = payload["findings"]
+        self.assertEqual({sid: "UNKNOWN", other: "NOT_APPLICABLE"}, {
+            f["subscription_id"]: f["status"] for f in findings if f["control"] == "Defender for Cloud"
+        })
+        self.assertFalse(any(f["status"] == "NOT_APPLICABLE" and f.get("subscription_id") != other for f in findings))
+        self.assertEqual("UNKNOWN", next(f["status"] for f in findings if f["finding_id"] == "rbac-privileged-summary"))
+        self.assertIn("Retry AI Resource Inventory", next(
+            f["guidance"]["customer_short_action"] for f in findings if f["finding_id"] == "sentinel-workspaces-none"
+        ))
+        for row in payload["policy_decisions"]:
+            if row["category"] == "network":
+                self.assertEqual(None if row["subscription_id"] == sid else 0, row["current_posture"]["resource_count"])
+
+    def test_group_only_interruption_preserves_complete_empty_resource_read(self):
+        snapshot = self._minimal_snapshot()
+        sid = snapshot["subscriptions"][0]["subscriptionId"]
+        snapshot["sources"] = [
+            {"component": "AI Resource Inventory", "scope": sid, "complete": True},
+            {"component": "Resource Group Inventory", "scope": sid, "complete": False},
+            {"component": "Azure Policy Assignments", "scope": f"/subscriptions/{sid}", "complete": True},
+        ]
+        payload = evaluate_snapshot(snapshot).to_dict()
+        self.assertEqual(0, payload["summary"]["inventory_count"])
+        self.assertIsNone(payload["summary"]["resource_group_count"])
+        rows = {r["control"]: r["state"] for r in payload["coverage_matrix"] if r["subscription_id"]}
+        self.assertEqual("UNASSESSED", rows["RBAC and PIM"])
+        self.assertEqual("ASSESSED", rows["Azure Policy"])
+        self.assertEqual(["UNKNOWN"], [f["status"] for f in payload["findings"] if f["control"] == "Coverage"])
+
     def test_every_claim_is_labeled(self) -> None:
         valid = {kind.value for kind in EvidenceKind}
         for finding in self.report.findings:

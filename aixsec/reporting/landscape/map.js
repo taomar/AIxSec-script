@@ -333,7 +333,7 @@
   const mEligible=(s,t)=>mMatch(s,t.f)||t.route?.fs.some(f=>mMatch(s,f));
   const mStepFinding=(s,c)=>c.route?.fs.find(f=>f._no===s.no&&mMatch(s,f)) || (mMatch(s,c.f)?c.f:c.route?.fs.find(f=>mMatch(s,f))) || c.f;
   function mFilterBar(s){
-    return `<section class="m-filters" aria-label="Landscape filters">
+    return `${inventoryNotice()}<section class="m-filters" aria-label="Landscape filters">
       ${mChoice('ms','Status',[['','All statuses'],...mCases.map(k=>[k,mStatuses[k][0]])],s.ms)}
       ${mChoice('mc','Control',[['','All controls'],...mCtrl.map(k=>[k,k])],s.mc)}
       ${mChoice('mu','Subscription',[['','All subscriptions'],...mSubs.map(n=>[n.sub,n.name])],s.mu)}
@@ -346,7 +346,7 @@
     const steps=mxChapters(s),i=steps.indexOf(c);
     const first=Math.floor(i/mWindowSize)*mWindowSize;
     const items=steps.slice(first,first+mWindowSize).map((t,j)=>{const f=mStepFinding(s,t);return [t.i,`${first+j+1}. ${f.control} · ${t.source.name}${t.route?.setting?' / '+lastSeg(t.route.setting):''}`]});
-    return `<section class="m-explain" aria-label="Walkthrough controls">
+    return `${inventoryNotice()}<section class="m-explain" aria-label="Walkthrough controls">
       ${mButton('previous',mIcon('prev'),'Previous step','ghost',!i)}
       ${mButton('next',mIcon('next'),'Next step','ghost',i===steps.length-1)}
       ${mChoice('step',`Chapter ${i+1} of ${steps.length}`,items,c.i)}

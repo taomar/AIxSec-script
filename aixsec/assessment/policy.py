@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from ..inventory import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES, linked_dependency_ids
+from ..inventory import AI_GATEWAY_TYPES, AI_PRIMARY_TYPES, incomplete_inventory, linked_dependency_ids
 from ..network import resource_network_posture
 from .defender import DEFENDER_PLAN_NAMES, DEFENDER_PLANS, _defender_plan_evidence, _defender_plan_tier
 
@@ -233,9 +233,11 @@ POLICY_CHECK_BY_ID = {item["definition_id"]: item for item in POLICY_CHECKS}
 
 def build_policy_decisions(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     traces = _policy_traces(snapshot)
+    failed = incomplete_inventory(snapshot)
     decisions: list[dict[str, Any]] = []
     for subscription in snapshot.get("subscriptions", []) or []:
         subscription_id = str(subscription.get("subscriptionId"))
+        first = len(decisions)
         name = subscription.get("displayName")
         scoped_traces = [
             trace
@@ -326,6 +328,23 @@ def build_policy_decisions(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 snapshot,
             )
         )
+        if "AI Resource Inventory" in failed.get(subscription_id.lower(), []):
+            limit = "AI Resource Inventory incomplete: resource-group assignments and exemptions could not be checked for undiscovered resources."
+            for decision in decisions[first:]:
+                decision["limits"].append(limit)
+                posture = decision.get("current_posture")
+                if posture:
+                    decision["current_posture"] = {
+                        "inventory_incomplete": True, "resource_count": None, "resources": posture["resources"],
+                    }
+                if decision.get("would_deny") is not None or decision["decision_state"] in {
+                    "NO_DENY_EVIDENCE", "NO_EVIDENCE_OPTIONAL_CONTROL", "NO_RESTRICTIVE_DENY_EVIDENCE",
+                }:
+                    decision.update(
+                        decision_state="UNKNOWN_PARTIAL_EVIDENCE", status="UNKNOWN", severity="HIGH",
+                        would_deny=None, conclusion=limit,
+                        action="Repeat inventory and check the missing policy scopes before relying on enforcement.",
+                    )
     return decisions
 
 

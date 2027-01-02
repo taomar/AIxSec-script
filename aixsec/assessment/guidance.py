@@ -4,7 +4,7 @@ import re
 from urllib.parse import parse_qs, urlparse
 
 from ..identity import canonical_principal_type, directory_id, principal_type_label
-from ..inventory import is_model_account
+from ..inventory import apply_inventory_limits, incomplete_inventory, is_model_account
 from ..scope import (
     describe_reference, describe_scope, display_name, graph_object_family, name_note, outside_tenant, principal_family,
     reference_note, report_principals, report_scope_names, subscription_label,
@@ -3112,6 +3112,8 @@ def _customer_missing_summary(finding: dict) -> str:
             )
         return concrete
     if control == "MFA and Conditional Access":
+        if guidance.get("customer_policy_read_state") in {"UNAVAILABLE", "PARTIAL"}:
+            return concrete
         principal = str(
             data.get("principal_label")
             or data.get("principal_id")
@@ -3440,6 +3442,10 @@ def _customer_short_action(finding: dict) -> str:
                 "before changing routes."
             )
     if control == "MFA and Conditional Access":
+        if guidance.get("customer_policy_read_state") in {"UNAVAILABLE", "PARTIAL"} or (
+            "registration_evidence_state" in data and "matching_required_mfa_policy_ids" not in data
+        ):
+            return str(guidance.get("first_action") or finding.get("recommendation") or "Verify the registration report.")
         principal = str(
             data.get("principal_label")
             or data.get("principal_id")
@@ -5939,6 +5945,21 @@ def _enrich_security_monitoring_action(
         "Sentinel > Analytics"
     )
     owner = "SOC detection owner"
+    if "consumption_rules" in data:
+        action = (
+            "Restore the incomplete metric alert read and inspect any retained rules."
+            if data.get("partial") else
+            "Check request, token and utilization rules against the approved AI monitoring baseline."
+        )
+        _set_customer_action(
+            finding, result=finding["title"], action=action,
+            steps=[action, "Verify the target accounts, thresholds, action groups and notification delivery."],
+            closure="The owner confirms coverage and tests notification delivery for the intended accounts.",
+            owner=owner, destination="Azure Monitor > Alerts > Alert rules",
+            reason="Unexpected consumption can go unnoticed without an effective detection path.",
+            limit="Matching metric rules are configuration, not measured usage, incidents or proof of delivery.",
+        )
+        return
     if data.get("known_empty_inventory") is True:
         action = (
             "Check whether a central platform already covers these detections. "
@@ -8750,14 +8771,63 @@ def _enrich_context_action(
         )
 
 
-def _enrich_mfa_action(finding: dict) -> None:
+def _enrich_mfa_action(finding: dict, context: dict) -> None:
     if (
         finding.get("control")
         != "MFA and Conditional Access"
     ):
         return
     data = _merged_evidence_data(finding)
+    guidance = finding.setdefault("guidance", {})
+    guidance.pop("customer_policy_read_state", None)
+    scope = finding.get("scope")
     if "matching_required_mfa_policy_ids" not in data:
+        if "registration_evidence_state" not in data or data["registration_evidence_state"] == "OBSERVED_VALID":
+            return
+        reads = _reads_for(context, "Graph Authentication Registration", scope) if scope else []
+        if reads and reads[0]["group"] == "SIGN_IN":
+            read = reads[0]
+            action = "Retry the authentication registration report: " + access_guidance(
+                read["component"], read["category"]
+            )["safe_next_step"]
+            _set_customer_action(
+                finding, result=f"MFA registration is unknown: {_read_cause(read)}. This does not show missing MFA.",
+                action=action, steps=[action, "Verify a valid registration row for this user."],
+                closure="The registration report returned a valid row for the named user.",
+                destination="Microsoft Entra admin center > Protection > Authentication methods > Activity",
+            )
+        return
+    reads = _reads_for(context, "Graph Conditional Access", scope) if scope else []
+    read = reads[0] if reads else None
+    state = data.get("policy_read_state")
+    if not state and read:
+        # Older reports serialized an unread policy list as empty arrays.
+        retained = read.get("kept") or data.get("policy_targeting") or data.get("matching_required_mfa_policy_ids")
+        state = "PARTIAL" if retained else "UNAVAILABLE"
+    if state in {"UNAVAILABLE", "PARTIAL"}:
+        guidance["customer_policy_read_state"] = state
+        cause = f": {_read_cause(read)}" if read else ""
+        result = ("Only part of the Conditional Access policy list was read" if state == "PARTIAL"
+                  else "The Conditional Access policy list was not read")
+        result += f"{cause}. Effective targeting and exclusions are unknown."
+        action = "Complete the Conditional Access policy read before changing targeting or exclusions."
+        if read and read["group"] == "SIGN_IN":
+            action = "Retry the Conditional Access policy read: " + access_guidance(
+                read["component"], read["category"]
+            )["safe_next_step"]
+        elif read and read["group"] == "MISSING_PERMISSION":
+            action = "Use the Graph Conditional Access request under Missing permissions, then repeat the policy read."
+        elif read and read["group"] == "NOT_ATTEMPTED":
+            action = "Review the selected scope for Conditional Access. Do not infer missing access from a skipped read."
+        if data.get("is_mfa_registered") is False and data.get("registration_evidence_state") == "OBSERVED_VALID":
+            result += " Separately, the user is not registered for MFA."
+            action += " Arrange MFA registration for the user separately."
+        _set_customer_action(
+            finding, result=result, action=action, steps=[action, "Verify targeting and exclusions for this user."],
+            closure="The full Conditional Access policy list and the user's targeting were verified.",
+            destination="Microsoft Entra admin center > Protection > Conditional Access",
+            limit="Incomplete policy evidence cannot establish whether MFA is required for this user.",
+        )
         return
     required = data.get(
         "matching_required_mfa_policy_ids"
@@ -8832,9 +8902,8 @@ def _enrich_mfa_action(finding: dict) -> None:
             "was not complete."
         )
         action = (
-            f"Restore the targeted authentication-registration evidence for "
-            f"{principal}, then review Conditional Access targeting/enforcement "
-            "separately."
+            f"Verify Conditional Access targeting and exclusions for {principal}. "
+            "Resolve the separate authentication registration check independently."
         )
     _set_customer_action(
         finding,
@@ -9703,7 +9772,7 @@ def _attach_decision(finding: dict, context: dict) -> None:
         registered = data.get("is_mfa_registered")
         facts.append(_line("Registered" if registered is True else "Not registered" if registered is False
                            else "Not established", "MFA registration"))
-        if data.get("matching_required_mfa_policy_ids") == [] and status == "FAIL":
+        if data.get("matching_required_mfa_policy_ids") == [] and status == "FAIL" and not guidance.get("customer_policy_read_state"):
             facts.append(_line("0 required-MFA policy matches in the retained evidence."))
             gaps.append(_line("Effective MFA enforcement not established. Check targeting and exclusions."))
         elif status != "PASS":
@@ -9711,7 +9780,8 @@ def _attach_decision(finding: dict, context: dict) -> None:
         sign_in = guidance.get("customer_sign_in_read") or {}
         if sign_in.get("missing"):
             gaps.append(_line(sign_in["missing"], "Sign-in evidence"))
-            steps.append(_line(sign_in["action"], "Sign-in read"))
+            if sign_in["action"] not in action:
+                steps.append(_line(sign_in["action"], "Sign-in read"))
     elif control == "Linked Key Vault" and status == "FAIL":
         facts.append(_line(summary))
         if data.get("network_posture") == "UNRESTRICTED":
@@ -9785,6 +9855,14 @@ def _attach_decision(finding: dict, context: dict) -> None:
             ("tables_below_advisory_total_retention", f"Below optional {data.get('advisory_audit_log_retention_days')}-day advisory"),
         ):
             gaps.extend(_line(table, label) for table in data.get(key) or [])
+    elif control == "Security monitoring" and "consumption_rules" in data:
+        for rule in data.get("consumption_rules") or []:
+            facts.append(_line(
+                f"{_resource_tail(rule['id'])}: {', '.join(rule['metrics'])}",
+                "Enabled" if rule["enabled"] else "Disabled", rule["id"], "Metric rule",
+            ))
+        gaps.append(_line("Metric alert read incomplete." if data.get("partial") else
+                          "Configuration only. Usage, incidents and notification delivery were not verified."))
     elif control == "Security monitoring" and status == "FAIL" and data.get("activity_log_alert_count") == 0 and data.get("scheduled_query_rule_count") == 0:
         facts.extend([_line("0 Activity Log alerts"), _line("0 scheduled-query rules")])
         gaps.extend(_line(name) for name in ("Role changes", "Policy changes", "AI resource creation"))
@@ -9915,7 +9993,7 @@ def enrich_customer_action_findings(
         )
         _enrich_key_action(finding)
         _enrich_manual_action(finding)
-        _enrich_mfa_action(finding)
+        _enrich_mfa_action(finding, context)
         _enrich_sign_in_read(finding, context)
         _enrich_risky_user_read(finding, context)
         _enrich_context_action(
@@ -10356,9 +10434,35 @@ def _cost_anomaly_inventory_evidence(
     return index
 
 
+def _project_inventory_limits(payload: dict) -> None:
+    """Apply the same limits when rendering a saved report, without inventing missing findings."""
+    failed = incomplete_inventory(payload)
+    if not failed:
+        return
+    payload.setdefault("metadata", {}).update(scan_state="PARTIAL", incomplete_inventory=failed)
+    apply_inventory_limits(payload.get("coverage_matrix") or [], failed)
+    summary = payload.get("summary")
+    if not summary:
+        return
+    # The group metric counts paths represented in retained inventory, not
+    # every group in Azure. Either listing can leave the estate incomplete.
+    if summary.get("resource_group_count") is not None:
+        summary["retained_resource_group_count"] = summary["resource_group_count"]
+        summary["resource_group_count"] = None
+    affected = {sid for sid, names in failed.items() if set(names) - {"Resource Group Inventory"}}
+    if affected:
+        summary["inventory_count"] = None
+        summary["retained_inventory_count"] = len(payload.get("inventory") or [])
+        for row in payload.get("subscription_summary") or []:
+            if str(row.get("subscription_id")).lower() in affected and row.get("inventory_count") is not None:
+                row["retained_inventory_count"] = row["inventory_count"]
+                row["inventory_count"] = None
+
+
 def enrich_customer_action_payload(
     payload: dict,
 ) -> dict:
+    _project_inventory_limits(payload)
     metadata = payload.get(
         "metadata",
         {},
@@ -10540,6 +10644,9 @@ def enrich_customer_action_payload(
             ),
             [],
         ).append(finding)
+    # Resolve a failed read once, even when thousands of users need the same tenant result.
+    reads = classify_reads(payload)
+    read_index = {(r["component"].casefold(), _scope_key(r["scope"])): r for r in reads}
     enrich_customer_action_findings(
         payload.get("findings", []),
         context={
@@ -10547,7 +10654,7 @@ def enrich_customer_action_payload(
             "principal_index": principal_index,
             "principals": principals,
             "identity_context_claims": claims,
-            "access_reads": classify_reads(payload),
+            "access_reads": read_index,
             "tenant_id": metadata.get("tenant_id"),
             "tenant_display": payload.get("tenant_display"),
             "scope_notes": scope_notes,
@@ -10603,18 +10710,9 @@ def enrich_customer_action_payload(
         finding["priority_number"] = priority_by_id.get(finding.get("finding_id"))
     from .operator_access import build_operator_access
 
-    # Coverage-gap events keep their saved evidence; only the guidance text derived from component and category
-    # is refreshed, so an older report never keeps superseded advice.
-    for event in payload.get("access_events") or []:
-        if isinstance(event, dict) and event.get("origin") == "SCANNER_COVERAGE_GAP" and event.get("category"):
-            component = str(event.get("source") or "")
-            derived = access_guidance(component, str(event["category"]))
-            event.update(
-                portal_path=derived["portal_path"],
-                least_privilege_read=least_privilege_read(component),
-                safe_next_step=derived["safe_next_step"],
-            )
-    payload["operator_access"] = build_operator_access(payload, names=names, principals=principals, scope_notes=scope_notes)
+    payload["operator_access"] = build_operator_access(
+        payload, names=names, principals=principals, scope_notes=scope_notes, classified_reads=reads,
+    )
     from .policy_register import build_policy_register
 
     payload["policy_register"] = build_policy_register(payload)
@@ -10681,6 +10779,7 @@ _READ_CAUSES = {
     "AZURE_ROLE": "Azure's standard authorization error named the missing read",
     "TENANT": "the subscription belongs to another tenant",
     "SESSION": "it wasn't signed in with a valid session",
+    "INTERACTION_REQUIRED": "Microsoft Graph required a fresh interactive sign-in",
     "DENY_ASSIGNMENT": "a deny assignment blocks it",
     "PARTIAL_DENIED": "a later page was refused after earlier pages were read",
     "PARTIAL": "paging stopped before the last page",
@@ -10710,11 +10809,11 @@ def _read_cause(read: dict) -> str:
 
 def _reads_for(context: dict, component: str, scope: object = None) -> list[dict]:
     target = component.casefold()
-    return [
-        read for read in context.get("access_reads") or []
-        if str(read.get("component") or "").casefold() == target
-        and (scope is None or _scope_key(read.get("scope")) == _scope_key(scope))
-    ]
+    index = context.get("access_reads") or {}
+    if scope is not None:
+        read = index.get((target, _scope_key(scope)))
+        return [read] if read else []
+    return [read for (name, _), read in index.items() if name == target]
 
 
 def _sign_in_read_note(finding: dict, context: dict) -> dict:
@@ -10778,6 +10877,10 @@ def _sign_in_read_note(finding: dict, context: dict) -> dict:
             + "; it is separate from MFA registration."
         )
         short = "Send the Missing permissions request for the sign-in read."
+    elif read["group"] == "SIGN_IN":
+        session_step = access_guidance(read["component"], read["category"])["safe_next_step"]
+        short = "Repeat the sign-in history read after signing in again."
+        action = "Repeat the sign-in history read in that session." if session_step in base else f"Sign-in history: {session_step}"
     else:
         action = (
             "For the sign-in read, follow its item under Missing permissions; don't request access from this "
@@ -10859,11 +10962,8 @@ def _enrich_risky_user_read(finding: dict, context: dict) -> None:
         ]
         owner = "AIxSec scan operator and a Microsoft Entra administrator"
     elif group == "SIGN_IN":
-        result = (
-            f"The risky-user read{status} wasn't signed in with a valid session for this tenant; current risky "
-            "identities were not assessed."
-        )
-        action = "Sign in again in the same tenant and rerun AIxSec, as its Missing permissions item says. No role change is indicated."
+        result = f"The risky-user read was incomplete: {_read_cause(read)}. Current risky identities were not assessed."
+        action = access_guidance(read["component"], read["category"])["safe_next_step"]
         steps = [action, review, confirm]
     elif group == "RETRY":
         result = f"The risky-user read didn't complete: {_read_cause(read)}. Current risky identities were not assessed."
@@ -10959,6 +11059,21 @@ def _apply_coverage_records(payload: dict) -> None:
         for consequence in item.get("consequences") or []:
             key = (str(consequence.get("component") or "").lower(), _scope_key(consequence.get("scope")))
             owners[key] = (item, consequence)
+    # Refresh scanner advice only. A skipped route inherits a tenant cause only
+    # when the operator view proved that exact source/destination relationship.
+    for event in payload.get("access_events") or []:
+        if not isinstance(event, dict) or event.get("origin") != "SCANNER_COVERAGE_GAP" or not event.get("category"):
+            continue
+        component = str(event.get("source") or "")
+        item, consequence = owners.get((component.lower(), _scope_key(event.get("scope"))), (None, None))
+        if item and item["group"] == "SIGN_IN" and event.get("error_code") == (consequence or item).get("error_code"):
+            event.update(
+                category="TENANT_ROUTE_UNVERIFIED" if consequence else item["category"],
+                reason=(consequence or item)["reason"],
+                explicit_denial=False,
+            )
+        event.update(access_guidance(component, str(event["category"])))
+        event["least_privilege_read"] = least_privilege_read(component)
     gaps = [gap for gap in payload.get("coverage_gaps") or [] if isinstance(gap, dict)]
     _link_external_coverage(payload, gaps)
     for finding in payload.get("findings") or []:
@@ -10978,7 +11093,7 @@ def _apply_coverage_records(payload: dict) -> None:
             elif item:
                 reads[item["id"]] = item["group"]
                 outcome = labels.get(item["group"], "Incomplete read") + status
-                if item["kind"] in {"PIM_SCHEDULE_REFUSED", "PIM_INVALID_RESOURCE"}:
+                if item["kind"] in {"PIM_SCHEDULE_REFUSED", "PIM_INVALID_RESOURCE", "INTERACTION_REQUIRED", "TENANT"}:
                     outcome += ": " + _READ_CAUSES[item["kind"]]
             else:
                 outcome = "Incomplete read" + status
@@ -11286,6 +11401,22 @@ _RESOURCE_GRAPH_READS = {
 
 def access_guidance(component: str, category: str) -> dict[str, str]:
     lowered = component.lower()
+    if category in {"TENANT_MISMATCH", "TENANT_ROUTE_UNVERIFIED"}:
+        return {
+            "portal_path": "Destination tenant > Subscription > Log Analytics workspace",
+            "safe_next_step": (
+                "Ask an authorized operator in the destination tenant to verify delivery for the recorded source, "
+                "workspace and time window. Keep the configured route; this is not a separate permission request."
+                if category == "TENANT_ROUTE_UNVERIFIED" else
+                "Have an authorized operator in the destination tenant verify that subscription. "
+                "This does not establish a missing role in the original tenant."
+            ),
+        }
+    if category == "GRAPH_INTERACTION_REQUIRED":
+        return {
+            "portal_path": "Azure CLI > Intended Microsoft Entra tenant",
+            "safe_next_step": "Sign in again interactively with the approved account in the intended tenant, complete the challenge and rerun AIxSec. No role change is indicated.",
+        }
     if category == "PIM_SCHEDULE_REFUSED":
         return {
             "portal_path": "Microsoft Entra > Privileged Identity Management > Azure resources",
@@ -11445,7 +11576,7 @@ def access_guidance(component: str, category: str) -> dict[str, str]:
     if category == "AUTHENTICATION_REQUIRED":
         return {
             "portal_path": "Azure CLI active account or the configured Microsoft identity session.",
-            "safe_next_step": "Refresh the intended login, verify tenant/subscription, and rerun without choosing another identity.",
+            "safe_next_step": "Sign in again with the approved account in the intended tenant and rerun AIxSec. No role change is indicated.",
         }
     if category == "REQUEST_REJECTED_AMBIGUOUS":
         if "api management" not in lowered:

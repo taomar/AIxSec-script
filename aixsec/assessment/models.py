@@ -11,7 +11,7 @@ from .guidance import (
     enrich_customer_action_payload,
 )
 
-__version__ = "0.4.4"
+__version__ = "0.4.5"
 
 
 def utc_now() -> str:
@@ -137,6 +137,8 @@ class SourceRecord:
     item_count: int = 0
     page_count: int = 1
     error: str | None = None
+    http_status: int | None = None
+    error_code: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -149,6 +151,8 @@ class SourceRecord:
             "item_count": self.item_count,
             "page_count": self.page_count,
             "error": self.error,
+            **({"http_status": self.http_status} if self.http_status is not None else {}),
+            **({"error_code": self.error_code} if self.error_code else {}),
         }
 
 

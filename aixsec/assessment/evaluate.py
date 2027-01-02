@@ -35,7 +35,7 @@ from ..identity import (
     principal_type_label,
     user_assigned_identity_name,
 )
-from ..inventory import is_model_account
+from ..inventory import apply_inventory_limits, incomplete_inventory, is_model_account
 from ..network import resource_network_posture, service_endpoint_claims, service_endpoint_evidence
 from ..scope import (
     describe_scope,
@@ -47,8 +47,11 @@ from ..scope import (
 )
 from ..permissions import (
     allowed_role_actions,
+    identity_access_records,
+    parse_datetime as _parse_datetime,
     permission_allows,
     pim_activation_rule_kind,
+    pim_instance_is_current as _pim_instance_is_current,
     role_definition_decision,
     role_permission_impacts,
 )
@@ -246,6 +249,11 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
     metadata = dict(snapshot.get("metadata", {}))
     metadata.setdefault("generated_at", utc_now())
     metadata.setdefault("scan_state", "PARTIAL" if snapshot.get("coverage_gaps") else "COMPLETE")
+    failed = incomplete_inventory(snapshot)
+    if failed:
+        metadata["scan_state"] = "PARTIAL"
+        metadata["incomplete_inventory"] = failed
+        snapshot = {**snapshot, "metadata": metadata}
     inventory = _build_inventory(snapshot)
     access_events = build_access_events(snapshot)
     coverage_only = _coverage_only_scan(snapshot)
@@ -995,6 +1003,8 @@ def _finding_evidence_limit(
             "an incident or detection coverage."
         )
     if finding.control == "Security monitoring":
+        if "consumption_rules" in data:
+            return "Alert configuration is not measured usage, an incident, or proof of notification delivery."
         if finding.status == ControlStatus.UNKNOWN:
             return (
                 "At least one alert/rule inventory was missing, partial, or "
@@ -1013,6 +1023,8 @@ def _finding_evidence_limit(
             "response effectiveness require rule-level review."
         )
     if finding.control == "Microsoft Sentinel":
+        if data.get("inventory_incomplete"):
+            return "AI Resource Inventory was incomplete. Workspace discovery and Sentinel checks for missing resources could not run."
         if "connector_count" not in data:
             return (
                 "Sentinel onboarding is separate from Log Analytics "
@@ -1632,6 +1644,8 @@ def _finding_specific_result(
             result += f". {' '.join(map(str, reasons))}"
         return result.rstrip(".") + "."
     if finding.control == "Microsoft Sentinel":
+        if data.get("inventory_incomplete"):
+            return finding.title + "."
         if "connector_count" not in data:
             route_count = data.get("diagnostic_route_count")
             return (
@@ -1786,18 +1800,6 @@ def _finding_specific_result(
             decision.replace("_", " ").lower(),
         )
         posture = data.get("current_posture")
-        if isinstance(posture, dict) and any(
-            key in posture
-            for key in (
-                "resource_count",
-                "unrestricted_public",
-                "selected_networks",
-            )
-        ):
-            posture_text = (
-                f"{posture.get('unrestricted_public', 0)} unrestricted-public "
-                f"and {posture.get('selected_networks', 0)} selected-network resource(s)"
-            )
         completeness = _display_fact(
             data.get("policy_state_complete"),
             true_text="complete for the retained scope",
@@ -1805,7 +1807,9 @@ def _finding_specific_result(
             missing_text="not reported",
         )
         result = f"Policy decision: {decision_text}."
-        if isinstance(posture, dict) and any(
+        if isinstance(posture, dict) and posture.get("inventory_incomplete"):
+            result += " Current resource totals are unknown because AI Resource Inventory was incomplete."
+        elif isinstance(posture, dict) and any(
             key in posture
             for key in (
                 "resource_count",
@@ -1813,7 +1817,10 @@ def _finding_specific_result(
                 "selected_networks",
             )
         ):
-            result += f" Current posture includes {posture_text}."
+            result += (
+                f" Current posture includes {posture.get('unrestricted_public', 0)} unrestricted-public "
+                f"and {posture.get('selected_networks', 0)} selected-network resource(s)."
+            )
         result += f" Policy evidence is {completeness}."
         return result
     if finding.control == "MFA and Conditional Access":
@@ -1834,6 +1841,10 @@ def _finding_specific_result(
                 f"the report state was {report_state}. Conditional Access "
                 "targeting remains a separate decision."
             )
+        if data.get("policy_read_state") == "UNAVAILABLE":
+            return "Conditional Access policies were not readable. Targeting and exclusions are unknown."
+        if data.get("policy_read_state") == "PARTIAL":
+            return "Only part of the Conditional Access policy list was read. Effective targeting is unknown."
         required = data.get("matching_required_mfa_policy_ids") or []
         optional = data.get("matching_optional_mfa_policy_ids") or []
         unresolved = data.get("unresolved_policy_ids") or []
@@ -1926,6 +1937,8 @@ def _finding_specific_result(
             f"and purge protection is {_display_fact(data.get('enable_purge_protection'))}."
         )
     if finding.control == "Security monitoring":
+        if "consumption_rules" in data:
+            return finding.title
         if "event_count" in data:
             count = data.get("event_count")
             return (
@@ -2490,6 +2503,8 @@ def _finding_specific_first_action(
                 "healthy execution with its required input data."
             )
     if finding.control == "Microsoft Sentinel":
+        if data.get("inventory_incomplete"):
+            return finding.recommendation
         if "connector_count" not in data:
             return (
                 "Confirm whether this workspace should be onboarded to "
@@ -2685,6 +2700,8 @@ def _finding_specific_first_action(
             "change records and identity context; do not treat them as alerts."
         )
     if finding.control == "Security monitoring":
+        if "consumption_rules" in data:
+            return finding.recommendation
         if finding.status == ControlStatus.UNKNOWN:
             return (
                 "Restore the incomplete alert/rule inventory reads and "
@@ -2907,6 +2924,8 @@ def _finding_action_sequence(
             ]
         )
     if finding.control == "Security monitoring":
+        if "consumption_rules" in data:
+            return [first_action, "Confirm alert scope, threshold and notification delivery with the owner."]
         if "event_count" in data:
             return _deduplicated_guidance_steps(
                 [
@@ -3389,6 +3408,8 @@ def _finding_specific_closure(
     ):
         return fallback
     if finding.control == "Security monitoring":
+        if "consumption_rules" in data:
+            return "The owner verifies consumption monitoring and delivery for the intended AI accounts."
         if "event_count" in data:
             return (
                 "Every retained operation is matched to an approved change "
@@ -4714,6 +4735,21 @@ def _attach_inventory_findings(
 
 def _evaluate_scan_coverage(snapshot: dict[str, Any]) -> list[Finding]:
     gaps = snapshot.get("coverage_gaps", []) or []
+    if not gaps and snapshot.get("metadata", {}).get("incomplete_inventory"):
+        return [
+            Finding(
+                finding_id="coverage-partial",
+                control="Coverage",
+                title="Inventory is incomplete; resource-level checks could not cover the full scope",
+                status=ControlStatus.UNKNOWN,
+                severity=Severity.HIGH,
+                scope=f"/tenants/{snapshot.get('metadata', {}).get('tenant_id', 'unknown')}",
+                recommendation="Retry the incomplete inventory reads before interpreting missing findings.",
+                evidence=[_obs(snapshot, "Incomplete inventory sources", "AIxSec source manifest",
+                               snapshot["metadata"]["incomplete_inventory"])],
+                tags=["coverage", "partial"],
+            )
+        ]
     if _coverage_only_scan(snapshot) and not gaps:
         return [
             Finding(
@@ -5107,6 +5143,7 @@ def _evaluate_rbac_and_pim(snapshot: dict[str, Any]) -> list[Finding]:
             if (
                 _has_gap(snapshot, "RBAC")
                 or _has_gap(snapshot, "PIM")
+                or snapshot.get("metadata", {}).get("incomplete_inventory")
                 or unresolved_role_count
             )
             else ControlStatus.PASS
@@ -6335,6 +6372,12 @@ def _evaluate_identity(
                                 "risk_level": user.get("riskLevel"),
                                 "risk_state": user.get("riskState"),
                                 "risk_detail": user.get("riskDetail"),
+                                **{
+                                    name: user[field] for field, name in (
+                                        ("riskLastUpdatedDateTime", "risk_last_updated"),
+                                        ("isProcessing", "risk_processing"),
+                                    ) if field in user
+                                },
                                 "classification_reason": (
                                     classification_reason
                                 ),
@@ -6508,11 +6551,8 @@ def _evaluate_identity(
             )
         if policies is None:
             ca_recommendation = (
-                "Verify that the current Graph token has Policy.Read.All "
-                "or the documented Conditional Access read scope and that "
-                "the signed-in identity has a supported role. Rerun in the "
-                "same tenant before proposing a policy change; a directory "
-                "admin role alone does not add a missing token scope."
+                "Complete the Conditional Access policy read in the intended "
+                "tenant before proposing a change to targeting or exclusions."
             )
         elif status == ControlStatus.UNKNOWN:
             ca_recommendation = (
@@ -6539,30 +6579,30 @@ def _evaluate_identity(
             _obs(
                 snapshot,
                 (
-                    "Conditional Access policies readable for the identity."
+                    "Only part of the Conditional Access policy list was read."
+                    if policies is not None and policies_partial
+                    else "Conditional Access policies readable for the identity."
                     if policies is not None
                     else "Conditional Access policies were not readable."
                 ),
                 "Microsoft Graph Conditional Access",
                 {
                     "principal_id": principal_id,
-                    "matching_enabled_policy_ids": [item.get("id") for item in matched],
-                    "matching_mfa_policy_ids": required_mfa_ids,
-                    "matching_required_mfa_policy_ids": (
-                        required_mfa_ids
-                    ),
-                    "matching_optional_mfa_policy_ids": (
-                        optional_mfa_ids
-                    ),
-                    "unresolved_policy_ids": unresolved_policy_ids,
+                    "policy_read_state": "UNAVAILABLE" if policies is None else "PARTIAL" if policies_partial else "READABLE",
+                    "matching_enabled_policy_ids": [item.get("id") for item in matched] if policies is not None else None,
+                    "matching_mfa_policy_ids": required_mfa_ids if policies is not None else None,
+                    "matching_required_mfa_policy_ids": required_mfa_ids if policies is not None else None,
+                    "matching_optional_mfa_policy_ids": optional_mfa_ids if policies is not None else None,
+                    "unresolved_policy_ids": unresolved_policy_ids if policies is not None else None,
                     "policy_targeting": [
                         {
                             "policy_id": item["policy"].get("id"),
                             **item["targeting"],
                             "mfa_requirement": item["mfa"],
+                            **_risk_response_conditions(item["policy"]),
                         }
                         for item in targeting_results
-                    ],
+                    ] if policies is not None else None,
                 },
             )
         ]
@@ -7041,11 +7081,6 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     reasons.append(
                         "Current spend is missing; missing spend is not treated as zero."
                     )
-                cost_alerts_partial = _has_gap(
-                    snapshot,
-                    "Cost Management Alerts",
-                    scope,
-                )
                 if cost_alerts is None or (
                     cost_alerts_partial and not matching_alerts
                 ):
@@ -7221,6 +7256,19 @@ def _build_budget_assessments(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                             "then validate a known-safe notification test outside AIxSec."
                         ),
                     }
+                )
+
+        if not budgets and (cost_alerts is not None or cost_alerts_partial):
+            # Cost alerts are independent evidence. Without a budget, retain
+            # observed alert metadata without asserting a match or an anomaly.
+            coverage = result[-1]
+            coverage["cost_alerts_complete"] = cost_alerts is not None and not cost_alerts_partial
+            coverage["subscription_alerts"] = (
+                [_cost_alert_summary(row) for row in cost_alerts] if cost_alerts is not None else None
+            )
+            if cost_alerts:
+                coverage["reasons"].append(
+                    f"{len(cost_alerts)} subscription cost alert(s) retained independently; no budget match established."
                 )
 
         cloud_name = str(
@@ -8476,7 +8524,7 @@ def _evaluate_model_account(
         resource_id,
     )
     if deployments is None or (not deployments and deployments_partial):
-        return [
+        findings.append(
             Finding(
                 finding_id=_id("models-unavailable", resource_id),
                 control="AI model lifecycle",
@@ -8503,8 +8551,8 @@ def _evaluate_model_account(
                 references=[REFERENCES[11]["url"]],
                 tags=["models", "coverage"],
             )
-        ]
-    if not deployments:
+        )
+    elif not deployments:
         findings.append(
             Finding(
                 finding_id=_id("models-none", resource_id),
@@ -8527,12 +8575,11 @@ def _evaluate_model_account(
                 tags=["models"],
             )
         )
-        return findings
 
     policy_by_name = {
         str(item.get("name")): item for item in policies or [] if item.get("name")
     }
-    for deployment in deployments:
+    for deployment in deployments or []:
         properties = deployment.get("properties", {}) or {}
         model = properties.get("model", {}) or {}
         policy_name = properties.get("raiPolicyName")
@@ -8627,6 +8674,11 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
         for item in snapshot.get("resources", []) or []
         if str(item.get("type", "")).lower() in AI_PRIMARY_TYPES
     ]
+    account_subscriptions = {
+        str(item.get("subscriptionId") or _subscription_id(str(item.get("id")))).lower()
+        for item in primary_resources
+        if str(item.get("type")).lower() == "microsoft.cognitiveservices/accounts"
+    }
     for resource in primary_resources:
         resource_id = str(resource.get("id"))
         resource_type = str(resource.get("type", "")).lower()
@@ -9019,6 +9071,33 @@ def _evaluate_monitoring(snapshot: dict[str, Any]) -> list[Finding]:
             )
         )
 
+        metric_rules = (monitor.get("metric_alerts") or {}).get(subscription_id)
+        if subscription_id in (monitor.get("metric_alerts") or {}) and (
+            subscription_id.lower() in account_subscriptions or metric_rules
+        ):
+            partial = metric_rules is None or _has_gap(snapshot, "Metric Alerts", scope)
+            enabled = sum(rule["enabled"] is True for rule in metric_rules or [])
+            label = (
+                "AI consumption alert inventory incomplete"
+                if partial else f"AI consumption metric alerts: {enabled} enabled of {len(metric_rules)} matching rules"
+            )
+            findings.append(Finding(
+                finding_id=_id("consumption-alerts", subscription_id),
+                control="Security monitoring", title=label,
+                status=ControlStatus.UNKNOWN if partial else ControlStatus.REVIEW,
+                severity=Severity.MEDIUM, scope=scope, subscription_id=subscription_id,
+                recommendation=(
+                    "Resolve the metric alert read and review retained rules before deciding coverage."
+                    if partial else "Verify AI request, token and utilization alert coverage against the approved baseline."
+                ),
+                evidence=[_obs(
+                    snapshot, label, "Microsoft.Insights/metricAlerts",
+                    {"consumption_rules": metric_rules, "enabled_rule_count": enabled if metric_rules is not None else None,
+                     "partial": partial},
+                )],
+                tags=["monitoring", "alerts", "consumption"],
+            ))
+
         alert_value = (
             monitor.get("activity_log_alerts", {}) or {}
         ).get(subscription_id)
@@ -9410,7 +9489,11 @@ def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
         {},
     ) or {}
     foundry_audit_workspace_ids: set[str] = set()
-    foundry_alignment_unresolved_scopes: list[str] = []
+    foundry_alignment_unresolved_scopes = [
+        f"/subscriptions/{sid}"
+        for sid, components in snapshot.get("metadata", {}).get("incomplete_inventory", {}).items()
+        if "AI Resource Inventory" in components
+    ]
     for resource in snapshot.get("resources", []) or []:
         if not _is_foundry_diagnostic_scope(resource):
             continue
@@ -9990,7 +10073,7 @@ def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
     ]
     aggregate_query_attempted = bool(attempted_query_destinations)
     if not applicable_query_destinations:
-        aggregate_query_state = "NOT_APPLICABLE"
+        aggregate_query_state = "NOT_APPLICABLE" if routing_evidence_complete else "NOT_ATTEMPTED"
     elif len(completed_query_destinations) == len(
         applicable_query_destinations
     ):
@@ -10085,15 +10168,15 @@ def _evaluate_entra_logging(snapshot: dict[str, Any]) -> list[Finding]:
             "The exact-tenant Entra aggregate query was attempted but did "
             "not complete because it failed."
         )
-    elif aggregate_query_state == "NOT_ATTEMPTED":
-        aggregate_summary = (
-            "Applicable exact-tenant Entra aggregate routes were identified, "
-            "but no query was attempted."
-        )
     elif not routing_evidence_complete:
         aggregate_summary = (
             "Microsoft Entra routing/settings evidence was incomplete, so "
             "aggregate-query applicability was not established."
+        )
+    elif aggregate_query_state == "NOT_ATTEMPTED":
+        aggregate_summary = (
+            "Applicable exact-tenant Entra aggregate routes were identified, "
+            "but no query was attempted."
         )
     else:
         aggregate_summary = (
@@ -10720,16 +10803,26 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
     sentinel = snapshot.get("sentinel", {}) or {}
     workspaces = sentinel.get("workspaces", {}) or {}
     routes = sentinel.get("routes", []) or []
+    inventory_incomplete = any(
+        "AI Resource Inventory" in components
+        for components in snapshot.get("metadata", {}).get("incomplete_inventory", {}).values()
+    )
     if not workspaces:
         findings.append(
             Finding(
                 finding_id="sentinel-workspaces-none",
                 control="Microsoft Sentinel",
-                title="No readable Log Analytics workspace was available for Sentinel assessment",
+                title=(
+                    "AI resource discovery was incomplete; Log Analytics destinations are unknown"
+                    if inventory_incomplete else
+                    "No readable Log Analytics workspace was available for Sentinel assessment"
+                ),
                 status=ControlStatus.UNKNOWN,
                 severity=Severity.HIGH,
                 scope=f"/tenants/{snapshot.get('metadata', {}).get('tenant_id', 'unknown')}",
                 recommendation=(
+                    "Retry AI Resource Inventory, then recheck diagnostic routes and Sentinel destinations."
+                    if inventory_incomplete else
                     "Confirm whether AI and identity telemetry is intentionally routed to Microsoft "
                     "Sentinel, another SIEM, or neither. Grant read/query access only to the approved "
                     "workspace and rerun."
@@ -10737,8 +10830,10 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
                 evidence=[
                     _obs(
                         snapshot,
-                        "No workspace configuration was readable in the Sentinel collection.",
+                        "Missing resource scopes prevented complete workspace discovery."
+                        if inventory_incomplete else "No workspace configuration was readable in the Sentinel collection.",
                         "Microsoft.OperationalInsights/workspaces",
+                        {"inventory_incomplete": True} if inventory_incomplete else {},
                     )
                 ],
                 references=[REFERENCES[15]["url"], REFERENCES[16]["url"]],
@@ -10832,7 +10927,8 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
             workspace_id,
         )
         onboarded = bool(onboarding)
-        if onboarding is None:
+        onboarding_unverified = onboarding is None or _has_gap(snapshot, "Microsoft Sentinel Onboarding", workspace_id)
+        if not onboarded and onboarding_unverified:
             findings.append(
                 Finding(
                     finding_id=_id("sentinel-onboarding-unknown", workspace_id),
@@ -10859,11 +10955,7 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
                 )
             )
         elif not onboarded:
-            onboarding_partial = _has_gap(
-                snapshot,
-                "Microsoft Sentinel Onboarding",
-                workspace_id,
-            )
+            onboarding_partial = inventory_incomplete and not workspace_routes
             findings.append(
                 Finding(
                     finding_id=_id("sentinel-not-onboarded", workspace_id),
@@ -10922,7 +11014,7 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
             )
         )
         findings.extend(_evaluate_workspace_data_exports(snapshot, workspace_id))
-        if onboarded:
+        if onboarded or (onboarding_unverified and connectors):
             findings.extend(
                 _evaluate_sentinel_connectors(
                     snapshot,
@@ -10932,6 +11024,7 @@ def _evaluate_sentinel(snapshot: dict[str, Any]) -> list[Finding]:
                     health,
                 )
             )
+        if onboarded or (onboarding_unverified and rules):
             findings.extend(
                 _evaluate_sentinel_rules(
                     snapshot,
@@ -14500,7 +14593,7 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
                             (
                                 "The complete assessed subscription inventory contains no AI resource."
                                 if inventory_complete
-                                else "No AI resource was retained, but the subscription inventory was absent or incomplete."
+                                else "AI Resource Inventory was absent or incomplete. Resource presence and Defender AI applicability are unknown."
                             ),
                             "AIxSec scoped resource inventory",
                             {
@@ -14619,7 +14712,9 @@ def _evaluate_defender(snapshot: dict[str, Any]) -> list[Finding]:
             )
         )
         assessments = assessments_by_subscription.get(subscription_id)
-        assessments_partial = _has_gap(
+        assessments_partial = "AI Resource Inventory" in snapshot.get("metadata", {}).get(
+            "incomplete_inventory", {}
+        ).get(subscription_id.lower(), []) or _has_gap(
             snapshot,
             "Defender for Cloud Assessments",
             f"/subscriptions/{subscription_id}",
@@ -15545,10 +15640,13 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             "API Management",
             "AI Resource Network Configuration",
             "AI Resource Service Endpoint",
+            "AI Model Deployments",
+            "AI RAI Policies",
+            "Foundry Projects",
             "Linked Key Vault Configuration",
             "Linked Subscription Visibility",
         ),
-        "RBAC and PIM": ("RBAC", "PIM"),
+        "RBAC and PIM": ("RBAC", "PIM", "Managed identity resource links"),
         "Azure Policy": ("Azure Policy",),
         "Cost Management": ("Cost Budgets", "Cost Management", "Cost Anomaly"),
         "Monitoring": (
@@ -15556,6 +15654,7 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             "Activity Log",
             "Action Groups",
             "Scheduled Query",
+            "Metric Alerts",
             "Foundry Projects",
             "Foundry App Insights",
             "Application Insights",
@@ -15701,6 +15800,7 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     "least_privilege_read": least_privilege[control],
                 }
             )
+    apply_inventory_limits(rows, incomplete_inventory(snapshot))
     return rows
 
 
@@ -15732,7 +15832,7 @@ def _build_landing_zone_alignment(
                 "Linked Key Vault",
                 "Keyless authentication",
             },
-            "gap_terms": ("RBAC", "PIM", "Graph", "Role"),
+            "gap_terms": ("RBAC", "PIM", "Graph", "Role", "AI Resource Inventory", "Resource Group Inventory", "AI Dependency Inventory"),
             "automated": "Role assignments, inheritance, PIM metadata, role potential, and principal aggregation.",
             "not_verified": "Business justification, ownership, access reviews, and unreadable Graph identities.",
         },
@@ -15768,7 +15868,7 @@ def _build_landing_zone_alignment(
                 "Responsible AI configuration",
                 "Correlated AI risk",
             },
-            "gap_terms": ("Defender", "RAI", "AI Model", "Key Vault"),
+            "gap_terms": ("Defender", "RAI", "AI Model", "Key Vault", "AI Resource Inventory", "AI Dependency Inventory"),
             "automated": "Defender plans/assessments and AI resource security configuration.",
             "not_verified": "Application threats, runtime content behavior, incident response effectiveness, and custom threat models.",
         },
@@ -15788,7 +15888,7 @@ def _build_landing_zone_alignment(
                 "Foundry application observability",
                 "Log Analytics data export",
             },
-            "gap_terms": ("Diagnostic", "Monitor", "Sentinel", "Log Analytics", "Activity"),
+            "gap_terms": ("Diagnostic", "Monitor", "Sentinel", "Log Analytics", "Activity", "AI Resource Inventory", "AI Dependency Inventory"),
             "automated": "Diagnostics, workspace routing, aggregate ingestion, Sentinel rules/health, alerts, and retention.",
             "not_verified": "Recovery, SLOs, alert delivery, operator response, backup restoration, and payload-level detection quality.",
         },
@@ -15800,7 +15900,7 @@ def _build_landing_zone_alignment(
                 "AI policy guardrails",
                 "AI model lifecycle",
             },
-            "gap_terms": ("Policy", "Management Groups"),
+            "gap_terms": ("Policy", "Management Groups", "AI Resource Inventory"),
             "automated": "Assignments, effects, enforcement mode, exemptions, and selected actual-resource correlation.",
             "not_verified": "Organization-specific compliance baseline and excluded or unreadable parent scopes.",
         },
@@ -17608,18 +17708,6 @@ def _duration_seconds(value: Any) -> int | None:
     )
 
 
-def _parse_datetime(value: Any) -> datetime | None:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
-
-
 def _resource_name(resource_id: str) -> str:
     return resource_id.rstrip("/").rsplit("/", 1)[-1] or resource_id
 
@@ -18499,48 +18587,6 @@ def _pim_policy_indicators(
     }
 
 
-def _pim_instance_is_current(
-    item: dict[str, Any],
-    snapshot: dict[str, Any],
-) -> bool:
-    properties = item.get("properties", {}) or {}
-    status = str(properties.get("status") or "").lower()
-    if status and status not in {
-        "accepted",
-        "granted",
-        "provisioned",
-        "schedulecreated",
-    }:
-        return False
-    if status in {
-        "canceled",
-        "cancelled",
-        "admindenied",
-        "denied",
-        "failed",
-        "invalid",
-        "revoked",
-        "timedout",
-    }:
-        return False
-    now = _parse_datetime(
-        snapshot.get("metadata", {}).get("generated_at")
-    ) or datetime.now(timezone.utc)
-    start = _parse_datetime(properties.get("startDateTime"))
-    end = _parse_datetime(
-        properties.get("endDateTime")
-        or (
-            properties.get("scheduleInfo", {}) or {}
-        ).get("expiration", {}).get("endDateTime")
-    )
-    return not (
-        start is not None
-        and start > now
-        or end is not None
-        and end < now
-    )
-
-
 def _role_id_matches(left: str, right: str) -> bool:
     return left.lower() == right.lower() or left.rsplit("/", 1)[-1].lower() == right.rsplit("/", 1)[-1].lower()
 
@@ -18897,6 +18943,27 @@ def _linked_resources(
     return relationships
 
 
+def _risk_response_conditions(policy: dict[str, Any]) -> dict[str, Any]:
+    """Record risk conditions alongside targeting, not as proof that a response occurred."""
+    conditions = policy.get("conditions")
+    if not isinstance(conditions, dict):
+        return {}
+    risks: dict[str, Any] = {
+        key: levels for key in ("userRiskLevels", "signInRiskLevels")
+        if isinstance(levels := conditions.get(key), list) and levels and all(isinstance(x, str) for x in levels)
+    }
+    if not risks:
+        return {}
+    grants = policy.get("grantControls")
+    if isinstance(grants, dict):
+        controls = grants.get("builtInControls")
+        if isinstance(controls, list) and all(isinstance(x, str) for x in controls):
+            risks["builtInControls"] = controls
+        if grants.get("operator") in ("AND", "OR"):
+            risks["operator"] = grants["operator"]
+    return {"configured_risk_response": risks}
+
+
 def _conditional_access_group_membership_state(
     snapshot: dict[str, Any],
     principal_id: str,
@@ -19182,7 +19249,7 @@ def _policy_requires_mfa(policy: dict[str, Any]) -> bool:
 def _privileged_user_ids(snapshot: dict[str, Any]) -> set[str]:
     definitions = snapshot.get("role_definitions", {}) or {}
     users = set()
-    for assignment in snapshot.get("role_assignments", []) or []:
+    for assignment in identity_access_records(snapshot):
         properties = assignment.get("properties", {}) or {}
         role = definitions.get(
             str(properties.get("roleDefinitionId", "")).lower(),
@@ -19575,6 +19642,8 @@ def _source_record(item: dict[str, Any]) -> SourceRecord:
         item_count=int(item.get("item_count", 0) or 0),
         page_count=int(item["page_count"]) if item.get("page_count") is not None else 1,
         error=str(item["error"]) if item.get("error") else None,
+        http_status=_integer(item.get("http_status")),
+        error_code=str(item["error_code"]) if item.get("error_code") else None,
     )
 
 

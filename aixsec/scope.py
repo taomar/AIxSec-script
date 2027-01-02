@@ -58,6 +58,11 @@ _GRAPH_OBJECT_COMPONENTS = (
 )
 
 
+def safe_error_code(code: Any) -> str:
+    text = str(code or "").strip()
+    return text if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]{0,79}", text) else ""
+
+
 def is_microsoft_graph(component: Any) -> bool:
     """Microsoft Graph checks are named "Graph ..." or "Microsoft Graph ..."; Azure Resource Graph reads never are."""
     lowered = str(component or "").lower()
@@ -139,7 +144,9 @@ def name_note(kind: str, *, code: Any = None, status: Any = None) -> str:
         return "Directory lookup was skipped."
     if code == "PARTIAL":
         return "The name lookup was incomplete."
-    if code == "DENIED" or status in (401, 403):
+    if status == 401:
+        return "The name lookup was not authenticated (HTTP 401)."
+    if code == "DENIED" or status == 403:
         return "The name could not be read with this sign-in."
     if code in {"UNREADABLE", "UNAVAILABLE"}:
         return "The display name could not be read."

@@ -18,6 +18,14 @@
   ].forEach((key) => {
     if (!Array.isArray(report[key])) report[key] = [];
   });
+  const inventoryReads = [...new Set(Object.values(report.metadata?.incomplete_inventory || {}).flat())];
+  const unknownResources = report.summary?.inventory_count === null;
+  const inventoryTotal = unknownResources ? "Unknown" : report.summary?.inventory_count ?? report.inventory.length;
+  function inventoryWarning() {
+    if (!inventoryReads.length) return "";
+    const totals = unknownResources ? "Resource and resource-group totals unknown" : "Resource-group total unknown";
+    return `<div class="warning"><strong>Partial scan. ${totals}.</strong> ${escapeHtml(inventoryReads.join(", "))} incomplete. Review coverage for skipped checks and repeat discovery.</div>`;
+  }
   const statusRank = { FAIL: 0, UNKNOWN: 1, REVIEW: 2, INFO: 3, PASS: 4, NOT_APPLICABLE: 5 };
   const severityRank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
   const customerActionBands = [
@@ -752,7 +760,7 @@
     )}" data-overview-value="${attr(
       targetValue,
     )}" data-overview-label="${attr(
-      `${numericValue} ${visibleLabel}. ${detail}`,
+      `${value} ${visibleLabel}. ${detail}`,
     )}"><span class="overview-fact-main"><strong>${escapeHtml(
       value,
     )}</strong><span>${escapeHtml(
@@ -910,6 +918,8 @@
       return "Sentinel onboarding";
     if (tags.has("change-review"))
       return "Retained activity";
+    if (tags.has("consumption"))
+      return "AI consumption alert configuration";
     if (tags.has("alerts"))
       return "Alert configuration";
     return "Alert configuration";
@@ -985,7 +995,7 @@
       monitoring: monitoringFindings().length,
       access: report.access_reviews.length,
       budgets: report.budget_assessments.length,
-      inventory: report.inventory.length,
+      inventory: inventoryTotal,
       governance: report.coverage_gaps.length,
       review: reviewCount(),
     };
@@ -1405,7 +1415,7 @@
       (typeof presentationRefresh === "string"
         ? presentationRefresh
         : presentationRefresh?.note || "");
-    const resourceGroupCount =
+    const resourceGroupCount = inventoryReads.length ? "Unknown" :
       summary.resource_group_count ??
       new Set(
         report.inventory
@@ -1559,7 +1569,7 @@
         "See what to fix, what to verify or gain access to, and what is already configured.",
         '<button class="btn primary" data-view="findings">Open findings</button>',
       ) +
-      `${syntheticWarning}${presentationRefreshWarning}<div class="overview-context-bar">
+      `${syntheticWarning}${presentationRefreshWarning}${inventoryWarning()}<div class="overview-context-bar">
         <div class="context-primary"><span class="context-state ${attr(
           report.metadata.scan_state,
         )}">${escapeHtml(statusLabel(report.metadata.scan_state))}</span><strong>${escapeHtml(
@@ -1593,8 +1603,8 @@
       <div class="brief-facts" aria-label="Scope, access, and evidence links">
         ${overviewFactLink(
           "Resource",
-          summary.inventory_count ?? report.inventory.length,
-          "assessed inventory",
+          inventoryTotal,
+          unknownResources ? "incomplete inventory" : "assessed inventory",
           "inventory-all",
         )}
         ${overviewFactLink(
@@ -3360,7 +3370,7 @@
     const cards = page.rows
       .map((decision) => {
         const posture = decision.current_posture || {};
-        const postureText = [
+        const postureText = posture.inventory_incomplete ? "Resource totals unknown: incomplete AI inventory." : [
           posture.unrestricted_public != null
             ? `${posture.unrestricted_public} unrestricted public`
             : null,
@@ -5676,11 +5686,11 @@
       })
       .join("");
     const active = inventoryFilterSummary();
-    root.innerHTML = `<div class="resultbar"><div><strong>${
+    root.innerHTML = `${inventoryWarning()}<div class="resultbar"><div><strong>${
       all.length
     }</strong> matched assets · showing ${all.length ? page.start + 1 : 0}-${
       page.start + page.rows.length
-    } · ${report.inventory.length} total</div><div class="active-filters">${
+    } · ${inventoryTotal} total</div><div class="active-filters">${
       active.length
         ? active.map((value) => `<span class="badge">${escapeHtml(value)}</span>`).join("")
         : '<span class="micro">No active resource filters</span>'
@@ -5693,7 +5703,9 @@
       )}</div>
       <div class="table-wrap"><table><thead><tr><th>Resource</th><th>Family / classification</th><th>ARM type</th><th>Subscription / group</th><th>Direct findings</th><th>Boundary</th><th>Actions</th></tr></thead><tbody>${
         rows ||
-        '<tr><td colspan="7"><div class="no-results">No resources match. Clear a filter to recover the inventory; this is not an empty-environment conclusion.</div></td></tr>'
+        (unknownResources
+          ? '<tr><td colspan="7"><div class="no-results">No matching records in the partial inventory. Repeat discovery to establish the resource count.</div></td></tr>'
+          : '<tr><td colspan="7"><div class="no-results">No resources match. Clear a filter to recover the inventory; this is not an empty-environment conclusion.</div></td></tr>')
       }</tbody></table></div>`;
     root.querySelector("#inventory-select-page")?.addEventListener("click", () => {
       page.rows.forEach((item) =>

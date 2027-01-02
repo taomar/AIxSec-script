@@ -192,6 +192,7 @@ class OperatorAccessTests(unittest.TestCase):
         ))
 
         tenant = next(it for it in result["items"] if it["kind"] == "TENANT")
+        self.assertIn("verify delivery", tenant["safe_next_step"])
         self.assertEqual((tenant["group"], tenant["destination_tenant"], tenant["finding_ids"]), ("SIGN_IN", OTHER, ["route-1"]))
         self.assertEqual([c["scope"] for c in tenant["consequences"]], [SUB])
         [line] = tenant["routes"]
@@ -511,6 +512,64 @@ def mfa_finding(finding_id, principal_id, **data):
 class NamedReferenceTests(unittest.TestCase):
     """One typed rule names a recorded scope only from evidence about that exact object; the raw ID never changes."""
 
+    def test_optional_name_status_is_scoped_to_the_exact_typed_read(self):
+        source = {"component": "Graph User Resolution", "scope": USER, "method": "GET", "complete": False,
+                  "url": GRAPH + "users/" + USER, "error": "Name unavailable."}
+        for changes, expected in [
+            ({}, ("SIGN_IN", 401)),
+            ({"http_status": 403}, ("UNCONFIRMED", 403)),
+            ({"http_status": 404}, ("NOT_FOUND", 404)),
+            ({"method": "SKIP"}, ("NOT_ATTEMPTED", None)),
+            ({"url": GRAPH + "users/" + OTHER}, ("UNCONFIRMED", None)),
+            ({"url": GRAPH + "groups/" + USER}, ("UNCONFIRMED", None)),
+            ({"component": "Graph Privileged Sign-ins"}, ("UNCONFIRMED", None)),
+        ]:
+            with self.subTest(changes=changes):
+                data = payload(sources=[{**source, **changes}])
+                data["access_reviews"] = [review(USER, "", "User", identity_http_status=401)]
+                [item] = build_operator_access(data)["items"]
+                self.assertEqual((item["group"], item["http_status"]), expected)
+                self.assertFalse(item["request"])
+        for extra in ({"tenant_id": OTHER}, {"principal_type": "Group"}):
+            data = payload(sources=[source])
+            data["access_reviews"] = [{**review(USER, "", "User", identity_http_status=401), **extra}]
+            self.assertIsNone(build_operator_access(data)["items"][0]["http_status"])
+
+    def test_legacy_policy_arrays_follow_only_the_scoped_policy_failure(self):
+        scope = f"/tenants/{SIGNED}"
+        reason = "InteractionRequired: required scopes are missing in the token."
+        finding = mfa_finding("targeting", USER, matching_required_mfa_policy_ids=[])
+        finding["status"] = "UNKNOWN"
+        data = payload(gaps=[
+            gap("Graph Conditional Access", f"/tenants/{OTHER}", "InvalidAuthenticationToken", 401, reason),
+            gap("Graph Authentication Registration", scope, "InvalidAuthenticationToken", 401, "Rejected"),
+        ], findings=[finding])
+        enrich_customer_action_payload(data)
+        self.assertNotIn("customer_policy_read_state", finding["guidance"])
+        data["coverage_gaps"].append(gap("Graph Conditional Access", scope, "InvalidAuthenticationToken", 401, reason))
+        enrich_customer_action_payload(data)
+        self.assertEqual(data["operator_access"]["missing_permission_count"], 0)
+        self.assertEqual(finding["guidance"]["customer_policy_read_state"], "UNAVAILABLE")
+        self.assertIn("interactively", finding["recommendation"])
+        self.assertNotIn("0 required", json.dumps(finding))
+        first = json.loads(json.dumps(data))
+        enrich_customer_action_payload(data)
+        self.assertEqual(data, first)
+
+    def test_partial_policy_list_keeps_observed_matches_and_independent_registration(self):
+        scope = f"/tenants/{SIGNED}"
+        finding = mfa_finding("partial", USER, policy_read_state="PARTIAL",
+                              registration_evidence_state="OBSERVED_VALID", is_mfa_registered=False)
+        data = payload(gaps=[gap("Graph Conditional Access", scope, "InvalidAuthenticationToken", 401,
+                                 "Paging stopped: InteractionRequired.")], findings=[finding])
+        enrich_customer_action_payload(data)
+        self.assertEqual(finding["evidence"][0]["data"]["matching_required_mfa_policy_ids"], ["p1"])
+        summary = finding["guidance"]["customer_missing_summary"]
+        self.assertIn("Only part", summary)
+        self.assertIn("not registered for MFA", summary)
+        self.assertIn("interactively", finding["recommendation"])
+        self.assertIn("Arrange MFA registration", finding["recommendation"])
+
     def test_directory_read_names_survive_without_access_reviews(self):
         obj = {"id": GROUP, "principalType": "Group", "displayName": "Platform admins", "other": "not retained"}
         lookup = {"state": "RESOLVED", "principal_type": "Group"}
@@ -781,6 +840,11 @@ class NamedReferenceTests(unittest.TestCase):
             gaps=[tenant_gap(), skip_gap(), gap("Graph Privileged Sign-ins", USER, "TooManyRequests", 429, "Throttled."),
                   gap("Graph Privileged Sign-ins", second, "TooManyRequests", 429, "Throttled.")],
             findings=[routed, coverage],
+            events=[{"origin": "SCANNER_COVERAGE_GAP", "category": category, "source": row["component"],
+                     "scope": row["scope"], "error_code": row["error_code"]}
+                    for row, category in [(tenant_gap(), "AUTHENTICATION_REQUIRED"),
+                                          (skip_gap(), "LINKED_DESTINATION_UNVERIFIED"),
+                                          (skip_gap(SPARE), "LINKED_DESTINATION_UNVERIFIED")]],
         )
         data["access_reviews"] = [review(USER, "Avery Lee", "User"), review(second, "Blake Kim", "User")]
 
@@ -791,7 +855,13 @@ class NamedReferenceTests(unittest.TestCase):
         self.assertEqual(len(missing), 4)
         self.assertIn(("User Avery Lee \u00b7 Incomplete reads to retry (HTTP 429)", USER), missing)
         self.assertIn(("User Blake Kim \u00b7 Incomplete reads to retry (HTTP 429)", second), missing)
-        self.assertIn(("Subscription \u00b7 Sign-in and tenant (HTTP 401)", DEST[15:]), missing)
+        self.assertIn(("Subscription \u00b7 Sign-in and tenant (HTTP 401): the subscription belongs to another tenant", DEST[15:]), missing)
+        tenant, route_event, unrelated = data["access_events"]
+        self.assertEqual(tenant["category"], "TENANT_MISMATCH")
+        self.assertIn("destination tenant", tenant["safe_next_step"])
+        self.assertEqual(route_event["category"], "TENANT_ROUTE_UNVERIFIED")
+        self.assertIn("verify delivery", route_event["safe_next_step"])
+        self.assertEqual(unrelated["category"], "LINKED_DESTINATION_UNVERIFIED")
         consequence = next(text for text, _ in missing if text.startswith("Subscription Research"))
         self.assertIn("Not checked because of the Linked Subscription Visibility item", consequence)
         self.assertIn("same cause, not a separate permission", consequence)

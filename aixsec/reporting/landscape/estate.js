@@ -548,7 +548,7 @@
       meStrip(ctx,x+5,y+headH-1,w-10,t.counts,2.5);
       hit({type:'head',t},x,y,w,headH);
       if(!items.length){
-        const label=t.members.length?plural(t.members.length,'supporting resource'):t.sinks?plural(t.sinks,'log destination'):'No workload in inventory';
+        const label=inventoryUnknownFor(t.node?.sub)?'Workload count unknown':t.members.length?plural(t.members.length,'supporting resource'):t.sinks?plural(t.sinks,'log destination'):'No workload in inventory';
         ctx.font=meFont(500,12);meWrap(ctx,label,w-16).forEach((v,i)=>text(v,x+9,y+headH+21+i*15,ctx.font,'#476172'));
       }
       if(foot){
@@ -798,7 +798,7 @@
         <span class="me-note">${esc(meLensNote[lens])}</span>
         ${meViewToggle(false)}</nav>
       <div class="me-body"><div class="me-stage" id="me-stage">
-        <canvas id="me-canvas" tabindex="0" role="img" aria-describedby="me-help" aria-label="${esc(`Estate map: ${plural(mSubs.length,'subscription')}, ${plural(M.hubs.length,'workload')}, ${plural(M.tiers.reduce((a,t)=>a+t.list.length,0),'identity','identities')}, ${plural(M.sinks.length,'log destination')}. Use the Fix first list, Browse all or List view to reach every item.`)}"></canvas>
+        <canvas id="me-canvas" tabindex="0" role="img" aria-describedby="me-help" aria-label="${esc(`Estate map: ${plural(mSubs.length,'subscription')}, ${unknownResources?'workload count unknown':plural(M.hubs.length,'workload')}, ${plural(M.tiers.reduce((a,t)=>a+t.list.length,0),'identity','identities')}, ${plural(M.sinks.length,'log destination')}. Use the Fix first list, Browse all or List view to reach every item.`)}"></canvas>
         <div id="me-signals" aria-hidden="true"></div><div class="me-barline">
           <div class="me-caption" id="me-caption">${meRationale()}</div>
           ${M.anchor?`<button id="me-public" data-port="public" data-side="top" data-m="lens-net" title="Public network access enabled in configuration, not observed traffic"><i data-g="pub"></i> Public access enabled · ${mFmt(M.exposed.length)}</button>`:''}

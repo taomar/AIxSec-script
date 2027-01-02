@@ -4,6 +4,13 @@ import re
 from typing import Any, Iterable
 
 
+def graph_interaction_required(status: int | None, message: str) -> bool:
+    """Accept only a challenge on this read, never infer it from a sibling 401."""
+    return status == 401 and bool(re.search(
+        r"\b(?:InteractionRequired|TokenCreatedWithOutdatedPolicies)\b", message, re.IGNORECASE,
+    ))
+
+
 _PRINCIPAL_TYPES = {
     "user": "User",
     "group": "Group",

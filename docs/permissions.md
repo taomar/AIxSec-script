@@ -16,7 +16,7 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Policy | policy assignments/definitions/set definitions/exemptions read; `Microsoft.Authorization/policyEnrollments/read` only when an Enroll-mode assignment reaches an assessed subscription |
 | Azure Policy States and Azure Policy Enablement States | Two independent Azure Resource Graph queries (`Microsoft.ResourceGraph/resources/read` and read access to the queried compliance data). The second runs only for assigned Defender plan or Sentinel onboarding checks. [Resource Graph can silently omit inaccessible resources](https://learn.microsoft.com/azure/governance/resource-graph/overview#permissions-in-azure-resource-graph); a completed query without a matching record does not prove compliance. |
 | Cost | budgets, Cost Management alerts, scheduled actions, and referenced action-group read |
-| Monitor | resource diagnostic settings/categories, subscription Activity Log diagnostic settings, activity log alerts, scheduled query rules, action groups, Activity Log read |
+| Monitor | resource diagnostic settings/categories, subscription Activity Log diagnostic settings, activity log alerts, scheduled query rules, `Microsoft.Insights/metricAlerts/read` for consumption rule configuration, action groups, Activity Log read |
 | Defender | `Microsoft.Security/pricings/read` for `CloudPosture` and `AI`. AI-related assessments use `Microsoft.ResourceGraph/resources/read` and visibility of `Microsoft.Security/assessments` (`Microsoft.Security/assessments/read`). Resource Graph can omit inaccessible rows; no match is not a healthy result. |
 | AI configuration | Cognitive Services deployments/RAI policies, Search/ML/resource read |
 | AI service endpoint names | `Microsoft.CognitiveServices/accounts/read` or `Microsoft.Search/searchServices/read` on the exact resource, only when its Resource Graph row omits the endpoint; the same read already covered by `Reader`. AIxSec keeps only the documented endpoint hostnames, never keys, paths, or query strings, and does not resolve or probe them |
@@ -59,6 +59,15 @@ Query/data access and configuration metadata are separate:
 Cross-subscription or centralized workspaces need access at the destination. Explicit and all-accessible scans automatically include the owning subscription only after Azure Resource Manager proves it is readable, enabled, and in the active tenant. AIxSec queries only source-filtered aggregate counts and timestamps through the normal Analytics query endpoint. It does not issue billed Basic/Auxiliary `/search` queries.
 
 ## Microsoft Graph
+
+HTTP 401 is an authentication failure, not a request for a role. A read that
+explicitly returned `InteractionRequired` or `TokenCreatedWithOutdatedPolicies`
+requires a fresh approved interactive sign-in. Other 401s retain their own
+diagnosis. A failed optional name lookup preserves the typed object ID and
+assignments. A 403 alone does not identify a missing grant; a 404 does not
+show that the object was deleted. A linked subscription in a different tenant
+requires its own authorized operator to verify delivery, not a change to the
+source's diagnostic setting.
 
 | Check | Least relevant delegated permission |
 |---|---|

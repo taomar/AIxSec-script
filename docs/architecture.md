@@ -59,6 +59,8 @@ Each source records method, sanitized URL, scope, time, item/page count, and com
 
 The report remains useful when some collectors fail, but absent findings must not be interpreted as safe until every relevant gap is reviewed.
 
+Resource Graph inventory is a prerequisite for resource-level work. After independent inventory reads, only a listing interrupted by `NETWORK_ERROR` or `TIMEOUT` gets a deferred pass, and only with retries enabled. Each failed multi-subscription batch is split once; the deferred client has no additional transport retries. A complete list supersedes earlier pages for that scope, while two partial lists retain distinct IDs from the current scan. Unresolved subscription scopes limit dependent coverage and totals without counting the same gap again or suppressing independent reads. No previous scan is reused.
+
 Connection interruptions raised before an HTTP status is available, or while reading a successful response, use the same bounded network retry policy. If retries are exhausted, the transport returns a safe `NETWORK_ERROR` to the owning collector; successful evidence is retained, the exact source and scope remain `UNKNOWN`, and independent reads continue to report generation. Once an HTTP status and headers are available, an unreadable error body never reclassifies the request as a network failure: 401 token refresh, 429/5xx retry, `Retry-After`, and final status propagation remain authoritative. Unrelated operating-system, progress, sleep, and programming errors remain fatal.
 
 Successful earlier pages are retained when a later page is denied, throttled, malformed, repeated, or unsafe. The source and coverage manifests mark the collection partial; first-page failures remain distinct errors.

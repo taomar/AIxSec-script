@@ -274,6 +274,11 @@ Microsoft Graph checks are optional and separate from Azure RBAC:
 
 Graph also depends on supported Entra roles, commonly `Reports Reader` and/or `Security Reader`, plus licensing and tenant consent. Use `--skip-graph` when Graph evidence is intentionally excluded.
 
+For a Graph 401, sign in again with the approved account in the intended tenant,
+complete any interactive challenge and repeat the scan with the same options.
+Check the individual policy, registration and sign-in reads in the source
+manifest. A failed read does not establish a missing policy or missing MFA.
+
 The riskyUsers API separately requires Microsoft Entra ID P2 and a supported
 role such as Global Reader, Security Operator, Security Reader, or Security
 Administrator in addition to `IdentityRiskyUser.Read.All`. A supported role
@@ -600,6 +605,23 @@ python -m aixsec
 --version                   Print the AIxSec version and exit
 ```
 
+After `NETWORK_ERROR` or `TIMEOUT` exhausts the normal retries on a Resource
+Graph inventory listing, the scanner finishes the independent inventory reads,
+then retries only the affected listing before deriving child scopes. It splits
+a multi-subscription batch in two, keeping a single subscription intact.
+This deferred pass follows all pages without a fresh transport retry budget.
+`--max-retries 0` disables it. A complete result replaces earlier pages; if both
+attempts are partial, distinct IDs from this scan are retained, not counted as
+a complete list. `metadata.inventory_recovery` records the interruption and
+outcome. A recovered read does not leave an active gap.
+
+If discovery remains incomplete, `metadata.incomplete_inventory` names the
+affected reads by subscription. Unknown totals are `null` in `report.json`;
+`retained_inventory_count` and `retained_resource_group_count` describe
+saved rows and group paths, not the total estate. A completed empty listing
+still reports zero. Use **Scope and coverage** or `coverage.csv` to see
+which checks could not run. Inventory exports contain only observed records.
+
 Live progress is written only to stderr. It reports the current phase,
 completed/total reads when the total is known, successful versus partial or
 failed reads, elapsed time, and the worker budget. Long reads and retry waits
@@ -622,8 +644,17 @@ and exact in-scope VMs attached to inventoried Azure ML computes. GPU and
 scale-set inventory alone do not qualify. Denials and grant use are observations
 in this scope, not a complete history or proof of non-use. Resource Graph
 returns only visible AI service assessments; an empty result does not establish
-health. Pricing reads request only `CloudPosture` and `AI`. Cost alerts and
-referenced action groups are read only when a budget was returned.
+health. Pricing reads request only `CloudPosture` and `AI`. Subscription cost
+alerts and anomaly schedules are independent of budget visibility. Only valid
+action groups referenced by budgets are queried. Azure Monitor consumption
+rules describe configuration, not actual use, incidents or notification delivery.
+
+RBAC and PIM cover known AI resource and parent group scopes even if the group
+listing fails. Current eligible privileged users and group members are included
+in targeted Graph checks without treating eligibility as an active assignment.
+Exact in-scope linked vault and workspace references can supply metadata when
+inventory is incomplete. Unreadable Sentinel onboarding does not block connector,
+rule or Log Analytics checks; a confirmed absence of onboarding is distinct.
 
 Start from the current active subscription:
 

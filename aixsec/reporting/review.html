@@ -200,6 +200,8 @@ body:not([data-view="findings"]):not([data-view="evidence"]) .nav .bands{display
 .legend + .mapwrap{margin-top:.75rem}
 .map-scope,.gap-note{margin:0 0 .75rem;font-size:.875rem;line-height:1.5;color:var(--ink-2)}
 .map-scope .lnk{margin-left:.7rem}
+.inventory-limit{margin:0 0 1rem;padding:.6rem .9rem;border-left:3px solid #a46008;background:#fff5df;font-size:.9rem;line-height:1.45}
+#mesh .inventory-limit{margin:0;padding:.4rem 1.5rem;font-size:.84rem}
 
 /* Priority group headings and their independently disclosed finding rows. */
 .pd{padding:.375rem 0 .75rem}
@@ -636,6 +638,17 @@ __LANDSCAPE_CSS__
   })();
   const FINDINGS = (Array.isArray(R.findings) ? R.findings : []).filter((f) => f && f.finding_id);
   const INVENTORY = Array.isArray(R.inventory) ? R.inventory : [];
+  const incompleteInventory = META.incomplete_inventory || {};
+  const inventoryReads = [...new Set(Object.values(incompleteInventory).flat())];
+  const unknownResources = R.summary?.inventory_count === null;
+  const inventoryUnknownFor = sid => incompleteInventory[String(sid || '').toLowerCase()]?.some(name => name !== 'Resource Group Inventory');
+  function inventoryNotice(link = true) {
+    if (!inventoryReads.length) return '';
+    const totals = unknownResources ? 'Resource and resource-group totals unknown' : 'Resource-group total unknown';
+    const retained = unknownResources && INVENTORY.length ? ' Showing ' + INVENTORY.length + ' retained resources.' : '';
+    return '<div class="inventory-limit" role="note"><b>Partial scan. ' + totals + '.</b> ' + esc(inventoryReads.join(', ')) +
+      ' incomplete.' + retained + (link ? ' <a class="lnk" href="#/scope">See skipped checks</a>' : ' Rerun discovery before relying on missing results.') + '</div>';
+  }
   const LOOKBACK = META.lookback_days;
 
   // Text helpers. Report-provided text is wrapped in .x so authored labels can be audited separately.
@@ -1524,7 +1537,7 @@ __LANDSCAPE_CSS__
     else if (s.v === 'overview') ctx = (tenantName ? '<span class="tenant">Tenant: ' + esc(tenantName) + '</span>' : '') +
       kv('Findings', FINDINGS.length) + ' ' + kv('Subjects', subjects.size);
     else if (s.v === 'scope') ctx = kv('Coverage gaps', (R.coverage_gaps || []).length);
-    else if (s.v === 'policies') { const g = (POL.reg.counts || {}).gaps || {}; ctx = kv('Policies with gaps', POL.gaps.length) + ' ' + kv('Impacted resources', g.impacted_resources || 0) + (g.impacted_subscriptions ? ' ' + kv('Impacted subscriptions', g.impacted_subscriptions) : '') + ' ' + kv('Subscriptions', (POL.reg.counts || {}).subscriptions || 0); }
+    else if (s.v === 'policies') { const g = (POL.reg.counts || {}).gaps || {}; ctx = kv('Policies with gaps', POL.gaps.length) + ' ' + kv('Impacted resources', impactCount(g)) + (g.impacted_subscriptions ? ' ' + kv('Impacted subscriptions', g.impacted_subscriptions) : '') + ' ' + kv('Subscriptions', (POL.reg.counts || {}).subscriptions || 0); }
     else if (s.v === 'access') ctx = kv('Read items', OA.items.length) + ' ' + kv('Permissions to request', OA.missing_permission_count) + ' ' + kv('Directory lookup misses', lookupMisses);
     const reset = (s.v === 'findings' || s.v === 'evidence') && !isDefScope(s) ? resetBtn('ghost', 'reset')
       : s.v === 'policies' && polActive(s) ? '<button type="button" class="btn ghost" data-fclear="policies" id="reset">Clear filters</button>' : '';
@@ -1534,7 +1547,7 @@ __LANDSCAPE_CSS__
   // Overview and the filtered list share the same inline priority disclosures.
   function overviewHtml(s) {
     const tab = s.t === 'policy' ? (POL.rows.length ? 'policy' : DEFAULT_TAB) : s.t && MAPS[s.t] && byKind[s.t].length ? s.t : DEFAULT_TAB;
-    return mapSection(tab, s) + overviewPriorities();
+    return inventoryNotice() + mapSection(tab, s) + overviewPriorities();
   }
   const legend = () => '<ul class="legend" aria-label="Legend">' + BANDS.filter((b) => FINDINGS.some((f) => bandOf(f) === b.key)).map((b) => '<li>' + gl(b.key) + esc(b.label) + '</li>').join('') +
     '<li>' + gl('none') + 'No finding</li></ul>';
@@ -1546,6 +1559,7 @@ __LANDSCAPE_CSS__
       const n = k.key === 'policy' ? POL.gaps.length : MAPS[k.key].rows.length;
       // With policy checks, the Policies tab opens even at zero gaps, to say why none is listed.
       const open = k.key === 'policy' ? POL.rows.length : byKind[k.key].length;
+      if (k.key === 'resource' && !open && unknownResources) return '<button type="button" class="tab" disabled>Resources · Unknown</button>';
       const total = k.key === 'policy' ? ' with gaps' : ' of ' + open;
       return '<button type="button" class="tab" data-tab="' + k.key + '" aria-pressed="' + (k.key === tab) + '"' + (open ? '' : ' disabled') + '>' + esc(k.label) + ' <span class="n">' + n + '</span>' + total + '</button>';
     }).join('');
@@ -2226,7 +2240,7 @@ __LANDSCAPE_CSS__
     const policies = get('matching_required_mfa_policy_ids');
     return miniPath([
       stateStop('MFA registration', get('is_mfa_registered'), 'Registered', 'Not registered'),
-      Array.isArray(policies) && !(get('unresolved_policy_ids') || []).length ?
+      !f.guidance?.customer_policy_read_state && Array.isArray(policies) && !(get('unresolved_policy_ids') || []).length ?
         stop('Required MFA', policies.length ? 'CONFIGURED' : 'VERIFY_DECIDE', policies.length ? 'Policy match' : 'No policy match') : unknownStop('Required MFA'),
       get('sign_in_evidence_state') === 'READABLE' && typeof get('sign_in_count') === 'number' ?
         stop('Sign-in evidence', 'INFORMATION', plural(get('sign_in_count'), 'sign-in'), 'Not proof of enforcement') : unknownStop('Sign-in evidence'),
@@ -2248,7 +2262,7 @@ __LANDSCAPE_CSS__
       case 'Sentinel analytics': if (!field(f, 'schedule')) return ''; html = detectionPath(f); break;
       case 'Microsoft Sentinel': if (!field(f, 'connector_inventory_state')) return ''; html = detectionPath(f); break;
       case 'Cost Management': if (!COST_KIND[field(f, 'kind')]) return ''; html = costPath(f); break;
-      case 'MFA and Conditional Access': if (!Array.isArray(field(f, 'matching_required_mfa_policy_ids'))) return ''; html = accessPath(f); break;
+      case 'MFA and Conditional Access': if (!f.guidance?.customer_policy_read_state && !Array.isArray(field(f, 'matching_required_mfa_policy_ids'))) return ''; html = accessPath(f); break;
       case 'AI gateway relationship': case 'AI key access': html = accessPath(f); break;
       default: return '';
     }
@@ -2330,7 +2344,8 @@ __LANDSCAPE_CSS__
       }).join(''), true],
       ['Scope mode', sc.mode || ''],
       ['Assessed subscriptions', sc.assessed_subscription_count != null ? String(sc.assessed_subscription_count) : ''],
-      ['Inventory', plural(invKeys.length, 'resource') + (invKeys.length ? ' \u00b7 ' + invDirect + ' with direct findings \u00b7 ' + (invKeys.length - invDirect) + ' without' : '')],
+      ['Inventory', unknownResources ? 'Unknown' + (invKeys.length ? ' · ' + invKeys.length + ' retained' : '') : plural(invKeys.length, 'resource') + (invKeys.length ? ' \u00b7 ' + invDirect + ' with direct findings \u00b7 ' + (invKeys.length - invDirect) + ' without' : '')],
+      ['Resource groups', inventoryReads.length ? 'Unknown' : ''],
       ['Resources with findings outside the inventory', outside],
       ['Generated', when(META.generated_at)],
       ['Lookback', LOOKBACK ? LOOKBACK + ' days' : ''],
@@ -2358,7 +2373,11 @@ __LANDSCAPE_CSS__
       gm.rows.map((c) => '<tr><td class="nm x">' + esc(c.component) + '</td><td class="ty x">' + scopeCell(c) + '</td><td class="x">' + esc(c.reason) +
         (c.linked_finding_ids?.length ? '<br>' + linkedChecks(c.linked_finding_ids, 'Log route findings') : '') + '</td><td class="x">' + esc(c.http_status || '') + '</td></tr>').join('') + '</tbody></table></div>';
     const idxT = (m, head, body, label) => !m.rows.length ? noMatch(m.bar, label, m) : '<div class="ixw"><table class="idx">' + cg + '<thead><tr>' + head + nHead + '</tr></thead><tbody>' + body + '</tbody></table></div>';
-    return '<section class="sec" aria-labelledby="sc-f"><div class="sech"><h2 id="sc-f">Report facts</h2></div><dl class="facts">' +
+    const skipped = (R.coverage_matrix || []).filter(c => c.inventory_limits).map(c =>
+      '<tr><td class="x">' + esc(c.subscription_label || c.scope_label) + '</td><td>' + esc(c.control) + '</td><td>' + esc(c.state) +
+      '</td><td class="x">' + Object.entries(c.inventory_limits).map(([source, checks]) => '<b>' + esc(source) + ':</b> ' + esc(checks)).join('<br>') + '</td></tr>').join('');
+    return inventoryNotice(false) + (skipped ? '<section class="sec"><h2>Checks skipped for undiscovered scopes</h2><div class="ixw"><table class="idx"><thead><tr><th>Subscription</th><th>Control</th><th>Coverage</th><th>Incomplete read and dependent checks</th></tr></thead><tbody>' + skipped + '</tbody></table></div></section>' : '') +
+      '<section class="sec" aria-labelledby="sc-f"><div class="sech"><h2 id="sc-f">Report facts</h2></div><dl class="facts">' +
       facts.map(([k, v, html]) => '<dt>' + esc(k) + '</dt><dd>' + (html ? v : x(v)) + '</dd>').join('') + '</dl></section>' +
       '<section class="sec" aria-labelledby="sc-g"><div class="sech"><h2 id="sc-g">Coverage gaps</h2>' + kv('Records', gaps.length) + '</div>' + (gaps.length ? '<p class="sdesc">One blocked read can affect several findings or routes. A gap is not a permission request. <a class="lnk" href="#/access">Review access</a></p>' + barHtml(gm, false) : '') + gapT + '</section>' +
       (FINDINGS.length ? '<section class="sec" aria-labelledby="sc-s"><div class="sech"><h2 id="sc-s">Findings by subject</h2>' + kv('Subjects', subjects.size) + '</div>' + barHtml(sm, false) +
@@ -2673,7 +2692,11 @@ __LANDSCAPE_CSS__
     return '<p class="pintro">' + kv('Policies with gaps', POL.gaps.length) + ' ' + Object.keys(GAP_KIND).map((key) => kv(GAP_KIND[key], k[key] || 0)).join(' ') +
       (overlap ? '<span>' + overlap + (overlap === 1 ? ' policy has' : ' policies have') + ' more than one gap kind.</span>' : '') + link + '</p>' +
       '<p class="pintro">Policies by impact: ' + kv('Affected', impact('affected')) + ' ' + kv('None', impact('none')) + ' ' + kv('Unknown', impact('unknown')) +
-      ' &middot; ' + kv('Distinct impacted resources', g.impacted_resources || 0) + (g.impacted_subscriptions ? ' ' + kv('Distinct impacted subscriptions', g.impacted_subscriptions) : '') + '</p>';
+      ' &middot; ' + kv('Distinct impacted resources', impactCount(g)) + (g.impacted_subscriptions ? ' ' + kv('Distinct impacted subscriptions', g.impacted_subscriptions) : '') + '</p>';
+  }
+  function impactCount(g) {
+    if (!inventoryReads.includes('AI Resource Inventory')) return g.impacted_resources || 0;
+    return g.impacted_resources ? 'At least ' + g.impacted_resources : 'Unknown';
   }
   // The Overview's link to the Policies page carries the same gap kind, filters and closed bands.
   const polPageHref = (s) => toHash(fresh({ v: 'policies', k: s.k, x: s.x, c: s.c }));
@@ -2832,7 +2855,7 @@ __LANDSCAPE_JS__
       mainEl.replaceChildren();
       measureHeaders();
     }
-    mainEl.innerHTML = VIEW[state.v](state);
+    mainEl.innerHTML = (state.v === 'policies' ? inventoryNotice() : '') + VIEW[state.v](state);
     if (state.v === 'landscape') mMount(state);
     mxMount(state);
     if (!actionMap) measureHeaders();

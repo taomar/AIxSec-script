@@ -23,6 +23,9 @@ from aixsec.collection.azure import (
     AML_WORKSPACE_LOG_CATEGORY_TABLES,
     DIAGNOSTIC_TABLE_SOURCE_ID_STATES,
     FOUNDRY_CONNECTION_QUERY,
+    DEPENDENCY_QUERY,
+    INVENTORY_QUERY,
+    RESOURCE_GROUP_QUERY,
     _activity_projection,
     _app_insights_ingestion_query,
     _diagnostic_route_table_candidates,
@@ -1675,6 +1678,29 @@ class MonitoringReadTests(unittest.TestCase):
                 self.assertNotIn("defender_pricing_recovery", report["metadata"])
                 self.assertEqual(["Defender for Cloud Plans"], [r["component"] for r in report["operator_access"]["items"]])
 
+    def test_consumption_rules_keep_only_relevant_metadata_and_flag_incomplete_criteria(self):
+        feed = _MonitoringFeed()
+        rule_id = feed.base + "Microsoft.Insights/metricAlerts/requests"
+        props = {
+            "enabled": False, "scopes": [feed.account],
+            "criteria": {"allOf": [{"metricName": "AzureOpenAIRequests"}]},
+            "actions": [{"webHookProperties": {"internal": "not evidence"}}],
+        }
+        rules = feed.collector._consumption_rules(feed.sid, [
+            {"id": rule_id, "properties": props},
+            {"id": rule_id + "-other", "properties": {**props, "scopes": [feed.vm]}},
+            {"id": rule_id + "-bad", "properties": {**props, "criteria": {}}},
+        ])
+        self.assertEqual([{
+            "id": rule_id, "enabled": False, "metrics": ["AzureOpenAIRequests"],
+            "account_scopes": [feed.account], "other_scope_count": 0,
+        }], rules)
+        feed.snapshot["monitor"]["metric_alerts"] = {feed.sid: rules}
+        finding = next(f for f in evaluate_snapshot(feed.snapshot).to_dict()["findings"]
+                       if f["finding_id"].startswith("consumption-alerts-"))
+        self.assertEqual("UNKNOWN", finding["status"])
+        self.assertEqual(0, finding["evidence"][0]["data"]["enabled_rule_count"])
+
     def test_targeted_reads_skip_noise_and_keep_exact_grant_key_denial_and_changes(self):
         feed = _MonitoringFeed()
         for index in range(200):
@@ -1701,7 +1727,8 @@ class MonitoringReadTests(unittest.TestCase):
         self.assertTrue(all("eventDataId" in q["$select"][0] for q in requests))
         self.assertEqual(7, len(requests))
         self.assertEqual(8, len(feed.snapshot["monitor"]["activity_events"][feed.sid]))
-        self.assertFalse(any("/alerts?" in u or "/actionGroups" in u or "/Microsoft.Security/assessments" in u
+        self.assertEqual(1, sum("/Microsoft.CostManagement/alerts?" in u for u in feed.urls))
+        self.assertFalse(any("/actionGroups" in u or "/Microsoft.Security/assessments" in u
                              for u in feed.urls))
         self.assertEqual(["name in (CloudPosture,AI)"], next(
             parse_qs(urlsplit(u).query)["$filter"] for u in feed.urls if "/pricings?" in u))
@@ -2826,6 +2853,88 @@ class ConcurrencyTests(unittest.TestCase):
 
 
 class CollectorScopeTests(unittest.TestCase):
+    def _inventory_collector(self, query, retries=5):
+        collector = LiveAzureCollector(progress=ProgressReporter(stream=io.StringIO()), max_retries=retries)
+        collector.tenant_id = "tenant"
+        collector.client = SimpleNamespace(
+            profile=SimpleNamespace(resource_manager="https://management.azure.com"),
+            query_resource_graph=query, get_paginated=Mock(return_value=PagedResult([], 1, True)),
+        )
+        return collector
+
+    def test_recover_inventory_before_discovering_resource_routes(self):
+        sid = "11111111-1111-1111-1111-111111111111"
+        rg = f"/subscriptions/{sid}/resourceGroups/rg"
+        account = f"{rg}/providers/Microsoft.CognitiveServices/accounts/ai"
+        calls = []
+
+        def query(tenant, subscriptions, text):
+            self.assertEqual(("tenant", [sid]), (tenant, subscriptions))
+            calls.append(text)
+            if text in (INVENTORY_QUERY, RESOURCE_GROUP_QUERY) and calls.count(text) == 1:
+                raise AzureRequestError("connection interrupted", code="NETWORK_ERROR")
+            if text == INVENTORY_QUERY:
+                return PagedResult([{
+                    "subscriptionId": sid, "id": account, "kind": "AIServices",
+                    "type": "Microsoft.CognitiveServices/accounts", "name": "ai",
+                }], 1, True)
+            if text == RESOURCE_GROUP_QUERY:
+                return PagedResult([{"id": rg, "subscriptionId": sid}], 1, True)
+            return PagedResult([], 1, True)
+
+        collector = self._inventory_collector(query)
+        self._linked_snapshot(collector, {"subscriptionId": sid, "displayName": "Synthetic"})
+        self.assertEqual([INVENTORY_QUERY, RESOURCE_GROUP_QUERY, DEPENDENCY_QUERY,
+                          INVENTORY_QUERY, RESOURCE_GROUP_QUERY], calls[1:])
+        self.assertIn(account, collector.snapshot["monitor"]["diagnostic_settings"])
+        self.assertTrue(any(f"{account}/projects?" in call.args[0]
+                            for call in collector.client.get_paginated.call_args_list))
+        self.assertIn(rg, collector._rbac_scopes())
+        self.assertIn(account, collector._rbac_scopes())
+        self.assertFalse(collector.snapshot["coverage_gaps"])
+        self.assertEqual([True, True], [r["recovered"] for r in collector.snapshot["metadata"]["inventory_recovery"]])
+        self.assertTrue(all(s["complete"] for s in collector.snapshot["sources"]))
+
+    def test_completed_recovery_supersedes_partial_pages_even_when_empty(self):
+        sid = "11111111-1111-1111-1111-111111111111"
+        results = iter([
+            PagedResult([{"id": "previous-page"}], 1, False, error="interrupted", error_code="TIMEOUT"),
+            PagedResult([], 1, True),
+        ])
+
+        def query(tenant, subscriptions, text):
+            return next(results) if text == INVENTORY_QUERY else PagedResult([], 1, True)
+
+        collector = self._inventory_collector(query)
+        self._linked_snapshot(collector, {"subscriptionId": sid, "displayName": "Synthetic"})
+        self.assertFalse(collector.snapshot["resources"])
+        self.assertFalse(collector.snapshot["coverage_gaps"])
+        self.assertTrue(collector.snapshot["metadata"]["inventory_recovery"][0]["recovered"])
+
+    def test_inventory_recovery_is_conditional_and_retains_partial_evidence(self):
+        sid = "11111111-1111-1111-1111-111111111111"
+        for retries, code, partial, expected in (
+            (0, "NETWORK_ERROR", False, 1), (5, "AuthorizationFailed", False, 1),
+            (5, "NETWORK_ERROR", False, 2), (5, "NETWORK_ERROR", True, 2),
+        ):
+            with self.subTest(retries=retries, code=code, partial=partial):
+                calls = []
+                def query(tenant, subscriptions, text):
+                    if text != INVENTORY_QUERY:
+                        return PagedResult([], 1, True)
+                    calls.append(text)
+                    if partial and len(calls) == 1:
+                        return PagedResult([{"id": "retained"}], 1, False, error="page two interrupted", error_code=code)
+                    raise AzureRequestError("read failed", code=code)
+
+                collector = self._inventory_collector(query, retries)
+                self._linked_snapshot(collector, {"subscriptionId": sid, "displayName": "Synthetic"})
+                self.assertEqual(expected, len(calls))
+                self.assertEqual([code], [gap["error_code"] for gap in collector.snapshot["coverage_gaps"]])
+                self.assertEqual([{"id": "retained"}] if partial else [], collector.snapshot["resources"])
+                failed = [row for row in collector.snapshot["sources"] if not row["complete"]]
+                self.assertEqual([int(partial)], [row["item_count"] for row in failed])
+
     def _name_collector(self, *, graph=True):
         collector = LiveAzureCollector(progress=ProgressReporter(stream=io.StringIO()), include_graph=graph)
         collector.tenant_id = "aaaaaaaa-0000-4000-8000-000000000001"
@@ -5190,6 +5299,7 @@ class CollectorScopeTests(unittest.TestCase):
         self.assertCountEqual(
             [
                 (models, "AI model lifecycle", "UNKNOWN"),
+                (models, "Responsible AI configuration", "UNKNOWN"),
                 (services, "AI model lifecycle", "REVIEW"),
                 (services, "Responsible AI configuration", "UNKNOWN"),
             ],

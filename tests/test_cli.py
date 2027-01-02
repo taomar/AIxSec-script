@@ -1,15 +1,20 @@
 import contextlib
+import csv
 import inspect
 import io
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from aixsec.cli import _open_report, _should_auto_open_report, build_parser, main
-from aixsec.collection.azure import LiveAzureCollector
-from aixsec.collection.transport import CloudProfile, PagedResult
+from aixsec.collection.azure import (
+    DEPENDENCY_QUERY, INVENTORY_QUERY, MANAGED_IDENTITY_QUERY, RESOURCE_GROUP_QUERY, LiveAzureCollector,
+)
+from aixsec.collection.transport import AzureHttpClient, AzureRequestError, CloudProfile, PagedResult
 from aixsec.progress import ProgressReporter
 from aixsec.scanner import run_live_scan
 
@@ -110,6 +115,328 @@ class _SubscriptionOnlyCollector(LiveAzureCollector):
 
     def _collect_ai_details(self):
         return None
+
+
+class _OfflineEstate(_FakeCli):
+    """Only the CLI account/token provider and HTTP wire are simulated."""
+    first, second = [row["id"] for row in _FakeCli().run_json(["account", "list", "--all"])[:2]]
+    scope = f"/subscriptions/{first}"
+    rg = scope + "/resourceGroups/observed"
+    mg = "/providers/Microsoft.Management/managementGroups/example"
+    base = rg + "/providers/"
+    account = base + "Microsoft.CognitiveServices/accounts/studio"
+    project = account + "/projects/vision"
+    ml = base + "Microsoft.MachineLearningServices/workspaces/lab"
+    vault = base + "Microsoft.KeyVault/vaults/bound"
+    gateway = base + "Microsoft.ApiManagement/service/gateway"
+    workspace = f"/subscriptions/{second}/resourceGroups/central/providers/Microsoft.OperationalInsights/workspaces/logs"
+    role = scope + "/providers/Microsoft.Authorization/roleDefinitions/owner"
+    user = "aaaaaaaa-1111-4000-8000-000000000001"
+    group = "aaaaaaaa-1111-4000-8000-000000000002"
+    member = "aaaaaaaa-1111-4000-8000-000000000003"
+    principal = "aaaaaaaa-1111-4000-8000-000000000004"
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.paths = []
+        self.batches = []
+        self.queries = []
+
+    def run_json(self, arguments):
+        if arguments[:2] == ["account", "get-access-token"]:
+            return {"accessToken": "test-only", "expires_on": 4102444800}
+        return super().run_json(arguments)
+
+    def open(self, request, timeout):
+        path = urlsplit(request.full_url).path
+        self.paths.append(path)
+        if request.get_method() == "POST":
+            body = json.loads(request.data)
+            self.queries.append(body["query"])
+            if path.endswith("/query"):
+                payload = {"tables": [{"columns": [{"name": "Count", "type": "long"}], "rows": []}]}
+            else:
+                assert path.endswith("/Microsoft.ResourceGraph/resources")
+                payload = self.resource_graph(body)
+        else:
+            assert request.get_method() == "GET"
+            payload = self.get(path)
+        return io.BytesIO(json.dumps(payload).encode())
+
+    def resource_graph(self, body):
+        query, ids = body["query"], body["subscriptions"]
+        if query == RESOURCE_GROUP_QUERY:
+            if self.mode == "degraded":
+                raise AzureRequestError("Unavailable groups", status=403, code="AuthorizationFailed")
+            return {"data": [{"id": self.rg, "subscriptionId": self.first}] if self.first in ids else []}
+        if query == DEPENDENCY_QUERY:
+            if self.mode == "degraded":
+                raise AzureRequestError("Dependencies denied", status=403, code="AuthorizationFailed")
+            return {"data": [
+                {"id": self.vault, "type": "Microsoft.KeyVault/vaults", "subscriptionId": self.first},
+                {"id": self.workspace, "type": "Microsoft.OperationalInsights/workspaces",
+                 "subscriptionId": self.second, "properties": {"customerId": TENANT_ID}},
+            ]}
+        if query != INVENTORY_QUERY:
+            if "SecurityResources" in query:
+                return {"data": [{"id": self.account + "/providers/Microsoft.Security/assessments/example",
+                                  "properties": {"status": {"code": "Unhealthy"},
+                                                 "resourceDetails": {"id": self.account}}}]}
+            return {"data": []}
+        self.batches.append(ids)
+        if self.mode in {"recovered", "persistent", "partial"} and len(ids) > 1:
+            if self.mode == "partial" and "$skipToken" not in body["options"]:
+                return {"data": [self.resource(self.ml)], "$skipToken": "page-2"}
+            raise TimeoutError()
+        if self.first not in ids:
+            return {"data": []}
+        if self.mode == "persistent":
+            raise ConnectionResetError()
+        if self.mode == "partial":
+            if "$skipToken" in body["options"]:
+                raise TimeoutError()
+            return {"data": [self.resource(self.account, kind="AIServices")], "$skipToken": "second"}
+        return {"data": [
+            self.resource(self.account, kind="AIServices"),
+            self.resource(self.ml, properties={"keyVault": self.vault}),
+            self.resource(self.gateway),
+            self.resource(self.base + "Microsoft.Compute/virtualMachineScaleSets/accelerated",
+                          sku={"name": "Standard_NC6"}),
+            self.resource(self.base + "Microsoft.ContainerService/managedClusters/cluster"),
+        ]}
+
+    def resource(self, rid, **fields):
+        kind, name = rid.split("/providers/")[1].rsplit("/", 1)
+        return {"id": rid, "name": name, "type": kind, "subscriptionId": self.first,
+                "resourceGroup": "observed", "properties": {}, **fields}
+
+    def get(self, path):
+        if self.mode == "reauth":
+            if path.endswith(("/conditionalAccess/policies", "/identityProtection/riskyUsers", "/auditLogs/signIns")):
+                raise AzureRequestError("TokenCreatedWithOutdatedPolicies: not-for-export",
+                                        status=401, code="InvalidAuthenticationToken")
+            if path.endswith(("/userRegistrationDetails", "/" + self.user, "/" + self.principal)):
+                raise AzureRequestError("not-for-export", status=401, code="InvalidAuthenticationToken")
+        if path == "/subscriptions":
+            return {"value": [{"subscriptionId": sid, "state": "Enabled", "tenantId": TENANT_ID,
+                               "displayName": label} for sid, label in [(self.first, "Apps"), (self.second, "Ops")]]}
+        if path.endswith("/managementGroups"):
+            return {"value": [{"id": self.mg, "name": "example"}]}
+        if path.endswith("/roleAssignments") and path.startswith(self.scope + "/providers/"):
+            return {"value": [{"id": path + "/workload", "properties": {
+                "scope": self.scope, "roleDefinitionId": self.role,
+                "principalId": self.principal, "principalType": "ServicePrincipal",
+            }}]}
+        if path == self.role:
+            return {"id": path, "properties": {"roleName": "Workload administrator", "permissions": [{
+                "actions": ["*"], "dataActions": ["Microsoft.CognitiveServices/accounts/*"],
+            }]}}
+        if path == self.project + "/providers/Microsoft.Authorization/roleEligibilityScheduleInstances":
+            return {"value": [{"id": path + "/" + pid, "properties": {
+                "principalId": pid, "principalType": kind, "roleDefinitionId": self.role,
+                "status": "Provisioned", "scope": self.project,
+            }} for pid, kind in [(self.user, "User"), (self.group, "Group")]]}
+        if path.endswith("/transitiveMembers/microsoft.graph.user"):
+            return {"value": [{"id": self.member}]}
+        if path.endswith("/identityProtection/riskyUsers"):
+            return {"value": [{"id": self.user, "riskState": "confirmedCompromised", "riskLevel": "high"}]}
+        if path.endswith("/conditionalAccess/policies"):
+            return {"value": [{"id": "conditional-risk", "state": "enabled",
+                               "conditions": {"users": {"includeUsers": ["All"]}, "userRiskLevels": ["high"]},
+                               "grantControls": {"operator": "AND", "builtInControls": ["mfa", "passwordChange"]}}]}
+        if path.endswith("/userRegistrationDetails"):
+            return {"value": [{"id": pid, "isMfaRegistered": True, "isMfaCapable": True,
+                               "methodsRegistered": ["microsoftAuthenticatorPush"]} for pid in (self.user, self.member)]}
+        if path.startswith(("/v1.0/users/", "/v1.0/groups/", "/v1.0/servicePrincipals/")) and path.count("/") == 3:
+            return {"id": path.split("/")[-1], "displayName": "Example"}
+        if self.mode == "degraded" and path in {self.account + "/deployments", self.account + "/raiPolicies"}:
+            raise AzureRequestError("Unavailable model metadata", status=403, code="AuthorizationFailed")
+        if path == self.account + "/projects" or path == self.account + "/deployments":
+            return {"value": [{"id": path + "/vision", "properties": {"model": {"name": "vision"}}}]}
+        if path.lower() == self.workspace.lower():
+            return {"id": self.workspace, "properties": {"customerId": TENANT_ID}}
+        if path in {self.vault, self.ml, self.account}:
+            return {"id": path, "properties": {"publicNetworkAccess": "Enabled", "disableLocalAuth": False,
+                                                "networkAcls": {"defaultAction": "Allow", "ipRules": []}}}
+        if path == self.account + "/providers/Microsoft.Insights/diagnosticSettings":
+            return {"value": [{"id": path + "/central", "properties": {
+                "workspaceId": self.workspace, "logs": [{"category": "Audit", "enabled": True}],
+            }}]}
+        if path.endswith("/diagnosticSettingsCategories"):
+            return {"value": [{"name": "Audit", "properties": {"categoryType": "Logs"}}]}
+        if path.endswith("/onboardingStates"):
+            if self.mode == "degraded":
+                raise AzureRequestError("Onboarding denied", status=403, code="AuthorizationFailed")
+            return {"value": [{"name": "default"}]}
+        if path.endswith("/tables"):
+            return {"value": [{"name": table, "properties": {"plan": "Analytics", "retentionInDays": 30}}
+                              for table in ["AzureDiagnostics", "SentinelHealth"]]}
+        if path.endswith("/dataConnectors"):
+            return {"value": [{"name": "connector", "kind": "AzureActiveDirectory"}]}
+        if path.endswith("/alertRules"):
+            return {"value": [{"name": "monitor", "id": path + "/monitor", "kind": "Scheduled",
+                               "properties": {"displayName": "Monitor", "enabled": True}}]}
+        if path.endswith("/budgets") and self.mode == "degraded":
+            raise AzureRequestError("Budget denied", status=403, code="AuthorizationFailed")
+        if path.endswith("/Microsoft.CostManagement/alerts"):
+            return {"value": [{"id": path + "/cost", "properties": {"status": "Active"}}]}
+        if path == self.scope + "/providers/Microsoft.Insights/metricAlerts":
+            return {"value": [{"id": self.base + "Microsoft.Insights/metricAlerts/usage", "properties": {
+                "scopes": [self.account], "enabled": True, "criteria": {"allOf": [{"metricName": "TokenTransaction"}]},
+                "actions": [{"webHookProperties": {"internal": "not-for-export"}}],
+            }}]}
+        if path.endswith("/pricings"):
+            return {"value": [{"id": path + "/" + name, "name": name, "properties": {"pricingTier": "Standard"}}
+                              for name in ("CloudPosture", "AI")]}
+        if "/policyDefinitions/" in path:
+            return {"id": path, "properties": {"policyRule": {"then": {"effect": "Audit"}}}}
+        return {"value": []}
+
+
+class DefaultRunTests(unittest.TestCase):
+    def scan(self, mode):
+        estate = _OfflineEstate(mode)
+
+        def transport(*args, **kwargs):
+            return AzureHttpClient(*args, **kwargs, opener=estate.open, sleep=lambda _: None)
+
+        with tempfile.TemporaryDirectory() as output, patch("aixsec.collection.azure.AzCli", return_value=estate), \
+                patch("aixsec.collection.azure.AzureHttpClient", side_effect=transport), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(0, main(["--output", output, "--no-open"]))
+            with zipfile.ZipFile(Path(output) / "aixsec-report-bundle.zip") as bundle:
+                payload = bundle.read("report.json")
+                self.assertEqual(payload, (Path(output) / "report.json").read_bytes())
+                self.assertNotIn(b"not-for-export", payload)
+                if mode == "reauth":
+                    rows = csv.DictReader(io.StringIO(bundle.read("findings.csv").decode("utf-8-sig")))
+                    mfa = [row for row in rows if row["control"] == "MFA and Conditional Access"]
+                    self.assertEqual(len(mfa), 4)
+                    for row in mfa:
+                        self.assertNotIn("0 required", str(row))
+                        registration = row["finding_id"].startswith("authentication-registration-")
+                        target = "registration report" if registration else "Conditional Access policy"
+                        for key in ("recommendation", "guidance_first_action", "guidance_customer_short_action", "next_action"):
+                            self.assertIn(target, row[key])
+                            self.assertIn("Sign in again", row[key])
+                    blocked = csv.DictReader(io.StringIO(bundle.read("blocked-access.csv").decode("utf-8-sig")))
+                    categories = {r["source"]: r["category"] for r in blocked}
+                    self.assertEqual(categories["Graph Authentication Registration"], "AUTHENTICATION_REQUIRED")
+                    self.assertEqual(categories["Graph Conditional Access"], "GRAPH_INTERACTION_REQUIRED")
+                return estate, json.loads(payload)
+
+    def test_graph_reauthentication_is_not_a_permission_or_a_zero_policy_result(self):
+        estate, report = self.scan("reauth")
+        self.assertIn(estate.project, [r["id"] for r in report["inventory"]])
+        items = {r["component"]: r for r in report["operator_access"]["items"]}
+        for component in ("Graph Conditional Access", "Graph Risky Users", "Graph Privileged Sign-ins"):
+            self.assertEqual(items[component]["kind"], "INTERACTION_REQUIRED")
+        optional = {"Graph User Resolution", "Graph Service Principal Resolution"}
+        for component in optional | {"Graph Authentication Registration"}:
+            self.assertEqual(items[component]["kind"], "SESSION")
+            self.assertFalse(items[component]["permission"])
+        self.assertFalse(optional.intersection(g["component"] for g in report["coverage_gaps"]))
+        for source in report["sources"]:
+            if source["component"] in optional and not source["complete"]:
+                self.assertEqual((source["http_status"], source["error_code"]), (401, "InvalidAuthenticationToken"))
+        findings = [f for f in report["findings"] if f["finding_id"].startswith("ca-mfa-")]
+        self.assertEqual(len(findings), 2)
+        for finding in findings:
+            self.assertEqual(finding["status"], "UNKNOWN")
+            self.assertIsNone(finding["evidence"][0]["data"]["matching_required_mfa_policy_ids"])
+            self.assertIn("sign-in history", finding["recommendation"])
+
+    def test_default_multi_scope_and_recovered_reads_drive_same_run_checks(self):
+        for mode in ("complete", "recovered", "degraded"):
+            with self.subTest(mode=mode):
+                estate, report = self.scan(mode)
+                self.assertEqual(2, len(report["subscriptions"]))
+                if mode == "recovered":
+                    self.assertEqual([[estate.first, estate.second]] * 6 + [[estate.first], [estate.second]], estate.batches)
+                    self.assertNotIn("incomplete_inventory", report["metadata"])
+                self.assertIn(estate.project, [r["id"] for r in report["inventory"]])
+                sources = {(s["component"], s["scope"]) for s in report["sources"]}
+                for parent in (estate.mg, estate.scope, estate.rg, estate.account, estate.project,
+                               estate.vault, estate.gateway, estate.workspace):
+                    for name in ("RBAC Assignments", "PIM roleEligibilityScheduleInstances",
+                                 "PIM roleAssignmentScheduleInstances", "PIM roleManagementPolicyAssignments"):
+                        self.assertIn((name, parent), sources, (name, parent))
+                for name in ("AI Model Deployments", "AI RAI Policies", "Foundry Projects",
+                             "AI Resource Diagnostic Settings", "Diagnostic Settings Categories"):
+                    self.assertIn((name, estate.account), sources, name)
+                for name in ("Microsoft Sentinel Onboarding", "Microsoft Sentinel Data Connectors",
+                             "Microsoft Sentinel Analytics Rules", "Log Analytics Aggregate Ingestion",
+                             "Log Analytics Tables", "Log Analytics Data Exports", "Microsoft Sentinel Health"):
+                    self.assertIn((name, estate.workspace.lower()), {(n, s.lower()) for n, s in sources}, name)
+                for name in ("Azure Policy Assignments", "Azure Policy Exemptions", "Cost Management Alerts",
+                             "Cost Anomaly Scheduled Actions", "Activity Log Alerts", "Metric Alerts", "Scheduled Query Rules"):
+                    self.assertIn((name, estate.scope), sources, name)
+                self.assertIn(MANAGED_IDENTITY_QUERY, estate.queries)
+                self.assertIn("/v1.0/servicePrincipals/" + estate.principal + "/owners", estate.paths)
+                self.assertIn("/v1.0/groups/" + estate.group + "/owners", estate.paths)
+                self.assertNotIn(estate.gateway + "/policies", estate.paths)
+                for user in (estate.user, estate.member):
+                    self.assertIn(("Graph Privileged Sign-ins", user), sources, user)
+                findings = report["findings"]
+                self.assertTrue(any("eligible-only" in f["title"] for f in findings))
+                self.assertTrue(any(f["control"] == "AI data-plane access" for f in findings))
+                self.assertTrue(any(f["control"] == "Defender for Cloud" and f["status"] == "FAIL" for f in findings))
+                self.assertTrue(any(f["control"] == "Security logging" and f["resource_id"] == estate.project
+                                    for f in findings))
+                self.assertTrue(any(f["control"] == "Compromised identities" and f["severity"] == "CRITICAL"
+                                    for f in report["findings"]))
+                targeting = [f["evidence"][0]["data"]["policy_targeting"][0] for f in findings
+                             if f["control"] == "MFA and Conditional Access"]
+                self.assertEqual(2, len(targeting))
+                self.assertEqual(["mfa", "passwordChange"], targeting[0]["configured_risk_response"]["builtInControls"])
+                self.assertEqual([estate.principal], [x["principal_id"] for x in report["access_reviews"]])
+                metrics = next(f for f in report["findings"] if f["finding_id"].startswith("consumption-alerts-"))
+                self.assertEqual("REVIEW", metrics["status"])
+                self.assertEqual(1, metrics["evidence"][0]["data"]["enabled_rule_count"])
+                self.assertEqual("Active", next(b for b in report["budget_assessments"]
+                                                 if b["kind"] == "budget-coverage")["subscription_alerts"][0]["status"])
+                if mode == "degraded":
+                    self.assertIsNone(report["summary"]["resource_group_count"])
+                    self.assertIn(estate.vault, [r["id"] for r in report["inventory"]])
+                    self.assertIn(estate.workspace, [r["id"] for r in report["inventory"]])
+                    self.assertEqual({"Responsible AI configuration", "AI model lifecycle"},
+                                     {f["control"] for f in findings if f["status"] == "UNKNOWN"
+                                      and f.get("resource_id") == estate.account and
+                                      f["control"] in {"Responsible AI configuration", "AI model lifecycle"}})
+                    self.assertTrue(any(f["finding_id"].startswith("sentinel-onboarding-unknown")
+                                        for f in report["findings"]))
+                else:
+                    self.assertTrue(any(f["resource_id"] == estate.account + "/deployments/vision"
+                                        and f["control"] == "AI model lifecycle" for f in findings))
+                    self.assertFalse(report["coverage_gaps"], [g["component"] for g in report["coverage_gaps"]])
+
+    def test_default_partial_pages_and_failed_subscriptions_do_not_hide_independent_checks(self):
+        for mode in ("persistent", "partial"):
+            with self.subTest(mode=mode):
+                estate, report = self.scan(mode)
+                self.assertEqual({estate.first: ["AI Resource Inventory"]}, report["metadata"]["incomplete_inventory"])
+                counts = {s["subscription_id"]: s["inventory_count"] for s in report["subscription_summary"]}
+                # Partial AI rows identify a central workspace in the second subscription.
+                self.assertEqual({estate.first: None, estate.second: 1 if mode == "partial" else 0}, counts)
+                self.assertIsNone(report["summary"]["inventory_count"])
+                self.assertIn(estate.scope + "/providers/Microsoft.Security/pricings", estate.paths)
+                self.assertIn(estate.scope + "/providers/Microsoft.CostManagement/alerts", estate.paths)
+                self.assertIn("/v1.0/identity/conditionalAccess/policies", estate.paths)
+                coverage = {r["control"]: r["state"] for r in report["coverage_matrix"]
+                            if r["subscription_id"] == estate.first}
+                for control in ("RBAC and PIM", "Azure Policy", "Monitoring", "Defender for Cloud", "Microsoft Sentinel"):
+                    self.assertNotEqual("ASSESSED", coverage[control], control)
+                self.assertEqual("ASSESSED", coverage["Cost Management"])
+                self.assertEqual("PARTIAL", next(r["state"] for r in report["coverage_matrix"]
+                                                if not r["subscription_id"] and r["control"] == "Microsoft Graph"))
+                if mode == "partial":
+                    self.assertEqual({estate.account, estate.project, estate.ml, estate.workspace},
+                                     {r["id"] for r in report["inventory"]})
+                    self.assertIn(estate.account + "/deployments", estate.paths)
+                    self.assertIn(estate.ml + "/providers/Microsoft.Insights/diagnosticSettings", estate.paths)
+                else:
+                    self.assertEqual(8, len(estate.batches))
+                    self.assertFalse(report["inventory"])
 
 
 class CliScopeTests(unittest.TestCase):
