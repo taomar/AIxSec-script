@@ -5642,6 +5642,10 @@
           <td><strong>${escapeHtml(inventoryFamily(item))}</strong><br>${escapeHtml(
             item.classification,
           )}<br>${badge(item.classification_claim)}${
+              item.hosted_application
+                ? `<br><span class="micro">${escapeHtml([item.hosted_application.default_host, item.hosted_application.ingress, item.hosted_application.transport].filter(Boolean).join(" "))}</span>`
+                : ""
+            }${
             relationshipState
               ? `<br><span class="micro">AI relationship: ${escapeHtml(
                   relationshipState,
@@ -6732,6 +6736,13 @@
                   null,
                   2,
                 ),
+              )}</pre>`
+            : ""
+        }
+        ${
+          item.hosted_application
+            ? `<h3>Hosted application</h3><p>${escapeHtml([item.hosted_application.default_host, item.hosted_application.ingress, item.hosted_application.transport].filter(Boolean).join(" "))}</p><pre>${escapeHtml(
+                JSON.stringify(item.linked_resources, null, 2),
               )}</pre>`
             : ""
         }

@@ -29,6 +29,7 @@
     return n.az=key;
   }
   function meTypeName(n){
+    if(n.inv?.hosted_application)return n.inv.resource_family;
     const key=meIconKey(n);
     if(key)return ({mg:'Management group',sub:'Subscription',rg:'Resource group',project:'Foundry project',
       users:'User',groups:'Group',mi:'Managed identity',entapp:'Enterprise application',pe:'Private endpoint',
@@ -773,6 +774,8 @@
       ${glyphs.length?`<ul class="me-flags">${glyphs.map(([k,,label])=>`<li><i data-g="${k}"></i>${label}</li>`).join('')}</ul>`:''}
       ${n.kind==='identity'?`<div class="me-roles"><h3>${esc(meTiers.find(t=>t[0]===meTier(n))[1])}</h3>${[...byState].map(([k,v])=>`<p><b>${mFmt(v)} ${esc(meStates[k]?.[0]||'State not recorded')}</b> — ${esc(meStates[k]?.[1]||'No assignment state recorded.')}</p>`).join('')}<small>Permission does not establish use.</small></div>`:''}
       ${kinds.length?`<p class="me-conn">${kinds.join(' · ')}</p>`:''}
+      ${n.inv?.hosted_application?`<p class="me-conn">${esc(n.inv.classification)} · ${esc(n.inv.hosted_application.ingress)}</p>`:''}
+      ${own.filter(e=>e.a===n&&(n.inv?.hosted_application||e.b.inv?.hosted_application)).map(e=>`<p class="me-conn">${esc(e.label)}: ${esc(e.b.name)}</p>`).join('')}
       ${f?`<div class="me-top"><div class="mx-result">${gl(mStatuses[f.status][2])}${esc(g.customer_status_label||mStatuses[f.status][0])}<span>#${f._no}${f.priority_number?' · Priority '+f.priority_number:''}</span></div><h3>${esc(f.control)}</h3>
         <dl><dt>${({FAIL:'What’s missing',UNKNOWN:'Could not verify',REVIEW:'What to verify'})[f.status]||'Result'}</dt><dd>${pathText(pluralize(g.customer_missing_summary||g.concrete_result||f.title))}</dd>
         ${g.customer_short_action?`<dt>Next step</dt><dd>${pathText(pluralize(g.customer_short_action))}</dd>`:''}</dl></div>`:''}

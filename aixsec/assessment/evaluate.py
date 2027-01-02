@@ -7,6 +7,9 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
+from ..collection.applications import (
+    APP_TYPES, default_host, primary_targets, project_applications, resource_type as hosted_resource_type, scoped_id,
+)
 from ..collection.azure import (
     APPLICATION_INSIGHTS_TABLES,
     AI_GATEWAY_TYPES,
@@ -243,9 +246,46 @@ APIM_BACKEND_REFERENCE = (
 APIM_POLICY_REFERENCE = (
     "https://learn.microsoft.com/azure/api-management/set-backend-service-policy"
 )
+AI_APPLICATION_REFERENCE = "https://learn.microsoft.com/azure/well-architected/ai/application-design"
+
+
+def _scoped_hosted_apps(snapshot: dict[str, Any]) -> list[dict]:
+    """A saved projection cannot outlive its selected AI targets or subscription boundary."""
+    tenant = directory_id((snapshot.get("metadata") or {}).get("tenant_id"))
+    subscriptions = {str(s["subscriptionId"]).lower() for s in snapshot.get("subscriptions") or []
+                     if s.get("subscriptionId") and (not s.get("tenantId") or directory_id(s["tenantId"]) == tenant)}
+    primary = primary_targets(snapshot, tenant, subscriptions)
+    apps = []
+    for app in snapshot.get("hosted_apps") or []:
+        rid = scoped_id(app.get("id"), subscriptions)
+        kind = hosted_resource_type(rid)
+        if (not rid or kind not in APP_TYPES or kind != str(app.get("type")).lower()
+                or rid.lower().split("/")[2] != str(app.get("subscription_id")).lower()):
+            continue
+        links = [link for link in app.get("linked_resources") or []
+                 if _normalized_resource_id(link.get("resource_id")) in primary]
+        if not links:
+            continue
+        config = app.get("hosted_application") or {}
+        if config.get("configuration_returned") is not True:
+            # Retain the independent link but not a stale hostname or ingress setting.
+            apps.extend(project_applications({rid: {"id": rid, "links": links}}, {}, {}, subscriptions))
+            continue
+        host = default_host(config.get("default_host"), kind == "microsoft.app/containerapps")
+        apps.append({**app, "linked_resources": links, "hosted_application": {
+            **config, "default_host": host, "runtime_traffic_observed": False,
+        }})
+    return apps
+
+
+def _hosted_backend_ids(snapshot: dict[str, Any]) -> set[str]:
+    return {_normalized_resource_id(app["id"]) for app in snapshot.get("hosted_apps") or []
+            if app["hosted_application"].get("default_host")}
 
 
 def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
+    if snapshot.get("hosted_apps"):
+        snapshot = {**snapshot, "hosted_apps": _scoped_hosted_apps(snapshot)}
     metadata = dict(snapshot.get("metadata", {}))
     metadata.setdefault("generated_at", utc_now())
     metadata.setdefault("scan_state", "PARTIAL" if snapshot.get("coverage_gaps") else "COMPLETE")
@@ -301,6 +341,7 @@ def evaluate_snapshot(snapshot: dict[str, Any]) -> ScanReport:
         findings.extend(_evaluate_cost(snapshot, budget_assessments))
         findings.extend(_evaluate_network_auth_and_models(snapshot))
         findings.extend(_evaluate_apim_gateways(snapshot))
+        findings.extend(_evaluate_hosted_applications(snapshot))
         findings.extend(_evaluate_monitoring(snapshot))
         findings.extend(_evaluate_entra_logging(snapshot))
         findings.extend(
@@ -534,6 +575,17 @@ def _attach_finding_guidance(findings: list[Finding]) -> None:
                 "Validate DNS/routing before changing public access.",
             ],
             "closure": "The effective client path and gateway controls match the approved ingress architecture.",
+        },
+        "Hosted AI application": {
+            "owner": "Application and AI service owners",
+            "where": "Named app or slot > Networking, Identity and Service Connector; target > Access control",
+            "why": "A hosted client can have different ingress and authorization controls from its AI target.",
+            "steps": [
+                "Confirm caller authentication, authorization and the intended ingress separately from the AI endpoint.",
+                "Prefer keyless Microsoft Entra managed identity where supported. Verify the identity actually used and limit each assignment to the necessary actions and scope.",
+                "Use approved telemetry to confirm actual calls and audit coverage without collecting prompts.",
+            ],
+            "closure": "The owner verifies the client path, identity, least-privilege role, intended destination and audit evidence or records the exception.",
         },
         "AI gateway relationship": {
             "owner": "API Management and AI backend owner",
@@ -4190,6 +4242,7 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     apim_relationships = (
         snapshot.get("apim", {}).get("relationships", {}) or {}
     )
+    app_ids = _hosted_backend_ids(snapshot)
     inventory: list[dict[str, Any]] = []
 
     for resource in resources:
@@ -4208,13 +4261,15 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             boundary = (
                 "API Management is in the AI line of sight, but an AI gateway role is "
                 "supported only by retained configured route candidates from API defaults "
-                "or approved static policy inspection. Effective policy execution and "
+                "or approved static policy inspection. Hosted app references remain "
+                "separate from direct AI matches. Effective policy execution and "
                 "runtime traffic are never inferred."
             )
             normalized_id = _normalized_resource_id(resource.get("id"))
             apim_relationship = _validated_apim_relationship(
                 apim_relationships.get(normalized_id),
                 primary_ids,
+                app_ids,
             )
             apim_network = _apim_network_evidence(resource, resources)
             identity_ai_resource_ids = _apim_identity_links(
@@ -4309,6 +4364,19 @@ def _build_inventory(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 "identity_ai_resource_ids": [],
             }
         )
+    for app in snapshot.get("hosted_apps") or []:
+        if not app["hosted_application"]["configuration_returned"]:
+            continue
+        configured = any(link["relationship"] == "Service Connector target" for link in app["linked_resources"])
+        inventory.append({
+            **{key: app[key] for key in (
+                "id", "type", "name", "location", "resource_family", "subscription_id",
+                "resource_group", "linked_resources", "hosted_application",
+            )},
+            "classification": "Configured AI connection" if configured else "AI permission context only",
+            "classification_claim": EvidenceKind.OBSERVED.value,
+            "boundary": "A connection is not traffic. An attached identity's role does not prove a configured connection, effective access or use.",
+        })
     deduplicated: dict[str, dict[str, Any]] = {}
     for item in inventory:
         key = _normalized_resource_id(item.get("id"))
@@ -4468,6 +4536,7 @@ def _apim_identity_links(
 def _validated_apim_relationship(
     relationship: dict[str, Any] | None,
     primary_ids: set[str],
+    app_ids: set[str],
 ) -> dict[str, Any]:
     defaults = {
         "relationship_state": "UNRESOLVED",
@@ -4479,6 +4548,14 @@ def _validated_apim_relationship(
         "evidence_source": "Unavailable in this report",
     }
     result = {**defaults, **dict(relationship or {})}
+    if result.get("policy_routing_opt_in") is not True:
+        result.pop("policy_indicators", None)
+    if "hosted_app_references" in result:
+        result["hosted_app_references"] = [
+            ref for ref in result["hosted_app_references"] or []
+            if _normalized_resource_id(ref.get("resource_id")) in app_ids
+            and (ref.get("relationship") != "Static policy candidate" or result.get("policy_routing_opt_in") is True)
+        ]
     matched_resource_ids = [
         resource_id
         for resource_id in result.get("matched_resource_ids", []) or []
@@ -8204,8 +8281,58 @@ def _evaluate_network_auth_and_models(snapshot: dict[str, Any]) -> list[Finding]
     return findings
 
 
+def _evaluate_hosted_applications(snapshot: dict[str, Any]) -> list[Finding]:
+    findings = []
+    for app in snapshot.get("hosted_apps") or []:
+        rid = app["id"]
+        config = app["hosted_application"]
+        links = app["linked_resources"]
+        container = app["type"].lower() == "microsoft.app/containerapps"
+        access = ("Confirm environment access, HTTP routes and app ingress restrictions."
+                  if container else "Confirm default and private endpoints, main-site and SCM rules, and any App Service Environment.")
+        configured = any(link["relationship"] == "Service Connector target" for link in links)
+        basis = ("Service Connector target configured" if configured else
+                 "Attached identity has an AI-scoped data role; no app connection established by that role")
+        action = ("Verify the reported connection and the identity actually used." if configured else
+                  "Confirm whether this workload needs the assigned AI data role.")
+        if not config["ingress_established"]:
+            action = access
+        if config.get("https_enforced") is False:
+            action = ("Check client compatibility and disable insecure HTTP on this app's HTTP ingress."
+                      if container else "Check client compatibility and enable HTTPS Only on this app or slot.")
+        findings.append(Finding(
+            finding_id=_id("hosted-app", rid.lower()), control="Hosted AI application",
+            title=f"{app['resource_family']}: {app['name']}",
+            status=ControlStatus.REVIEW if config["ingress_established"] else ControlStatus.UNKNOWN,
+            severity=Severity.LOW, scope=rid, resource_id=rid, subscription_id=app["subscription_id"],
+            recommendation=action,
+            evidence=[
+                _obs(snapshot, basis + ".", "Azure Resource Graph and scoped Azure RBAC",
+                     {**config, "application_links": links, "relationship_basis": basis}),
+                _inf(snapshot, config["ingress"] + " Neither reachability, cleartext traffic nor runtime AI use was tested.",
+                     "Microsoft service ingress semantics"),
+            ],
+            references=[
+                AI_APPLICATION_REFERENCE,
+                "https://learn.microsoft.com/azure/architecture/ai-ml/architecture/baseline-microsoft-foundry-chat",
+                "https://learn.microsoft.com/azure/developer/intro/passwordless-overview",
+                *(["https://learn.microsoft.com/azure/container-apps/ingress-overview",
+                   "https://learn.microsoft.com/azure/container-apps/ingress-how-to",
+                   "https://learn.microsoft.com/azure/well-architected/service-guides/azure-container-apps",
+                   "https://learn.microsoft.com/azure/container-apps/networking"] if container else
+                  ["https://learn.microsoft.com/azure/app-service/overview-access-restrictions",
+                   "https://learn.microsoft.com/azure/well-architected/service-guides/app-service-web-apps",
+                   "https://learn.microsoft.com/azure/azure-functions/security-concepts#require-https",
+                   "https://learn.microsoft.com/azure/service-connector/how-to-integrate-openai"]),
+            ],
+            tags=["hosted-app", "ai-relationship"],
+        ))
+    return findings
+
+
 def _evaluate_apim_gateways(snapshot: dict[str, Any]) -> list[Finding]:
     resources = snapshot.get("resources", []) or []
+    app_ids = _hosted_backend_ids(snapshot)
     apim_resources = [
         resource
         for resource in resources
@@ -8359,6 +8486,7 @@ def _evaluate_apim_gateways(snapshot: dict[str, Any]) -> list[Finding]:
         relationship = _validated_apim_relationship(
             relationships.get(_normalized_resource_id(resource_id)),
             primary_ids,
+            app_ids,
         )
         matched_ids = [
             resource_id_value
@@ -8417,6 +8545,8 @@ def _evaluate_apim_gateways(snapshot: dict[str, Any]) -> list[Finding]:
             for matched_id in matched_ids
         ]
         optional_relationship_fields = (
+            "hosted_app_references",
+            "policy_indicators",
             "api_count_examined",
             "invalid_api_metadata_count",
             "invalid_operation_metadata_count",
@@ -8479,13 +8609,13 @@ def _evaluate_apim_gateways(snapshot: dict[str, Any]) -> list[Finding]:
                     "workspace/operation policy chain, authentication, rate or token limits, "
                     "content safety, observability, and backend privacy. If policy inspection "
                     "is approved, rerun with --include-apim-policy-routing; AIxSec receives "
-                    "service/API/operation policy XML only for in-memory static route parsing "
+                    "service/API/operation policy XML only for in-memory static route and control parsing "
                     "and never retains the body, expressions, credentials, or request data."
                 ),
                 evidence=[
                     _obs(
                         snapshot,
-                        "Only explicitly reported safe route metadata and exact matched AI resource IDs were retained.",
+                        "Retained route metadata distinguishes direct AI matches, hosted application references and optional policy declarations.",
                         str(
                             relationship.get("evidence_source")
                             or "API Management relationship evidence"
@@ -8503,6 +8633,9 @@ def _evaluate_apim_gateways(snapshot: dict[str, Any]) -> list[Finding]:
                     APIM_BACKEND_REFERENCE,
                     APIM_POLICY_REFERENCE,
                     APIM_NETWORK_REFERENCE,
+                    AI_APPLICATION_REFERENCE,
+                    "https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities",
+                    "https://learn.microsoft.com/azure/api-management/api-management-authenticate-authorize-ai-apis",
                 ],
                 tags=["apim", "ai-gateway", "relationship"],
             )
@@ -15705,6 +15838,27 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         )
         if subscription.get("subscriptionId")
     ]
+    app_prerequisites: dict[str, set[str]] = {}
+    app_scopes = {app["subscription_id"].lower() for app in snapshot.get("hosted_apps") or []}
+    if "hosted_apps" in snapshot:
+        component_map["Hosted AI applications"] = ("Hosted application", "Managed identity resource links")
+        least_privilege["Hosted AI applications"] = (
+            "Read visible app, slot, environment and managed identity metadata through Azure Resource Graph."
+        )
+        primary = primary_targets(snapshot, directory_id(metadata.get("tenant_id")),
+                                  {sid.lower() for sid in known_subscription_ids})
+        for read in [*sources, *gaps]:
+            scope = _normalized_resource_id(read.get("scope"))
+            if read.get("component") == "RBAC Assignments" and scope in primary and not read.get("complete"):
+                app_prerequisites.setdefault(scope.split("/")[2], set()).add("AI resource role assignments")
+        for assignment in snapshot.get("role_assignments") or []:
+            props = assignment.get("properties") or {}
+            scope = _normalized_resource_id(props.get("scope"))
+            if scope not in primary or str(props.get("principalType")).lower() not in {"serviceprincipal", "managedidentity"}:
+                continue
+            definition = (snapshot.get("role_definitions") or {}).get(str(props.get("roleDefinitionId")).lower())
+            if not definition or not role_definition_decision(definition)["definition_readable"]:
+                app_prerequisites.setdefault(scope.split("/")[2], set()).add("AI resource role definitions")
     # A linked subscription that failed validation is outside the assessment.
     # Retain its visibility read under shared inventory, not as another subscription.
     def external_visibility(item: dict[str, Any]) -> bool:
@@ -15780,6 +15934,19 @@ def _build_coverage_matrix(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 boundary = (metadata.get("activity_window") or {}).get("scope")
             elif subscription_id and control == "Defender for Cloud":
                 boundary = metadata.get("defender_assessment_scope")
+            elif control == "Hosted AI applications" and relevant_sources:
+                boundary = (
+                    "Only visible exact AI role links and best-effort Service Connector references were checked. "
+                    "Resource Graph does not guarantee linker indexing. Empty results cannot rule out other clients."
+                )
+                sid = str(subscription_id or "").lower()
+                if app_prerequisites.get(sid):
+                    boundary += " Incomplete prerequisites: " + ", ".join(sorted(app_prerequisites[sid])) + "."
+                    if state == "ASSESSED":
+                        state = "PARTIAL"
+                elif sid not in app_scopes and state == "ASSESSED":
+                    state = "UNASSESSED"
+                    boundary += " No related hosted application was established for this subscription."
             rows.append(
                 {
                     "subscription_id": subscription_id,
@@ -15853,9 +16020,10 @@ def _build_landing_zone_alignment(
                 "AI network exposure",
                 "AI gateway ingress",
                 "AI gateway relationship",
+                "Hosted AI application",
             },
-            "gap_terms": ("Network", "Private", "Inventory"),
-            "automated": "Public access, firewall defaults, private endpoints, and selected linked-resource metadata.",
+            "gap_terms": ("Network", "Private", "Inventory", "Hosted application"),
+            "automated": "Public access, firewall defaults, private endpoints, hosted app ingress and gateway configuration.",
             "not_verified": "DNS resolution, routing, hub/spoke intent, firewall path, hybrid connectivity, and packet reachability.",
         },
         {

@@ -11,6 +11,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from aixsec.cli import _open_report, _should_auto_open_report, build_parser, main
+from aixsec.collection.applications import APP_PROJECTION, CONNECTOR_QUERY, ENVIRONMENT_PROJECTION
 from aixsec.collection.azure import (
     DEPENDENCY_QUERY, INVENTORY_QUERY, MANAGED_IDENTITY_QUERY, RESOURCE_GROUP_QUERY, LiveAzureCollector,
 )
@@ -293,9 +294,75 @@ class _OfflineEstate(_FakeCli):
         return {"value": []}
 
 
+class _HostedEstate(_OfflineEstate):
+    web = _OfflineEstate.base + "Microsoft.Web/sites/portal"
+    function = _OfflineEstate.base + "Microsoft.Web/sites/process"
+    slot = function + "/slots/blue"
+    worker = _OfflineEstate.base + "Microsoft.App/containerApps/worker"
+    environment = _OfflineEstate.base + "Microsoft.App/managedEnvironments/internal"
+    identity = _OfflineEstate.base + "Microsoft.ManagedIdentity/userAssignedIdentities/shared"
+    system = "aaaaaaaa-1111-4000-8000-000000000005"
+    assigned = "aaaaaaaa-1111-4000-8000-000000000006"
+
+    def resource_graph(self, body):
+        query = body["query"]
+        if query == MANAGED_IDENTITY_QUERY:
+            return {"data": [
+                {"id": self.function, "systemPrincipal": self.system},
+                {"id": self.worker, "assigned": {self.identity.upper(): {}}},
+                {"id": self.identity, "managedPrincipal": self.assigned},
+                {"id": self.web + "-unrelated", "systemPrincipal": self.principal},
+            ]}
+        if query == CONNECTOR_QUERY:
+            if self.mode == "blocked-connectors":
+                raise AzureRequestError("not-for-export", status=403, code="AuthorizationFailed")
+            return {"data": [
+                {"id": rid + "/providers/Microsoft.ServiceLinker/linkers/test", "targetId": target,
+                 "authType": "systemAssignedIdentity", "authInfo": {"value": "not-for-export"}}
+                for rid, target in [(self.web, self.account.upper()), (self.slot, self.account),
+                                    (self.web + "-unrelated", self.account + "-other")]
+            ]}
+        if query.endswith(APP_PROJECTION):
+            assert body["subscriptions"] == [self.first]
+            assert "-unrelated" not in query
+            if self.mode == "denied":
+                raise AzureRequestError("not-for-export", status=403, code="AuthorizationFailed")
+            if self.mode == "empty":
+                return {"data": []}
+            apps = [
+                {"id": self.web, "type": "Microsoft.Web/sites", "access": "Enabled", "httpsOnly": False,
+                 "defaultHost": "portal.azurewebsites.net", "appSettings": "not-for-export"},
+                {"id": self.slot, "type": "Microsoft.Web/sites/slots", "kind": "functionapp,linux",
+                 "accessPresent": True, "accessNull": True, "privateEndpoints": 1, "httpsOnly": True},
+                {"id": self.function, "type": "Microsoft.Web/sites", "kind": "functionapp", "httpsOnly": True},
+                {"id": self.worker, "type": "Microsoft.App/containerApps", "environmentId": self.environment,
+                 "external": True, "transport": "auto", "allowInsecure": False, "env": "not-for-export"},
+            ]
+            if self.mode == "limited":
+                if "$skipToken" in body["options"]:
+                    raise AzureRequestError("not-for-export", status=403, code="AuthorizationFailed")
+                return {"data": apps[:1], "$skipToken": "next"}
+            return {"data": [app for app in apps if app["id"].lower() in query]}
+        if query.endswith(ENVIRONMENT_PROJECTION):
+            return {"data": [{"id": self.environment, "type": "Microsoft.App/managedEnvironments",
+                              "internal": True, "access": "Disabled"}]}
+        return super().resource_graph(body)
+
+    def get(self, path):
+        if path == self.account + "/providers/Microsoft.Authorization/roleAssignments":
+            return {"value": [{"id": path + "/" + pid, "properties": {
+                "scope": self.account, "roleDefinitionId": self.role,
+                "principalId": pid, "principalType": "ServicePrincipal",
+            }} for pid in (self.system, self.assigned)]}
+        if path == self.gateway + "/apis":
+            return {"value": [{"id": path + "/client",
+                               "properties": {"serviceUrl": "https://portal.azurewebsites.net/not-for-export"}}]}
+        return super().get(path)
+
+
 class DefaultRunTests(unittest.TestCase):
-    def scan(self, mode):
-        estate = _OfflineEstate(mode)
+    def scan(self, mode, estate_class=_OfflineEstate):
+        estate = estate_class(mode)
 
         def transport(*args, **kwargs):
             return AzureHttpClient(*args, **kwargs, opener=estate.open, sleep=lambda _: None)
@@ -308,6 +375,13 @@ class DefaultRunTests(unittest.TestCase):
                 payload = bundle.read("report.json")
                 self.assertEqual(payload, (Path(output) / "report.json").read_bytes())
                 self.assertNotIn(b"not-for-export", payload)
+                if isinstance(estate, _HostedEstate):
+                    for name in ("index.html", "classic.html", "findings.csv", "inventory.csv", "blocked-access.csv"):
+                        self.assertNotIn(b"not-for-export", bundle.read(name), name)
+                    if mode == "complete":
+                        for name in ("index.html", "classic.html", "findings.csv", "inventory.csv"):
+                            self.assertIn(b"Managed identity RBAC context", bundle.read(name), name)
+                            self.assertIn(b"HTTPS Only disabled", bundle.read(name), name)
                 if mode == "reauth":
                     rows = csv.DictReader(io.StringIO(bundle.read("findings.csv").decode("utf-8-sig")))
                     mfa = [row for row in rows if row["control"] == "MFA and Conditional Access"]
@@ -324,6 +398,53 @@ class DefaultRunTests(unittest.TestCase):
                     self.assertEqual(categories["Graph Authentication Registration"], "AUTHENTICATION_REQUIRED")
                     self.assertEqual(categories["Graph Conditional Access"], "GRAPH_INTERACTION_REQUIRED")
                 return estate, json.loads(payload)
+
+    def test_hosted_clients_use_scoped_metadata_without_promoting_permission_to_routing(self):
+        estate, report = self.scan("complete", _HostedEstate)
+        clients = {app["id"]: app for app in report["inventory"] if app.get("hosted_application")}
+        self.assertEqual(set(clients), {estate.worker, estate.web, estate.function, estate.slot})
+        self.assertEqual(clients[estate.worker]["linked_resources"][0]["identity_resource_id"], estate.identity)
+        self.assertEqual(clients[estate.worker]["classification"], "AI permission context only")
+        self.assertEqual(clients[estate.function]["linked_resources"][0]["identity_kind"], "SystemAssigned")
+        findings = {f["resource_id"]: f for f in report["findings"] if f["control"] == "Hosted AI application"}
+        self.assertEqual(set(findings), set(clients))
+        self.assertEqual(findings[estate.function]["status"], "UNKNOWN")
+        self.assertIn("enable HTTPS Only", findings[estate.web]["guidance"]["customer_short_action"])
+        self.assertIn("portal.azurewebsites.net", findings[estate.web]["guidance"]["customer_missing_summary"])
+        self.assertEqual(findings[estate.slot]["subject"]["type"], "Function App slot")
+        self.assertIn("private endpoint present", findings[estate.slot]["guidance"]["customer_missing_summary"])
+        self.assertIn("internal environment", findings[estate.worker]["guidance"]["customer_missing_summary"])
+        gateway = next(i for i in report["inventory"] if i["id"] == estate.gateway)["ai_gateway_relationship"]
+        self.assertFalse(gateway["matched_resource_ids"])
+        self.assertEqual(gateway["service_url_host_count"], 1)
+        self.assertEqual(gateway["api_default_route_match_count"], 0)
+        self.assertEqual(gateway["hosted_app_references"], [{"resource_id": estate.web, "relationship": "API default"}])
+        self.assertNotIn("policy_indicators", gateway)
+        self.assertNotIn(estate.gateway + "/policies", estate.paths)
+        for query in estate.queries:
+            if query == CONNECTOR_QUERY or query.endswith((APP_PROJECTION, ENVIRONMENT_PROJECTION)):
+                for token in ("appsettings", "configuration.secrets", "connectionstring", "authinfo.secret", "containers["):
+                    self.assertNotIn(token, query.lower())
+        self.assertFalse(any("/sites/" in path.lower() or "/containerapps/" in path.lower() for path in estate.paths))
+
+    def test_application_projection_gaps_are_independent_of_ai_and_other_app_reads(self):
+        for mode in ("denied", "empty", "limited", "blocked-connectors"):
+            with self.subTest(mode=mode):
+                estate, report = self.scan(mode, _HostedEstate)
+                self.assertIn(estate.account, [r["id"] for r in report["inventory"]])
+                self.assertIn(estate.account + "/deployments", estate.paths)
+                self.assertNotIn("incomplete_inventory", report["metadata"])
+                clients = {r["id"] for r in report["inventory"] if r.get("hosted_application")}
+                self.assertEqual(clients, {"limited": {estate.web}, "blocked-connectors": {
+                    estate.worker, estate.function}}.get(mode, set()))
+                coverage = next(r for r in report["coverage_matrix"]
+                                if r["subscription_id"] == estate.first and r["control"] == "Hosted AI applications")
+                self.assertEqual(coverage["state"], "PARTIAL")
+                self.assertFalse(any(item.get("permission") for item in report["operator_access"]["items"]
+                                     if item["component"].startswith("Hosted application")))
+                for finding in report["findings"]:
+                    if finding["control"] == "Hosted AI application" and finding["resource_id"] not in clients:
+                        self.assertEqual(finding["status"], "UNKNOWN")
 
     def test_graph_reauthentication_is_not_a_permission_or_a_zero_policy_result(self):
         estate, report = self.scan("reauth")
@@ -427,6 +548,7 @@ class DefaultRunTests(unittest.TestCase):
                 for control in ("RBAC and PIM", "Azure Policy", "Monitoring", "Defender for Cloud", "Microsoft Sentinel"):
                     self.assertNotEqual("ASSESSED", coverage[control], control)
                 self.assertEqual("ASSESSED", coverage["Cost Management"])
+                self.assertNotEqual("ASSESSED", coverage["Hosted AI applications"])
                 self.assertEqual("PARTIAL", next(r["state"] for r in report["coverage_matrix"]
                                                 if not r["subscription_id"] and r["control"] == "Microsoft Graph"))
                 if mode == "partial":

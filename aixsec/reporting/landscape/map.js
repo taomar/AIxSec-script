@@ -47,7 +47,7 @@
   const mJoins=new Set();
   function mEdge(a,b,kind,label,confirmed=true,ref='',detail=''){
     if(!a||!b||a===b)return;
-    const token=`${a.i}:${b.i}:${kind}:${ref}`;
+    const token=`${a.i}:${b.i}:${kind}:${ref}:${label}`;
     if(mJoins.has(token))return;
     mJoins.add(token);
     const e={a,b,kind,label,confirmed,ref,detail};
@@ -120,9 +120,14 @@
     for(const target of gateway?.matched_resource_ids || []){
       mEdge(n,mLookup(target),'backend','AI backend reference',gateway.effective_routing_observed===true,target,'API metadata is not evidence of traffic.');
     }
+    for(const ref of gateway?.hosted_app_references || []){
+      mEdge(n,mLookup(ref.resource_id),'backend','Hosted app: '+ref.relationship,false,ref.resource_id,
+        'Gateway configuration does not prove backend selection, traffic or an AI call.');
+    }
     for(const link of n.inv?.linked_resources || []){
       const target=mLookup(link.resource_id);
-      if(link.relationship!=='privateLinkServiceId')mEdge(n,target,'linked',link.relationship,true,link.resource_id);
+      if(n.inv.hosted_application)mEdge(n,target,'linked',link.relationship,true,link.resource_id,n.inv.boundary);
+      else if(link.relationship!=='privateLinkServiceId')mEdge(n,target,'linked',link.relationship,true,link.resource_id);
       else {
         const state=link.connection_state;
         const approved=state==='approved';

@@ -175,6 +175,20 @@ def allowed_role_actions(
     return sorted(matches)
 
 
+def declares_resource_data_access(definition: dict[str, Any], resource_type: str) -> bool:
+    """Intersect each data grant with this resource type before applying that block's exclusions."""
+    prefix = resource_type.lower() + "/"
+    permissions = _valid_permissions((definition.get("properties") or {}).get("permissions"))
+    for permission in permissions or []:
+        allowed = permission.get("dataActions") or []
+        denied = permission.get("notDataActions") or []
+        if permission_allows(prefix + "*", allowed, denied):
+            return True
+        if any(action.startswith(prefix) for action in _effective_declared_patterns(allowed, denied)):
+            return True
+    return False
+
+
 def role_definition_decision(
     definition: dict[str, Any],
 ) -> dict[str, Any]:

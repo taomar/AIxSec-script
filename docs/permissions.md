@@ -25,6 +25,7 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 | Application Insights component metadata | `Microsoft.Insights/components/read` for exact referenced components |
 | Microsoft Entra diagnostic routing | Tenant-scoped `microsoft.aadiam/diagnosticsettings/read`; AIxSec uses the published category contract and requires no diagnostic-settings write role |
 | API Management API defaults | `Microsoft.ApiManagement/service/apis/read` at each named APIM instance |
+| Hosted application evidence | Existing scoped AI role assignment/definition and managed identity reads; Azure Resource Graph visibility of `Microsoft.Web/sites`, `Microsoft.Web/sites/slots`, `Microsoft.App/containerApps` and referenced `Microsoft.App/managedEnvironments`. A projected `Microsoft.ServiceLinker/linkers` row can contribute an exact reference if indexed. No app configuration list actions, connector REST lists, environment values, key operations or probes. An empty or blocked projection does not justify granting additional roles. |
 | API Management safe backend metadata | Azure Resource Graph access for a best-effort server-side projection of `Microsoft.ApiManagement/service/backends` route fields; the child type is not documented in the Resource Graph supported-type list, so empty results are inconclusive. AIxSec does not call the backend list REST operation because it can return credential and proxy-secret fields |
 | API Management product/workspace boundary | `Microsoft.ApiManagement/service/products/read` and `Microsoft.ApiManagement/service/workspaces/read` at each named APIM instance |
 | Optional API Management static policy routing | `Microsoft.ApiManagement/service/policies/read`, `service/apis/policies/read`, `service/apis/operations/read`, and `service/apis/operations/policies/read` at the named APIM instance; enabled only with `--include-apim-policy-routing` |
@@ -37,7 +38,9 @@ AIxSec accepts partial visibility and reports every inaccessible component. Do n
 
 An APIM HTTP 422 or `ManagementApiRequestFailed` result is a rejected management read, not evidence that the identity lacks a grant. Repeat the documented read at the exact named service and API version, then inspect service state, provider health, and the matching Activity Log entry if it still fails. Do not broaden access solely from that status.
 
-APIM policy XML can contain sensitive configuration. The default scan does not request it. The optional flag reads the policy collection at the same service/API/operation scope so a successful empty collection is distinct from a failed or malformed provider response; inline XML is used only for in-memory static route extraction. Linked policy content, fragments, dynamic expressions, credentials, named-value contents, and runtime requests are never fetched or evaluated.
+APIM policy XML can contain sensitive configuration. The default scan does not request it. Only use `--include-apim-policy-routing` with approval to receive that XML. A complete empty collection is distinct from a failed or malformed read at the named service, API or operation. AIxSec parses static routes and supported control declarations in memory, discards the XML and does not follow linked content, resolve named values, execute expressions or send API requests through the gateway.
+
+The scanner's read access is separate from a workload's runtime permissions. If **Hosted AI applications** is incomplete, review the named inventory, role, identity or app projection first. Do not give the scanner the application's data role or access to its settings to resolve missing metadata.
 
 ## Log Analytics
 

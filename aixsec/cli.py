@@ -124,7 +124,7 @@ Cloud Shell, redirected/CI/noninteractive runs, failures, and --no-open never au
         action="store_true",
         help=(
             "Opt in to receiving APIM service/API/operation policy XML so AIxSec "
-            "can extract static set-backend-service route candidates. Bodies are "
+            "can extract static set-backend-service route candidates and scoped AI control indicators. Bodies are "
             "parsed in memory and discarded; expressions, product/workspace policies, "
             "and fragments remain unresolved."
         ),

@@ -24,6 +24,7 @@ INVENTORY_DEPENDENCIES = {
     "AI Resource Inventory": {
         "Inventory": "network configuration, private links, service endpoints, projects, model deployments and RAI policies",
         "RBAC and PIM": "resource role assignments and privileged access schedules",
+        "Hosted AI applications": "application connections and scoped identity roles for undiscovered AI resources",
         "Azure Policy": "AI resource-group assignments, exemptions and resource impact",
         "Monitoring": "resource diagnostic settings, categories and linked destinations",
         "Defender for Cloud": "AI applicability, assessment links and correlated risks",
@@ -36,6 +37,7 @@ INVENTORY_DEPENDENCIES = {
     "Foundry Projects": {
         "Inventory": "project discovery under the affected accounts",
         "RBAC and PIM": "project assignments and privileged access schedules",
+        "Hosted AI applications": "application connections and scoped identity roles for undiscovered projects",
         "Monitoring": "project diagnostic settings, categories and linked destinations",
         "Microsoft Sentinel": "workspace discovery and ingestion for project routes",
     },

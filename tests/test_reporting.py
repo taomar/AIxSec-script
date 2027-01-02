@@ -5012,7 +5012,10 @@ class ReportingTests(unittest.TestCase):
                 for item in payload["inventory"]
                 for finding_id in item.get("related_finding_ids", [])
             }
-            self.assertEqual(43, len(linked_finding_ids))
+            app_findings = {f["finding_id"] for f in payload["findings"] if f["control"] == "Hosted AI application"}
+            self.assertEqual(3, len(app_findings))
+            self.assertTrue(app_findings <= linked_finding_ids)
+            self.assertEqual(43, len(linked_finding_ids - app_findings))
             self.assertEqual(
                 62,
                 len(payload["findings"]) - len(linked_finding_ids),

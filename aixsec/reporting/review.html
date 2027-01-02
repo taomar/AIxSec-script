@@ -2219,8 +2219,10 @@ __LANDSCAPE_CSS__
     const get = (k) => field(f, k);
     if (f.control === 'AI gateway relationship') {
       const ids = get('matched_resource_ids') || [];
+      const applications = get('hosted_app_references') || [];
       return miniPath([
         get('complete') === true ? stop('API metadata', 'CONFIGURED', 'Read') : unknownStop('API metadata', 'Incomplete'),
+        ...(applications.length ? [stop('Hosted references', 'VERIFY_DECIDE', uniq(applications.map(a => nameOf(a.resource_id))).join(', '))] : []),
         ids.length ? stop('AI references', 'CONFIGURED', ids.map(nameOf).join(', '), '', ids.length === 1 ? ids[0] : '') :
           get('complete') === true ? stop('AI references', 'VERIFY_DECIDE', 'No exact match') : unknownStop('AI references'),
         stateStop('Effective routing', get('effective_routing_observed'), 'Observed', 'Not established'),

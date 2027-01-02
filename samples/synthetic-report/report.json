@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0",
   "metadata": {
-    "scanner_version": "0.4.5",
+    "scanner_version": "0.4.6",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "tenant_name": "SYNTHETIC AI Directory",
@@ -83,11 +83,11 @@
   ],
   "summary": {
     "subscription_count": 2,
-    "inventory_count": 16,
-    "resource_group_count": 5,
-    "finding_count": 105,
+    "inventory_count": 19,
+    "resource_group_count": 7,
+    "finding_count": 108,
     "coverage_gap_count": 4,
-    "affected_asset_count": 27,
+    "affected_asset_count": 30,
     "unique_principal_count": 3,
     "access_event_count": 8,
     "explicit_denial_count": 4,
@@ -96,7 +96,7 @@
     "policy_decision_count": 30,
     "decision_counts": {
       "confirmed_failures": 24,
-      "needs_review": 48,
+      "needs_review": 51,
       "informational": 2,
       "unknown_due_to_coverage": 5,
       "passing_observations": 25,
@@ -105,7 +105,7 @@
     "status_counts": {
       "PASS": 25,
       "FAIL": 24,
-      "REVIEW": 48,
+      "REVIEW": 51,
       "INFO": 2,
       "UNKNOWN": 5,
       "NOT_APPLICABLE": 1
@@ -114,7 +114,7 @@
       "CRITICAL": 7,
       "HIGH": 28,
       "MEDIUM": 22,
-      "LOW": 20,
+      "LOW": 23,
       "INFO": 28
     }
   },
@@ -626,13 +626,13 @@
       "subscription_id": "11111111-1111-1111-1111-111111111111",
       "subscription_name": "SYNTHETIC-AI-Production",
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
-      "inventory_count": 5,
-      "finding_count": 55,
+      "inventory_count": 7,
+      "finding_count": 57,
       "coverage_gap_count": 0,
       "status_counts": {
         "PASS": 18,
         "FAIL": 12,
-        "REVIEW": 23,
+        "REVIEW": 25,
         "INFO": 1,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 1
@@ -642,13 +642,13 @@
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "subscription_name": "SYNTHETIC-AI-Research",
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
-      "inventory_count": 11,
-      "finding_count": 39,
+      "inventory_count": 12,
+      "finding_count": 40,
       "coverage_gap_count": 3,
       "status_counts": {
         "PASS": 5,
         "FAIL": 9,
-        "REVIEW": 20,
+        "REVIEW": 21,
         "INFO": 1,
         "UNKNOWN": 4,
         "NOT_APPLICABLE": 0
@@ -831,6 +831,18 @@
         "PASS": 2,
         "FAIL": 0,
         "REVIEW": 0,
+        "INFO": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "control": "Hosted AI application",
+      "finding_count": 3,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 3,
         "INFO": 0,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
@@ -1051,6 +1063,20 @@
       }
     },
     {
+      "resource_family": "App Service",
+      "resource_count": 1,
+      "resources_with_findings": 1,
+      "direct_finding_count": 1,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 1,
+        "INFO": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
       "resource_family": "Azure AI Search",
       "resource_count": 1,
       "resources_with_findings": 1,
@@ -1093,6 +1119,20 @@
       }
     },
     {
+      "resource_family": "Container App",
+      "resource_count": 1,
+      "resources_with_findings": 1,
+      "direct_finding_count": 1,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 1,
+        "INFO": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
       "resource_family": "Foundry projects",
       "resource_count": 1,
       "resources_with_findings": 1,
@@ -1101,6 +1141,20 @@
         "PASS": 3,
         "FAIL": 0,
         "REVIEW": 0,
+        "INFO": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      }
+    },
+    {
+      "resource_family": "Function App slot",
+      "resource_count": 1,
+      "resources_with_findings": 1,
+      "direct_finding_count": 1,
+      "status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 1,
         "INFO": 0,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
@@ -1266,6 +1320,104 @@
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/document-parser/slots/preview",
+      "type": "microsoft.web/sites/slots",
+      "name": "document-parser/preview",
+      "location": "eastus",
+      "resource_family": "Function App slot",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_group": "rg-apps",
+      "linked_resources": [
+        {
+          "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+          "relationship": "Service Connector target",
+          "authentication": "User-assigned managed identity"
+        }
+      ],
+      "hosted_application": {
+        "configuration_returned": true,
+        "ingress": "Default endpoint: Disabled by default (null, private endpoint present).",
+        "transport": "HTTPS Only disabled.",
+        "https_enforced": false,
+        "default_host": "document-parser-preview.azurewebsites.net",
+        "ingress_established": true,
+        "observed": {
+          "accessPresent": true,
+          "accessNull": true,
+          "default_access": "Unknown",
+          "privateEndpoints": 1
+        },
+        "environment_id": null,
+        "runtime_traffic_observed": false
+      },
+      "classification": "Configured AI connection",
+      "classification_claim": "OBSERVED",
+      "boundary": "A connection is not traffic. An attached identity's role does not prove a configured connection, effective access or use.",
+      "related_finding_ids": [
+        "hosted-app-b3e62351a3bd"
+      ],
+      "related_finding_count": 1,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 1,
+        "INFO": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+      "type": "microsoft.web/sites",
+      "name": "research-chat",
+      "location": "eastus",
+      "resource_family": "App Service",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_group": "rg-apps",
+      "linked_resources": [
+        {
+          "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+          "relationship": "Service Connector target",
+          "authentication": "System-assigned managed identity"
+        }
+      ],
+      "hosted_application": {
+        "configuration_returned": true,
+        "ingress": "Default endpoint: Enabled. Main-site access rules reported: 2.",
+        "transport": "HTTPS Only enabled.",
+        "https_enforced": true,
+        "default_host": "research-chat.azurewebsites.net",
+        "ingress_established": true,
+        "observed": {
+          "accessPresent": true,
+          "accessNull": false,
+          "default_access": "Enabled",
+          "siteRules": 2
+        },
+        "environment_id": null,
+        "runtime_traffic_observed": false
+      },
+      "classification": "Configured AI connection",
+      "classification_claim": "OBSERVED",
+      "boundary": "A connection is not traffic. An attached identity's role does not prove a configured connection, effective access or use.",
+      "related_finding_ids": [
+        "hosted-app-6dd35e31b8dd"
+      ],
+      "related_finding_count": 1,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 1,
+        "INFO": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
       "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
       "name": "ai-public-gateway",
       "type": "Microsoft.ApiManagement/service",
@@ -1276,7 +1428,7 @@
       "resource_family": "API Management",
       "classification": "API Management gateway",
       "classification_claim": "OBSERVED",
-      "boundary": "API Management is in the AI line of sight, but an AI gateway role is supported only by retained configured route candidates from API defaults or approved static policy inspection. Effective policy execution and runtime traffic are never inferred.",
+      "boundary": "API Management is in the AI line of sight, but an AI gateway role is supported only by retained configured route candidates from API defaults or approved static policy inspection. Hosted app references remain separate from direct AI matches. Effective policy execution and runtime traffic are never inferred.",
       "sku": {
         "name": "Developer",
         "capacity": 1
@@ -1685,7 +1837,7 @@
       "resource_family": "API Management",
       "classification": "API Management gateway",
       "classification_claim": "OBSERVED",
-      "boundary": "API Management is in the AI line of sight, but an AI gateway role is supported only by retained configured route candidates from API defaults or approved static policy inspection. Effective policy execution and runtime traffic are never inferred.",
+      "boundary": "API Management is in the AI line of sight, but an AI gateway role is supported only by retained configured route candidates from API defaults or approved static policy inspection. Hosted app references remain separate from direct AI matches. Effective policy execution and runtime traffic are never inferred.",
       "sku": {
         "name": "Premium",
         "capacity": 1
@@ -1754,7 +1906,7 @@
       "resource_family": "API Management",
       "classification": "API Management gateway",
       "classification_claim": "OBSERVED",
-      "boundary": "API Management is in the AI line of sight, but an AI gateway role is supported only by retained configured route candidates from API defaults or approved static policy inspection. Effective policy execution and runtime traffic are never inferred.",
+      "boundary": "API Management is in the AI line of sight, but an AI gateway role is supported only by retained configured route candidates from API defaults or approved static policy inspection. Hosted app references remain separate from direct AI matches. Effective policy execution and runtime traffic are never inferred.",
       "sku": {
         "name": "Premium",
         "capacity": 1
@@ -1799,9 +1951,65 @@
         "effective_routing_observed": false,
         "runtime_traffic_observed": false,
         "complete": true,
-        "evidence_source": "Microsoft.ApiManagement/service/apis",
+        "evidence_source": "APIM API defaults and opt-in policy declarations",
+        "hosted_app_references": [
+          {
+            "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+            "relationship": "API default"
+          }
+        ],
+        "policy_routing_opt_in": true,
+        "policy_route_read_state": "COMPLETE",
+        "policy_indicators": [
+          {
+            "scope": "service",
+            "read_state": "PRESENT",
+            "declarations": [
+              {
+                "control": "Caller token validation",
+                "policy": "validate-azure-ad-token",
+                "section": "inbound",
+                "conditional": false
+              }
+            ]
+          },
+          {
+            "scope": "api",
+            "api": "chat",
+            "read_state": "PRESENT",
+            "declarations": [
+              {
+                "control": "Outbound managed identity",
+                "policy": "authentication-managed-identity",
+                "section": "inbound",
+                "conditional": false
+              },
+              {
+                "control": "Token limit",
+                "policy": "llm-token-limit",
+                "section": "inbound",
+                "conditional": true
+              },
+              {
+                "control": "Token metrics",
+                "policy": "llm-emit-token-metric",
+                "section": "inbound",
+                "conditional": false
+              },
+              {
+                "control": "Content safety",
+                "policy": "llm-content-safety",
+                "section": "outbound",
+                "conditional": false
+              }
+            ]
+          }
+        ],
         "api_count_examined": 1,
-        "service_url_host_count": 0
+        "service_url_host_count": 1,
+        "api_default_route_match_count": 0,
+        "configured_route_candidate_count": 1,
+        "matched_route_candidate_count": 0
       },
       "identity_ai_resource_ids": [],
       "related_finding_ids": [
@@ -1852,6 +2060,59 @@
         "PASS": 0,
         "FAIL": 0,
         "REVIEW": 0,
+        "INFO": 0,
+        "UNKNOWN": 0,
+        "NOT_APPLICABLE": 0
+      },
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/containerApps/summarizer",
+      "type": "microsoft.app/containerapps",
+      "name": "summarizer",
+      "location": "westus",
+      "resource_family": "Container App",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_group": "rg-workers",
+      "linked_resources": [
+        {
+          "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+          "relationship": "Managed identity RBAC context",
+          "identity_kind": "UserAssigned",
+          "identity_resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.ManagedIdentity/userAssignedIdentities/worker-reader",
+          "principal_id": "50000000-0000-0000-0000-000000000005",
+          "role": "SYNTHETIC AI Data Operator"
+        }
+      ],
+      "hosted_application": {
+        "configuration_returned": true,
+        "ingress": "External app ingress; internal environment.",
+        "transport": "HTTP redirect enabled.",
+        "https_enforced": true,
+        "default_host": "summarizer.synthetic.westus.azurecontainerapps.io",
+        "ingress_established": true,
+        "observed": {
+          "ingressPresent": true,
+          "ingressNull": false,
+          "external": true,
+          "environment_access": "Disabled",
+          "environment_internal": true
+        },
+        "environment_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/managedEnvironments/internal-workers",
+        "runtime_traffic_observed": false
+      },
+      "classification": "AI permission context only",
+      "classification_claim": "OBSERVED",
+      "boundary": "A connection is not traffic. An attached identity's role does not prove a configured connection, effective access or use.",
+      "related_finding_ids": [
+        "hosted-app-fa9c2d889ed2"
+      ],
+      "related_finding_count": 1,
+      "related_status_counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "REVIEW": 1,
         "INFO": 0,
         "UNKNOWN": 0,
         "NOT_APPLICABLE": 0
@@ -2047,6 +2308,8 @@
         "key-access-cd085c1dfb0c",
         "activity-review-bafde89c041e",
         "policy-03e1f28a57b3",
+        "hosted-app-6dd35e31b8dd",
+        "hosted-app-fa9c2d889ed2",
         "cmk-8a47cd256461",
         "policy-eeb0a800065b"
       ],
@@ -2387,6 +2650,8 @@
         "network-8a47cd256461",
         "activity-review-bafde89c041e",
         "policy-03e1f28a57b3",
+        "hosted-app-6dd35e31b8dd",
+        "hosted-app-fa9c2d889ed2",
         "cmk-8a47cd256461",
         "policy-eeb0a800065b"
       ],
@@ -3861,6 +4126,8 @@
         "network-8a47cd256461",
         "activity-review-bafde89c041e",
         "policy-03e1f28a57b3",
+        "hosted-app-6dd35e31b8dd",
+        "hosted-app-fa9c2d889ed2",
         "cmk-8a47cd256461",
         "policy-eeb0a800065b"
       ],
@@ -4149,6 +4416,8 @@
         "network-8a47cd256461",
         "activity-review-bafde89c041e",
         "policy-03e1f28a57b3",
+        "hosted-app-6dd35e31b8dd",
+        "hosted-app-fa9c2d889ed2",
         "cmk-8a47cd256461",
         "policy-eeb0a800065b"
       ],
@@ -4519,6 +4788,8 @@
         "local-auth-8a47cd256461",
         "activity-review-bafde89c041e",
         "policy-03e1f28a57b3",
+        "hosted-app-6dd35e31b8dd",
+        "hosted-app-fa9c2d889ed2",
         "cmk-8a47cd256461",
         "policy-eeb0a800065b"
       ],
@@ -6941,7 +7212,7 @@
       "evidence": [
         {
           "kind": "OBSERVED",
-          "summary": "Only explicitly reported safe route metadata and exact matched AI resource IDs were retained.",
+          "summary": "Retained route metadata distinguishes direct AI matches, hosted application references and optional policy declarations.",
           "source": "Microsoft.ApiManagement/service/apis",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
@@ -6969,7 +7240,10 @@
         "https://learn.microsoft.com/rest/api/apimanagement/api/list-by-service",
         "https://learn.microsoft.com/azure/api-management/backends",
         "https://learn.microsoft.com/azure/api-management/set-backend-service-policy",
-        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts",
+        "https://learn.microsoft.com/azure/well-architected/ai/application-design",
+        "https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities",
+        "https://learn.microsoft.com/azure/api-management/api-management-authenticate-authorize-ai-apis"
       ],
       "tags": [
         "apim",
@@ -6978,7 +7252,7 @@
       ],
       "guidance": {
         "disposition": "Evidence required",
-        "what_was_observed": "Only explicitly reported safe route metadata and exact matched AI resource IDs were retained. API Management API Relationships could not be read at API Management service internal-gateway: HTTP 403: API Management API relationship read did not complete; raw provider response was not retained.",
+        "what_was_observed": "Retained route metadata distinguishes direct AI matches, hosted application references and optional policy declarations. API Management API Relationships could not be read at API Management service internal-gateway: HTTP 403: API Management API relationship read did not complete; raw provider response was not retained.",
         "why_it_matters": "Management metadata can show exact configured matches or a complete no-match, but not effective policy selection or runtime traffic.",
         "affected_scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/internal-gateway",
         "responsible_role": "API Management and AI backend owner",
@@ -7039,7 +7313,7 @@
         "missing": [
           {
             "text": "API Management API Relationships could not be read at API Management service internal-gateway: HTTP 403: API Management API relationship read did not complete; raw provider response was not retained.",
-            "label": "Could not verify"
+            "label": "Incomplete gateway evidence"
           }
         ],
         "action": [
@@ -7455,6 +7729,7 @@
         "policy-d72b18ce6d58",
         "apim-ai-relationship-9434e80848eb",
         "cmk-cd085c1dfb0c",
+        "hosted-app-b3e62351a3bd",
         "sentinel-route-147bb344e5d0",
         "foundry-account-appinsights-085bfca0da39",
         "diagnostics-cd085c1dfb0c",
@@ -10390,7 +10665,7 @@
       "evidence": [
         {
           "kind": "OBSERVED",
-          "summary": "Only explicitly reported safe route metadata and exact matched AI resource IDs were retained.",
+          "summary": "Retained route metadata distinguishes direct AI matches, hosted application references and optional policy declarations.",
           "source": "Microsoft.ApiManagement/service/apis",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
@@ -10425,7 +10700,10 @@
         "https://learn.microsoft.com/rest/api/apimanagement/api/list-by-service",
         "https://learn.microsoft.com/azure/api-management/backends",
         "https://learn.microsoft.com/azure/api-management/set-backend-service-policy",
-        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts",
+        "https://learn.microsoft.com/azure/well-architected/ai/application-design",
+        "https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities",
+        "https://learn.microsoft.com/azure/api-management/api-management-authenticate-authorize-ai-apis"
       ],
       "tags": [
         "apim",
@@ -10434,7 +10712,7 @@
       ],
       "guidance": {
         "disposition": "Owner review",
-        "what_was_observed": "Only explicitly reported safe route metadata and exact matched AI resource IDs were retained.",
+        "what_was_observed": "Retained route metadata distinguishes direct AI matches, hosted application references and optional policy declarations.",
         "why_it_matters": "Management metadata can show exact configured matches or a complete no-match, but not effective policy selection or runtime traffic.",
         "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/ai-public-gateway",
         "responsible_role": "API Management and AI backend owner",
@@ -10522,12 +10800,12 @@
       "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
-      "recommendation": "Document the no-match result. If an application owner expects an AI route, use the approved optional policy inspection or an independent runtime verification path; no access change is implied.",
+      "recommendation": "Verify the selected backend and caller authorization separately from outbound authentication.",
       "evidence": [
         {
           "kind": "OBSERVED",
-          "summary": "Only explicitly reported safe route metadata and exact matched AI resource IDs were retained.",
-          "source": "Microsoft.ApiManagement/service/apis",
+          "summary": "Retained route metadata distinguishes direct AI matches, hosted application references and optional policy declarations.",
+          "source": "APIM API defaults and opt-in policy declarations",
           "collected_at": "2026-12-16T18:45:00Z",
           "data": {
             "relationship_state": "UNRESOLVED",
@@ -10538,8 +10816,64 @@
             "complete": true,
             "identity_ai_resource_ids": [],
             "matched_backend_network_posture": [],
+            "hosted_app_references": [
+              {
+                "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+                "relationship": "API default"
+              }
+            ],
+            "policy_indicators": [
+              {
+                "scope": "service",
+                "read_state": "PRESENT",
+                "declarations": [
+                  {
+                    "control": "Caller token validation",
+                    "policy": "validate-azure-ad-token",
+                    "section": "inbound",
+                    "conditional": false
+                  }
+                ]
+              },
+              {
+                "scope": "api",
+                "api": "chat",
+                "read_state": "PRESENT",
+                "declarations": [
+                  {
+                    "control": "Outbound managed identity",
+                    "policy": "authentication-managed-identity",
+                    "section": "inbound",
+                    "conditional": false
+                  },
+                  {
+                    "control": "Token limit",
+                    "policy": "llm-token-limit",
+                    "section": "inbound",
+                    "conditional": true
+                  },
+                  {
+                    "control": "Token metrics",
+                    "policy": "llm-emit-token-metric",
+                    "section": "inbound",
+                    "conditional": false
+                  },
+                  {
+                    "control": "Content safety",
+                    "policy": "llm-content-safety",
+                    "section": "outbound",
+                    "conditional": false
+                  }
+                ]
+              }
+            ],
             "api_count_examined": 1,
-            "service_url_host_count": 0
+            "service_url_host_count": 1,
+            "api_default_route_match_count": 0,
+            "policy_routing_opt_in": true,
+            "policy_route_read_state": "COMPLETE",
+            "configured_route_candidate_count": 1,
+            "matched_route_candidate_count": 0
           }
         },
         {
@@ -10554,7 +10888,10 @@
         "https://learn.microsoft.com/rest/api/apimanagement/api/list-by-service",
         "https://learn.microsoft.com/azure/api-management/backends",
         "https://learn.microsoft.com/azure/api-management/set-backend-service-policy",
-        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts"
+        "https://learn.microsoft.com/azure/api-management/virtual-network-concepts",
+        "https://learn.microsoft.com/azure/well-architected/ai/application-design",
+        "https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities",
+        "https://learn.microsoft.com/azure/api-management/api-management-authenticate-authorize-ai-apis"
       ],
       "tags": [
         "apim",
@@ -10563,14 +10900,14 @@
       ],
       "guidance": {
         "disposition": "Owner review",
-        "what_was_observed": "Only explicitly reported safe route metadata and exact matched AI resource IDs were retained.",
+        "what_was_observed": "Retained route metadata distinguishes direct AI matches, hosted application references and optional policy declarations.",
         "why_it_matters": "Management metadata can show exact configured matches or a complete no-match, but not effective policy selection or runtime traffic.",
         "affected_scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-gateway/providers/Microsoft.ApiManagement/service/private-gateway",
         "responsible_role": "API Management and AI backend owner",
         "where_to_go": "Named API Management service > APIs / Backends / Policies",
         "next_steps": [
-          "Document the no-match result. If an application owner expects an AI route, use the approved optional policy inspection or an independent runtime verification path; no access change is implied.",
-          "If static policy-route evidence is needed and receiving policy XML is approved, run a separate scan with --include-apim-policy-routing; this opt-in remains configuration evidence, not proof of effective runtime routing."
+          "Verify the selected backend and caller authorization separately from outbound authentication.",
+          "Check the effective policy chain, conditions, token limits, safety and metrics. Verify keyless managed identity and least privilege on the selected backend where supported. Backend credentials can be configured independently of XML."
         ],
         "expected_outcome": "The expected gateway-to-AI relationship is documented from exact configuration or approved runtime evidence, or the complete no-match result is accepted by the owning application team.",
         "if_unmet": "Record risk acceptance or create owned follow-up work with a due date; escalate only confirmed discrepancies.",
@@ -10578,23 +10915,23 @@
         "detected_incident": false,
         "severity_note": "LOW describes potential impact and investigation priority, not confidence that harm occurred.",
         "status_explanation": "This is a decision/checklist item, not proof of an incident or effective failure.",
-        "what_was_checked": "Microsoft.ApiManagement/service/apis; AIxSec APIM relationship boundary",
-        "concrete_result": "The complete retained APIM relationship evidence examined 1 API(s); no exact inventoried AI resource matched.",
+        "what_was_checked": "APIM API defaults and opt-in policy declarations; AIxSec APIM relationship boundary",
+        "concrete_result": "No exact AI backend match was found in the retained direct route metadata. Hosted app references: research-chat (API default). These are not direct AI routes. Policy declarations: Caller token validation, Content safety, Outbound managed identity, Token limit, Token metrics. Effective enforcement was not verified.",
         "what_was_not_checked": "Best-effort backend projection, optional policy inspection, and runtime traffic are disclosed boundaries rather than failed reads.",
         "consequence": "Management metadata can show exact configured matches or a complete no-match, but not effective policy selection or runtime traffic.",
         "suggested_owner": "API Management and AI backend owner",
         "inspect_destination": "Named API Management service > APIs / Backends / Policies",
-        "first_action": "Document the no-match result. If an application owner expects an AI route, use the approved optional policy inspection or an independent runtime verification path; no access change is implied.",
+        "first_action": "Verify the selected backend and caller authorization separately from outbound authentication.",
         "closure_evidence": "The expected gateway-to-AI relationship is documented from exact configuration or approved runtime evidence, or the complete no-match result is accepted by the owning application team.",
         "evidence_state": "OWNER_OR_EFFECTIVENESS_REVIEW",
         "evidence_context": {},
         "customer_action_band": "VERIFY_DECIDE",
         "customer_action_family": "Network and gateways",
         "customer_status_label": "Verify or decide",
-        "customer_status_reason": "The complete retained APIM relationship evidence examined 1 API(s); no exact inventoried AI resource matched.",
+        "customer_status_reason": "No exact AI backend match was found in the retained direct route metadata. Hosted app references: research-chat (API default). These are not direct AI routes. Policy declarations: Caller token validation, Content safety, Outbound managed identity, Token limit, Token metrics. Effective enforcement was not verified.",
         "customer_missing_label": "Needs verification",
-        "customer_missing_summary": "No exact AI backend match was found in the complete retained APIM metadata. Policy and runtime routing remain outside this check.",
-        "customer_short_action": "If an owner expects an AI route, use approved policy inspection or runtime verification; no access change is implied.",
+        "customer_missing_summary": "No exact AI backend match was found in the retained direct route metadata. Hosted app references: research-chat (API default). These are not direct AI routes. Policy declarations: Caller token validation, Content safety, Outbound managed identity, Token limit, Token metrics. Effective enforcement was not verified.",
+        "customer_short_action": "Verify the selected backend and caller authorization separately from outbound authentication.",
         "customer_subject_label": "private-gateway",
         "customer_subject_type": "API Management"
       },
@@ -10611,24 +10948,377 @@
       "decision": {
         "existing": [
           {
-            "text": "No exact AI backend match was found in the complete retained APIM metadata. Policy and runtime routing remain outside this check."
+            "text": "research-chat",
+            "label": "Hosted app: API default",
+            "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+            "id_label": "App ID"
+          },
+          {
+            "text": "Caller token validation: validate-azure-ad-token",
+            "label": "service / inbound"
+          },
+          {
+            "text": "Outbound managed identity: authentication-managed-identity",
+            "label": "api / chat / inbound"
+          },
+          {
+            "text": "Token limit: llm-token-limit (conditional)",
+            "label": "api / chat / inbound"
+          },
+          {
+            "text": "Token metrics: llm-emit-token-metric",
+            "label": "api / chat / inbound"
+          },
+          {
+            "text": "Content safety: llm-content-safety",
+            "label": "api / chat / outbound"
           }
         ],
         "missing": [
+          {
+            "text": "Declarations do not prove enforcement. An unobserved policy does not imply anonymous access or missing backend authentication."
+          },
           {
             "text": "Effective policy selection and runtime traffic not verified."
           }
         ],
         "action": [
           {
-            "text": "If an owner expects an AI route, use approved policy inspection or runtime verification; no access change is implied."
+            "text": "Verify the selected backend and caller authorization separately from outbound authentication."
           }
         ]
       },
       "related_finding_ids": [
+        "hosted-app-6dd35e31b8dd",
         "apim-ingress-5c883cb1a7fb"
       ],
       "finding_number": 59,
+      "priority_number": null
+    },
+    {
+      "finding_id": "hosted-app-6dd35e31b8dd",
+      "control": "Hosted AI application",
+      "title": "App Service: research-chat",
+      "status": "REVIEW",
+      "severity": "LOW",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+      "recommendation": "Verify the reported connection and the identity actually used.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Service Connector target configured.",
+          "source": "Azure Resource Graph and scoped Azure RBAC",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "configuration_returned": true,
+            "ingress": "Default endpoint: Enabled. Main-site access rules reported: 2.",
+            "transport": "HTTPS Only enabled.",
+            "https_enforced": true,
+            "default_host": "research-chat.azurewebsites.net",
+            "ingress_established": true,
+            "observed": {
+              "accessPresent": true,
+              "accessNull": false,
+              "default_access": "Enabled",
+              "siteRules": 2
+            },
+            "environment_id": null,
+            "runtime_traffic_observed": false,
+            "application_links": [
+              {
+                "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+                "relationship": "Service Connector target",
+                "authentication": "System-assigned managed identity"
+              }
+            ],
+            "relationship_basis": "Service Connector target configured"
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "Default endpoint: Enabled. Main-site access rules reported: 2. Neither reachability, cleartext traffic nor runtime AI use was tested.",
+          "source": "Microsoft service ingress semantics",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/well-architected/ai/application-design",
+        "https://learn.microsoft.com/azure/architecture/ai-ml/architecture/baseline-microsoft-foundry-chat",
+        "https://learn.microsoft.com/azure/developer/intro/passwordless-overview",
+        "https://learn.microsoft.com/azure/app-service/overview-access-restrictions",
+        "https://learn.microsoft.com/azure/well-architected/service-guides/app-service-web-apps",
+        "https://learn.microsoft.com/azure/azure-functions/security-concepts#require-https",
+        "https://learn.microsoft.com/azure/service-connector/how-to-integrate-openai"
+      ],
+      "tags": [
+        "hosted-app",
+        "ai-relationship"
+      ],
+      "guidance": {
+        "disposition": "Owner review",
+        "what_was_observed": "Service Connector target configured.",
+        "why_it_matters": "A hosted client can have different ingress and authorization controls from its AI target.",
+        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+        "responsible_role": "Application and AI service owners",
+        "where_to_go": "Named app or slot > Networking, Identity and Service Connector; target > Access control",
+        "next_steps": [
+          "Verify the reported connection and the identity actually used.",
+          "Confirm caller authentication, authorization and the intended ingress separately from the AI endpoint.",
+          "Prefer keyless Microsoft Entra managed identity where supported. Verify the identity actually used and limit each assignment to the necessary actions and scope.",
+          "Use approved telemetry to confirm actual calls and audit coverage without collecting prompts."
+        ],
+        "expected_outcome": "The owner verifies the client path, identity, least-privilege role, intended destination and audit evidence or records the exception.",
+        "if_unmet": "Record risk acceptance or create owned follow-up work with a due date; escalate only confirmed discrepancies.",
+        "manual_checklist": false,
+        "detected_incident": false,
+        "severity_note": "LOW describes potential impact and investigation priority, not confidence that harm occurred.",
+        "status_explanation": "This is a decision/checklist item, not proof of an incident or effective failure.",
+        "what_was_checked": "Azure Resource Graph and scoped Azure RBAC; Microsoft service ingress semantics",
+        "concrete_result": "Service Connector target configured.",
+        "what_was_not_checked": "Management metadata did not prove effectiveness, intent, ownership, delivery, or runtime behavior.",
+        "consequence": "A hosted client can have different ingress and authorization controls from its AI target.",
+        "suggested_owner": "Application and AI service owners",
+        "inspect_destination": "Named app or slot > Networking, Identity and Service Connector; target > Access control",
+        "first_action": "Verify the reported connection and the identity actually used.",
+        "closure_evidence": "The owner verifies the client path, identity, least-privilege role, intended destination and audit evidence or records the exception.",
+        "evidence_state": "OWNER_OR_EFFECTIVENESS_REVIEW",
+        "evidence_context": {},
+        "customer_action_band": "VERIFY_DECIDE",
+        "customer_action_family": "Network and gateways",
+        "customer_status_label": "Verify or decide",
+        "customer_status_reason": "Service Connector target configured.",
+        "customer_missing_label": "Needs verification",
+        "customer_missing_summary": "research-chat.azurewebsites.net: Default endpoint: Enabled. Main-site access rules reported: 2. HTTPS Only enabled. Service Connector target configured. Reachability and AI use were not tested.",
+        "customer_short_action": "Verify the reported connection and the identity actually used.",
+        "customer_subject_label": "research-chat",
+        "customer_subject_type": "App Service"
+      },
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "subject": {
+        "kind": "resource",
+        "type": "App Service",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+        "id_label": "Resource ID",
+        "name": "research-chat",
+        "resource_group": "rg-apps"
+      },
+      "decision": {
+        "existing": [
+          {
+            "text": "research-chat.azurewebsites.net",
+            "label": "Reported app endpoint"
+          },
+          {
+            "text": "aoai-public",
+            "label": "Service Connector target",
+            "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+            "id_label": "AI resource ID"
+          },
+          {
+            "text": "System-assigned managed identity",
+            "label": "Connector authentication setting"
+          },
+          {
+            "text": "Default endpoint: Enabled. Main-site access rules reported: 2.",
+            "label": "Inbound configuration",
+            "id_label": "Environment ID"
+          },
+          {
+            "text": "HTTPS Only enabled.",
+            "label": "Transport setting"
+          }
+        ],
+        "missing": [
+          {
+            "text": "Effective client access, identity used and runtime AI calls were not verified."
+          }
+        ],
+        "action": [
+          {
+            "text": "Verify the reported connection and the identity actually used."
+          }
+        ]
+      },
+      "related_finding_ids": [
+        "key-access-8a47cd256461",
+        "correlated-risk-8a47cd256461",
+        "diagnostics-8a47cd256461",
+        "local-auth-8a47cd256461",
+        "network-8a47cd256461",
+        "apim-ai-relationship-5c883cb1a7fb",
+        "cmk-8a47cd256461"
+      ],
+      "finding_number": 60,
+      "priority_number": null
+    },
+    {
+      "finding_id": "hosted-app-fa9c2d889ed2",
+      "control": "Hosted AI application",
+      "title": "Container App: summarizer",
+      "status": "REVIEW",
+      "severity": "LOW",
+      "scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/containerApps/summarizer",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/containerApps/summarizer",
+      "recommendation": "Confirm whether this workload needs the assigned AI data role.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Attached identity has an AI-scoped data role; no app connection established by that role.",
+          "source": "Azure Resource Graph and scoped Azure RBAC",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "configuration_returned": true,
+            "ingress": "External app ingress; internal environment.",
+            "transport": "HTTP redirect enabled.",
+            "https_enforced": true,
+            "default_host": "summarizer.synthetic.westus.azurecontainerapps.io",
+            "ingress_established": true,
+            "observed": {
+              "ingressPresent": true,
+              "ingressNull": false,
+              "external": true,
+              "environment_access": "Disabled",
+              "environment_internal": true
+            },
+            "environment_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/managedEnvironments/internal-workers",
+            "runtime_traffic_observed": false,
+            "application_links": [
+              {
+                "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+                "relationship": "Managed identity RBAC context",
+                "identity_kind": "UserAssigned",
+                "identity_resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.ManagedIdentity/userAssignedIdentities/worker-reader",
+                "principal_id": "50000000-0000-0000-0000-000000000005",
+                "role": "SYNTHETIC AI Data Operator"
+              }
+            ],
+            "relationship_basis": "Attached identity has an AI-scoped data role; no app connection established by that role"
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "External app ingress; internal environment. Neither reachability, cleartext traffic nor runtime AI use was tested.",
+          "source": "Microsoft service ingress semantics",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/well-architected/ai/application-design",
+        "https://learn.microsoft.com/azure/architecture/ai-ml/architecture/baseline-microsoft-foundry-chat",
+        "https://learn.microsoft.com/azure/developer/intro/passwordless-overview",
+        "https://learn.microsoft.com/azure/container-apps/ingress-overview",
+        "https://learn.microsoft.com/azure/container-apps/ingress-how-to",
+        "https://learn.microsoft.com/azure/well-architected/service-guides/azure-container-apps",
+        "https://learn.microsoft.com/azure/container-apps/networking"
+      ],
+      "tags": [
+        "hosted-app",
+        "ai-relationship"
+      ],
+      "guidance": {
+        "disposition": "Owner review",
+        "what_was_observed": "Attached identity has an AI-scoped data role; no app connection established by that role.",
+        "why_it_matters": "A hosted client can have different ingress and authorization controls from its AI target.",
+        "affected_scope": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/containerApps/summarizer",
+        "responsible_role": "Application and AI service owners",
+        "where_to_go": "Named app or slot > Networking, Identity and Service Connector; target > Access control",
+        "next_steps": [
+          "Confirm whether this workload needs the assigned AI data role.",
+          "Confirm caller authentication, authorization and the intended ingress separately from the AI endpoint.",
+          "Prefer keyless Microsoft Entra managed identity where supported. Verify the identity actually used and limit each assignment to the necessary actions and scope.",
+          "Use approved telemetry to confirm actual calls and audit coverage without collecting prompts."
+        ],
+        "expected_outcome": "The owner verifies the client path, identity, least-privilege role, intended destination and audit evidence or records the exception.",
+        "if_unmet": "Record risk acceptance or create owned follow-up work with a due date; escalate only confirmed discrepancies.",
+        "manual_checklist": false,
+        "detected_incident": false,
+        "severity_note": "LOW describes potential impact and investigation priority, not confidence that harm occurred.",
+        "status_explanation": "This is a decision/checklist item, not proof of an incident or effective failure.",
+        "what_was_checked": "Azure Resource Graph and scoped Azure RBAC; Microsoft service ingress semantics",
+        "concrete_result": "Attached identity has an AI-scoped data role; no app connection established by that role.",
+        "what_was_not_checked": "Management metadata did not prove effectiveness, intent, ownership, delivery, or runtime behavior.",
+        "consequence": "A hosted client can have different ingress and authorization controls from its AI target.",
+        "suggested_owner": "Application and AI service owners",
+        "inspect_destination": "Named app or slot > Networking, Identity and Service Connector; target > Access control",
+        "first_action": "Confirm whether this workload needs the assigned AI data role.",
+        "closure_evidence": "The owner verifies the client path, identity, least-privilege role, intended destination and audit evidence or records the exception.",
+        "evidence_state": "OWNER_OR_EFFECTIVENESS_REVIEW",
+        "evidence_context": {},
+        "customer_action_band": "VERIFY_DECIDE",
+        "customer_action_family": "Network and gateways",
+        "customer_status_label": "Verify or decide",
+        "customer_status_reason": "Attached identity has an AI-scoped data role; no app connection established by that role.",
+        "customer_missing_label": "Needs verification",
+        "customer_missing_summary": "summarizer.synthetic.westus.azurecontainerapps.io: External app ingress; internal environment. HTTP redirect enabled. Attached identity has an AI-scoped data role; no app connection established by that role. Reachability and AI use were not tested.",
+        "customer_short_action": "Confirm whether this workload needs the assigned AI data role.",
+        "customer_subject_label": "summarizer",
+        "customer_subject_type": "Container App"
+      },
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "subject": {
+        "kind": "resource",
+        "type": "Container App",
+        "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/containerApps/summarizer",
+        "id_label": "Resource ID",
+        "name": "summarizer",
+        "resource_group": "rg-workers"
+      },
+      "decision": {
+        "existing": [
+          {
+            "text": "summarizer.synthetic.westus.azurecontainerapps.io",
+            "label": "Reported app endpoint"
+          },
+          {
+            "text": "aoai-public",
+            "label": "Managed identity RBAC context",
+            "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+            "id_label": "AI resource ID"
+          },
+          {
+            "text": "worker-reader: SYNTHETIC AI Data Operator",
+            "label": "UserAssigned",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.ManagedIdentity/userAssignedIdentities/worker-reader",
+            "id_label": "Identity resource ID"
+          },
+          {
+            "text": "External app ingress; internal environment.",
+            "label": "Inbound configuration",
+            "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/managedEnvironments/internal-workers",
+            "id_label": "Environment ID"
+          },
+          {
+            "text": "HTTP redirect enabled.",
+            "label": "Transport setting"
+          }
+        ],
+        "missing": [
+          {
+            "text": "Effective client access, identity used and runtime AI calls were not verified."
+          }
+        ],
+        "action": [
+          {
+            "text": "Confirm whether this workload needs the assigned AI data role."
+          }
+        ]
+      },
+      "related_finding_ids": [
+        "key-access-8a47cd256461",
+        "correlated-risk-8a47cd256461",
+        "diagnostics-8a47cd256461",
+        "local-auth-8a47cd256461",
+        "network-8a47cd256461",
+        "cmk-8a47cd256461"
+      ],
+      "finding_number": 61,
       "priority_number": null
     },
     {
@@ -10739,9 +11429,11 @@
         "network-8a47cd256461",
         "activity-review-bafde89c041e",
         "policy-03e1f28a57b3",
+        "hosted-app-6dd35e31b8dd",
+        "hosted-app-fa9c2d889ed2",
         "policy-eeb0a800065b"
       ],
-      "finding_number": 60,
+      "finding_number": 62,
       "priority_number": null
     },
     {
@@ -10853,6 +11545,7 @@
         "key-access-cd085c1dfb0c",
         "policy-d72b18ce6d58",
         "apim-ai-relationship-9434e80848eb",
+        "hosted-app-b3e62351a3bd",
         "sentinel-route-147bb344e5d0",
         "foundry-account-appinsights-085bfca0da39",
         "diagnostics-cd085c1dfb0c",
@@ -10862,7 +11555,7 @@
         "policy-c039f6b6da92",
         "models-none-cd085c1dfb0c"
       ],
-      "finding_number": 61,
+      "finding_number": 63,
       "priority_number": null
     },
     {
@@ -10971,7 +11664,7 @@
         "diagnostics-ace10ac3259b",
         "network-ace10ac3259b"
       ],
-      "finding_number": 62,
+      "finding_number": 64,
       "priority_number": null
     },
     {
@@ -11086,7 +11779,7 @@
         "diagnostics-d70704108b9c",
         "sentinel-route-529fb82f5f0c"
       ],
-      "finding_number": 63,
+      "finding_number": 65,
       "priority_number": null
     },
     {
@@ -11200,7 +11893,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 64,
+      "finding_number": 66,
       "priority_number": null
     },
     {
@@ -11321,7 +12014,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 65,
+      "finding_number": 67,
       "priority_number": null
     },
     {
@@ -11479,7 +12172,168 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 66,
+      "finding_number": 68,
+      "priority_number": null
+    },
+    {
+      "finding_id": "hosted-app-b3e62351a3bd",
+      "control": "Hosted AI application",
+      "title": "Function App slot: document-parser/preview",
+      "status": "REVIEW",
+      "severity": "LOW",
+      "scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/document-parser/slots/preview",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/document-parser/slots/preview",
+      "recommendation": "Check client compatibility and enable HTTPS Only on this app or slot.",
+      "evidence": [
+        {
+          "kind": "OBSERVED",
+          "summary": "Service Connector target configured.",
+          "source": "Azure Resource Graph and scoped Azure RBAC",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {
+            "configuration_returned": true,
+            "ingress": "Default endpoint: Disabled by default (null, private endpoint present).",
+            "transport": "HTTPS Only disabled.",
+            "https_enforced": false,
+            "default_host": "document-parser-preview.azurewebsites.net",
+            "ingress_established": true,
+            "observed": {
+              "accessPresent": true,
+              "accessNull": true,
+              "default_access": "Unknown",
+              "privateEndpoints": 1
+            },
+            "environment_id": null,
+            "runtime_traffic_observed": false,
+            "application_links": [
+              {
+                "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+                "relationship": "Service Connector target",
+                "authentication": "User-assigned managed identity"
+              }
+            ],
+            "relationship_basis": "Service Connector target configured"
+          }
+        },
+        {
+          "kind": "INFERRED",
+          "summary": "Default endpoint: Disabled by default (null, private endpoint present). Neither reachability, cleartext traffic nor runtime AI use was tested.",
+          "source": "Microsoft service ingress semantics",
+          "collected_at": "2026-12-16T18:45:00Z",
+          "data": {}
+        }
+      ],
+      "references": [
+        "https://learn.microsoft.com/azure/well-architected/ai/application-design",
+        "https://learn.microsoft.com/azure/architecture/ai-ml/architecture/baseline-microsoft-foundry-chat",
+        "https://learn.microsoft.com/azure/developer/intro/passwordless-overview",
+        "https://learn.microsoft.com/azure/app-service/overview-access-restrictions",
+        "https://learn.microsoft.com/azure/well-architected/service-guides/app-service-web-apps",
+        "https://learn.microsoft.com/azure/azure-functions/security-concepts#require-https",
+        "https://learn.microsoft.com/azure/service-connector/how-to-integrate-openai"
+      ],
+      "tags": [
+        "hosted-app",
+        "ai-relationship"
+      ],
+      "guidance": {
+        "disposition": "Owner review",
+        "what_was_observed": "Service Connector target configured.",
+        "why_it_matters": "A hosted client can have different ingress and authorization controls from its AI target.",
+        "affected_scope": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/document-parser/slots/preview",
+        "responsible_role": "Application and AI service owners",
+        "where_to_go": "Named app or slot > Networking, Identity and Service Connector; target > Access control",
+        "next_steps": [
+          "Check client compatibility and enable HTTPS Only on this app or slot.",
+          "Confirm caller authentication, authorization and the intended ingress separately from the AI endpoint.",
+          "Prefer keyless Microsoft Entra managed identity where supported. Verify the identity actually used and limit each assignment to the necessary actions and scope.",
+          "Use approved telemetry to confirm actual calls and audit coverage without collecting prompts."
+        ],
+        "expected_outcome": "The owner verifies the client path, identity, least-privilege role, intended destination and audit evidence or records the exception.",
+        "if_unmet": "Record risk acceptance or create owned follow-up work with a due date; escalate only confirmed discrepancies.",
+        "manual_checklist": false,
+        "detected_incident": false,
+        "severity_note": "LOW describes potential impact and investigation priority, not confidence that harm occurred.",
+        "status_explanation": "This is a decision/checklist item, not proof of an incident or effective failure.",
+        "what_was_checked": "Azure Resource Graph and scoped Azure RBAC; Microsoft service ingress semantics",
+        "concrete_result": "Service Connector target configured.",
+        "what_was_not_checked": "Management metadata did not prove effectiveness, intent, ownership, delivery, or runtime behavior.",
+        "consequence": "A hosted client can have different ingress and authorization controls from its AI target.",
+        "suggested_owner": "Application and AI service owners",
+        "inspect_destination": "Named app or slot > Networking, Identity and Service Connector; target > Access control",
+        "first_action": "Check client compatibility and enable HTTPS Only on this app or slot.",
+        "closure_evidence": "The owner verifies the client path, identity, least-privilege role, intended destination and audit evidence or records the exception.",
+        "evidence_state": "OWNER_OR_EFFECTIVENESS_REVIEW",
+        "evidence_context": {},
+        "customer_action_band": "VERIFY_DECIDE",
+        "customer_action_family": "Network and gateways",
+        "customer_status_label": "Verify or decide",
+        "customer_status_reason": "Service Connector target configured.",
+        "customer_missing_label": "Needs verification",
+        "customer_missing_summary": "document-parser-preview.azurewebsites.net: Default endpoint: Disabled by default (null, private endpoint present). HTTPS Only disabled. Service Connector target configured. Reachability and AI use were not tested.",
+        "customer_short_action": "Check client compatibility and enable HTTPS Only on this app or slot.",
+        "customer_subject_label": "document-parser/preview",
+        "customer_subject_type": "Function App slot"
+      },
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "subject": {
+        "kind": "resource",
+        "type": "Function App slot",
+        "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/document-parser/slots/preview",
+        "id_label": "Resource ID",
+        "name": "document-parser/preview",
+        "resource_group": "rg-apps"
+      },
+      "decision": {
+        "existing": [
+          {
+            "text": "document-parser-preview.azurewebsites.net",
+            "label": "Reported app endpoint"
+          },
+          {
+            "text": "foundry-private",
+            "label": "Service Connector target",
+            "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+            "id_label": "AI resource ID"
+          },
+          {
+            "text": "User-assigned managed identity",
+            "label": "Connector authentication setting"
+          },
+          {
+            "text": "Default endpoint: Disabled by default (null, private endpoint present).",
+            "label": "Inbound configuration",
+            "id_label": "Environment ID"
+          }
+        ],
+        "missing": [
+          {
+            "text": "HTTPS Only disabled.",
+            "label": "Transport setting"
+          },
+          {
+            "text": "Effective client access, identity used and runtime AI calls were not verified."
+          }
+        ],
+        "action": [
+          {
+            "text": "Check client compatibility and enable HTTPS Only on this app or slot."
+          }
+        ]
+      },
+      "related_finding_ids": [
+        "key-access-cd085c1dfb0c",
+        "cmk-cd085c1dfb0c",
+        "sentinel-route-147bb344e5d0",
+        "foundry-account-appinsights-085bfca0da39",
+        "diagnostics-cd085c1dfb0c",
+        "local-auth-cd085c1dfb0c",
+        "network-cd085c1dfb0c",
+        "models-none-cd085c1dfb0c"
+      ],
+      "finding_number": 69,
       "priority_number": null
     },
     {
@@ -11593,7 +12447,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 67,
+      "finding_number": 70,
       "priority_number": null
     },
     {
@@ -11714,7 +12568,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 68,
+      "finding_number": 71,
       "priority_number": null
     },
     {
@@ -11828,7 +12682,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 69,
+      "finding_number": 72,
       "priority_number": null
     },
     {
@@ -11949,7 +12803,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 70,
+      "finding_number": 73,
       "priority_number": null
     },
     {
@@ -12496,7 +13350,7 @@
         "entra-diagnostic-routing-7ac1b8d7010b",
         "entra-ingestion-7ac1b8d7010b"
       ],
-      "finding_number": 71,
+      "finding_number": 74,
       "priority_number": null
     },
     {
@@ -12669,7 +13523,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 72,
+      "finding_number": 75,
       "priority_number": null
     },
     {
@@ -12790,7 +13644,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 73,
+      "finding_number": 76,
       "priority_number": null
     },
     {
@@ -12904,7 +13758,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 74,
+      "finding_number": 77,
       "priority_number": null
     },
     {
@@ -13025,7 +13879,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 75,
+      "finding_number": 78,
       "priority_number": null
     },
     {
@@ -13146,7 +14000,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 76,
+      "finding_number": 79,
       "priority_number": null
     },
     {
@@ -13267,7 +14121,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 77,
+      "finding_number": 80,
       "priority_number": null
     },
     {
@@ -13493,7 +14347,7 @@
       "related_finding_ids": [
         "sentinel-route-1bf5fb97b87b"
       ],
-      "finding_number": 78,
+      "finding_number": 81,
       "priority_number": null
     },
     {
@@ -13689,7 +14543,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 79,
+      "finding_number": 82,
       "priority_number": null
     },
     {
@@ -13821,7 +14675,7 @@
       "related_finding_ids": [
         "apim-ai-relationship-5c883cb1a7fb"
       ],
-      "finding_number": 80,
+      "finding_number": 83,
       "priority_number": null
     },
     {
@@ -13930,7 +14784,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 81,
+      "finding_number": 84,
       "priority_number": null
     },
     {
@@ -14039,7 +14893,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 82,
+      "finding_number": 85,
       "priority_number": null
     },
     {
@@ -14168,7 +15022,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 83,
+      "finding_number": 86,
       "priority_number": null
     },
     {
@@ -14369,7 +15223,7 @@
         "cmk-ace10ac3259b",
         "network-ace10ac3259b"
       ],
-      "finding_number": 84,
+      "finding_number": 87,
       "priority_number": null
     },
     {
@@ -14594,7 +15448,7 @@
         "cmk-d70704108b9c",
         "sentinel-route-529fb82f5f0c"
       ],
-      "finding_number": 85,
+      "finding_number": 88,
       "priority_number": null
     },
     {
@@ -14877,7 +15731,7 @@
         "foundry-project-appinsights-bf66c6a0d334",
         "diagnostics-bf66c6a0d334"
       ],
-      "finding_number": 86,
+      "finding_number": 89,
       "priority_number": null
     },
     {
@@ -15250,6 +16104,7 @@
         "policy-d72b18ce6d58",
         "apim-ai-relationship-9434e80848eb",
         "cmk-cd085c1dfb0c",
+        "hosted-app-b3e62351a3bd",
         "foundry-account-appinsights-085bfca0da39",
         "diagnostics-cd085c1dfb0c",
         "foundry-project-appinsights-bf66c6a0d334",
@@ -15258,7 +16113,7 @@
         "policy-c039f6b6da92",
         "models-none-cd085c1dfb0c"
       ],
-      "finding_number": 87,
+      "finding_number": 90,
       "priority_number": null
     },
     {
@@ -15420,7 +16275,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 88,
+      "finding_number": 91,
       "priority_number": null
     },
     {
@@ -15560,6 +16415,7 @@
         "policy-d72b18ce6d58",
         "apim-ai-relationship-9434e80848eb",
         "cmk-cd085c1dfb0c",
+        "hosted-app-b3e62351a3bd",
         "workspace-retention-a5c6b7d5f46a",
         "sentinel-route-147bb344e5d0",
         "diagnostics-cd085c1dfb0c",
@@ -15569,7 +16425,7 @@
         "policy-c039f6b6da92",
         "models-none-cd085c1dfb0c"
       ],
-      "finding_number": 89,
+      "finding_number": 92,
       "priority_number": null
     },
     {
@@ -15825,6 +16681,7 @@
         "policy-d72b18ce6d58",
         "apim-ai-relationship-9434e80848eb",
         "cmk-cd085c1dfb0c",
+        "hosted-app-b3e62351a3bd",
         "sentinel-route-147bb344e5d0",
         "foundry-account-appinsights-085bfca0da39",
         "foundry-project-appinsights-bf66c6a0d334",
@@ -15833,7 +16690,7 @@
         "policy-c039f6b6da92",
         "models-none-cd085c1dfb0c"
       ],
-      "finding_number": 90,
+      "finding_number": 93,
       "priority_number": null
     },
     {
@@ -16102,7 +16959,7 @@
         "network-cd085c1dfb0c",
         "models-none-cd085c1dfb0c"
       ],
-      "finding_number": 91,
+      "finding_number": 94,
       "priority_number": null
     },
     {
@@ -16321,7 +17178,7 @@
         "sentinel-route-53a321826bde",
         "foundry-project-appinsights-bf66c6a0d334"
       ],
-      "finding_number": 92,
+      "finding_number": 95,
       "priority_number": null
     },
     {
@@ -16427,6 +17284,7 @@
         "policy-d72b18ce6d58",
         "apim-ai-relationship-9434e80848eb",
         "cmk-cd085c1dfb0c",
+        "hosted-app-b3e62351a3bd",
         "sentinel-route-147bb344e5d0",
         "foundry-account-appinsights-085bfca0da39",
         "diagnostics-cd085c1dfb0c",
@@ -16435,7 +17293,7 @@
         "policy-c039f6b6da92",
         "models-none-cd085c1dfb0c"
       ],
-      "finding_number": 93,
+      "finding_number": 96,
       "priority_number": null
     },
     {
@@ -16744,7 +17602,7 @@
         "workspace-retention-a5c6b7d5f46a",
         "entra-ingestion-7ac1b8d7010b"
       ],
-      "finding_number": 94,
+      "finding_number": 97,
       "priority_number": null
     },
     {
@@ -17219,7 +18077,7 @@
         "workspace-retention-a5c6b7d5f46a",
         "entra-diagnostic-routing-7ac1b8d7010b"
       ],
-      "finding_number": 95,
+      "finding_number": 98,
       "priority_number": null
     },
     {
@@ -17352,6 +18210,7 @@
         "policy-d72b18ce6d58",
         "apim-ai-relationship-9434e80848eb",
         "cmk-cd085c1dfb0c",
+        "hosted-app-b3e62351a3bd",
         "sentinel-route-147bb344e5d0",
         "foundry-account-appinsights-085bfca0da39",
         "diagnostics-cd085c1dfb0c",
@@ -17360,7 +18219,7 @@
         "policy-c039f6b6da92",
         "models-none-cd085c1dfb0c"
       ],
-      "finding_number": 96,
+      "finding_number": 99,
       "priority_number": null
     },
     {
@@ -17483,7 +18342,7 @@
         "cmk-ace10ac3259b",
         "diagnostics-ace10ac3259b"
       ],
-      "finding_number": 97,
+      "finding_number": 100,
       "priority_number": null
     },
     {
@@ -17689,7 +18548,7 @@
       "related_finding_ids": [
         "policy-ce9955be77f0"
       ],
-      "finding_number": 98,
+      "finding_number": 101,
       "priority_number": null
     },
     {
@@ -17895,7 +18754,7 @@
       "related_finding_ids": [
         "policy-7183296eecf8"
       ],
-      "finding_number": 99,
+      "finding_number": 102,
       "priority_number": null
     },
     {
@@ -18114,7 +18973,7 @@
         "cmk-8a47cd256461",
         "policy-c039f6b6da92"
       ],
-      "finding_number": 100,
+      "finding_number": 103,
       "priority_number": null
     },
     {
@@ -18335,7 +19194,7 @@
         "policy-eeb0a800065b",
         "models-none-cd085c1dfb0c"
       ],
-      "finding_number": 101,
+      "finding_number": 104,
       "priority_number": null
     },
     {
@@ -18516,7 +19375,7 @@
         ]
       },
       "related_finding_ids": [],
-      "finding_number": 102,
+      "finding_number": 105,
       "priority_number": null
     },
     {
@@ -18613,6 +19472,7 @@
         "policy-d72b18ce6d58",
         "apim-ai-relationship-9434e80848eb",
         "cmk-cd085c1dfb0c",
+        "hosted-app-b3e62351a3bd",
         "sentinel-route-147bb344e5d0",
         "foundry-account-appinsights-085bfca0da39",
         "diagnostics-cd085c1dfb0c",
@@ -18621,7 +19481,7 @@
         "network-cd085c1dfb0c",
         "policy-c039f6b6da92"
       ],
-      "finding_number": 103,
+      "finding_number": 106,
       "priority_number": null
     },
     {
@@ -18891,7 +19751,7 @@
         "cmk-d70704108b9c",
         "diagnostics-d70704108b9c"
       ],
-      "finding_number": 104,
+      "finding_number": 107,
       "priority_number": null
     },
     {
@@ -19204,7 +20064,7 @@
       "related_finding_ids": [
         "activity-export-bafde89c041e"
       ],
-      "finding_number": 105,
+      "finding_number": 108,
       "priority_number": null
     }
   ],
@@ -23261,15 +24121,16 @@
       "included_controls": [
         "AI gateway ingress",
         "AI gateway relationship",
-        "AI network exposure"
+        "AI network exposure",
+        "Hosted AI application"
       ],
       "explicitly_excluded_controls": [
         "Manual AI security assessment"
       ],
       "unmapped_automated_controls": [],
-      "automated_evidence": "Public access, firewall defaults, private endpoints, and selected linked-resource metadata.",
+      "automated_evidence": "Public access, firewall defaults, private endpoints, hosted app ingress and gateway configuration.",
       "not_verified": "DNS resolution, routing, hub/spoke intent, firewall path, hybrid connectivity, and packet reachability.",
-      "finding_count": 10,
+      "finding_count": 13,
       "finding_ids": [
         "apim-ai-relationship-5c883cb1a7fb",
         "apim-ai-relationship-9434e80848eb",
@@ -23277,6 +24138,9 @@
         "apim-ingress-5c883cb1a7fb",
         "apim-ingress-9434e80848eb",
         "apim-ingress-e9e3009f71f9",
+        "hosted-app-6dd35e31b8dd",
+        "hosted-app-b3e62351a3bd",
+        "hosted-app-fa9c2d889ed2",
         "network-8a47cd256461",
         "network-ace10ac3259b",
         "network-cd085c1dfb0c",
@@ -23285,7 +24149,7 @@
       "status_counts": {
         "PASS": 3,
         "FAIL": 2,
-        "REVIEW": 4,
+        "REVIEW": 7,
         "INFO": 0,
         "UNKNOWN": 1,
         "NOT_APPLICABLE": 0
@@ -23604,6 +24468,21 @@
       "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
     },
     {
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "scope_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "control": "Hosted AI applications",
+      "state": "ASSESSED",
+      "successful_source_count": 2,
+      "incomplete_source_count": 0,
+      "coverage_gap_count": 0,
+      "reasons": [
+        "Only visible exact AI role links and best-effort Service Connector references were checked. Resource Graph does not guarantee linker indexing. Empty results cannot rule out other clients."
+      ],
+      "least_privilege_read": "Read visible app, slot, environment and managed identity metadata through Azure Resource Graph.",
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)"
+    },
+    {
       "subscription_id": "22222222-2222-2222-2222-222222222222",
       "scope_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
       "control": "Inventory",
@@ -23716,6 +24595,21 @@
       "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
     },
     {
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "scope_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "control": "Hosted AI applications",
+      "state": "ASSESSED",
+      "successful_source_count": 3,
+      "incomplete_source_count": 0,
+      "coverage_gap_count": 0,
+      "reasons": [
+        "Only visible exact AI role links and best-effort Service Connector references were checked. Resource Graph does not guarantee linker indexing. Empty results cannot rule out other clients."
+      ],
+      "least_privilege_read": "Read visible app, slot, environment and managed identity metadata through Azure Resource Graph.",
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)"
+    },
+    {
       "subscription_id": null,
       "scope_label": "Tenant or shared scope",
       "control": "Inventory",
@@ -23818,6 +24712,19 @@
       "least_privilege_read": "Only the documented Graph scopes for the requested identity checks.",
       "subscription_name": null,
       "subscription_label": "Tenant or shared scope"
+    },
+    {
+      "subscription_id": null,
+      "scope_label": "Tenant or shared scope",
+      "control": "Hosted AI applications",
+      "state": "UNASSESSED",
+      "successful_source_count": 0,
+      "incomplete_source_count": 0,
+      "coverage_gap_count": 0,
+      "reasons": [],
+      "least_privilege_read": "Read visible app, slot, environment and managed identity metadata through Azure Resource Graph.",
+      "subscription_name": null,
+      "subscription_label": "Tenant or shared scope"
     }
   ],
   "coverage_gaps": [
@@ -23909,6 +24816,99 @@
     }
   ],
   "sources": [
+    {
+      "component": "Hosted application connectors",
+      "scope": "11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": null,
+      "subscription_ids": [
+        "11111111-1111-1111-1111-111111111111",
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": null,
+      "subscription_label": "2 subscriptions",
+      "scope_display": {
+        "type": "Subscriptions",
+        "id": "11111111-1111-1111-1111-111111111111, 22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription IDs",
+        "name": "SYNTHETIC-AI-Production, SYNTHETIC-AI-Research"
+      }
+    },
+    {
+      "component": "Hosted application ingress",
+      "scope": "11111111-1111-1111-1111-111111111111",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 2,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "subscription_ids": [
+        "11111111-1111-1111-1111-111111111111"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Production",
+      "subscription_label": "SYNTHETIC-AI-Production (11111111-1111-1111-1111-111111111111)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "11111111-1111-1111-1111-111111111111",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Production"
+      }
+    },
+    {
+      "component": "Hosted application ingress",
+      "scope": "22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
+    },
+    {
+      "component": "Hosted application environments",
+      "scope": "22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true,
+      "item_count": 1,
+      "page_count": 1,
+      "error": null,
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "subscription_ids": [
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      "subscription_name": "SYNTHETIC-AI-Research",
+      "subscription_label": "SYNTHETIC-AI-Research (22222222-2222-2222-2222-222222222222)",
+      "scope_display": {
+        "type": "Subscription",
+        "id": "22222222-2222-2222-2222-222222222222",
+        "id_label": "Subscription ID",
+        "name": "SYNTHETIC-AI-Research"
+      }
+    },
     {
       "component": "AI Resource Inventory",
       "scope": "11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222",
@@ -25103,6 +26103,7 @@
     "/subscriptions/11111111-1111-1111-1111-111111111111": "SYNTHETIC-AI-Production",
     "/subscriptions/11111111-1111-1111-1111-111111111111/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000003": "SYNTHETIC Log Analytics workspaces should have Microsoft Sentinel",
     "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-ai-prod/providers/microsoft.cognitiveservices/accounts/foundry-private/projects/assistant-project": "SYNTHETIC Assistant Project",
+    "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-apps/providers/microsoft.web/sites/document-parser/slots/preview": "document-parser/preview",
     "/subscriptions/22222222-2222-2222-2222-222222222222": "SYNTHETIC-AI-Research",
     "/subscriptions/22222222-2222-2222-2222-222222222222/providers/microsoft.authorization/policydefinitions/70000000-0000-0000-0000-000000000002": "SYNTHETIC Deny public OpenAI at selected scope",
     "/tenants/00000000-0000-0000-0000-000000000001": "SYNTHETIC AI Directory"
@@ -25342,8 +26343,8 @@
     ],
     "missing_permission_count": 0,
     "tenant_id": "00000000-0000-0000-0000-000000000001",
-    "read_count": 46,
-    "complete_read_count": 41,
+    "read_count": 50,
+    "complete_read_count": 45,
     "historical_event_count": 4
   },
   "policy_register": {

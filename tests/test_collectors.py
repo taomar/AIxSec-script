@@ -19,6 +19,7 @@ from aixsec import __version__
 from aixsec.collectors import LiveAzureCollector
 from aixsec.evaluate import evaluate_snapshot
 from aixsec.models import ControlStatus
+from aixsec.collection.applications import application_targets, environment_id, project_applications
 from aixsec.collection.azure import (
     AML_WORKSPACE_LOG_CATEGORY_TABLES,
     DIAGNOSTIC_TABLE_SOURCE_ID_STATES,
@@ -6344,6 +6345,9 @@ class CollectorScopeTests(unittest.TestCase):
             def _confirm_subscriptions(self, subscriptions):
                 return subscriptions
 
+            def _collect_hosted_applications(self, subscription_ids):
+                return None
+
             def _collect_management_groups(self):
                 return None
 
@@ -7152,6 +7156,72 @@ class CollectorScopeTests(unittest.TestCase):
             self.collector.snapshot["coverage_gaps"][0]["http_status"],
         )
 
+    def test_app_roles_apply_exclusions_per_block_and_connectors_require_exact_scoped_ids(self):
+        sid = "11111111-1111-1111-1111-111111111111"
+        tenant = "00000000-0000-0000-0000-000000000001"
+        pid = "00000000-0000-0000-0000-000000000002"
+        base = f"/subscriptions/{sid}/resourceGroups/group/providers/"
+        target = base + "Microsoft.Search/searchServices/lookup"
+        app = base + "Microsoft.Web/sites/lookup"
+        role = {"properties": {"permissions": [{"dataActions": ["*"], "notDataActions": ["Microsoft.Search/*"]}]}}
+        snapshot = {
+            "resources": [{"id": target, "type": "Microsoft.Search/searchServices"}],
+            "managed_identity_evidence": {"tenant_id": tenant, "links": {pid: [
+                {"kind": "SystemAssigned", "resource_id": app},
+            ]}},
+            "role_definitions": {"role": role},
+            "role_assignments": [{"properties": {"principalId": pid, "roleDefinitionId": "role", "scope": target}}],
+        }
+        self.assertFalse(application_targets(snapshot, [], tenant, {sid}))
+        role["properties"]["permissions"][0]["notDataActions"] = ["Microsoft.Search/searchServices/*"]
+        self.assertFalse(application_targets(snapshot, [], tenant, {sid}))
+        role["properties"]["permissions"].append({"dataActions": ["Microsoft.Search/searchServices/indexes/documents/read"]})
+        self.assertEqual([app.lower()], list(application_targets(snapshot, [], tenant, {sid})))
+        snapshot["role_assignments"].clear()
+        linker = {"id": app + "/providers/Microsoft.ServiceLinker/linkers/sample", "targetId": target}
+        self.assertFalse(application_targets(snapshot, [
+            {**linker, "targetId": target + "-copy"}, {**linker, "tenantId": pid},
+            {**linker, "id": linker["id"].replace(sid, pid)}, {**linker, "id": linker["id"] + "/nested"},
+        ], tenant, {sid}))
+        for kind in ("servicePrincipalSecret", "servicePrincipalCertificate", "accessKey",
+                     "easyAuthMicrosoftEntraID", "userAccount", "systemAssignedIdentity",
+                     "userAssignedIdentity", "secret", "untrusted"):
+            apps = application_targets(snapshot, [{**linker, "authType": kind}], tenant, {sid})
+            label = apps[app.lower()]["links"][0]["authentication"]
+            self.assertEqual(label == "Not established", kind == "untrusted")
+            self.assertNotIn("untrusted", label)
+
+    def test_hosted_ingress_distinguishes_null_unknown_and_environment_boundaries(self):
+        sid = "11111111-1111-1111-1111-111111111111"
+        base = f"/subscriptions/{sid}/resourcegroups/group/providers/"
+        site = base + "microsoft.web/sites/portal"
+        app = base + "microsoft.app/containerapps/worker"
+        env = base + "microsoft.app/managedenvironments/cluster"
+
+        def project(rid, row, environment=None):
+            return project_applications({rid: {"id": rid, "links": []}}, {rid: row},
+                                        {env: environment or {}}, {sid})[0]["hosted_application"]
+
+        default = {"accessPresent": True, "accessNull": True}
+        self.assertIn("Enabled by default", project(site, {**default, "privateEndpoints": 0})["ingress"])
+        self.assertFalse(project(site, {"privateEndpoints": 0, "accessNull": True})["ingress_established"])
+        self.assertFalse(project(site, default)["ingress_established"])
+        ase = project(site, {"access": "Enabled", "ase": True, "defaultHost": "https://secret@portal.azurewebsites.net/"})
+        self.assertIn("can be internal", ase["ingress"])
+        self.assertIsNone(ase["default_host"])
+        self.assertIsNone(ase["https_enforced"])
+        external = {"external": True, "managedEnvironmentId": env, "transport": "auto", "allowInsecure": True}
+        self.assertEqual(env, environment_id(external, {sid}))
+        self.assertFalse(environment_id({**external, "environmentId": env + "2"}, {sid}))
+        self.assertFalse(environment_id(external, set()))
+        self.assertFalse(project(app, external)["ingress_established"])
+        self.assertFalse(project(app, external, {"access": "Enabled"})["ingress_established"])
+        public = project(app, external, {"internal": False, "access": "Enabled"})
+        self.assertIn("public access enabled", public["ingress"])
+        self.assertIs(public["https_enforced"], False)
+        self.assertIsNone(project(app, {**external, "transport": "tcp"})["https_enforced"])
+        self.assertIn("HTTP routes", project(app, {"external": False})["ingress"])
+
     def test_apim_policy_routes_resolve_static_pool_and_inherited_candidates(self) -> None:
         subscription_id = "11111111-1111-1111-1111-111111111111"
         apim_id = (
@@ -7174,6 +7244,10 @@ class CollectorScopeTests(unittest.TestCase):
         operation_id = f"{api_id}/operations/respond"
         self.collector.include_apim_policy_routing = True
         self.collector.snapshot = {
+            "hosted_apps": [{
+                "id": f"/subscriptions/{subscription_id}/resourceGroups/rg/providers/Microsoft.Web/sites/client",
+                "hosted_application": {"default_host": "client.azurewebsites.net"},
+            }],
             "resources": [
                 {
                     "id": first_ai_id,
@@ -7217,6 +7291,11 @@ class CollectorScopeTests(unittest.TestCase):
             return PagedResult(
                 items=[
                     {
+                        "id": f"{apim_id}/backends/hosted",
+                        "backend_type": "Single",
+                        "backend_url": "https://client.azurewebsites.net/must-not-remain",
+                    },
+                    {
                         "id": first_backend_id,
                         "backend_type": "Single",
                         "backend_url": (
@@ -7241,6 +7320,7 @@ class CollectorScopeTests(unittest.TestCase):
                         "backend_resource_id": "",
                         "pool_services": [
                             {"id": first_backend_id},
+                            {"id": f"{apim_id}/backends/hosted"},
                             {
                                 "id": (
                                     f"{apim_id.replace('gateway', 'other')}/"
@@ -7284,6 +7364,8 @@ class CollectorScopeTests(unittest.TestCase):
         service_policy = """
         <policies>
           <inbound>
+            <validate-azure-ad-token tenant-id="must-not-remain" />
+            <set-body><validate-jwt/><set-backend-service backend-id="unused-backend" /></set-body>
             <set-backend-service backend-id="ai-pool" />
           </inbound>
           <backend />
@@ -7295,20 +7377,30 @@ class CollectorScopeTests(unittest.TestCase):
             <base />
             <choose>
               <when condition="@(context.Request.Method == &quot;POST&quot;)">
+                <llm-token-limit counter-key="must-not-remain" />
                 <set-backend-service
                   base-url="https://conditional-ai.openai.azure.com/openai"
                 />
               </when>
             </choose>
             <include-fragment fragment-id="must-not-remain" />
+            <authentication-managed-identity resource="must-not-remain" />
+            <llm-emit-token-metric />
           </inbound>
+          <outbound><llm-content-safety backend-id="must-not-remain" /></outbound>
           <backend><base /></backend>
         </policies>
         """
         operation_policy = """
         <policies>
+          <outbound>
+            <base />
+            <llm-content-safety backend-id="must-not-remain" />
+            <set-backend-service backend-id="unused-backend" />
+          </outbound>
           <inbound>
             <base />
+            <validate-jwt />
             <set-backend-service backend-id="first-backend" />
             <set-backend-service backend-id="@(context.Variables[&quot;route&quot;])" />
           </inbound>
@@ -7380,6 +7472,18 @@ class CollectorScopeTests(unittest.TestCase):
             relationship["matched_resource_ids"],
         )
         self.assertEqual(3, relationship["policy_route_candidate_count"])
+        self.assertEqual(relationship["hosted_app_references"], [{
+            "resource_id": self.collector.snapshot["hosted_apps"][0]["id"], "relationship": "Static policy candidate",
+        }])
+        service, api, operation = relationship["policy_indicators"]
+        self.assertEqual(["Caller token validation"], [d["control"] for d in service["declarations"]])
+        self.assertEqual(api["api"], "chat")
+        self.assertTrue(api["declarations"][0]["conditional"])
+        self.assertEqual(["Token limit", "Outbound managed identity", "Token metrics", "Content safety"],
+                         [d["control"] for d in api["declarations"]])
+        self.assertEqual("outbound", api["declarations"][-1]["section"])
+        self.assertEqual("respond", operation["operation"])
+        self.assertEqual(["validate-jwt"], [d["policy"] for d in operation["declarations"]])
         self.assertEqual(3, relationship["policy_route_match_count"])
         self.assertEqual(1, relationship["conditional_policy_route_count"])
         self.assertEqual(3, relationship["inherited_policy_route_count"])

@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "scanner_version": "0.4.5",
+    "scanner_version": "0.4.6",
     "generated_at": "2026-12-16T18:45:00Z",
     "tenant_id": "00000000-0000-0000-0000-000000000001",
     "tenant_name": "SYNTHETIC AI Directory",
@@ -2755,6 +2755,89 @@
       }
     ]
   },
+  "hosted_apps": [
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+      "name": "research-chat",
+      "type": "microsoft.web/sites",
+      "resource_family": "App Service",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_group": "rg-apps",
+      "location": "eastus",
+      "linked_resources": [
+        {
+          "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+          "relationship": "Service Connector target",
+          "authentication": "System-assigned managed identity"
+        }
+      ],
+      "hosted_application": {
+        "configuration_returned": true,
+        "ingress": "Default endpoint: Enabled. Main-site access rules reported: 2.",
+        "transport": "HTTPS Only enabled.", "https_enforced": true,
+        "default_host": "research-chat.azurewebsites.net",
+        "ingress_established": true,
+        "observed": {"accessPresent": true, "accessNull": false, "default_access": "Enabled", "siteRules": 2},
+        "environment_id": null,
+        "runtime_traffic_observed": false
+      }
+    },
+    {
+      "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/document-parser/slots/preview",
+      "name": "document-parser/preview",
+      "type": "microsoft.web/sites/slots",
+      "resource_family": "Function App slot",
+      "subscription_id": "11111111-1111-1111-1111-111111111111",
+      "resource_group": "rg-apps",
+      "location": "eastus",
+      "linked_resources": [
+        {
+          "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/foundry-private",
+          "relationship": "Service Connector target",
+          "authentication": "User-assigned managed identity"
+        }
+      ],
+      "hosted_application": {
+        "configuration_returned": true,
+        "ingress": "Default endpoint: Disabled by default (null, private endpoint present).",
+        "transport": "HTTPS Only disabled.", "https_enforced": false,
+        "default_host": "document-parser-preview.azurewebsites.net",
+        "ingress_established": true,
+        "observed": {"accessPresent": true, "accessNull": true, "default_access": "Unknown", "privateEndpoints": 1},
+        "environment_id": null,
+        "runtime_traffic_observed": false
+      }
+    },
+    {
+      "id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/containerApps/summarizer",
+      "name": "summarizer",
+      "type": "microsoft.app/containerapps",
+      "resource_family": "Container App",
+      "subscription_id": "22222222-2222-2222-2222-222222222222",
+      "resource_group": "rg-workers",
+      "location": "westus",
+      "linked_resources": [
+        {
+          "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-ai-prod/providers/Microsoft.CognitiveServices/accounts/aoai-public",
+          "relationship": "Managed identity RBAC context",
+          "identity_kind": "UserAssigned",
+          "identity_resource_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.ManagedIdentity/userAssignedIdentities/worker-reader",
+          "principal_id": "50000000-0000-0000-0000-000000000005",
+          "role": "SYNTHETIC AI Data Operator"
+        }
+      ],
+      "hosted_application": {
+        "configuration_returned": true,
+        "ingress": "External app ingress; internal environment.",
+        "transport": "HTTP redirect enabled.", "https_enforced": true,
+        "default_host": "summarizer.synthetic.westus.azurecontainerapps.io",
+        "ingress_established": true,
+        "observed": {"ingressPresent": true, "ingressNull": false, "external": true, "environment_access": "Disabled", "environment_internal": true},
+        "environment_id": "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-workers/providers/Microsoft.App/managedEnvironments/internal-workers",
+        "runtime_traffic_observed": false
+      }
+    }
+  ],
   "apim": {
     "relationships": {
       "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-gateway/providers/microsoft.apimanagement/service/ai-public-gateway": {
@@ -2770,10 +2853,38 @@
       "/subscriptions/22222222-2222-2222-2222-222222222222/resourcegroups/rg-gateway/providers/microsoft.apimanagement/service/private-gateway": {
         "relationship_state": "UNRESOLVED",
         "matched_resource_ids": [],
+        "hosted_app_references": [
+          {
+            "resource_id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-apps/providers/Microsoft.Web/sites/research-chat",
+            "relationship": "API default"
+          }
+        ],
+        "policy_routing_opt_in": true,
+        "policy_route_read_state": "COMPLETE",
+        "policy_indicators": [
+          {
+            "scope": "service", "read_state": "PRESENT",
+            "declarations": [
+              {"control": "Caller token validation", "policy": "validate-azure-ad-token", "section": "inbound", "conditional": false}
+            ]
+          },
+          {
+            "scope": "api", "api": "chat", "read_state": "PRESENT",
+            "declarations": [
+              {"control": "Outbound managed identity", "policy": "authentication-managed-identity", "section": "inbound", "conditional": false},
+              {"control": "Token limit", "policy": "llm-token-limit", "section": "inbound", "conditional": true},
+              {"control": "Token metrics", "policy": "llm-emit-token-metric", "section": "inbound", "conditional": false},
+              {"control": "Content safety", "policy": "llm-content-safety", "section": "outbound", "conditional": false}
+            ]
+          }
+        ],
         "api_count_examined": 1,
-        "service_url_host_count": 0,
+        "service_url_host_count": 1,
+        "api_default_route_match_count": 0,
+        "configured_route_candidate_count": 1,
+        "matched_route_candidate_count": 0,
         "complete": true,
-        "evidence_source": "Microsoft.ApiManagement/service/apis"
+        "evidence_source": "APIM API defaults and opt-in policy declarations"
       },
       "/subscriptions/22222222-2222-2222-2222-222222222222/resourcegroups/rg-gateway/providers/microsoft.apimanagement/service/internal-gateway": {
         "relationship_state": "PARTIAL_UNRESOLVED",
@@ -2931,6 +3042,38 @@
     ]
   },
   "sources": [
+    {
+      "component": "Hosted application connectors",
+      "scope": "11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true, "item_count": 2, "page_count": 1, "error": null
+    },
+    {
+      "component": "Hosted application ingress",
+      "scope": "11111111-1111-1111-1111-111111111111",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true, "item_count": 2, "page_count": 1, "error": null
+    },
+    {
+      "component": "Hosted application ingress",
+      "scope": "22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true, "item_count": 1, "page_count": 1, "error": null
+    },
+    {
+      "component": "Hosted application environments",
+      "scope": "22222222-2222-2222-2222-222222222222",
+      "method": "POST",
+      "url": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+      "collected_at": "2026-12-16T18:45:00Z",
+      "complete": true, "item_count": 1, "page_count": 1, "error": null
+    },
     {
       "component": "AI Resource Inventory",
       "scope": "11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222",

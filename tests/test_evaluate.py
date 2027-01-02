@@ -228,6 +228,32 @@ class EvaluateTests(unittest.TestCase):
             if row["category"] == "network":
                 self.assertEqual(None if row["subscription_id"] == sid else 0, row["current_posture"]["resource_count"])
 
+    def test_hosted_coverage_depends_only_on_its_scoped_prerequisites(self):
+        snapshot = load_fixture(FIXTURE)
+        site = next(a for a in snapshot["hosted_apps"] if a["type"] == "microsoft.web/sites")
+        target = site["linked_resources"][0]["resource_id"]
+        sid = site["subscription_id"]
+        other = next(a["subscription_id"] for a in snapshot["hosted_apps"] if a["subscription_id"] != sid)
+        for component, scope in (
+            ("AI Resource Inventory", sid),
+            ("Managed identity resource links", sid),
+            ("RBAC Assignments", target),
+            ("RBAC Role Definitions", target),
+        ):
+            with self.subTest(component=component):
+                snap = copy.deepcopy(snapshot)
+                if component == "RBAC Role Definitions":
+                    snap["role_assignments"].append({"properties": {
+                        "scope": target, "principalType": "ServicePrincipal", "roleDefinitionId": "unreadable",
+                    }})
+                else:
+                    snap["sources"].append({"component": component, "scope": scope, "complete": False})
+                rows = {r["subscription_id"]: r for r in _build_coverage_matrix(snap)
+                        if r["control"] == "Hosted AI applications"}
+                self.assertEqual("PARTIAL", rows[sid]["state"])
+                self.assertEqual("ASSESSED", rows[other]["state"])
+                self.assertEqual(0, rows[sid]["coverage_gap_count"])
+
     def test_group_only_interruption_preserves_complete_empty_resource_read(self):
         snapshot = self._minimal_snapshot()
         sid = snapshot["subscriptions"][0]["subscriptionId"]
@@ -6736,6 +6762,23 @@ class EvaluateTests(unittest.TestCase):
         )
         self.assertEqual([], inventory["ai_gateway_relationship"]["matched_resource_ids"])
         self.assertEqual("REVIEW", finding["status"])
+
+    def test_missing_application_configuration_cannot_supply_a_gateway_match(self):
+        snapshot = load_fixture(FIXTURE)
+        app = next(a for a in snapshot["hosted_apps"] if a["type"] == "microsoft.web/sites")
+        app["hosted_application"]["configuration_returned"] = False
+        relationship = next(value for value in snapshot["apim"]["relationships"].values()
+                            if value.get("hosted_app_references"))
+        relationship["policy_routing_opt_in"] = False
+        payload = evaluate_snapshot(snapshot).to_dict()
+        self.assertNotIn(app["id"], [item["id"] for item in payload["inventory"]])
+        finding = next(item for item in payload["findings"] if item["resource_id"] == app["id"])
+        self.assertEqual("UNKNOWN", finding["status"])
+        self.assertNotIn(app["hosted_application"]["default_host"], json.dumps(payload))
+        for item in payload["inventory"]:
+            gateway = item.get("ai_gateway_relationship") or {}
+            self.assertFalse(gateway.get("hosted_app_references"))
+            self.assertNotIn("policy_indicators", gateway)
 
     def test_inventory_keys_and_related_findings_are_exact(self) -> None:
         first_id = (

@@ -184,6 +184,7 @@ def write_payload_bundle(
             "apim_network",
             "ai_gateway_relationship",
             "identity_ai_resource_ids",
+            "hosted_application",
         ],
     )
     _write_rows_csv(

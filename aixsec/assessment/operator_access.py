@@ -113,6 +113,7 @@ _RESOURCE_GRAPH = frozenset({
     "foundry app insights connections", "application insights components", "azure policy states",
     "azure policy enablement states",
     "api management safe backend metadata", "managed identity resource links",
+    "hosted application connectors", "hosted application ingress", "hosted application environments",
 })
 # Fixed codes the collector writes with its own wording, which never quotes a provider error. Any other recorded
 # text may, so it is never shown.

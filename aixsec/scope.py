@@ -583,6 +583,8 @@ def evidence_subscription_scope(
                     "subscription",
                     "inventory",
                     "resource graph",
+                    "hosted application",
+                    "managed identity resource links",
                 )
             )
         ),

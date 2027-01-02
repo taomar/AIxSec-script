@@ -27,6 +27,7 @@
     if(n.ref.parent_name)context+=`<p class="ma-context">Parent: ${esc(n.ref.parent_name)}</p>`;
     if(n.review)context+=`<p class="ma-context">${n.review.assignments?plural(n.review.assignments.length,'role assignment'):'Assignments not recorded'} · permission is not evidence of use</p>`;
     if(n.inv?.ai_gateway_relationship?.relationship_state==='UNRESOLVED')context+='<p class="ma-context">AI backend unresolved. No matching resource ID proves a route.</p>';
+    if(n.inv?.hosted_application)context+=`<p class="ma-context">${esc(n.inv.classification)} · ${esc(n.inv.hosted_application.ingress)} ${esc(n.inv.boundary)}</p>`;
     if(n.icon==='pe')context+='<p class="ma-context">Approval is shown only when recorded. It does not establish connectivity or isolation.</p>';
     return context;
   }

@@ -15,6 +15,8 @@ Live scans require Python 3.9+ and Azure CLI. Git is only for cloning and updati
 
 These commands use the `main` branch. Each run's `index.html` opens the desktop security review workspace, and `classic.html` keeps the classic report.
 
+From the scanner root, check the installed build before comparing reports: `./run.sh --version` in Bash, `./run.ps1 --version` in Cloud Shell PowerShell or `.\run.ps1 --version` in Windows PowerShell. This release prints `aixsec 0.4.6`. A saved report keeps its original collector version.
+
 ## Already inside the aixsec folder
 
 If the current directory contains `__main__.py`, you are inside the package folder.
@@ -141,7 +143,7 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
    az version
    ```
 
-2. Install only missing tools:
+2. Install only missing tools with [WinGet](https://learn.microsoft.com/windows/package-manager/winget/). Skip Git for a scanner ZIP. If `python` is unavailable, check `py -3 --version` before installing Python.
 
    ```powershell
    winget install --id Python.Python.3.13 --exact
@@ -149,7 +151,7 @@ Cloud Shell PowerShell runs on Linux. Use `$HOME`, not a Windows drive or the Az
    winget install --id Microsoft.AzureCLI --exact
    ```
 
-   Close PowerShell completely and reopen it after an installation.
+   Close PowerShell completely and reopen it after an installation. Repeat the version checks before signing in.
 
 3. Sign in and finish browser authentication or tenant selection before continuing:
 
@@ -237,6 +239,19 @@ Inside this `aixsec/` folder, use `python3 __main__.py --demo` (Bash), `python3 
 
 Open or download the path printed after `html:`. The [synthetic report ZIP](https://github.com/taomar/AIxSec-script/raw/refs/heads/main/samples/synthetic-report/aixsec-report-bundle.zip) is report-only: extract it and open `index.html`, keeping `classic.html` beside it. It contains no scanner.
 
+### Review hosted applications in the demo
+
+In **Landscape**, search for a name and press Enter. These are fictional examples:
+
+| Subject | What to verify |
+|---|---|
+| `private-gateway` | The API default points to `research-chat`, not directly to AI. Open **Evidence** from its gateway relationship finding to compare inbound caller validation with outbound response safety. |
+| `research-chat` | Service Connector names `aoai-public`. Check which identity the application actually uses. |
+| `document-parser/preview` | The slot has HTTPS Only disabled. The private endpoint affects the default ingress setting, not transport enforcement. |
+| `summarizer` | An attached identity has an AI data role. Neither the role nor external app ingress in an internal environment establishes traffic. |
+
+On a live scan, check **Scope and coverage** for incomplete application reads. A missing Resource Graph row does not rule out another client. The demo includes optional policy evidence; a normal live run does not request XML.
+
 ## Live scope and access
 
 With no `--subscription`, AIxSec scans all accessible subscriptions whose state is `Enabled` in the active Azure CLI tenant. Accessible, enabled, same-tenant subscriptions linked through enabled diagnostic-log workspace routes can also be assessed. AIxSec never changes the active subscription or tenant.
@@ -252,6 +267,7 @@ With no `--subscription`, AIxSec scans all accessible subscriptions whose state 
 | Optional budgets and cost alerts | `Cost Management Reader`, or equivalent approved reads |
 | Optional management-group evidence | Reader-equivalent access at the intended management-group scope |
 | Default APIM route metadata | `Microsoft.ApiManagement/service/apis/read`, product/workspace list reads, and Azure Resource Graph access for a server-side projection of backend route fields |
+| Hosted apps | [Exact Service Connector and managed identity evidence](../docs/controls.md#hosted-ai-application) plus projected app, slot and environment ingress and HTTP settings. No app settings, secret values or full connection responses. |
 | Optional APIM static policy routing | `Microsoft.ApiManagement/service/policies/read`, `service/apis/policies/read`, and `service/apis/operations/read` plus `service/apis/operations/policies/read` on the named service |
 
 Microsoft Graph checks are optional and separate from Azure RBAC:
@@ -595,7 +611,7 @@ python -m aixsec
 --skip-graph                Skip optional Graph checks; leave them UNKNOWN
 --include-apim-policy-routing
                             Receive APIM service/API/operation policy XML for
-                            in-memory static set-backend-service extraction
+                            static route and scoped AI control extraction
 --output PATH               Output directory
 --fixture PATH              Evaluate an approved local fixture without Azure
 --demo                      Generate the fabricated demo without Azure
@@ -668,7 +684,9 @@ PowerShell:
 .\run.ps1 --subscription (az account show --query id -o tsv)
 ```
 
-When policy XML access is explicitly approved:
+This is a starting scope. Linked log-destination subscriptions can still be included. Explicit scope is fail-closed: an empty selector is rejected before live collection.
+
+When policy XML access is explicitly approved, use the following commands for static routes and control declarations. Append the same `--subscription` selector to keep a selected starting scope:
 
 ```bash
 ./run.sh --include-apim-policy-routing
@@ -677,10 +695,6 @@ When policy XML access is explicitly approved:
 ```powershell
 .\run.ps1 --include-apim-policy-routing
 ```
-
-This is a starting scope. Linked log-destination subscriptions can still be included.
-
-Explicit scope is fail-closed: it never falls back to all subscriptions, and an empty selector is rejected before live collection.
 
 ## Evidence and privacy
 
@@ -691,6 +705,7 @@ Explicit scope is fail-closed: it never falls back to all subscriptions, and an 
 - Basic/Auxiliary billed `/search` queries are not issued.
 - Default APIM routing checks read API defaults plus a best-effort Resource Graph projection limited to backend type, URL, exact resource ID, and pool member IDs. Microsoft documents the APIM service resource, but not the backend child type, in the Resource Graph supported-type list; an empty projection is not proof that no backend exists. AIxSec does not call the APIM backend list REST operation because the documented response can contain credential and proxy-secret fields.
 - APIM policy bodies are not requested by default. With `--include-apim-policy-routing`, AIxSec reads each service/API/operation policy collection so a successful empty collection is distinct from a failed or malformed provider response. Inline XML is parsed in memory with DTD/entity declarations rejected and then discarded. Linked content is never followed; expressions, raw bodies, backend names, URLs, paths, credentials, named-value contents, and provider messages are not retained.
+- Hosted app backend references do not count as direct AI matches. The opt-in also identifies scoped caller validation, outbound managed identity, token limit, content safety and metric declarations. These are configuration evidence, not enforcement or traffic.
 - Product/workspace policy chains, fragment contents, dynamic policy expressions, effective routing, and runtime traffic remain manual boundaries even after the opt-in.
 - No prompts, responses, documents, secret values, model inference, endpoint probing, or telemetry payloads are collected.
 

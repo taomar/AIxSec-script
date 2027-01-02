@@ -12,6 +12,12 @@ Each run's `index.html` opens the desktop security review workspace, and the cla
 
 Run AIxSec from a Git clone or an extracted scanner ZIP: both contain `run.sh` and `run.ps1`. The synthetic sample ZIP linked under [Offline demo](#offline-demo) is a finished report, not the scanner.
 
+## What's new in 0.4.6
+
+**Landscape** now shows [AI-related web apps, Functions, deployment slots and Container Apps](docs/controls.md#hosted-ai-application). An exact Service Connector target is a configured connection. A managed identity role is permission context only. Review the reported endpoint, ingress and HTTP settings separately from the AI service.
+
+[API Management](docs/controls.md#ai-gateway-relationship) now distinguishes hosted backends from direct AI matches. If policy XML inspection is approved, the existing opt-in also shows caller validation, outbound managed identity, token limits, content safety and token metrics by scope. These are declarations, not proof of enforcement or traffic.
+
 ## Read this before a live scan
 
 - Live scans require Python 3.9+ and Azure CLI. Git is only for cloning and updating; the [scanner ZIP](#run-from-a-downloaded-scanner-zip) needs no Git. No `pip install` is required. Cloud Shell already provides these tools.
@@ -126,7 +132,7 @@ Run AIxSec from a Git clone or an extracted scanner ZIP: both contain `run.sh` a
    az version
    ```
 
-   Install only missing tools:
+   Install only missing tools with [WinGet](https://learn.microsoft.com/windows/package-manager/winget/). Skip Git if using the scanner ZIP. If `python` is unavailable, check `py -3 --version` before installing Python.
 
    ```powershell
    winget install --id Python.Python.3.13 --exact
@@ -134,7 +140,7 @@ Run AIxSec from a Git clone or an extracted scanner ZIP: both contain `run.sh` a
    winget install --id Microsoft.AzureCLI --exact
    ```
 
-   Close PowerShell completely and reopen it after an installation.
+   Close PowerShell completely and reopen it after an installation. Repeat the version checks before signing in.
 
 2. Sign in and finish any browser authentication or tenant selection before continuing:
 
@@ -204,7 +210,7 @@ cd "$HOME"
 curl -fsSL -o aixsec-scanner.zip https://github.com/taomar/AIxSec-script/archive/refs/heads/main.zip
 unzip -q aixsec-scanner.zip -d "$HOME/aixsec-scanner"
 cd "$HOME/aixsec-scanner/AIxSec-script-main"
-./run.sh
+bash ./run.sh
 ```
 
 Cloud Shell PowerShell:
@@ -284,6 +290,7 @@ To look at a report without running anything, [download the synthetic report ZIP
 | Privileged group typed transitive members | Delegated `GroupMember.ReadBasic.All` or `GroupMember.Read.All`; user display fields additionally need `User.ReadBasic.All` |
 | Conditional Access policy groups for a targeted privileged user | Delegated `User.Read.All` or `GroupMember.Read.All`; hidden memberships can additionally require `Member.Read.Hidden` |
 | Optional APIM static policy routing | APIM service/API/operation policy reads on the named service; use only with approved access to potentially sensitive policy XML |
+| [Hosted AI applications](docs/controls.md#hosted-ai-application) | Azure Resource Graph projections for identified apps, slots and Container Apps environments; existing managed identity and AI-scoped RBAC evidence |
 
 Microsoft Graph checks also depend on supported Entra roles, commonly `Reports Reader` and/or `Security Reader`, plus licensing and tenant consent. Use `--skip-graph` when Graph evidence is intentionally excluded.
 
@@ -343,7 +350,8 @@ See the [full permission matrix](docs/permissions.md).
 - **Selected starting scope:** repeat `--subscription ID_OR_NAME`; accessible linked workspace subscriptions can still be added.
 - **Skip Graph:** add `--skip-graph`.
 - **APIM route evidence:** the default scan checks API `serviceUrl` values and attempts a server-side Resource Graph projection of backend URL/resource ID/pool-member fields. Microsoft documents the APIM service resource, but not the backend child type, in the Resource Graph supported-type list, so an empty backend projection is a disclosed inventory boundary—not proof of absence. AIxSec never calls the APIM backend list REST operation because that contract can return credentials and proxy secrets.
-- **Optional APIM policy routing:** add `--include-apim-policy-routing` only when receiving policy XML is approved. AIxSec lists the policy collection at service/API/operation scope so a successful empty collection is distinct from a failed parent/provider read, extracts static `set-backend-service` candidates in memory, rejects entities and linked policy content, and discards bodies, expressions, backend names, URLs, and paths. Product/workspace policies, fragments, dynamic expressions, effective policy execution, and runtime traffic remain unresolved.
+- **Hosted AI applications:** Landscape distinguishes a [Service Connector](https://learn.microsoft.com/azure/service-connector/how-to-integrate-openai) target from an attached identity's AI-scoped data role. The default scan checks ingress and HTTP settings only for related App Service and Function Apps, slots and Container Apps. It never reads application settings or connection values. Linker indexing is best effort: no matches cannot exclude other clients.
+- **Optional APIM policy routing:** add `--include-apim-policy-routing` only when receiving policy XML is approved. AIxSec lists the policy collection at service/API/operation scope so a successful empty collection is distinct from a failed parent/provider read, extracts static `set-backend-service` candidates and scoped [AI gateway](https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities) declarations in memory, rejects entities and linked policy content, and discards bodies, expressions, backend names, URLs, and paths. Hosted backend references are separate from direct AI matches. Product/workspace policies, fragments, dynamic expressions, effective policy execution, and runtime traffic remain unresolved.
 - **Concurrent collection:** the default is 16 workers for independent reads; use `--workers 1` for serial troubleshooting or choose another positive value for the current environment.
 - **Targeted reads:** Activity Log history covers `Microsoft.Authorization`, `Microsoft.CognitiveServices`, `Microsoft.MachineLearningServices`, `Microsoft.Search` and the exact VMs attached to inventoried Azure ML computes in scope. No matching operation does not prove a role was unused or that other providers had no failures. AIxSec queries visible AI service assessments through Resource Graph and filters Defender pricing to `CloudPosture` and `AI`. It reads Cost Management alerts independently of budgets, but reads only the action groups referenced by budgets. AI consumption metric rules show configuration, not usage or notification delivery.
 - **Privileged identities:** Current privileged PIM eligibility can trigger the same targeted user and group evidence checks as active assignments. Eligibility is not an active grant. Unavailable workspace onboarding does not block independent Sentinel rule and connector reads.
@@ -366,7 +374,9 @@ PowerShell:
 .\run.ps1 --subscription (az account show --query id -o tsv)
 ```
 
-Approved opt-in policy route inspection:
+An explicit subscription is a starting scope. Linked log-destination subscriptions can still be included.
+
+Approved opt-in policy route and control inspection (add the same `--subscription` selector if needed):
 
 ```bash
 ./run.sh --include-apim-policy-routing
@@ -375,8 +385,6 @@ Approved opt-in policy route inspection:
 ```powershell
 .\run.ps1 --include-apim-policy-routing
 ```
-
-This is a starting scope, not a promise that linked log-destination subscriptions will be excluded.
 
 ## Output files
 
@@ -415,7 +423,7 @@ from `report.json`. **Missing permissions** is pinned last, above the scan time
 and scan facts (scan state, coverage gaps, subscriptions). **Evidence** is
 unavailable until you open a finding, then returns to the last finding you
 viewed. The very bottom of the navigation shows the AIxSec version that
-collected the data, such as **Collected by AIxSec v0.4.5**, or **Collector
+collected the data, such as **Collected by AIxSec v0.4.6**, or **Collector
 version not recorded** when the saved report has none; `classic.html` shows the
 same line at the end of its left rail.
 

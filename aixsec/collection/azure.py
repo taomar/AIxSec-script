@@ -42,6 +42,10 @@ from ..permissions import (
 )
 from ..progress import ProgressReporter
 from ..scope import display_name, is_microsoft_graph, safe_error_code, subscription_label
+from .applications import (
+    APP_PROJECTION, CONNECTOR_QUERY, ENVIRONMENT_PROJECTION, application_targets,
+    environment_id, project_applications, resource_type as hosted_resource_type, scoped_queries,
+)
 from .safety import redact_url
 from .transport import (
     AzCli,
@@ -923,6 +927,7 @@ class LiveAzureCollector:
         self._collect_rbac()
         self._collect_pim()
         self._collect_identity_links(subscription_ids)
+        self._collect_hosted_applications(subscription_ids)
         self._collect_policy()
         self._collect_cost_monitor_defender()
         self._collect_sentinel()
@@ -4715,6 +4720,59 @@ class LiveAzureCollector:
             )
         self._collect_apim_relationships()
 
+    def _collect_hosted_applications(self, subscription_ids: list[str]) -> None:
+        self.snapshot["hosted_apps"] = []
+        if not subscription_ids or not any(self._is_primary_ai_resource(r) for r in self.snapshot["resources"]):
+            return
+        subscriptions = {sid.lower() for sid in subscription_ids}
+        tenant = self.tenant_id.lower()
+
+        def read(component: str, scopes: list[str], query: str, expected: set[str] | None = None) -> dict:
+            try:
+                at, result = self._read_resource_graph(component, scopes, query)
+            except AzureCliError:
+                at, result = utc_now(), PagedResult([], 0, False, error_code="AZURE_CLI_UNAVAILABLE")
+            rows = {}
+            invalid = set()
+            for item in result.items:
+                if not isinstance(item, dict):
+                    invalid.add("")
+                    continue
+                rid = _normalized_resource_id(item.get("id"))
+                if (not rid or (item.get("tenantId") and directory_id(item["tenantId"]) != tenant)
+                        or (expected is not None and (
+                            rid not in expected or hosted_resource_type(rid) != str(item.get("type")).lower()
+                        )) or (rid in rows and rows[rid] != item)):
+                    invalid.add(rid)
+                    continue
+                rows[rid] = item
+            for rid in invalid:
+                rows.pop(rid, None)
+            if result.complete and (invalid or (expected is not None and expected != rows.keys())):
+                result.complete = False
+                result.error_code = "INCOMPLETE_PROJECTION"
+            if not result.complete:
+                result.error = f"{component} did not return complete, unambiguous metadata; no absence inferred."
+                result.error_code = safe_error_code(result.error_code) or "INCOMPLETE_PROJECTION"
+            self._record_resource_graph(component, ",".join(scopes), at, result)
+            return rows
+
+        def metadata(component: str, ids: set[str], projection: str) -> dict:
+            rows = {}
+            for sid, expected, query in scoped_queries(ids, projection):
+                rows.update(read(component, [sid], query, expected))
+            return rows
+
+        with self.progress.phase("Checking AI-related hosted applications", workers=1):
+            connectors = read("Hosted application connectors", subscription_ids, CONNECTOR_QUERY)
+            targets = application_targets(self.snapshot, list(connectors.values()), tenant, subscriptions)
+            rows = metadata("Hosted application ingress", set(targets), APP_PROJECTION)
+            environments = metadata("Hosted application environments", {
+                env for row in rows.values() if (env := environment_id(row, subscriptions))
+                and str(row.get("type")).lower() == "microsoft.app/containerapps"
+            }, ENVIRONMENT_PROJECTION)
+            self.snapshot["hosted_apps"] = project_applications(targets, rows, environments, subscriptions)
+
     def _collect_apim_relationships(self) -> None:
         services = [
             item
@@ -4767,6 +4825,18 @@ class LiveAzureCollector:
             service_ids,
             primary_ids,
             endpoint_resources,
+        )
+        app_hosts: dict[str, set[str]] = {}
+        for app in self.snapshot.get("hosted_apps", []):
+            host = app["hosted_application"].get("default_host")
+            if host and host not in endpoint_resources:
+                app_hosts.setdefault(host, set()).add(app["id"])
+        app_hosts = {host: ids for host, ids in app_hosts.items() if len(ids) == 1}
+        app_backends = _project_apim_backend_metadata(
+            backend_result.items if backend_result and app_hosts else [],
+            service_ids,
+            {**primary_ids, **{app["id"].lower(): app["id"] for app in self.snapshot.get("hosted_apps", [])}},
+            app_hosts,
         )
 
         def collect_service(
@@ -4988,6 +5058,29 @@ class LiveAzureCollector:
             normalized_service_id = _normalized_resource_id(resource_id)
             api_result = read["api_result"]
             matched_resource_ids: set[str] = set()
+            app_defaults: set[str] = set()
+            policy_apps: set[str] = set()
+            indicators = []
+            hosted_backends = app_backends[normalized_service_id]
+
+            def record_policy(parsed: dict, level: str, parent: str) -> None:
+                declarations = [
+                    entry for entry in parsed["indicators"]
+                    if not (level == "operation" and entry["policy"] == "llm-content-safety")
+                ]
+                if declarations:
+                    parts = parent.split("/")
+                    indicators.append({
+                        "scope": level,
+                        **({"api": parts[-3] if level == "operation" else parts[-1]} if level != "service" else {}),
+                        **({"operation": parts[-1]} if level == "operation" else {}),
+                        "read_state": parsed["read_state"], "declarations": declarations,
+                    })
+                if app_hosts:
+                    _merge_apim_policy_stats(
+                        _new_apim_policy_stats(), parsed, level, hosted_backends, app_hosts, policy_apps,
+                    )
+
             host_count = 0
             api_default_match_count = 0
             if api_result is not None:
@@ -5016,6 +5109,7 @@ class LiveAzureCollector:
                     if not host:
                         continue
                     host_count += 1
+                    app_defaults.update(app_hosts.get(host, ()))
                     matches = endpoint_resources.get(host, set())
                     if matches:
                         api_default_match_count += 1
@@ -5056,6 +5150,8 @@ class LiveAzureCollector:
                 matched_resource_ids,
             )
             service_effective = _policy_routes_by_section(service_policy)
+            if self.include_apim_policy_routing:
+                record_policy(service_policy, "service", resource_id)
             policy_reads_complete = (
                 not self.include_apim_policy_routing
                 or (
@@ -5103,6 +5199,7 @@ class LiveAzureCollector:
                     api_policy_map[
                         _normalized_resource_id(api_id)
                     ] = api_policy
+                    record_policy(api_policy, "api", api_id)
                     _merge_apim_policy_stats(
                         policy_stats,
                         api_policy,
@@ -5141,6 +5238,7 @@ class LiveAzureCollector:
                             operation_policy
                         ):
                             policy_reads_complete = False
+                        record_policy(operation_policy, "operation", operation_item["operation_id"])
                         _merge_apim_policy_stats(
                             policy_stats,
                             operation_policy,
@@ -5236,6 +5334,17 @@ class LiveAzureCollector:
                 normalized_service_id
             ] = {
                 "relationship_state": state,
+                **({"policy_indicators": indicators} if self.include_apim_policy_routing else {}),
+                **({"hosted_app_references": [
+                    {"resource_id": rid, "relationship": source}
+                    for source, ids in (
+                        ("API default", app_defaults),
+                        ("Static policy candidate", policy_apps),
+                        ("Backend definition only", {
+                            rid for record in hosted_backends.values() for rid in record["direct_matches"]
+                        } - policy_apps),
+                    ) for rid in sorted(ids)
+                ]} if app_hosts else {}),
                 "matched_resource_ids": sorted(
                     matched_resource_ids,
                     key=str.lower,
@@ -7334,6 +7443,7 @@ def _empty_apim_policy_parse(
             or ("ABSENT" if readable else "FAILED")
         ),
         "routes_by_section": {"inbound": [], "backend": []},
+        "indicators": [],
         "base_sections": set(),
         "policy_expression_route_count": 0,
         "policy_fragment_reference_count": 0,
@@ -7396,6 +7506,19 @@ def _apim_policy_read_complete(parsed: dict[str, Any]) -> bool:
     )
 
 
+_GATEWAY_INDICATORS = {
+    "validate-azure-ad-token": "Caller token validation",
+    "validate-jwt": "Caller token validation",
+    "validate-client-certificate": "Client certificate validation",
+    "authentication-managed-identity": "Outbound managed identity",
+    "azure-openai-token-limit": "Token limit",
+    "llm-token-limit": "Token limit",
+    "llm-content-safety": "Content safety",
+    "azure-openai-emit-token-metric": "Token metrics",
+    "llm-emit-token-metric": "Token metrics",
+}
+
+
 def _parse_apim_policy_payload(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict) or not payload:
         return _invalid_apim_policy_parse()
@@ -7431,6 +7554,18 @@ def _parse_apim_policy_payload(payload: Any) -> dict[str, Any]:
         } or "condition" in {
             str(name).lower() for name in element.attrib
         }
+        if tag in _GATEWAY_INDICATORS and (
+            section == "inbound" or (section == "outbound" and tag == "llm-content-safety")
+        ):
+            result["indicators"].append({
+                "control": _GATEWAY_INDICATORS[tag], "policy": tag,
+                "section": section, "conditional": is_conditional,
+            })
+        if tag in {"choose", "when", "otherwise", "retry", "limit-concurrency"}:
+            for child in list(element):
+                visit(child, section, is_conditional)
+        if section == "outbound":
+            return
         if tag == "base":
             result["base_sections"].add(section)
         elif tag == "include-fragment":
@@ -7475,12 +7610,10 @@ def _parse_apim_policy_payload(payload: Any) -> dict[str, Any]:
                     )
                 else:
                     result["policy_expression_route_count"] += 1
-        for child in list(element):
-            visit(child, section, is_conditional)
 
     for section_element in list(root):
         section = _xml_local_name(section_element.tag)
-        if section not in {"inbound", "backend"}:
+        if section not in {"inbound", "backend", "outbound"}:
             continue
         for child in list(section_element):
             visit(child, section, False)

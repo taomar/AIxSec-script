@@ -33,6 +33,7 @@ CUSTOMER_ACTION_FAMILY_BY_CONTROL = {
     "AI network exposure": "Network and gateways",
     "AI gateway ingress": "Network and gateways",
     "AI gateway relationship": "Network and gateways",
+    "Hosted AI application": "Network and gateways",
     "Linked Key Vault": "Data protection and models",
     "Encryption": "Data protection and models",
     "AI model lifecycle": "Data protection and models",
@@ -3225,7 +3226,12 @@ def _customer_missing_summary(finding: dict) -> str:
                 )
             )
         return concrete
+    if control == "Hosted AI application":
+        host = f"{data['default_host']}: " if data.get("default_host") else ""
+        return f"{host}{data['ingress']} {data['transport']} {data['relationship_basis']}. Reachability and AI use were not tested."
     if control == "AI gateway relationship":
+        if data.get("hosted_app_references") or data.get("policy_indicators"):
+            return concrete
         matched = data.get("matched_resource_ids") or []
         if matched:
             return (
@@ -3532,6 +3538,10 @@ def _customer_short_action(finding: dict) -> str:
                 "Add the required role, policy, and AI creation alert rules, "
                 "or document equivalent central coverage."
             )
+    if control == "Hosted AI application" or (
+        control == "AI gateway relationship" and (data.get("hosted_app_references") or data.get("policy_indicators"))
+    ):
+        return guidance["first_action"]
     if control == "AI gateway relationship":
         if data.get("matched_resource_ids"):
             return (
@@ -6877,6 +6887,19 @@ def _enrich_gateway_relationship_action(
             "AI route, use the approved optional policy inspection or an "
             "independent runtime verification path; no access change is implied."
         )
+    refs = data.get("hosted_app_references") or []
+    indicators = data.get("policy_indicators") or []
+    if not matched and not read_gaps and (refs or indicators):
+        result = "No exact AI backend match was found in the retained direct route metadata."
+    if refs:
+        result += " Hosted app references: " + "; ".join(
+            f"{_resource_tail(ref['resource_id'])} ({ref['relationship']})" for ref in refs
+        ) + ". These are not direct AI routes."
+    if indicators:
+        labels = sorted({item["control"] for scope in indicators for item in scope["declarations"]})
+        result += " Policy declarations: " + ", ".join(labels) + ". Effective enforcement was not verified."
+    if (refs or indicators) and not read_gaps:
+        action = "Verify the selected backend and caller authorization separately from outbound authentication."
     if limits:
         result += " Inspection limits: " + _human_list(limits) + "."
     if data.get("policy_routing_opt_in") is False:
@@ -6885,6 +6908,12 @@ def _enrich_gateway_relationship_action(
             "optional boundary, not a failed read."
         )
     steps = [action]
+    if indicators:
+        steps.append(
+            "Check the effective policy chain, conditions, token limits, safety and metrics. "
+            "Verify keyless managed identity and least privilege on the selected backend where supported. "
+            "Backend credentials can be configured independently of XML."
+        )
     if data.get("policy_routing_opt_in") is not True:
         steps.append(
             "If static policy-route evidence is needed and receiving policy "
@@ -9871,10 +9900,41 @@ def _attach_decision(finding: dict, context: dict) -> None:
             facts.append(_line(data["activity_scope"], "Evidence scope"))
         gaps.append(_line("Approval for the observed changes needs review." if "event_count" in data
                           else "Rule coverage, enabled state and alert delivery not verified."))
+    elif control == "Hosted AI application":
+        if data.get("default_host"):
+            facts.append(_line(data["default_host"], "Reported app endpoint"))
+        for link in data.get("application_links") or []:
+            rid = link["resource_id"]
+            facts.append(_line(_resource_tail(rid), link["relationship"], rid, "AI resource ID"))
+            if link.get("authentication"):
+                facts.append(_line(link["authentication"], "Connector authentication setting"))
+            if link.get("identity_resource_id"):
+                identity = link["identity_resource_id"]
+                facts.append(_line(f"{_resource_tail(identity)}: {link['role']}", link["identity_kind"],
+                                   identity, "Identity resource ID"))
+        (facts if data.get("ingress_established") else gaps).append(
+            _line(data["ingress"], "Inbound configuration", data.get("environment_id"), "Environment ID"))
+        (gaps if data.get("https_enforced") is False else facts).append(_line(data["transport"], "Transport setting"))
+        gaps.append(_line("Effective client access, identity used and runtime AI calls were not verified."))
     elif control == "AI gateway relationship":
         for rid in data.get("matched_resource_ids") or []:
             facts.append(_line(context.get("scope_names", {}).get(_scope_key(rid)) or _resource_tail(rid),
                                "Referenced AI resource", rid, "Resource ID"))
+        for ref in data.get("hosted_app_references") or []:
+            rid = ref["resource_id"]
+            app = context.get("resource_index", {}).get(_scope_key(rid), {})
+            facts.append(_line(app.get("name") or _resource_tail(rid), f"Hosted app: {ref['relationship']}", rid, "App ID"))
+        for scope in data.get("policy_indicators") or []:
+            name = " / ".join(filter(None, [scope["scope"], scope.get("api"), scope.get("operation")]))
+            for item in scope["declarations"]:
+                note = " (conditional)" if item["conditional"] else ""
+                if scope["read_state"] == "PARTIAL":
+                    note += " (partial read)"
+                facts.append(_line(f"{item['control']}: {item['policy']}{note}", f"{name} / {item['section']}"))
+        if data.get("policy_routing_opt_in"):
+            gaps.append(_line("Declarations do not prove enforcement. An unobserved policy does not imply anonymous access or missing backend authentication."))
+        if status == "UNKNOWN":
+            gaps.append(_line(summary, "Incomplete gateway evidence"))
         if status == "REVIEW":
             gaps.append(_line("Effective policy selection and runtime traffic not verified."))
     elif control == "AI gateway ingress" and status == "REVIEW":

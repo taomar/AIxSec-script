@@ -13,6 +13,7 @@ It does not own Azure remediation, identity governance, SIEM operations, inciden
 | `aixsec.collection.safety` | Allowlist Azure CLI commands, HTTP methods/paths, trusted hosts, pagination hosts, and aggregate KQL |
 | `aixsec.collection.transport` | Azure CLI token acquisition, cloud endpoints, timeouts, Retry-After-aware retries, ARM/Graph paging, Resource Graph skip tokens, Log Analytics aggregate query decoding |
 | `aixsec.collection.azure` | Subscription/resource/RBAC/PIM/Policy/cost/Monitor/Defender/AI/Sentinel/Graph collection with bounded independent I/O, deterministic aggregation, per-scope errors, and source manifests |
+| `aixsec.collection.applications` | Projects exactly linked hosted clients independently of primary inventory, and separates ingress, HTTP settings, Service Connector targets and managed identity role context |
 | `aixsec.assessment.evaluate` | Evidence-labeled control states, cross-control correlation, explicit automation boundaries, and structured status/control-specific operator guidance |
 | `aixsec.assessment.models` | Evidence, finding, coverage, and report contracts |
 | `aixsec.reporting` | Interactive offline HTML plus JSON, CSV, and ZIP output |
@@ -29,6 +30,14 @@ Azure CLI context
   -> OBSERVED / INFERRED findings
   -> local HTML / JSON / CSV / ZIP
 ```
+
+### Hosted application and gateway evidence
+
+After AI inventory and identity collection, the scanner joins exact AI targets to Service Connector references or directly scoped data roles on attached managed identities. It projects only the candidate app IDs and referenced Container Apps environments, in batches by assessed subscription. These reads do not expand scope or trigger AI service checks on applications.
+
+APIM matches unique reported application hosts separately from direct AI hosts. The optional XML parser retains supported declarations with their scope, section and conditionality, not policy bodies. Findings and Landscape use the same retained evidence as `inventory.csv` (`hosted_application`, `linked_resources`, `ai_gateway_relationship`). The `findings.csv` columns are unchanged.
+
+An incomplete prerequisite limits its affected coverage row. Missing application configuration leaves the relationship available for review, but cannot establish an inventory entry or a gateway host match. Partial application reads do not replace the primary AI inventory.
 
 ## Invariants
 
